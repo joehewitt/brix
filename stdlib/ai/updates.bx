@@ -1,0 +1,107 @@
+(import ./model)
+(import ./suggestions)
+(import /data/json)
+(blank)
+(prop + ai-update-tool-name _ (= "post_update"))
+(prop _ ai-update-shown _ (= "Shown to the user. Continue your work."))
+
+(type + AIUpdateToolkit
+  (implements AIToolkit)
+  (fn-expr + tools (list AITool)
+    (call (of List AITool) (list (call ai-update-tool)))
+  )
+  (fn-expr + context (? String)
+    (param request AIRequest)
+    (call ai-update-note)
+  )
+  (fn-expr + run AIToolkitResult (?! Error)
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (before
+      (throw (call AIError (. AIErrorKind invalid-request) (str "There is no tool named " (. call tool-name))) (if (not (call ai-is-update-call call))))
+      (throw (call AIError (. AIErrorKind invalid-request) (str ai-update-tool-name " needs a non-empty message")) (if (not (call ai-update-text call))))
+    )
+    (call AIToolkitResult ai-update-shown)
+  )
+)
+
+(fn-expr + ai-is-update-call Bool
+  (param call AIToolCallPart)
+  (call ai-tool-matches-name (. call tool-name) ai-update-tool-name)
+)
+
+(fn-do + ai-update-text (? String)
+  (param call AIToolCallPart)
+  (return-if null (if (not (call ai-is-update-call call))))
+  (blank)
+  (let fields
+    (match? (. call arguments)
+      (case (map String JSON))
+    )
+  )
+  (return-if null (if (not fields)))
+  (return (call ai-update-string ([] fields "message")))
+)
+
+(fn-expr _ ai-update-string (? String)
+  (param value (? JSON))
+  (match? value
+    (case (all (: text String) ({} (> (. (call (. it trim)) length) 0)))
+      (call (. text trim))
+    )
+  )
+)
+
+(fn-expr _ ai-update-tool AITool
+  (call AITool ai-update-tool-name (call ai-update-description) parameters)
+  (where
+    (lazy parameters
+      (call (of Map String JSON)
+        (block
+          (:type "object")
+          (:properties
+            (call (of Map String JSON)
+              (block
+                (:message
+                  (call (of Map String JSON)
+                    (block
+                      (:type "string")
+                      (:description
+                        (paragraph
+                          "One or two concise, conversational sentences telling the person what you just found or what you are doing next. Use plain language — no internal IDs, raw telemetry, or filler."
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+          (:required (call ai-update-required))
+          (entry "additionalProperties" false)
+        )
+      )
+    )
+  )
+)
+
+(fn-expr _ ai-update-required (list JSON)
+  (item "message")
+)
+
+(fn-expr _ ai-update-description _
+  (paragraph
+    "Posts a brief mid-turn progress update directly into the conversation so the person can follow along while you work."
+    "Call it at natural milestones during multi-step work — for example after finding a root cause, before starting edits or a long test run, or when changing direction."
+    "Do not call it for trivial single-step lookups, and never use it in place of your closing answer."
+  )
+)
+
+(fn-expr _ ai-update-note _
+  (paragraph
+    "<progress-updates>"
+    (str "When a turn takes several steps or tool calls, call the " ai-update-tool-name " tool at natural milestones (after locating a root cause, before multi-file edits or long commands, or when shifting approach) to share 1-2 concise conversational sentences with the person.")
+    "Each update appears directly in the conversation between collapsed tool summaries. Skip it for quick single-step answers, and always write your normal closing reply at the end of the turn."
+    "</progress-updates>"
+  )
+)

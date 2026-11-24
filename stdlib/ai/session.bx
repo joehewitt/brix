@@ -228,7 +228,7 @@
     (blank)
     (let asked false)
     (for (in message (. branch messages))
-      (if (== (. message role) (. AIMessageRole user))
+      (if (and (== (. message role) (. AIMessageRole user)) (not (call chat-message-is-internal message)))
         (return-if (if asked))
         (blank)
         (= asked true)
@@ -376,11 +376,12 @@
     (param context (? String) (= null))
     (param steers _ (= false))
     (param images (list AIImage) (= (call (of List AIImage))))
+    (param is-internal _ (= false))
     (if (and steers is-busy (not (. images length)))
       (call steer prompt context)
       (return)
     )
-    (let request (call begin-turn prompt context images))
+    (let request (call begin-turn prompt context images is-internal))
     (let turn generation)
     (= task
       (do-new
@@ -427,6 +428,7 @@
     (param prompt String)
     (param context (? String) (= null))
     (param images (list AIImage) (= (call (of List AIImage))))
+    (param is-internal _ (= false))
     (throw (call AIError (. AIErrorKind invalid-request) "A reply is already in progress") (if is-busy))
     (blank)
     (let asked
@@ -440,14 +442,21 @@
         )
       )
     )
+    (if is-internal
+      (+= (. asked parts) (call AIExtensionPart (str (. asked id) ":" ai-internal-turn-part) "" ai-internal-turn-part true))
+    )
     (call (. document append) branch-id asked)
-    (call (. document entitle) prompt)
+    (if (not is-internal)
+      (call (. document entitle) prompt)
+    )
     (let request (call AIRequest (. service model) (call request-messages (call ai-turn-context (. service reminder) context))))
     (= (. request forks) (?? (?. branch forks) false))
     (= (. request chat-id) id)
     (+= messages asked)
-    (call open-reply)
-    (call (. document name) branch-id prompt)
+    (call open-reply (not is-internal))
+    (if (not is-internal)
+      (call (. document name) branch-id prompt)
+    )
     (return request)
   )
   (fn-do + catch-up _
@@ -575,6 +584,7 @@
     (call apply-event (call AIPartEndEvent part))
   )
   (fn-do _ open-reply _
+    (param bumps-turn _ (= true))
     (let assembling (call AIReply))
     (let answer
       (call AIChatMessage
@@ -592,7 +602,9 @@
     (= folded assembling)
     (+= revision 1)
     (+= generation 1)
-    (+= turn-count 1)
+    (if bumps-turn
+      (+= turn-count 1)
+    )
     (= started (call monotonic-time-nanoseconds))
     (= is-busy true)
     (call (. document note-busy))

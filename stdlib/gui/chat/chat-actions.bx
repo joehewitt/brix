@@ -17,9 +17,10 @@
 
 (type + ChatMessageActions (is Box)
   (prop + message AIChatMessage)
+  (prop + parts (? (list AIMessagePart)) (= null))
   (prop + is-user _ (= false))
   (prop + is-shown _ (= false))
-  (prop + copy-text _ (= (call chat-copy-text (. #message #parts))))
+  (prop + copy-text _ (= (call chat-copy-text (?? #parts (. #message #parts)))))
   (blank)
   (rule This
     (when-style #is-user
@@ -60,6 +61,20 @@
       (let trimmed (call (. text text trim)))
       (if (> (. trimmed length) 0)
         (+= texts trimmed)
+      )
+      (else-if (= (| (: reasoning AIReasoningPart)) part)
+        (if (. reasoning is-update)
+          (let trimmed (call (. reasoning text trim)))
+          (if (> (. trimmed length) 0)
+            (+= texts trimmed)
+          )
+        )
+      )
+      (else-if (= (| (: call AIToolCallPart)) part)
+        (let update (call ai-update-text call))
+        (if update
+          (+= texts update)
+        )
       )
     )
   )

@@ -148,7 +148,7 @@
     (while (and (> index 0) (not (and has-sent has-replied)))
       (-= index 1)
       (let message ([] (. branch messages) index))
-      (if (and (== (. message role) (. AIMessageRole user)) (not has-sent))
+      (if (and (== (. message role) (. AIMessageRole user)) (not (call chat-message-is-internal message)) (not has-sent))
         (= has-sent true)
         (= sent (call ai-later sent (call ai-chat-time (. message created-at))))
         (else-if (and (== (. message role) (. AIMessageRole assistant)) is-finished (not has-replied))
@@ -601,7 +601,7 @@
 
 (fn-expr + chat-branch-prompt (? AIChatMessage)
   (param branch AIChatBranch)
-  (call first (in each (. branch messages) (when (== (. each role) (. AIMessageRole user)))))
+  (call first (in each (. branch messages) (when (and (== (. each role) (. AIMessageRole user)) (not (call chat-message-is-internal each))))))
 )
 
 (fn-expr + chat-branch-summaries (list AIChatBranchSummary)
@@ -621,6 +621,11 @@
   (call some (. message parts) (:where (call chat-part-compacts each)))
 )
 
+(fn-expr + chat-message-is-internal Bool
+  (param message AIChatMessage)
+  (call some (. message parts) (:where (call chat-part-is-internal each)))
+)
+
 (fn-expr + chat-transcript _ (?! AIError)
   (param chat AIChat)
   (param branch-id String)
@@ -633,7 +638,12 @@
 (fn-expr + chat-request-messages (list AIMessage) (?! AIError)
   (param chat AIChat)
   (param branch-id String)
-  (in (call AIMessage (. each role) (. each parts)) (call chat-transcript chat branch-id) (when (. each joins-request)))
+  (in (call AIMessage (. each role) (call chat-request-parts (. each parts))) (call chat-transcript chat branch-id) (when (. each joins-request)))
+)
+
+(fn-expr _ chat-request-parts (list AIMessagePart)
+  (param parts (list AIMessagePart))
+  (call (of List AIMessagePart) (in each parts (when (not (call chat-part-is-internal each)))))
 )
 
 (fn-do + chat-next-message-number Size
@@ -702,6 +712,11 @@
 (fn-expr _ chat-part-compacts _
   (param part AIMessagePart)
   (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-compaction-part))
+)
+
+(fn-expr _ chat-part-is-internal Bool
+  (param part AIMessagePart)
+  (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-internal-turn-part))
 )
 
 (fn-do _ chat-compaction-floor Size
