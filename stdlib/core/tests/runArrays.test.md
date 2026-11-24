@@ -1870,6 +1870,59 @@ Stream delimiter must not be empty
 [a][][b]
 ```
 
+### Exact-size require reads across split refills and panics on a short read.
+
+```brix
+(import /core/tests/support/byte-source)
+(import /core/tokenstream)
+(blank)
+
+(main
+  (let data (call (of TestByteSource Char) (. "abcde" codepoints)))
+  (= (. data chunk-limit) (. Char size))
+  (let stream (call (of ChunkedTokenStream Char) data))
+  (let first (call (. stream require) 2))
+  (print (. first size))
+  (print (call (. first slice-string)))
+  (let receiver ([] Char 2))
+  (let second (call (. stream require) receiver 2))
+  (print (. second size))
+  (print (call (. receiver slice-string)))
+  (print (call (. second slice-string)))
+  (let short-alloc
+    (do-new
+      (call (. stream require) 2)
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. short-alloc wait))
+  (let short-fill
+    (do-new
+      (let short-data (call (of TestByteSource Char) (. "z" codepoints)))
+      (= (. short-data chunk-limit) (. Char size))
+      (let short-stream (call (of ChunkedTokenStream Char) short-data))
+      (call (. short-stream require) ([] Char 2) 2)
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. short-fill wait))
+)
+```
+
+```output
+2
+ab
+2
+cd
+cd
+Unable to read 2 bytes
+Unable to read 2 bytes
+```
+
 ### Arena allocation returns raw pointers and honors raw alignment.
 
 ```brix
