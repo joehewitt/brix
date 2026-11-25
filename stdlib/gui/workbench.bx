@@ -795,7 +795,7 @@
           (= bench this)
           (= side (. PaneSide left))
         )
-        (<> PaneDockView (• pb (/ workbench-gap 2))
+        (<> PaneDockView
           (= margin-left (if-expr (call left-has-strip #left-dock #dragging #carried-payload) 0 (/ workbench-gap 2)))
           (= bench this)
           (= side (. PaneSide left))
@@ -846,7 +846,7 @@
             )
           )
         )
-        (<> PaneDockView (• pb (/ workbench-gap 2))
+        (<> PaneDockView
           (= margin-right (if-expr (call right-has-strip #right-dock #dragging #carried-payload) 0 (/ workbench-gap 2)))
           (= bench this)
           (= side (. PaneSide right))
@@ -2742,7 +2742,8 @@
                 (= is-live (. #state is-open))
               )
             )
-            (<> PaneNodeView (• flex 1) (• mx (/ workbench-gap 2)) (• mb (/ workbench-gap 2))
+            (<> PaneNodeView (• flex 1) (• mx (/ workbench-gap 2))
+              (= margin-bottom (if-expr (call workbench-dock-boxed bench #side #state) workbench-gap 0))
               (= bench bench)
               (= node (. (!! (. #state current)) root))
               (= scope (. PaneScope layout))
@@ -4334,6 +4335,21 @@
   (default
     (call (. bench boxes-in-sidebar) view)
   )
+)
+
+(fn-do _ workbench-dock-boxed Bool
+  (param bench Workbench)
+  (param side PaneSide)
+  (param state PaneDockState)
+  (let page (. state current))
+  (return-if false (if (not page)))
+  (for (in stack (call (. page root stacks)))
+    (let active (call (. bench model active-view) stack))
+    (if (call workbench-is-boxed bench (. PaneRegionKind dock) side active)
+      (return true)
+    )
+  )
+  (return false)
 )
 
 (type _ PaneHost (is (tuple (: key String) (: view String) (: context String))))
