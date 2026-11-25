@@ -800,7 +800,8 @@
           (= bench this)
           (= side (. PaneSide left))
         )
-        (<> Box (id: primary-box) (• workbench-primary) (• flex-col) (• flex 1)
+        (<> PanePrimaryHost (id: primary-box) (• workbench-primary) (• flex-col) (• flex 1)
+          (= bench this)
           (= display (if-expr #has-primary (. Display visible) (. Display hidden)))
           (<> PaneBody (• workbench-primary-body) (• flex-col) (• flex 1)
             (= is-boxed true)
@@ -913,6 +914,7 @@
   )
   (whenever-rule #has-primary
     (call (?. window-host hush-until-layout))
+    (call (. model set-has-primary) has-primary)
     (if (not has-primary)
       (= (. drawer-body min-width) (. SizeSpec auto))
       (= (. drawer-body max-width) (. SizeSpec auto))
@@ -983,6 +985,7 @@
     (call (. super mounted))
     (call set-theme-tag "glass" true)
     (call restore)
+    (call (. model set-has-primary) has-primary)
   )
   (fn-do + did-layout _
     (call (. super did-layout))
@@ -1126,11 +1129,22 @@
   )
   (fn-do + focus-view _
     (param view String)
+    (if (== view pane-primary-view)
+      (call focus-primary)
+      (return)
+    )
     (call (. model reveal) view)
     (= focusing (call PaneVisit (. model current) view))
   )
+  (fn-do + focus-primary _
+    (= focusing (call PaneVisit "" pane-primary-view))
+  )
   (fn-do + visit-view _
     (param visit PaneVisit)
+    (if (== (. visit view) pane-primary-view)
+      (call focus-primary)
+      (return)
+    )
     (if (and (!= (. visit context) "") (!= (. visit context) (. model current)))
       (call enter-context (. visit context))
     )
@@ -2593,6 +2607,35 @@
     (<> This (• flex-col)
       (call (. bench make-icon) #view)
     )
+  )
+)
+
+(type + PanePrimaryHost (is Box)
+  (prop _ bench Workbench)
+  (rule This
+    (= focus-group true)
+    (= focus-mode (. FocusMode inside))
+  )
+  (whenever-rule #is-focus-within
+    (if is-focus-within
+      (call (. bench model note-primary-focus))
+    )
+  )
+  (whenever-rule (. bench #focusing)
+    (call claim-focus)
+  )
+  (whenever-rule (. bench #has-primary)
+    (call claim-focus)
+  )
+  (fn-do _ claim-focus _
+    (return-if (if (not (. bench has-primary))))
+    (return-if (if (not (call (. bench take-focusing) pane-primary-view ""))))
+    (blank)
+    (call request-focus)
+  )
+  (fn-do + mounted _
+    (call (. super mounted))
+    (call claim-focus)
   )
 )
 
