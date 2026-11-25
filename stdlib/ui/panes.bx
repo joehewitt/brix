@@ -1133,6 +1133,38 @@
     )
     (call reveal view)
   )
+  (fn-do + open-in-workspace _
+    (param view String)
+    (return-if (if (not (call is-role view))))
+    (blank)
+    (if (has (. (call layout) inlines) view)
+      (call set-inline view false)
+    )
+    (if (call locate view)
+      (call reveal view)
+      (return)
+    )
+    (call commit
+      (:edit
+        (=> () :do
+          (block
+            (let owned (call layout))
+            (-= ([] (. owned closed) view))
+            (let state (call session))
+            (let focused (call stack-in (. PaneScope workspace) (?? (. state workspace-focus) "")))
+            (let target (?? focused (call (?. (. owned workspace root) first-stack))))
+            (if target
+              (call add-to-stack (. PaneScope workspace) (. target id) view)
+              (else
+                (call insert-tree (call pane-stack-node (call make-id "stack") (call (of List String) view)) (. PaneTarget bottom) null view)
+              )
+            )
+            (call reveal-in view)
+          )
+        )
+      )
+    )
+  )
   (fn-do + rename _
     (param old String)
     (param view String)
