@@ -904,10 +904,7 @@
       (<> Box (id: trailing-chrome) (• workbench-chrome) (• flex-row) (• absolute) (• pr workbench-chrome-trail)
         (= right (call (. PositionOffset coord) 0))
         (= top (call (. PositionOffset coord) workbench-chrome-drop))
-        (<> Box (• flex-row) (• items-center)
-          (= margin-right (if-expr (call primary-at-right-strip #has-primary #is-drawer-open #right-dock #dragging #carried-payload) 10 0))
-          (+<> Box (id: trailing) (• flex-row) (• items-center))
-        )
+        (+<> Box (id: trailing) (• flex-row) (• items-center))
         (<> PaneDrawerToggle
           (= bench this)
         )
@@ -1046,13 +1043,8 @@
     (param payload (? DragPayload))
     (or drawer-shown (call right-has-column dock drag payload))
   )
-  (fn-expr _ primary-at-right-strip Bool
-    (param primary-open Bool)
-    (param drawer-open Bool)
-    (param dock PaneDockState)
-    (param drag (? PaneDragPayload))
-    (param payload (? DragPayload))
-    (and primary-open (not drawer-open) (not (. dock is-open)) (call right-has-strip dock drag payload))
+  (fn-expr + make-drawer-actions (? Box)
+    null
   )
   (fn-expr + make-content Box
     (param view String)
@@ -2052,7 +2044,7 @@
     (if-expr (. header is-bare) 0 (. (call workbench-header-fit bench place hoists frame) height))
     (where
       (lazy origin (. bench bounds))
-      (lazy hoists (call workbench-hoists place top (. node id)))
+      (lazy hoists (or (call workbench-hoists place top (. node id)) (and (== place (. PaneRegionKind dock)) (== side (. PaneSide right)) (< (. frame y) 0.5))))
       (lazy frame (call Rect (- (. rect x) (. origin x)) (- (. rect y) (. origin y)) (. rect width) (. rect height)))
     )
   )
@@ -2156,6 +2148,7 @@
   (prop _ hovered (? String) (= null))
   (prop _ is-float-corner _ (= (and (== (. stack #place) (. PaneRegionKind float)) (== (. stack #node id) (call workbench-corner (?. (call (. (call (. bench model layout)) find-float) (. stack #float-id)) root) (. bench #revision))))))
   (prop _ is-bottom-corner _ (= (and (== (. stack #place) (. PaneRegionKind center)) (== (. stack #node id) (call workbench-corner (call (. bench model bottom-node)) (. bench #revision))))))
+  (prop _ is-drawer-corner _ (= (and (call workbench-is-central (. stack #place)) (== (. stack #node id) (call workbench-corner (call workbench-workspace-root (. bench model)) (. bench #revision))))))
   (prop _ is-docked _ (= (== (. stack #place) (. PaneRegionKind dock))))
   (prop _ is-compact _ (= false))
   (prop _ is-trayed _
@@ -2218,6 +2211,11 @@
               (= view view)
             )
           )
+          (if #is-drawer-corner
+            (<> PaneDrawerActions
+              (= actions (call (. bench make-drawer-actions)))
+            )
+          )
           (if #is-float-corner
             (<> IconButton (• icon-x)
               (= action (=> () :do (call (. bench model unfloat) (. stack float-id))))
@@ -2255,7 +2253,8 @@
   (fn-do _ refit _
     (let origin (. bench bounds))
     (let frame (call Rect (- (. bounds x) (. origin x)) (- (. bounds y) (. origin y)) (. bounds width) (. bounds height)))
-    (= fit (call workbench-header-fit bench (. stack place) is-hoisted frame))
+    (let top-dock (and is-docked (== (. stack side) (. PaneSide right)) (< (. frame y) 0.5)))
+    (= fit (call workbench-header-fit bench (. stack place) (or is-hoisted top-dock) frame))
     (call (. bar inset) (+ (. fit bar-left) inset) (+ (. fit bar-right) inset))
   )
   (fn-do _ fit-tabs _
@@ -2575,6 +2574,17 @@
   )
 )
 
+(type _ PaneDrawerActions (is Box)
+  (prop + actions (? Box))
+  (content
+    (<> This (• flex-row) (• items-center)
+      (if #actions
+        (!! #actions)
+      )
+    )
+  )
+)
+
 (type + PaneIcon (is Box)
   (prop _ bench Workbench)
   (prop _ view String)
@@ -2717,7 +2727,9 @@
   (content
     (<> This (• flex-col)
       (= display (if-expr (. #state is-open) (. Display visible) (. Display hidden)))
-      (<> Box (• workbench-title-spacer))
+      (if (== #side (. PaneSide left))
+        (<> Box (• workbench-title-spacer))
+      )
       (<> Box (• flex-col) (• flex 1)
         (if (!= (. #state current) null)
           (<> Box (• workbench-dock-body) (• flex-col) (• flex 1)

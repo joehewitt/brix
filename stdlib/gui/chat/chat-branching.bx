@@ -6,8 +6,11 @@
   (prop + root AIChatSession)
   (prop + focus (? AIChatSession))
   (prop + error (? String))
+  (prop + splits-inline Bool (= true))
   (prop + memory _ (= (call ChatViewMemory)))
   (event + stopping AIChatSession)
+  (event + branch-requested String)
+  (event + branch-closed String)
   (blank)
   (prop _ queues _ (= (call (of Map String AIChatQueue))))
   (prop + main _ (= (call chat-main-session root (. root document #revision) #focus)))
@@ -20,6 +23,10 @@
   (fn-do + open _
     (param branch-id String)
     (= error null)
+    (if (not splits-inline)
+      (<- branch-requested branch-id)
+      (return)
+    )
     (if (== branch-id (. root branch-id))
       (= focus null)
       (return)
@@ -88,7 +95,12 @@
         )
       )
     )
-    (= focus side)
+    (if splits-inline
+      (= focus side)
+      (else
+        (<- branch-requested (. side branch-id))
+      )
+    )
     (call (. side send) prompt null false images
       (block
         (on-error (: failure Error)
@@ -144,6 +156,9 @@
       )
     )
     (call settle-focus)
+    (if (not error)
+      (<- branch-closed branch-id)
+    )
   )
   (fn-do + remove _
     (param branch-id String)
@@ -156,6 +171,9 @@
       )
     )
     (call settle-focus)
+    (if (not error)
+      (<- branch-closed branch-id)
+    )
   )
   (fn-do + dismiss _
     (= error null)
