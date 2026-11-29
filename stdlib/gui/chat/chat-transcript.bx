@@ -444,7 +444,7 @@
   (prop + is-fold-revealed _ (= (or #is-folded #is-hover-within)))
   (prop + has-actions _ (= (and (not #is-folded) (or #is-user (and (!= (. #latest #finish-reason) null) (not #is-waiting))))))
   (prop + has-menu _ (= (not #is-folded)))
-  (prop + turn-diffs _ (= (if-expr (and (not #is-folded) (not #is-user) (!= (. #latest #finish-reason) null)) (call ai-reply-turn-diffs #all-parts) (call (of List AITurnDiff)))))
+  (prop + turn-diffs _ (= (if-expr (and (not #is-folded) (not #is-user) (!= (. #latest #finish-reason) null)) (call chat-own-turn-diffs #all-parts) (call (of List AITurnDiff)))))
   (prop + can-copy _ (= false))
   (prop + question _ (= (only-if (call ai-reply-question (. #latest #parts)) (if (and (. #row is-last) (!= (. #latest #finish-reason) null) (not (. session #is-busy)))))))
   (event + toggle ChatRow)
@@ -1019,6 +1019,20 @@
 (fn-expr _ chat-run-images Size
   (param run Size)
   (if-expr (== run 1) 1 0)
+)
+
+(fn-do _ chat-own-turn-diffs (list AITurnDiff)
+  (param parts (list AIMessagePart))
+  (let seen (call (of Map String Bool)))
+  (let own (call (of List AITurnDiff)))
+  (for (in diff (call ai-reply-turn-diffs parts))
+    (let key (str (. diff directory) ":" (. diff before) ":" (. diff after)))
+    (if (and (== (. diff label) null) (not (has seen key)))
+      (= ([] seen key) true)
+      (+= own diff)
+    )
+  )
+  (return own)
 )
 
 (fn-expr _ chat-run-rows Size
