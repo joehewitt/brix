@@ -6044,3 +6044,42 @@ Exception: Named markup element "shelf" is read before its markup constructs it
             (= value (. shelf value))
                         ^^^^^
 ```
+
+### Repeated slot content may call a closure in the condition of an `if` line, as other content may.
+
+```brix
+(main
+  (<> Host (id: host))
+  (print "built")
+)
+
+(type + Item (is MarkupNode)
+  (prop + flag Bool (= false))
+)
+
+(type + Region (is MarkupNode)
+  (prop + rows (list Int) (= (list 1 2)))
+  (content
+    (for (in value #rows)
+      (+<> MarkupNode (id: row) (param: value Int))
+    )
+  )
+)
+
+(type + Host (is MarkupNode)
+  (prop + check _ (= (=> (value) (> value 1))))
+  (content
+    (<> Region (id: region)
+      (<> MarkupNode (slot: row) (param: value)
+        (if (call check value)
+          (<> Item)
+        )
+      )
+    )
+  )
+)
+```
+
+```output
+built
+```
