@@ -3,7 +3,7 @@
 (import /data/json)
 (blank)
 (prop + ai-question-tool-name _ (= "ask_next_step"))
-(prop _ ai-question-choice-limit Size (= 2))
+(prop _ ai-question-choice-limit Size (= 3))
 (prop _ ai-question-shown _
   (=
     (paragraph
@@ -15,6 +15,7 @@
 (type + AIQuestionChoice (is Tuple)
   (prop + label String)
   (prop + detail (? String))
+  (prop + is-recommended Bool (= false))
 )
 
 (type + AIQuestion (is Tuple)
@@ -68,6 +69,7 @@
     )
   )
   (let choices (call (of List AIQuestionChoice)))
+  (let has-recommended false)
   (for (in value (?? listed (call (of List JSON))))
     (let choice
       (match? value
@@ -76,7 +78,11 @@
     )
     (let label (call ai-question-text (?[] choice "label")))
     (if (and label (< (. choices length) ai-question-choice-limit))
-      (+= choices (call AIQuestionChoice label (call ai-question-text (?[] choice "detail"))))
+      (let is-recommended (and (not has-recommended) (call ai-question-flag (?[] choice "recommended"))))
+      (if is-recommended
+        (= has-recommended true)
+      )
+      (+= choices (call AIQuestionChoice label (call ai-question-text (?[] choice "detail")) is-recommended))
     )
   )
   (return-if null (if (not choices)))
@@ -129,6 +135,18 @@
   )
 )
 
+(fn-expr _ ai-question-flag Bool
+  (param value (? JSON))
+  (match value
+    (case (: flag Bool)
+      flag
+    )
+    (default
+      false
+    )
+  )
+)
+
 (fn-expr _ ai-question-tool AITool
   (call AITool ai-question-tool-name (call ai-question-description) parameters)
   (where
@@ -169,7 +187,7 @@
                       (:type "array")
                       (:description
                         (paragraph
-                          "One or two answers, your recommendation first. Add a second only when it is a realistic alternative the person might pick instead, not a menu of everything you mentioned."
+                          "One to three answers, your recommendation first and the only one marked recommended. Add another only when it is a realistic alternative the person might pick instead, not a menu of everything you mentioned."
                         )
                       )
                       (:items (call ai-question-choice-schema))
@@ -214,6 +232,14 @@
                 )
               )
             )
+            (:recommended
+              (call (of Map String JSON)
+                (block
+                  (:type "boolean")
+                  (:description "True for the one answer you recommend, false for the others")
+                )
+              )
+            )
           )
         )
       )
@@ -232,6 +258,7 @@
 (fn-expr _ ai-question-choice-required (list JSON)
   (item "label")
   (item "detail")
+  (item "recommended")
 )
 
 (fn-expr _ ai-question-description _
