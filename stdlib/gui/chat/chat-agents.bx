@@ -69,6 +69,24 @@
   (blank)
   (rule chat-agents-autostarting (• text gui-accent-color))
   (blank)
+  (rule chat-agents-group (• h 26) (• pl 8) (• pr 8)
+    (= cursor (. CursorStyle pointing-hand))
+    (blank)
+    (when-style #is-hover-within
+      (• bg gui-hover-color)
+    )
+  )
+  (blank)
+  (rule chat-agents-group-title (• text gui-muted-text-color)
+    (= font-size gui-footnote-font-size)
+    (= font-weight (. FontWeight semibold))
+    (= text-wrap (. TextWrap no-wrap))
+  )
+  (blank)
+  (rule chat-agents-group-count (• text gui-muted-text-color) (• ml 6)
+    (= font-size gui-footnote-font-size)
+  )
+  (blank)
   (rule chat-agents-list (• pb 4)
     (= border-color gui-border-color)
     (= border-top-width 1)
@@ -161,8 +179,18 @@
   (variant stopped)
 )
 
+(type + ChatAgentSection (is Union)
+  (variant needs)
+  (variant suggested)
+  (variant working)
+  (variant done)
+)
+
+(prop _ chat-agent-sections (list ChatAgentSection) (= (list (. ChatAgentSection needs) (. ChatAgentSection suggested) (. ChatAgentSection working) (. ChatAgentSection done))))
+
 (type + ChatAgentLine (is Tuple)
   (prop + id String)
+  (prop + section ChatAgentSection)
   (prop + title String)
   (prop + kind String)
   (prop + status ChatAgentStatus)
@@ -214,9 +242,10 @@
       )
       (<> Box (• chat-agents-list) (• flex-col)
         (= display (if-expr #is-collapsed (. Display hidden) (. Display visible)))
-        (for (in agent #agents (keyed-by (. agent id)))
-          (<> ChatAgentRow
-            (= agent agent)
+        (for (in section chat-agent-sections)
+          (<> ChatAgentGroup
+            (= section section)
+            (= agents (call chat-agents-in #agents section))
             (for (on action acted)
               (<- acted action)
             )
@@ -232,6 +261,47 @@
     (blank)
     (= last-height found)
     (<- measured found)
+  )
+)
+
+(type + ChatAgentGroup (is Box)
+  (prop + section ChatAgentSection)
+  (prop + agents (list ChatAgentLine))
+  (event + acted ChatAgentAction)
+  (blank)
+  (prop _ is-open _ (= (or (== #section (. ChatAgentSection needs)) (== #section (. ChatAgentSection suggested)))))
+  (content
+    (<> This (• flex-col)
+      (= display (if-expr (> (. #agents length) 0) (. Display visible) (. Display hidden)))
+      (<> Box (• chat-agents-group) (• flex-row) (• items-center)
+        (if #is-open
+          (<> LucideChevronDown (• icon) (• chat-agents-chevron))
+          (else
+            (<> LucideChevronRight (• icon) (• chat-agents-chevron))
+          )
+        )
+        (<> Label (• chat-agents-group-title)
+          (= text (call chat-agent-section-title #section))
+        )
+        (<> Label (• chat-agents-group-count)
+          (= text (str (. #agents length)))
+        )
+        (for (on event click)
+          (= is-open (not is-open))
+          (call (. event cancel))
+        )
+      )
+      (if #is-open
+        (for (in agent #agents (keyed-by (. agent id)))
+          (<> ChatAgentRow
+            (= agent agent)
+            (for (on action acted)
+              (<- acted action)
+            )
+          )
+        )
+      )
+    )
   )
 )
 
@@ -447,39 +517,51 @@
 
 (fn-expr + chat-agents-summary String
   (param agents (list ChatAgentLine))
-  (call (. " · " join) (call (of List String) (in (str (call count-of each) " " (call chat-agent-group-word each)) groups (when (> (call count-of each) 0)))))
+  (call (. " · " join) (call (of List String) (in (call chat-agent-section-count (call count-of each) each) chat-agent-sections (when (> (call count-of each) 0)))))
   (where
-    (lazy groups (list (. ChatAgentStatus running) (. ChatAgentStatus asking) (. ChatAgentStatus warning) (. ChatAgentStatus failed) (. ChatAgentStatus suggested) (. ChatAgentStatus queued) (. ChatAgentStatus done) (. ChatAgentStatus stopped)))
-    (lazy count-of (=> (status) (call how-many agents (:where (== (. each status) status)))))
+    (lazy count-of (=> (section) (call how-many agents (:where (== (. each section) section)))))
   )
 )
 
-(fn-expr _ chat-agent-group-word String
-  (param status ChatAgentStatus)
-  (match status
-    (case (. ChatAgentStatus suggested)
-      "suggested"
+(fn-expr _ chat-agents-in (list ChatAgentLine)
+  (param agents (list ChatAgentLine))
+  (param section ChatAgentSection)
+  (call (of List ChatAgentLine) (in each agents (when (== (. each section) section))))
+)
+
+(fn-expr _ chat-agent-section-title String
+  (param section ChatAgentSection)
+  (match section
+    (case (. ChatAgentSection needs)
+      "Needs you"
     )
-    (case (. ChatAgentStatus queued)
-      "queued"
+    (case (. ChatAgentSection suggested)
+      "Suggested"
     )
-    (case (. ChatAgentStatus running)
-      "running"
+    (case (. ChatAgentSection working)
+      "Working"
     )
-    (case (. ChatAgentStatus asking)
-      "asking"
+    (case (. ChatAgentSection done)
+      "Done"
     )
-    (case (. ChatAgentStatus warning)
-      "need a look"
+  )
+)
+
+(fn-expr _ chat-agent-section-count String
+  (param count Size)
+  (param section ChatAgentSection)
+  (match section
+    (case (. ChatAgentSection needs)
+      (str count (if-expr (== count 1) " needs you" " need you"))
     )
-    (case (. ChatAgentStatus failed)
-      "failed"
+    (case (. ChatAgentSection suggested)
+      (str count " suggested")
     )
-    (case (. ChatAgentStatus done)
-      "done"
+    (case (. ChatAgentSection working)
+      (str count " working")
     )
-    (case (. ChatAgentStatus stopped)
-      "stopped"
+    (case (. ChatAgentSection done)
+      (str count " done")
     )
   )
 )
