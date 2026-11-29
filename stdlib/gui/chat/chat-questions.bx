@@ -57,6 +57,7 @@
 
 (type + ChatQuestionView (is Box)
   (prop + question AIQuestion)
+  (prop + recommended _ (= (only-if (. ([] (. #question choices) 0) label) (if (> (. #question choices length) 1)))))
   (event + answering String)
   (content
     (<> This (• chat-question) (• flex-col) (• px 14) (• pt 11) (• pb 8)
@@ -76,6 +77,7 @@
         (for (in choice (. #question choices) (keyed-by (. choice label)))
           (<> ChatChoiceView (• chat-bare) (• chat-choice) (• px 8) (• py 6)
             (= choice choice)
+            (= is-recommended (== (. choice label) #recommended))
             (= action (=> () :do (<- answering (. choice label))))
           )
         )
@@ -86,7 +88,7 @@
 
 (type + ChatChoiceView (is Button)
   (prop + choice AIQuestionChoice)
-  (prop + is-recommended _ (= (. #choice is-recommended)))
+  (prop + is-recommended _ (= false))
   (content
     (<> This
       (<> Box (slot: leading) (• flex-row) (• flex 1)
