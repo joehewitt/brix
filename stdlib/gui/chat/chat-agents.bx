@@ -1,6 +1,7 @@
 (import ./chat-theme)
 (import /graphics/color)
 (import /graphics/primitives)
+(import /graphics/shader-fills)
 (import /graphics/text)
 (import /gui)
 (import /stream/aggregate)
@@ -87,6 +88,10 @@
     (= font-size gui-footnote-font-size)
   )
   (blank)
+  (rule chat-agents-group-live
+    (= text-fill (call Shimmer gui-muted-text-color gui-strong-text-color))
+  )
+  (blank)
   (rule chat-agents-list (• pb 4)
     (= border-color gui-border-color)
     (= border-top-width 1)
@@ -102,6 +107,12 @@
     (when-style #is-finished
       (rule chat-agent-title (• text gui-text-color)
         (= font-weight (. FontWeight regular))
+      )
+    )
+    (blank)
+    (when-style #is-running
+      (rule chat-agent-title
+        (= text-fill (call Shimmer gui-muted-text-color gui-strong-text-color))
       )
     )
   )
@@ -273,6 +284,7 @@
   (prop + is-headed _ (= (!= #section (. ChatAgentSection needs))))
   (blank)
   (prop _ is-open _ (= (or (== #section (. ChatAgentSection needs)) (== #section (. ChatAgentSection suggested)))))
+  (prop _ is-live _ (= (and (not #is-open) (== #section (. ChatAgentSection working)) (> (call how-many #agents (:where (== (. each status) (. ChatAgentStatus running)))) 0))))
   (content
     (<> This (• flex-col)
       (= display (if-expr (> (. #agents length) 0) (. Display visible) (. Display hidden)))
@@ -284,10 +296,10 @@
             (<> LucideChevronRight (• icon) (• chat-agents-chevron))
           )
         )
-        (<> Label (• chat-agents-group-title)
+        (<> Label (• chat-agents-group-title) (• chat-agents-group-live (if: #is-live))
           (= text (call chat-agent-section-title #section))
         )
-        (<> Label (• chat-agents-group-count)
+        (<> Label (• chat-agents-group-count) (• chat-agents-group-live (if: #is-live))
           (= text (str (. #agents length)))
         )
         (for (on event click)
@@ -388,6 +400,7 @@
 (type + ChatAgentRow (is Box)
   (prop + agent ChatAgentLine)
   (prop + is-finished _ (= (or (== (. #agent status) (. ChatAgentStatus done)) (== (. #agent status) (. ChatAgentStatus stopped)))))
+  (prop + is-running _ (= (== (. #agent status) (. ChatAgentStatus running))))
   (prop + is-nested _ (= (> (. #agent depth) 0)))
   (event + acted ChatAgentAction)
   (content
