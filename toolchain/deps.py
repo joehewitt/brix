@@ -6,7 +6,8 @@ import subprocess
 import tempfile
 
 import launcher
-from common import ROOT, RUNTIME_CONFIG, BRIX_HOME, Failure, file_digest, lock, log_tail, say, xcrun
+from common import (ROOT, RUNTIME_CONFIG, BRIX_HOME, WORKTREE, Failure, file_digest, is_within, lock, log_tail, say,
+                    xcrun)
 
 RECIPES = os.path.join(ROOT, 'toolchain', 'deps')
 CACHE = os.path.join(BRIX_HOME, 'deps')
@@ -226,6 +227,8 @@ def run(command, message):
 
 
 def link_path(path, target):
+    if is_within(path, WORKTREE) and is_within(target, WORKTREE):
+        target = os.path.relpath(target, os.path.dirname(path))
     if os.path.islink(path) and os.readlink(path) == target:
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)

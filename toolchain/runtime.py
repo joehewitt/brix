@@ -12,8 +12,9 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 import deps
 from checks import gc_allocation_abi
-from common import (BUILD, ROOT, RUNTIME_CONFIG, RUNTIME_INPUTS_NAME, Failure, built_path, is_within, run_main, say,
-                    shown, xcrun)
+from common import (BUILD, NANOSECONDS, ROOT, RUNTIME_CONFIG, RUNTIME_INPUTS_NAME, RUNTIME_INPUTS_VERSION, Failure,
+                    built_path, file_digest, file_entry, is_within, listing_entry, recorded_path, run_main, say, shown,
+                    xcrun)
 
 CONFIG = RUNTIME_CONFIG
 HOST_FAMILY = 'macos'
@@ -30,19 +31,22 @@ TRUE_WORDS = ('1', 'true', 'yes', 'on')
 FALSE_WORDS = ('', '0', 'false', 'no', 'off')
 DEPFILE_WORD = re.compile(r'(?:\\.|[^\s\\])+')
 DEPFILE_ESCAPE = re.compile(r'\\(.)')
-NANOSECONDS = 1000000000
 
 
 def main(arguments):
+    run(arguments)
+
+
+def run(arguments):
     options = parse_arguments(arguments)
     with open(CONFIG) as file:
         config = json.load(file)
     build = Build(config, options, os.environ)
     if options.action == 'clean':
         build.clean()
-    else:
-        gc_allocation_abi.check(config)
-        build.build()
+        return 0
+    gc_allocation_abi.check(config)
+    return build.build()
 
 
 def target_dependencies(config, target, projects):
@@ -146,6 +150,9 @@ class Build:
                  if not self.target or name in self.target['components']]
         self.projects = [Project(name, config['runtimeProjects'][name], self) for name in names]
         self.compiler = config['toolchain']['cCompiler']
+        self.inputs = os.path.join(self.root, RUNTIME_INPUTS_NAME)
+        self.recorded = read_inputs(self.inputs)
+        self.digests = {}
 
     def build(self):
         started = time.time_ns()
@@ -157,28 +164,34 @@ class Build:
         if rebuilt > 1:
             say('runtime  %d of %d libraries rebuilt  %.1fs'
                 % (rebuilt, len(self.projects), (time.time_ns() - started) / NANOSECONDS))
+        return rebuilt
 
     def record_inputs(self, started):
         paths = {CONFIG, os.path.realpath(__file__)}
+        folders = set()
         for project in self.projects:
             directories, sources = project.walk()
-            paths.update(directories)
+            folders.update(directories)
             for source in sources:
                 inputs = depfile_inputs(project.object_path(source) + '.d') or []
                 paths.update([source] + [os.path.join(ROOT, path) for path in inputs])
-        entries = [[path, input_time(path, started)] for path in sorted(paths)]
-        entries += [[project.archive, os.stat(project.archive).st_mtime_ns] for project in self.projects]
-        path = os.path.join(self.root, RUNTIME_INPUTS_NAME)
-        temporary = '%s.tmp-%d' % (path, os.getpid())
+        files = [file_entry(path, started, self.digest) for path in sorted(paths)]
+        files += [file_entry(project.archive) for project in self.projects]
+        record = {
+            'version': RUNTIME_INPUTS_VERSION,
+            'written': time.time_ns(),
+            'files': files,
+            'directories': [listing_entry(path) for path in sorted(folders)],
+        }
+        temporary = '%s.tmp-%d' % (self.inputs, os.getpid())
         with open(temporary, 'w') as file:
-            json.dump(entries, file)
-        os.replace(temporary, path)
+            json.dump(record, file)
+        os.replace(temporary, self.inputs)
 
     def clean(self):
         removed = 0
-        inputs = os.path.join(self.root, RUNTIME_INPUTS_NAME)
-        if os.path.isfile(inputs):
-            os.remove(inputs)
+        if os.path.isfile(self.inputs):
+            os.remove(self.inputs)
             removed += 1
         for project in self.projects:
             paths = [project.archive, project.archive + '.cmd']
@@ -225,7 +238,9 @@ class Build:
                 continue
             os.makedirs(os.path.dirname(built), exist_ok=True)
             color = [COLOR_FLAG] if sys.stderr.isatty() else []
-            self.execute(command[:1] + color + command[1:], '%s failed compiling %s' % (project.name, self.local(source)))
+            unrecorded = color + self.location_flags()
+            self.execute(command[:1] + unrecorded + command[1:],
+                         '%s failed compiling %s' % (project.name, self.local(source)))
             write_text(built + '.cmd', record)
             compiled += 1
         objects = [project.object_path(source) for source in sources]
@@ -243,24 +258,27 @@ class Build:
 
     def archive_command(self, archive):
         if self.target and 'archiver' in self.target:
-            return [built_path(self.target['archiver'], self.root), 'rc', self.local(archive)]
+            return [self.local(built_path(self.target['archiver'], self.root)), 'rc', self.local(archive)]
         return [ARCHIVER, '-static', '-D', '-o', self.local(archive)]
 
     def flags(self):
         flags = []
         if self.target and 'sysroot' in self.target:
-            sysroot = built_path(self.target['sysroot'], self.root)
+            sysroot = self.local(built_path(self.target['sysroot'], self.root))
             flags += ['-target', self.target['triple'], '--sysroot=' + sysroot,
                       '--gcc-install-dir=' + os.path.join(sysroot, self.target['gccInstallDirectory'])]
         elif self.target:
             flags += ['-target', self.target['triple'], '-isysroot', self.sdk_path()]
         if self.target and 'cpu' in self.target:
             flags.append('-mcpu=' + self.target['cpu'])
-        flags.append('-ffile-prefix-map=%s/=' % ROOT)
-        if not is_within(self.root, ROOT):
-            flags.append('-ffile-prefix-map=%s/=build/' % self.root)
         flags += self.config.get('compile', {}).get('commonFlags', [])
         flags += ['-D%s=%s' % (name, value) for name, value in self.gc_mode().get('defines', {}).items()]
+        return flags
+
+    def location_flags(self):
+        flags = ['-ffile-prefix-map=%s/=' % ROOT]
+        if not is_within(self.root, ROOT):
+            flags.append('-ffile-prefix-map=%s/=build/' % self.root)
         return flags
 
     def late_flags(self):
@@ -306,12 +324,24 @@ class Build:
         if not inputs:
             return False
         for path in inputs:
+            located = os.path.join(ROOT, path)
             try:
-                if os.stat(os.path.join(ROOT, path)).st_mtime_ns > built_time:
+                if os.stat(located).st_mtime_ns > built_time and not self.unchanged(located, built_time):
                     return False
             except FileNotFoundError:
                 return False
         return True
+
+    def unchanged(self, path, built_time):
+        if not self.recorded or self.recorded['written'] < built_time:
+            return False
+        digest = self.recorded['digests'].get(recorded_path(path))
+        return bool(digest) and self.digest(path) == digest
+
+    def digest(self, path):
+        if path not in self.digests:
+            self.digests[path] = file_digest(path)
+        return self.digests[path]
 
     def archive_current(self, archive, record, objects):
         try:
@@ -371,9 +401,15 @@ class Build:
         raise Failure('%s must be 0 or 1' % name)
 
 
-def input_time(path, started):
-    modified = os.stat(path).st_mtime_ns
-    return modified if modified < started else 0
+def read_inputs(path):
+    try:
+        with open(path) as file:
+            record = json.load(file)
+        if record.get('version') != RUNTIME_INPUTS_VERSION:
+            return None
+        return {'written': record['written'], 'digests': {entry[0]: entry[4] for entry in record['files']}}
+    except (OSError, TypeError, ValueError, KeyError, IndexError, AttributeError):
+        return None
 
 
 def depfile_inputs(path):

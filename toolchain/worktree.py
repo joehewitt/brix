@@ -15,8 +15,10 @@ FRESH_STATUSES = ('fresh', 'touched')
 def main(arguments):
     if arguments:
         raise Failure('usage: worktree.py')
-    runtime.main(['build', '--build', BUILD])
-    build_compiler()
+    started = time.time()
+    rebuilt = runtime.run(['build', '--build', BUILD])
+    if not build_compiler() and not rebuilt:
+        say('build  current  %.1fs' % (time.time() - started))
 
 
 def build_compiler():
@@ -24,8 +26,10 @@ def build_compiler():
     status = compiler.record_status(compiler.read_record(), seed)
     started = time.time()
     compiler.ensure_compiler(seed)
-    if status not in FRESH_STATUSES:
-        say('compiler  built  %.1fs' % (time.time() - started))
+    if status in FRESH_STATUSES:
+        return False
+    say('compiler  built  %.1fs' % (time.time() - started))
+    return True
 
 
 if __name__ == '__main__':

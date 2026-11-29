@@ -7,8 +7,9 @@ import tempfile
 import time
 
 import launcher
-from common import (BUILD, ROOT, RUNTIME_CONFIG, RUNTIME_INPUTS_NAME, Failure, build_environment, built_path,
-                    file_digest, lock, xcrun)
+from common import (BUILD, ROOT, RUNTIME_CONFIG, RUNTIME_INPUTS_NAME, RUNTIME_INPUTS_VERSION, Failure,
+                    build_environment, built_path, entry_status, file_entry, listing_entry, listing_matches,
+                    located_path, lock, modified, xcrun)
 
 MANIFEST = os.path.join(ROOT, launcher.MANIFEST_NAME)
 RUNTIME_INPUTS = os.path.join(BUILD, RUNTIME_INPUTS_NAME)
@@ -20,7 +21,7 @@ INPUTS = COMPILER + '.inputs.json'
 LOCK = COMPILER + '.lock'
 SOURCE = os.path.join(ROOT, 'apps', 'compiler', 'brix-cli.bx')
 RUNTIME_BUILDER = os.path.join(ROOT, 'toolchain', 'runtime.py')
-INPUTS_VERSION = 5
+INPUTS_VERSION = 6
 BUILDER_FILES = (
     'libs/build.json',
     'toolchain/common.py',
@@ -37,7 +38,6 @@ TOOL_SOURCES = {
 }
 PROBED_COMPILER = os.path.join(TOOLS, 'brix-probed')
 SELECTOR_CHARACTERS = set('abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.*:,-_ ')
-NANOSECONDS = 1000000000
 
 
 def main(arguments):
@@ -208,38 +208,24 @@ def record_status(record, seed):
         return 'stale'
     touched = False
     for entry in record['outputs'] + record['files']:
-        path, size, seconds, nanoseconds, digest = entry
-        if not digest:
+        status = entry_status(entry)
+        if status == 'stale':
             return 'stale'
-        try:
-            stat = os.stat(path)
-        except OSError:
-            return 'stale'
-        if stat.st_size != size:
-            return 'stale'
-        if modified(stat) != [seconds, nanoseconds]:
-            if file_digest(path) != digest:
-                return 'stale'
-            touched = True
-    for path, names in record['directories']:
-        try:
-            listing = directory_listing(path)
-        except OSError:
-            return 'stale'
-        if listing != names:
-            return 'stale'
+        touched = touched or status == 'touched'
+    if not all(listing_matches(entry) for entry in record['directories']):
+        return 'stale'
     return 'touched' if touched else 'fresh'
 
 
 def refresh_record(record, inputs=INPUTS):
-    record['outputs'] = [file_entry(entry[0]) for entry in record['outputs']]
+    record['outputs'] = [file_entry(located_path(entry[0])) for entry in record['outputs']]
     record['files'] = [refreshed_entry(entry) for entry in record['files']]
     write_record(record, inputs)
 
 
 def refreshed_entry(entry):
     path, size, seconds, nanoseconds, digest = entry
-    stat = os.stat(path)
+    stat = os.stat(located_path(path))
     return [path, stat.st_size] + modified(stat) + [digest]
 
 
@@ -289,9 +275,13 @@ def ensure_runtime():
 def runtime_current():
     try:
         with open(RUNTIME_INPUTS) as file:
-            entries = json.load(file)
-        return all(os.stat(path).st_mtime_ns == modified for path, modified in entries)
-    except (OSError, TypeError, ValueError):
+            record = json.load(file)
+        if record.get('version') != RUNTIME_INPUTS_VERSION:
+            return False
+        if not all(entry_status(entry) == 'fresh' for entry in record['files']):
+            return False
+        return all(listing_matches(entry) for entry in record['directories'])
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
         return False
 
 
@@ -338,18 +328,12 @@ def input_record(sources, started, seed, compiler):
             files.add(path)
     for path in toolchain_inputs():
         files.add(path)
-    entries = []
-    for path in sorted(files):
-        entry = file_entry(path)
-        if entry[2] * NANOSECONDS + entry[3] > started:
-            entry[4] = ''
-        entries.append(entry)
     return {
         'version': INPUTS_VERSION,
         'seed': seed,
         'outputs': [],
-        'files': entries,
-        'directories': [[path, directory_listing(path)] for path in sorted(directories)],
+        'files': [file_entry(path, started) for path in sorted(files)],
+        'directories': [listing_entry(path) for path in sorted(directories)],
     }
 
 
@@ -412,19 +396,6 @@ def toolchain_inputs():
     sdk = xcrun('--show-sdk-path')
     libclang = os.path.join(os.path.dirname(os.path.dirname(clang)), 'lib', 'libclang.dylib')
     return [clang, linker, libclang, os.path.join(sdk, 'SDKSettings.json')]
-
-
-def file_entry(path):
-    stat = os.stat(path)
-    return [path, stat.st_size] + modified(stat) + [file_digest(path)]
-
-
-def modified(stat):
-    return list(divmod(stat.st_mtime_ns, NANOSECONDS))
-
-
-def directory_listing(path):
-    return sorted(name for name in os.listdir(path) if not name.startswith('.'))
 
 
 def write_record(record, inputs=INPUTS):

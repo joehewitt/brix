@@ -9,9 +9,11 @@ TMP = os.path.join(ROOT, '.tmp')
 BUILD = os.path.join(TMP, 'build')
 RUNTIME_CONFIG = os.path.join(ROOT, 'libs', 'build.json')
 RUNTIME_INPUTS_NAME = 'runtime.inputs.json'
+RUNTIME_INPUTS_VERSION = 2
 BRIX_HOME = os.path.realpath(os.environ.get('BRIX_HOME') or os.path.expanduser('~/.brix'))
 CHUNK_SIZE = 1 << 20
 LOG_TAIL = 20
+NANOSECONDS = 1000000000
 PASSED_ENVIRONMENT_NAMES = (
     'DEVELOPER_DIR',
     'HOME',
@@ -37,6 +39,9 @@ def repository_root():
             return ROOT
         directory = parent
     return directory
+
+
+WORKTREE = repository_root()
 
 
 def take_folders(arguments, flag='--with'):
@@ -85,6 +90,56 @@ def file_digest(path):
         for chunk in iter(lambda: file.read(CHUNK_SIZE), b''):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def recorded_path(path):
+    return os.path.relpath(path, WORKTREE) if is_within(path, WORKTREE) else path
+
+
+def located_path(path):
+    return os.path.join(WORKTREE, path)
+
+
+def modified(stat):
+    return list(divmod(stat.st_mtime_ns, NANOSECONDS))
+
+
+def file_entry(path, started=None, digester=file_digest):
+    stat = os.stat(path)
+    digest = '' if started is not None and stat.st_mtime_ns > started else digester(path)
+    return [recorded_path(path), stat.st_size] + modified(stat) + [digest]
+
+
+def entry_status(entry):
+    path, size, seconds, nanoseconds, digest = entry
+    if not digest:
+        return 'stale'
+    located = located_path(path)
+    try:
+        stat = os.stat(located)
+    except OSError:
+        return 'stale'
+    if stat.st_size != size:
+        return 'stale'
+    if modified(stat) == [seconds, nanoseconds]:
+        return 'fresh'
+    return 'touched' if file_digest(located) == digest else 'stale'
+
+
+def directory_listing(path):
+    return sorted(name for name in os.listdir(path) if not name.startswith('.'))
+
+
+def listing_entry(path):
+    return [recorded_path(path), directory_listing(path)]
+
+
+def listing_matches(entry):
+    path, names = entry
+    try:
+        return directory_listing(located_path(path)) == names
+    except OSError:
+        return False
 
 
 def log_tail(path):
