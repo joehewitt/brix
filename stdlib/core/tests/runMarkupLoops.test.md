@@ -3955,3 +3955,606 @@ Exception: The when clause of a markup loop that follows state tracks the row's 
         (for (in name #names (when (or (> (. name length) 1) #long)))
                                                              ^^^^^
 ```
+
+### Changes to a list made in one batch leave its loops, keyed or not, with rows that match the list. A keyed loop keeps each row whose key remains, and each row that leaves closes once.
+
+```brix
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+(prop + log _ (= (call (of List String))))
+(blank)
+
+(main
+  (let root (call Root))
+  (call markup-mount-root root root)
+  (let demo (call start root))
+  (+= (. demo names) "x")
+  (call (. demo names remove) 0)
+  (call finish root demo)
+  (= demo (call start root))
+  (call (. demo names insert) "x" 0)
+  (call (. demo names insert) "y" 0)
+  (call finish root demo)
+  (= demo (call start root))
+  (+= (. demo names) "x")
+  (+= (. demo names) "y")
+  (call finish root demo)
+  (= demo (call start root))
+  (call (. demo names remove) 0)
+  (+= (. demo names) "a")
+  (call finish root demo)
+  (= demo (call start root))
+  (call (. demo names move) 0 2)
+  (call (. demo names remove) 0)
+  (call finish root demo)
+)
+
+(fn-do + start Demo
+  (param root Root)
+  (let demo (call Demo))
+  (call markup-append root demo)
+  (call (. root markup-batch-queue checkpoint))
+  (call (. log clear))
+  (return demo)
+)
+
+(fn-do + finish _
+  (param root Root)
+  (param demo Demo)
+  (call (. root markup-batch-queue checkpoint))
+  (let keyed (!! (. demo %first-child)))
+  (let unkeyed (!! (. keyed %next-sibling)))
+  (print (str (call dump keyed) " | " (call dump unkeyed) " | " (call (. " " join) log)))
+)
+
+(fn-do + dump String
+  (param region Box)
+  (let parts (call (of List String)))
+  (for (in child (. region children))
+    (+= parts (. (as child Row) name))
+  )
+  (return (call (. " " join) parts))
+)
+
+(type + Root (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue (as this MarkupRootElement))))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + Demo (is Box)
+  (prop + names (list String) (= (call (of List String) (list "a" "b"))))
+  (content
+    (<> This
+      (for (in name #names (keyed-by name))
+        (<> Row (value: name))
+      )
+      (for (in name #names)
+        (<> Row (value: (str "(" name ")")))
+      )
+    )
+  )
+)
+
+(type + Row (is Box)
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+    (+= log (str "+" name))
+  )
+  (fn-do + close _
+    (+= log (str "-" name))
+    (call (. super close))
+  )
+)
+```
+
+```output
+b x | (b) (x) | +x -a -(a) -(b) +(b) +(x)
+y x a b | (y) (x) (a) (b) | +y +x -(a) -(b) +(y) +(x) +(a) +(b)
+a b x y | (a) (b) (x) (y) | +x +y +(x) +(y)
+b a | (b) (a) | -(a) -(b) +(b) +(a)
+a | (a) | -b -(a) -(b) +(a)
+```
+
+### A keyed loop whose row waits while it is built finishes that update before a flush runs the next one, so its rows follow the newest source and each closes once.
+
+```brix
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+(prop + gate _ (= (call Gate)))
+(prop + log _ (= (call (of List String))))
+(blank)
+
+(main
+  (let root (call Root))
+  (call markup-mount-root root root)
+  (let demo (call Demo))
+  (let done (call Semaphore))
+  (do-new
+    (= (. demo names) (call (of List String) (list "a" "slow" "b")))
+    (call (. done post))
+  )
+  (call (. gate reached wait))
+  (call markup-append root demo)
+  (= (. demo names) (call (of List String) (list "b" "c")))
+  (call (. root markup-batch-queue checkpoint))
+  (call (. gate opened post))
+  (call (. done wait))
+  (call (. root markup-batch-queue checkpoint))
+  (print (call dump demo))
+  (print (call (. " " join) log))
+)
+
+(fn-do + dump String
+  (param demo Box)
+  (let parts (call (of List String)))
+  (for (in child (. (!! (. demo %first-child)) children))
+    (+= parts (. (as child Row) name))
+  )
+  (return (call (. " " join) parts))
+)
+
+(type + Root (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue (as this MarkupRootElement))))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + Demo (is Box)
+  (prop + names (list String) (= (call (of List String) (list "a" "b"))))
+  (content
+    (<> This
+      (for (in name #names (keyed-by name))
+        (<> Row (value: name))
+      )
+    )
+  )
+)
+
+(type + Row (is Box)
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+    (+= log (str "+" name))
+    (if (and (== name "slow") (not (. gate has-opened)))
+      (call (. gate pass))
+    )
+  )
+  (fn-do + close _
+    (+= log (str "-" name))
+    (call (. super close))
+  )
+)
+
+(type + Gate
+  (prop + has-opened _ (= false))
+  (prop + reached _ (= (call Semaphore)))
+  (prop + opened _ (= (call Semaphore)))
+  (fn-do + pass _
+    (= has-opened true)
+    (call (. reached post))
+    (call (. opened wait))
+  )
+)
+```
+
+```output
+b c
++a +b +slow +c -a -slow
+```
+
+### A change to the list a loop reads, made while one of its rows waits to be built, reaches the rows once that row is done. A keyed loop keeps the rows it made, and an unkeyed one makes again those from the first that changed.
+
+```brix
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+(prop + gate _ (= (call Gate)))
+(prop + log _ (= (call (of List String))))
+(blank)
+
+(main
+  (let keyed (call Keyed))
+  (call change (. keyed names))
+  (print (call dump keyed))
+  (print (call (. " " join) log))
+  (call (. log clear))
+  (= gate (call Gate))
+  (let unkeyed (call Unkeyed))
+  (call change (. unkeyed names))
+  (print (call dump unkeyed))
+  (print (call (. " " join) log))
+)
+
+(fn-do + change _
+  (param names (list String))
+  (let done (call Semaphore))
+  (do-new
+    (+= names "slow")
+    (call (. done post))
+  )
+  (call (. gate reached wait))
+  (call (. names remove) 0)
+  (call (. names insert) "x" 0)
+  (+= names "c")
+  (call (. gate opened post))
+  (call (. done wait))
+)
+
+(fn-do + dump String
+  (param demo Box)
+  (let parts (call (of List String)))
+  (for (in child (. (!! (. demo %first-child)) children))
+    (+= parts (. (as child Row) name))
+  )
+  (return (call (. " " join) parts))
+)
+
+(type + Keyed (is Box)
+  (prop + names (list String) (= (call (of List String) (list "a" "b"))))
+  (content
+    (<> This
+      (for (in name #names (keyed-by name))
+        (<> Row (value: name))
+      )
+    )
+  )
+)
+
+(type + Unkeyed (is Box)
+  (prop + names (list String) (= (call (of List String) (list "a" "b"))))
+  (content
+    (<> This
+      (for (in name #names)
+        (<> Row (value: name))
+      )
+    )
+  )
+)
+
+(type + Row (is Box)
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+    (+= log (str "+" name))
+    (if (and (== name "slow") (not (. gate has-opened)))
+      (call (. gate pass))
+    )
+  )
+  (fn-do + close _
+    (+= log (str "-" name))
+    (call (. super close))
+  )
+)
+
+(type + Gate
+  (prop + has-opened _ (= false))
+  (prop + reached _ (= (call Semaphore)))
+  (prop + opened _ (= (call Semaphore)))
+  (fn-do + pass _
+    (= has-opened true)
+    (call (. reached post))
+    (call (. opened wait))
+  )
+)
+```
+
+```output
+x b slow c
++a +b +slow +x +c -a
+x b slow c
++a +b +slow -a -b -slow +x +b +slow +c
+```
+
+### A keyed loop follows its source again after the task updating it is cancelled while a row waits.
+
+```brix
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+(prop + gate _ (= (call Gate)))
+(prop + log _ (= (call (of List String))))
+(blank)
+
+(main
+  (let demo (call Demo))
+  (let task
+    (do-new
+      (= (. demo names) (call (of List String) (list "a" "slow" "b")))
+    )
+  )
+  (call (. gate reached wait))
+  (call (. task cancel))
+  (call (. task wait))
+  (= (. demo names) (call (of List String) (list "b" "c")))
+  (print (call dump demo))
+)
+
+(fn-do + dump String
+  (param demo Box)
+  (let parts (call (of List String)))
+  (for (in child (. (!! (. demo %first-child)) children))
+    (+= parts (. (as child Row) name))
+  )
+  (return (call (. " " join) parts))
+)
+
+(type + Demo (is Box)
+  (prop + names (list String) (= (call (of List String) (list "a" "b"))))
+  (content
+    (<> This
+      (for (in name #names (keyed-by name))
+        (<> Row (value: name))
+      )
+    )
+  )
+)
+
+(type + Row (is Box)
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+    (+= log (str "+" name))
+    (if (and (== name "slow") (not (. gate has-opened)))
+      (call (. gate pass))
+    )
+  )
+  (fn-do + close _
+    (+= log (str "-" name))
+    (call (. super close))
+  )
+)
+
+(type + Gate
+  (prop + has-opened _ (= false))
+  (prop + reached _ (= (call Semaphore)))
+  (prop + opened _ (= (call Semaphore)))
+  (fn-do + pass _
+    (= has-opened true)
+    (call (. reached post))
+    (call (. opened wait))
+  )
+)
+```
+
+```output
+b c
+```
+
+### A row or an arm that is still being built when its markup closes is closed once it is built.
+
+```brix
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+(prop + gate _ (= (call Gate)))
+(prop + log _ (= (call (of List String))))
+(blank)
+
+(main
+  (let loop (call Loop))
+  (call close-during loop
+    (=> () :do
+      (block
+        (= (. loop names) (call (of List String) (list "a" "slow")))
+      )
+    )
+  )
+  (= gate (call Gate))
+  (let branch (call Branch))
+  (call close-during branch
+    (=> () :do
+      (block
+        (= (. branch is-slow) true)
+      )
+    )
+  )
+)
+
+(fn-do + close-during _
+  (param demo Box)
+  (param change Doer)
+  (call (. log clear))
+  (let done (call Semaphore))
+  (do-new
+    (call change)
+    (call (. done post))
+  )
+  (call (. gate reached wait))
+  (call (. demo close))
+  (call (. gate opened post))
+  (call (. done wait))
+  (print (call (. " " join) log))
+)
+
+(type + Loop (is Box)
+  (prop + names (list String) (= (call (of List String) (list "a"))))
+  (content
+    (<> This
+      (for (in name #names (keyed-by name))
+        (<> Row (value: name))
+      )
+    )
+  )
+)
+
+(type + Branch (is Box)
+  (prop + is-slow _ (= false))
+  (content
+    (<> This
+      (if #is-slow
+        (<> Row (value: "slow"))
+      )
+    )
+  )
+)
+
+(type + Row (is Box)
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+    (+= log (str "+" name))
+    (if (and (== name "slow") (not (. gate has-opened)))
+      (call (. gate pass))
+    )
+  )
+  (fn-do + close _
+    (+= log (str "-" name))
+    (call (. super close))
+  )
+)
+
+(type + Gate
+  (prop + has-opened _ (= false))
+  (prop + reached _ (= (call Semaphore)))
+  (prop + opened _ (= (call Semaphore)))
+  (fn-do + pass _
+    (= has-opened true)
+    (call (. reached post))
+    (call (. opened wait))
+  )
+)
+```
+
+```output
++slow -a -slow
++slow -slow
+```
+
+### A loop or a branch may hold elements whose close can fail. When a row a loop was still building fails to close, its error goes to unhandled-error.
+
+```brix
+(import /core/markup)
+(blank)
+(prop + gate _ (= (call Gate)))
+(prop + log _ (= (call (of List String))))
+(blank)
+
+(main
+  (= unhandled-error
+    (=> (error) :do
+      (+= log (str "!" (. error message)))
+    )
+  )
+  (let loop (call Loop))
+  (call close-during loop
+    (=> () :do
+      (block
+        (= (. loop names) (call (of List String) (list "a" "broken")))
+      )
+    )
+  )
+  (= gate (call Gate))
+  (let branch (call Branch))
+  (call close-during branch
+    (=> () :do
+      (block
+        (= (. branch is-slow) true)
+      )
+    )
+  )
+)
+
+(fn-do + close-during _
+  (param demo Node)
+  (param change Doer)
+  (call (. log clear))
+  (let done (call Semaphore))
+  (do-new
+    (call change)
+    (call (. done post))
+  )
+  (call (. gate reached wait))
+  (call (. demo close))
+  (call (. gate opened post))
+  (call (. done wait))
+  (print (call (. " " join) log))
+)
+
+(type + Node
+  (implements (of MarkupParent Node))
+  (prop + markup-attachment-cache (? MarkupAttachment))
+  (fn-expr + markup-make-region (? Node)
+    (call Region)
+  )
+  (fn-do + close _ (?! Error)
+    (let child %first-child)
+    (while child
+      (let current child)
+      (= child (. current %next-sibling))
+      (call (. current close))
+    )
+  )
+)
+
+(type + Region (is Node)
+  (fn-do + close _ (?! Error)
+    (call markup-close-region this)
+    (call (. super close))
+  )
+  (fn-expr + markup-is-transparent-region _ :get
+    true
+  )
+)
+
+(type + Loop (is Node)
+  (prop + names (list String) (= (call (of List String) (list "a"))))
+  (content
+    (<> This
+      (for (in name #names (keyed-by name))
+        (<> Row (value: name))
+      )
+    )
+  )
+)
+
+(type + Branch (is Node)
+  (prop + is-slow _ (= false))
+  (content
+    (<> This
+      (if #is-slow
+        (<> Row (value: "slow"))
+      )
+    )
+  )
+)
+
+(type + Row (is Node)
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+    (+= log (str "+" name))
+    (if (and (!= name "a") (not (. gate has-opened)))
+      (call (. gate pass))
+    )
+  )
+  (fn-do + close _ (?! Error)
+    (+= log (str "-" name))
+    (throw (call Error (str name)) (if (== name "broken")))
+    (call (. super close))
+  )
+)
+
+(type + Gate
+  (prop + has-opened _ (= false))
+  (prop + reached _ (= (call Semaphore)))
+  (prop + opened _ (= (call Semaphore)))
+  (fn-do + pass _
+    (= has-opened true)
+    (call (. reached post))
+    (call (. opened wait))
+  )
+)
+```
+
+```output
++broken -a -broken !broken
++slow -slow
+```

@@ -2250,3 +2250,83 @@ B
 B
 C
 ```
+
+### A branch whose arm waits while it is built finishes that arm before it selects the next one, so only the newest arm is left.
+
+```brix
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+(prop + gate _ (= (call Gate)))
+(prop + log _ (= (call (of List String))))
+(blank)
+
+(main
+  (let demo (call Demo))
+  (let done (call Semaphore))
+  (do-new
+    (= (. demo name) "slow")
+    (call (. done post))
+  )
+  (call (. gate reached wait))
+  (= (. demo name) "other")
+  (call (. gate opened post))
+  (call (. done wait))
+  (print (call dump demo))
+  (print (call (. " " join) log))
+)
+
+(fn-do + dump String
+  (param demo Box)
+  (let parts (call (of List String)))
+  (for (in child (. (!! (. demo %first-child)) children))
+    (+= parts (. (as child Row) name))
+  )
+  (return (call (. " " join) parts))
+)
+
+(type + Demo (is Box)
+  (prop + name _ (= ""))
+  (content
+    (<> This
+      (if (== #name "slow")
+        (<> Row (value: "slow"))
+        (else-if (== #name "other")
+          (<> Row (value: "other"))
+        )
+      )
+    )
+  )
+)
+
+(type + Row (is Box)
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+    (+= log (str "+" name))
+    (if (and (== name "slow") (not (. gate has-opened)))
+      (call (. gate pass))
+    )
+  )
+  (fn-do + close _
+    (+= log (str "-" name))
+    (call (. super close))
+  )
+)
+
+(type + Gate
+  (prop + has-opened _ (= false))
+  (prop + reached _ (= (call Semaphore)))
+  (prop + opened _ (= (call Semaphore)))
+  (fn-do + pass _
+    (= has-opened true)
+    (call (. reached post))
+    (call (. opened wait))
+  )
+)
+```
+
+```output
+other
++slow -slow +other
+```

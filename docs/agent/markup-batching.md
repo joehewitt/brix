@@ -235,6 +235,28 @@ that dirties itself while running is appended to the next pass. Subscription cha
 callback affect later dispatches, never the dispatch already in progress; closing an owner removes
 its pending actions through the normal owned-action teardown.
 
+**Changes to a list.** A mounted loop holds the changes made in place to its collection until the
+next flush. One change, or several that merge into one, updates only the rows it affects, and so do
+sets and appends together. Any other mix may move rows, so the indexes of earlier changes may no
+longer fit the collection, which already holds every change. The loop then compares its rows with
+the collection once instead. A keyed loop also compares them when several items were set, or set and
+appended, and a key changed. It keeps each row whose key remains, wherever it moved, but makes a new
+row for a key whose item was stored with `replace`. An unkeyed loop makes again the rows from the
+first index that may have moved. Each row that leaves closes once.
+
+**Runs that wait.** A row, an arm or a callback may wait while an action runs, which lets other
+tasks change what the action read. An action never starts a second run while one is unfinished: it
+runs again once that run ends, even by an error or cancelation. A loop likewise applies changes to
+its collection only after the row being built is done. If a live region closes first, whatever
+finishes building afterward is closed too. When the wait happens inside a flush, that flush stays in
+progress until it ends, so nothing else in the root's queue runs and a checkpoint exits at once.
+
+A region's first build is different. Its action starts following the loop's source or the branch's
+condition only once that build is done, so replacing the source or changing the condition while the
+build waits has no effect until one of them changes again. Changes made in place to the loop's
+collection are still applied. Avoid waiting while markup is built: it delays the whole root, and
+during a first build it can miss a change.
+
 **Error containment.** Queued actions run client callbacks, and client code can throw.
 The two paths handle this differently, on purpose:
 
