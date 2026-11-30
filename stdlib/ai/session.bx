@@ -34,7 +34,10 @@
 )
 
 (type + AITurnGate (is Interface)
-  (fn-do + ready-turn (? String)
+  (fn-do + ready-turn (? String) (?! AIError)
+    (param session AIChatSession)
+  )
+  (fn-do + note-turn _
     (param session AIChatSession)
   )
 )
@@ -302,7 +305,7 @@
     (+= revision 1)
     (call commit)
   )
-  (fn-expr _ is-running _
+  (fn-expr + is-running Bool
     (param branch-id String)
     (call some sessions (:where (and (== (. each branch-id) branch-id) (. each is-busy))))
   )
@@ -581,7 +584,18 @@
     (param turn U64)
     (let gate (. service gate))
     (if gate
-      (let context (call (. gate ready-turn) this))
+      (let context
+        (call (. gate ready-turn) this
+          (block
+            (on-error (: failure AIError)
+              (if (call accepts turn)
+                (catch (call fail-reply failure))
+              )
+              (return)
+            )
+          )
+        )
+      )
       (return-if (if (not (call accepts turn))))
       (blank)
       (if context
@@ -648,7 +662,7 @@
     )
     (= started (call monotonic-time-nanoseconds))
     (= is-busy true)
-    (call (. document note-busy))
+    (call note-turn)
     (call (. document commit))
   )
   (fn-do _ follow _
@@ -798,7 +812,14 @@
   )
   (fn-do _ go-idle _
     (= is-busy false)
+    (call note-turn)
+  )
+  (fn-do _ note-turn _
     (call (. document note-busy))
+    (let gate (. service gate))
+    (if gate
+      (call (. gate note-turn) this)
+    )
   )
 )
 
