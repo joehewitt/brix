@@ -58,6 +58,66 @@ records its trace as `last`. Add `-o` to build and run `x` too. The selectors wo
 key compiles in. Keyed probes in the compiler compile out of `bin/brix` itself, so leaving them in
 costs nothing.
 
+## GUI Previews
+
+To see a GUI component without opening its app, render it in the states that matter with
+`/gui/preview`. Before changing spacing, alignment or layout, preview it as it is, then preview each
+option. Write the preview in `.tmp/scratch` with mock data, and run it with
+`bin/brix <file> -o <path>`:
+
+```brix
+(import /gui)
+(import /gui/preview)
+(import /os/path)
+
+(main
+  (call write-previews (call Path ".tmp/scratch/previews" 0)
+    (block
+      (arg
+        (list
+          (call Preview "short" (=> () (call account-row "Ada")))
+          (call Preview "narrow" (=> () (call account-row "A name too long for a narrow row")) (:width 240))
+          (call Preview "hover" (=> () (call account-row "Ada")) (:hover "Remove"))
+          (call Preview "light" (=> () (call account-row "Ada")) (:appearance (. WindowAppearance light)))
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ account-row Box
+  (param name String)
+  (let row
+    (<> Box (• flex-row) (• items-center) (• p 8)
+      (<> Label (• flex 1)
+        (= text name)
+      )
+      (<> Button
+        (= title "Remove")
+      )
+    )
+  )
+  (return row)
+)
+```
+
+- Each `Preview` has a name, a function that makes the component, and a `width`. Names in `clicks`
+  are clicked in order, and the one in `hover` is then hovered. `appearance` is dark unless set.
+- For each preview, `write-previews` saves a PNG at 2x and a JSON file that lists its elements in
+  points, and prints their names. Text is named by its words, an icon or a painted box by the text
+  nearest it, as in `Remove › icon 1` and `Remove › surface 1`. Repeated text is numbered, as in
+  `Remove (2)`. Names stay the same across versions while the mock data does, except that painting
+  another box, such as a hover highlight, can renumber the surfaces.
+- A text's `visible` rectangle runs from its cap height to its baseline, so descenders don't count.
+- Cover the hard cases: text long enough to wrap under or run into every control, narrow and wide
+  widths, hover on the first and last rows, and collapsed, empty, nested and finished states.
+- To compare versions, copy the component's file into `.tmp/scratch`, turn its relative imports
+  into absolute ones, edit the copy, and import it in place of the original. A style sheet can't
+  declare a rule again, so a preview can't override one.
+- Show the user the images, and the gaps that matter, with the `show_preview` tool when you have
+  it, and agree on a version before changing the component. Then preview the change itself.
+- A preview has no window around it, so it can miss what the app's layout does to the component.
+
 ## Batch Diagnostics
 
 Keep diagnostic flags inside the shared batch. Split compilation only for unexpected compiler

@@ -236,10 +236,10 @@ modules and `/ui`:
 - **The system:** the clipboard, file dialogs and status items.
 
 Other modules are imported by path: `/gui/desktop` (the trash and opening URLs),
-`/gui/web-view`, `/gui/terminal-view`, `/gui/workbench`, and views of UIs that another process
-renders. `/gui/markdown`, `/gui/code-editor`, `/gui/file-browsing` and `/gui/chat` each gather a
-larger component. Icons from the Lucide set are each a module of their own, such as
-`/gui/icons/lucide/star`.
+`/gui/web-view`, `/gui/terminal-view`, `/gui/workbench`, `/gui/preview` (rendering components to
+images with their layout), and views of UIs that another process renders. `/gui/markdown`,
+`/gui/code-editor`, `/gui/file-browsing` and `/gui/chat` each gather a larger component. Icons from
+the Lucide set are each a module of their own, such as `/gui/icons/lucide/star`.
 
 ### tui
 

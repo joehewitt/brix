@@ -54,6 +54,9 @@ Running:
 Before running lint, benchmarks, or probes, or controlling the user's computer, read
 `docs/style/agent-brix-verification.md`.
 
+Before changing how a GUI looks, read its "GUI Previews" section, which renders components in mock
+states without opening an app.
+
 To see what a Brix program does, write a probe such as `// state $state` instead of a `--` print,
 and run it with `--probes`; `brix probes` then filters and aggregates what it recorded.
 `docs/style/agent-brix-probes.md` says how. Before handoff, remove the probes you added only to
