@@ -284,7 +284,6 @@
   (prop _ active-prompt-id (? String))
   (prop _ active-prompt-wait (? (of SyncBufferedChannel JSONRPCOutcome)))
   (prop _ needs-split _ (= false))
-  (prop _ is-owed _ (= false))
   (prop _ is-hushed _ (= false))
   (prop _ is-reactive _ (= false))
   (prop _ settle-gen U64)
@@ -353,7 +352,6 @@
     (let was-reactive (and is-reactive (not active-prompt-id)))
     (+= settle-gen 1)
     (= is-reactive false)
-    (= is-owed false)
     (= needs-split true)
     (call dispatch-prompt session-id (list (call antigravity-text-block prompt)))
     (if was-reactive
@@ -364,7 +362,6 @@
   )
   (fn-do + halt _
     (= is-hushed true)
-    (= is-owed false)
     (+= settle-gen 1)
     (for (in waiting queued)
       (call (. waiting settle) null)
@@ -396,7 +393,6 @@
       (if reactive
         (+= settle-gen 1)
         (= is-reactive false)
-        (= is-owed false)
         (call end-turn)
       )
       (else
@@ -419,7 +415,6 @@
     (param next AntigravityTurn)
     (= turn next)
     (= is-interrupting false)
-    (= is-owed false)
     (= is-reactive false)
     (+= settle-gen 1)
     (let missed heard)
@@ -516,10 +511,6 @@
     (= turn started)
     (= is-reactive true)
     (= is-interrupting false)
-    (if is-hushed
-      (call (. started abandon))
-      (return started)
-    )
     (let waiting follower)
     (= follower null)
     (if waiting
@@ -564,11 +555,8 @@
     (call (. delay wait))
     (return-if (if (or is-closing has-exited (not is-reactive) (!= settle-gen gen) (!= active-prompt-id null) (not turn) (!= (as turn Pointer) (as target Pointer)))))
     (blank)
-    (= is-owed false)
     (= is-reactive false)
-    (if (not is-hushed)
-      (call promote-background-tools)
-    )
+    (call promote-background-tools)
     (for (in event (call (. decoder finish) (as null JSON)))
       (do
         (inline (call (?. turn deliver) event))
@@ -712,7 +700,6 @@
     (= active-prompt-id null)
     (= active-prompt-wait null)
     (= needs-split false)
-    (= is-owed false)
     (= is-reactive false)
     (+= settle-gen 1)
     (do
@@ -810,17 +797,11 @@
           (let is-terminal (or (== status "completed") (== status "failed")))
           (if (and id is-terminal (has background-tools id))
             (-= ([] background-tools id))
-            (let task-status (if-expr is-hushed (. AIToolTaskStatus stopped) (if-expr (== status "failed") (. AIToolTaskStatus failed) (. AIToolTaskStatus completed))))
+            (let task-status (if-expr (== status "failed") (. AIToolTaskStatus failed) (. AIToolTaskStatus completed)))
             (let output (call antigravity-tool-output update))
-            (if is-hushed
-              (call settle-task id task-status output)
-              (call release)
-              (return)
-            )
             (if turn
               (call (. turn defer-settlement) id task-status output)
               (else
-                (= is-owed true)
                 (let reactive (call open-reactive-turn))
                 (call (. reactive defer-settlement) id task-status output)
                 (if (== status "failed")
@@ -832,19 +813,19 @@
         )
         (case= "tool_call"
           (+= settle-gen 1)
-          (if (and (not turn) (not is-hushed) (or is-owed (> (. background-tools length) 0)))
+          (if (and (not turn) (not is-hushed) (> (. background-tools length) 0))
             (let ignored (call open-reactive-turn))
           )
         )
         (case= "agent_message_chunk"
           (+= settle-gen 1)
-          (if (and (not turn) (not is-hushed) (or is-owed (> (. background-tools length) 0)))
+          (if (and (not turn) (not is-hushed) (> (. background-tools length) 0))
             (let ignored (call open-reactive-turn))
           )
         )
         (case= "agent_thought_chunk"
           (+= settle-gen 1)
-          (if (and (not turn) (not is-hushed) (or is-owed (> (. background-tools length) 0)))
+          (if (and (not turn) (not is-hushed) (> (. background-tools length) 0))
             (let ignored (call open-reactive-turn))
           )
         )
@@ -880,7 +861,7 @@
         )
       )
     )
-    (if (and update (or (== kind "usage_update") should-settle-failed) turn is-reactive (not active-prompt-id) (not is-hushed))
+    (if (and update (or (== kind "usage_update") should-settle-failed) turn is-reactive (not active-prompt-id))
       (call schedule-reactive-settle turn)
     )
   )
@@ -907,7 +888,7 @@
     )
   )
   (fn-do _ release _
-    (return-if (if (or is-closing turn (. queued length) (> (. background-tools length) 0) is-owed)))
+    (return-if (if (or is-closing turn (. queued length) (> (. background-tools length) 0))))
     (blank)
     (= is-closing true)
     (do
