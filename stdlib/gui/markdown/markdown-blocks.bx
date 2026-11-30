@@ -6,6 +6,8 @@
 (import /gui/box)
 (import /stream/aggregate)
 
+(prop + markdown-card-language _ (= "card"))
+
 (type + MarkdownBlock
   (prop + index Index)
   (prop + kind MarkdownBlockKind)
@@ -19,6 +21,7 @@
   (prop + cells (list MarkdownGridCell))
   (prop + line Size)
   (prop + anchor _ (= ""))
+  (prop + card _ (= ""))
   (prop + shows-source _ (= false))
   (prop + rendering (? MarkdownCodeRendering) (= null))
   (prop + render-error (? String) (= null))
@@ -264,7 +267,7 @@
 
 (fn-expr + markdown-is-exhibit _
   (param language String)
-  (== language "stat")
+  (or (== language "stat") (== language markdown-card-language))
 )
 
 (type _ MarkdownBlockBuilder
@@ -355,6 +358,9 @@
               (arg language)
             )
           )
+        )
+        (if (== language markdown-card-language)
+          (= (. block card) (call markdown-card-name (. code body)))
         )
         (call push block)
       )
@@ -698,6 +704,14 @@
     (default
       (. TextAlignment left)
     )
+  )
+)
+
+(fn-expr _ markdown-card-name String
+  (param body String)
+  (if-expr (!= end null) (call (. ([] body (..< 0 end)) trim)) "")
+  (where
+    (lazy end (call (. body find) "\n"))
   )
 )
 
