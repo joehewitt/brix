@@ -58,6 +58,11 @@
   (prop + step F64)
   (prop + read (fn-type String (param root Box)))
   (prop + write (fn-type Void (param root Box) (param value String)))
+  (prop + choices (list String))
+  (fn-expr + setting PreviewSetting
+    (param value String)
+    (call PreviewSetting name kind source low high step value choices)
+  )
 )
 
 (type + PreviewElement (is Tuple)
@@ -140,6 +145,70 @@
   )
 )
 
+(fn-expr + choice-control PreviewControl
+  (param name String)
+  (param source String)
+  (param choices (list String))
+  (param read (fn-type String (param root Box)))
+  (param write (fn-type Void (param root Box) (param value String)))
+  (call PreviewControl
+    (block
+      (arg name)
+      (arg "choice")
+      (arg source)
+      (arg 0)
+      (arg 0)
+      (arg 0)
+      (arg read)
+      (arg
+        (=> (root value) :do
+          (block
+            (if (has choices value)
+              (call write root value)
+            )
+          )
+        )
+      )
+      (arg choices)
+    )
+  )
+)
+
+(fn-expr + switch-control PreviewControl
+  (param name String)
+  (param source String)
+  (param read (fn-type Bool (param root Box)))
+  (param write (fn-type Void (param root Box) (param value Bool)))
+  (call PreviewControl
+    (block
+      (arg name)
+      (arg "switch")
+      (arg source)
+      (arg 0)
+      (arg 0)
+      (arg 0)
+      (arg (=> (root) (str (call read root))))
+      (arg
+        (=> (root value) :do
+          (block
+            (if (or (== value "true") (== value "false"))
+              (call write root (== value "true"))
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + text-control PreviewControl
+  (param name String)
+  (param source String)
+  (param read (fn-type String (param root Box)))
+  (param write (fn-type Void (param root Box) (param value String)))
+  (call PreviewControl name "text" source 0 0 0 read write)
+)
+
 (fn-do + (of preview-all Kind) (list Kind)
   (param root Box)
   (let found (call (of List Kind)))
@@ -187,7 +256,7 @@
   (call (. window open))
   (call preview-settle window)
   (call preview-interact window stage preview)
-  (let elements (call save-preview window stage preview (/ folder (. preview name))))
+  (let elements (call save-preview window stage preview (call preview-values stage preview) (/ folder (. preview name))))
   (print (str (. preview name) " (" (. preview width) " × " (call preview-height stage) ")"))
   (for (in element elements)
     (let shown (?? (. element visible) (. element box)))
@@ -243,6 +312,7 @@
   (param window Window)
   (param stage Box)
   (param preview Preview)
+  (param values (list PreviewSetting))
   (param target Path)
   (let extent (call Dimensions (. preview width) (call preview-height stage)))
   (let canvas (use (call RasterCanvas extent preview-scale black)))
@@ -259,8 +329,17 @@
   (let program (call executable-path))
   (= ([] fields "program") (str program))
   (= ([] fields "program_stamp") (call preview-program-stamp program))
+  (if (> (. values length) 0)
+    (= ([] fields "controls") (call (of List JSON) (in (. each json) values)))
+  )
   (call write-file-atomically (call Path (str target ".json") 0) (call to-json fields))
   (return elements)
+)
+
+(fn-do _ preview-values (list PreviewSetting)
+  (param stage Box)
+  (param preview Preview)
+  (return (call (of List PreviewSetting) (in (call (. each setting) (call (. each read) stage)) (. preview controls))))
 )
 
 (fn-do _ preview-layout-fields (map String JSON)
@@ -328,6 +407,7 @@
   (prop _ has-new-layout _ (= false))
   (prop _ reported _ (= ""))
   (prop _ pending (map String String) (= (call (of Map String String))))
+  (prop _ values (list PreviewSetting))
   (fn-do + This _
     (param preview _)
     (call super)
@@ -352,7 +432,8 @@
           )
         )
       )
-      (call send-controls)
+      (= values (call preview-values stage preview))
+      (call send "ready" "controls" (call (of List JSON) (in (. each json) values)))
     )
     (call apply-pending)
     (if has-new-layout
@@ -383,7 +464,7 @@
       (case= "save"
         (let path (call (. ([] fields "path") string)))
         (call apply-pending)
-        (let ignored (call save-preview this stage preview (call Path path 0)))
+        (let ignored (call save-preview this stage preview values (call Path path 0)))
         (call relayout)
         (call send "saved" "path" path)
       )
@@ -407,21 +488,6 @@
     )
     (call schedule-render)
     (call send-layout)
-  )
-  (fn-do _ send-controls _
-    (let controls (call (of List JSON)))
-    (for (in control (. preview controls))
-      (let fields (call (of Map String JSON)))
-      (= ([] fields "name") (. control name))
-      (= ([] fields "kind") (. control kind))
-      (= ([] fields "source") (. control source))
-      (= ([] fields "low") (. control low))
-      (= ([] fields "high") (. control high))
-      (= ([] fields "step") (. control step))
-      (= ([] fields "value") (call (. control read) stage))
-      (+= controls fields)
-    )
-    (call send "ready" "controls" controls)
   )
   (fn-do _ send-layout _
     (= has-new-layout false)

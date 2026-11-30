@@ -1,4 +1,5 @@
 (import ./box)
+(import ./preview-value)
 (import ./process-view)
 (import ./surface-view)
 (import /data/json)
@@ -10,16 +11,6 @@
 (prop _ preview-view-scale F64 (= 2))
 (prop _ preview-view-room Length (= 96))
 (prop _ preview-view-block Length (= 128))
-
-(type + PreviewSetting (is Tuple)
-  (prop + name String)
-  (prop + kind String)
-  (prop + source String)
-  (prop + low F64)
-  (prop + high F64)
-  (prop + step F64)
-  (prop + value String)
-)
 
 (type + PreviewView (is ProcessView)
   (prop + preview-name _ (= ""))
@@ -85,11 +76,7 @@
     (let fields (call (. (call JSONReader "preview" (call parse-json text)) object)))
     (match (call (. ([] fields "type") string))
       (case= "ready"
-        (let settings (call (of List PreviewSetting)))
-        (for (in item (call (. ([] fields "controls") items)))
-          (+= settings (call read-preview-setting (call (. item object))))
-        )
-        (<- ready settings)
+        (<- ready (call read-preview-settings ([] fields "controls")))
       )
       (case= "layout"
         (let layout (call (. ([] fields "layout") string)))
@@ -106,23 +93,6 @@
         (<- troubled (call (. ([] fields "text") string)))
       )
       (throw (call Error "The preview sent a report this view doesn't know"))
-    )
-  )
-)
-
-(fn-do _ read-preview-setting PreviewSetting (?! Error)
-  (param fields JSONObjectReader)
-  (return
-    (call PreviewSetting
-      (block
-        (arg (call (. ([] fields "name") string)))
-        (arg (call (. ([] fields "kind") string)))
-        (arg (call (. ([] fields "source") string)))
-        (arg (call (. ([] fields "low") number)))
-        (arg (call (. ([] fields "high") number)))
-        (arg (call (. ([] fields "step") number)))
-        (arg (call (. ([] fields "value") string)))
-      )
     )
   )
 )
