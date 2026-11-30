@@ -1103,7 +1103,7 @@
   (if crash
     (= (. result status) "crashed")
     (= (. result errors) crash)
-    (= (. result actual) (. run output))
+    (= (. result actual) (if-expr (. result compiled) (. run output) ""))
     (else
       (call compare-case test-case run result (. context library) directory)
     )
@@ -1584,10 +1584,10 @@
   ; exits with their status and no executable; one that produced no executable for any other
   ; reason failed, which no expected crash of the program stands for.
   (case? (and (not produced) (!= (. run status) 0) (!= (. run status) diagnostic-status))
-    (if-expr (. run errors) (. run errors) (str "The compiler exited with status " (. run status)))
+    reason
   )
   (case? (and (!= (. run status) 0) (not expects-failure))
-    (if-expr (. run errors) (. run errors) (str "The compiler exited with status " (. run status)))
+    reason
   )
   (default
     null
@@ -1595,6 +1595,8 @@
   (where
     (lazy produced (. (call Path (. run executable)) is-file))
     (lazy expects-failure (call some (:stream (list "crash" "compile-error")) (:where (call (. test-case has-option) each))))
+    (lazy reported (if-expr produced (. run errors) (str (. run errors) (. run output))))
+    (lazy reason (if-expr reported reported (str "The compiler exited with status " (. run status))))
   )
 )
 
