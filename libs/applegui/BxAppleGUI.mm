@@ -242,6 +242,7 @@ struct BxGuiInputStreamState {
 };
 
 static void guiFrameSchedulerRequest(BxGuiWindowHost* guiWindow);
+static void guiFrameSchedulerRequestWhenRunning(BxGuiWindowHost* guiWindow);
 static void guiFrameSchedulerCancel(BxGuiWindowHost* guiWindow);
 
 struct BxGuiCallbackRecord {
@@ -2984,6 +2985,23 @@ guiFrameSchedulerRequest(BxGuiWindowHost* guiWindow) {
 }
 
 static void
+guiFrameSchedulerRequestWhenRunning(BxGuiWindowHost* guiWindow) {
+    if (guiIsExtension || [NSApp isRunning]) {
+        guiFrameSchedulerRequest(guiWindow);
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL isWaiting = NO;
+        @synchronized(guiWindow) {
+            isWaiting = guiWindow.renderScheduled && !guiWindow.closed;
+        }
+        if (isWaiting) {
+            guiFrameSchedulerRequest(guiWindow);
+        }
+    });
+}
+
+static void
 guiFrameSchedulerCancel(BxGuiWindowHost* guiWindow) {
     if (!guiWindow) {
         return;
@@ -4316,7 +4334,7 @@ guiPresentCanvas(
         brixRemoveRoot(unusedRoot);
     }
     if (shouldRequest) {
-        guiFrameSchedulerRequest(self);
+        guiFrameSchedulerRequestWhenRunning(self);
     }
 }
 
@@ -5406,6 +5424,11 @@ guiInstallDefaultMenuBar(void);
 static void
 guiWatchApplicationAppearance(NSApplication* application);
 
+static BOOL
+guiApplicationIsAgent(void) {
+    return [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"LSUIElement"] boolValue];
+}
+
 static NSApplication*
 ensureApplication() {
     NSApplication* application = [NSApplication sharedApplication];
@@ -5415,18 +5438,14 @@ ensureApplication() {
         }
         return application;
     }
-    BOOL isAgent = [[[NSBundle mainBundle] objectForInfoDictionaryKey:@"LSUIElement"] boolValue];
-    [application setActivationPolicy:isAgent ? NSApplicationActivationPolicyAccessory
-                                             : NSApplicationActivationPolicyRegular];
+    [application setActivationPolicy:guiApplicationIsAgent() ? NSApplicationActivationPolicyAccessory
+                                                             : NSApplicationActivationPolicyRegular];
 
     if (![application delegate]) {
         [[NSUserDefaults standardUserDefaults]
             registerDefaults:@{@"NSTreatUnknownArgumentsAsOpen": @"NO"}];
         appDelegate = [[BxGuiAppDelegate alloc] init];
         [application setDelegate:appDelegate];
-    }
-    if (![application mainMenu]) {
-        guiInstallDefaultMenuBar();
     }
     guiWatchApplicationAppearance(application);
 
@@ -5485,6 +5504,9 @@ guiSetViewGeometry(NSView* view, NSRect frame, double a, double b, double c, dou
 
 extern "C" void*
 brixGuiAppCreate(void) {
+    if (!guiApplicationIsAgent()) {
+        brixGuiMetalWarmUp();
+    }
     BxGuiAppHost* app = [[BxGuiAppHost alloc] init];
     app->scheduledStopGeneration.store(0, std::memory_order_relaxed);
     return (__bridge_retained void*)app;
@@ -5511,7 +5533,10 @@ brixGuiAppRelease(void* ptr) {
 
 extern "C" void
 brixGuiAppRun(void* ptr) {
-    ensureApplication();
+    NSApplication* application = ensureApplication();
+    if (![application mainMenu]) {
+        guiInstallDefaultMenuBar();
+    }
     if (!brixRunMainTaskQueueHost(guiMainQueueRunHost, guiMainQueueWake, ptr) &&
         !brixProcessTerminationRequested()) {
         std::fprintf(stderr, "App.run must own the active main Brix task queue\n");
@@ -6765,7 +6790,9 @@ brixGuiWindowCreateWithKind(const char* title, double width, double height, uint
 
     [window setTitle:stringFromUTF8(title)];
     [window setReleasedWhenClosed:NO];
-    [window registerForDraggedTypes:guiDropTypes()];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [window registerForDraggedTypes:guiDropTypes()];
+    });
     if (panel) {
         window.level = NSStatusWindowLevel;
         window.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace |
