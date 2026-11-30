@@ -5,6 +5,7 @@
 (prop + ai-task-create-tool _ (= "TaskCreate"))
 (prop + ai-task-update-tool _ (= "TaskUpdate"))
 (prop _ ai-task-tools _ (= (list "TaskCreate" "TaskUpdate" "TaskList" "TaskGet")))
+(prop _ ai-task-missing _ (= "Task not found"))
 
 (type + AITaskStatus (is Union)
   (variant pending)
@@ -123,8 +124,7 @@
       (if (== (. call tool-name) ai-task-create-tool)
         (let subject (call ai-argument (. call arguments) "subject"))
         (if subject
-          (let id (?? (call ai-task-number (call ai-task-output parts call)) (str (+ (. tasks length) 1))))
-          (+= tasks (call AITask id subject (. AITaskStatus pending)))
+          (call ai-add-task tasks subject (call ai-task-number (call ai-task-output parts call)))
         )
         (else-if (== (. call tool-name) ai-task-update-tool)
           (let id (call ai-argument (. call arguments) "taskId"))
@@ -135,6 +135,7 @@
                 (arg id)
                 (arg (call ai-argument (. call arguments) "status"))
                 (arg (call ai-argument (. call arguments) "subject"))
+                (arg (== (call ai-task-output parts call) ai-task-missing))
               )
             )
           )
@@ -144,13 +145,65 @@
   )
 )
 
+(fn-do _ ai-add-task _
+  (param tasks (of List AITask))
+  (param subject String)
+  (param number (? String))
+  (let highest (call ai-highest-task tasks))
+  (let order (?? (call ai-task-order (?? number "")) (+ highest 1)))
+  (if (<= order highest)
+    (call ai-restart-tasks tasks order)
+  )
+  (+= tasks (call AITask (str order) subject (. AITaskStatus pending)))
+)
+
+(fn-do _ ai-restart-tasks _
+  (param tasks (of List AITask))
+  (param order Int)
+  (let dropped (- (. tasks length) (- order 1)))
+  (if (> dropped 0)
+    (call (. tasks remove) 0 dropped)
+  )
+  (let first (- order (. tasks length)))
+  (for (in index (..< 0 (. tasks length)))
+    (let task ([] tasks index))
+    (= ([] tasks index) (call AITask (str (+ first index)) (. task subject) (. task status)))
+  )
+)
+
+(fn-do _ ai-highest-task Int
+  (param tasks (list AITask))
+  (let highest 0)
+  (for (in task tasks)
+    (let order (call ai-task-order (. task id)))
+    (if (and order (> order highest))
+      (= highest order)
+    )
+  )
+  (return highest)
+)
+
+(fn-expr _ ai-task-order (? Int)
+  (param id String)
+  (match? id
+    (~ (seq (: order (of \num Int)) (! .))
+      order
+    )
+  )
+)
+
 (fn-do _ ai-update-task _
   (param tasks (of List AITask))
   (param id String)
   (param status (? String))
   (param subject (? String))
+  (param is-missing Bool)
   (for (in index (..< 0 (. tasks length)))
     (if (== (. ([] tasks index) id) id)
+      (if is-missing
+        (call (. tasks clear))
+        (return)
+      )
       (if (== status "deleted")
         (call (. tasks remove) index)
         (return)
