@@ -1,3 +1,4 @@
+(import ./chat-bubble-turns)
 (import ./chat-memory)
 (import /ai)
 (import /stream/aggregate)
@@ -13,6 +14,7 @@
   (event + branch-closed String)
   (blank)
   (prop _ queues _ (= (call (of Map String AIChatQueue))))
+  (prop _ bubbles _ (= (call (of Map String ChatBubbleTurns))))
   (prop + main _ (= (call chat-main-session root (. root document #revision) #focus)))
   (fn-do + This _
     (param root _)
@@ -74,6 +76,22 @@
     (let made (call AIChatQueue session))
     (= ([] queues (. session branch-id)) made)
     (return made)
+  )
+  (fn-do + bubbles-for ChatBubbleTurns
+    (param session AIChatSession)
+    (let found ([] bubbles (. session branch-id)))
+    (return-if found (if found))
+    (blank)
+    (let made (call ChatBubbleTurns (. ChatBubbleVoice latest)))
+    (= ([] bubbles (. session branch-id)) made)
+    (return made)
+  )
+  (fn-do + dismiss-bubbles Bool
+    (let turns (call bubbles-for main))
+    (return-if false (if (not (. turns is-showing))))
+    (blank)
+    (call (. turns dismiss))
+    (return true)
   )
   (fn-do + side-chat _
     (param session AIChatSession)
