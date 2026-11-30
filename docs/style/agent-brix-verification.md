@@ -115,7 +115,11 @@ option. Write the preview in `.tmp/scratch` with mock data, and run it with
   into absolute ones, edit the copy, and import it in place of the original. A style sheet can't
   declare a rule again, so a preview can't override one.
 - Show the user the images, and the gaps that matter, with the `show_preview` tool when you have
-  it, and agree on a version before changing the component. Then preview the change itself.
+  it. For several states or options, or more than one round, put them on the chat's canvas with
+  `canvas_place` instead, where the user can mark them up. Agree on a version before changing the
+  component, then preview the change itself.
+- Give mock data only states the app can reach. When the app works out what a component shows, run
+  the app's own code on mock records rather than writing the result by hand.
 - A preview has no window around it, so it can miss what the app's layout does to the component.
 
 ## Batch Diagnostics
