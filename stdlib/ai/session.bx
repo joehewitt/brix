@@ -33,6 +33,12 @@
   (variant openai)
 )
 
+(type + AITurnGate (is Interface)
+  (fn-do + ready-turn (? String)
+    (param session AIChatSession)
+  )
+)
+
 (type + AIChatService
   (prop + id String)
   (prop + title String)
@@ -44,6 +50,7 @@
   (prop + access (? AIAccess))
   (prop + icon (? AIServiceIcon))
   (prop + tool-access (? AIAccess))
+  (prop + gate (? AITurnGate))
   (fn-do + This _
     (param id _)
     (param title _)
@@ -84,6 +91,11 @@
   )
   (fn-expr + id _ :get
     (. chat id)
+  )
+  (fn-do + is-working Bool
+    (return-if true (if is-busy))
+    (blank)
+    (return (call some sessions (:where (> (. (call (. each working-behind) (. each tool-tasks revision)) length) 0))))
   )
   (fn-do + saved-chat AIChat
     (let saved chat)
@@ -567,6 +579,15 @@
   (fn-do _ read-reply _
     (param request AIRequest)
     (param turn U64)
+    (let gate (. service gate))
+    (if gate
+      (let context (call (. gate ready-turn) this))
+      (return-if (if (not (call accepts turn))))
+      (blank)
+      (if context
+        (call add-turn-context (. request messages) context)
+      )
+    )
     (call stream-reply request turn
       (block
         (on-error (: failure AIError)
@@ -754,15 +775,20 @@
       (+= messages message)
     )
     (if context
-      (let asked (call (. messages pop)))
-      (let parts (call (of List AIMessagePart)))
-      (+= parts (call AITextPart "turn-context" (str context "\n\n")))
-      (for (in part (. asked parts))
-        (+= parts part)
-      )
-      (+= messages (call AIMessage (. asked role) parts))
+      (call add-turn-context messages context)
     )
     (return messages)
+  )
+  (fn-do _ add-turn-context _
+    (param messages (list AIMessage))
+    (param context String)
+    (let asked (call (. messages pop)))
+    (let parts (call (of List AIMessagePart)))
+    (+= parts (call AITextPart "turn-context" (str context "\n\n")))
+    (for (in part (. asked parts))
+      (+= parts part)
+    )
+    (+= messages (call AIMessage (. asked role) parts))
   )
   (fn-do _ settle _
     (= reply null)
