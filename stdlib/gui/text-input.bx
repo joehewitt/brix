@@ -7,6 +7,7 @@
 (import ./window)
 (import /BxAppleGUI/BxAppleGUI.h)
 (import /core/intrinsics)
+(import /graphics/canvas)
 (import /graphics/color)
 (import /graphics/matrix)
 (import /graphics/point)
@@ -17,8 +18,17 @@
 (import /ui/input)
 (import /ui/undo-target)
 (import /ui/value-change-phase)
+(import /units)
 (blank)
 (prop + gui-live-edit-delay Duration (= 350ms))
+(prop _ text-input-text-inset Length (= 2))
+(prop _ text-input-disabled-strength _ (= 0.5%%))
+
+(type + GUITextInputStyle (is Style)
+  (prop + placeholder-color RGBA (= (call RGBA "#ffffff8c")))
+  (blank)
+  (style-domains placeholder-color (domain paint))
+)
 
 (style-extend GUIDefaultTheme
   (using GUIBoxMotion)
@@ -26,7 +36,9 @@
   (using GUIBoxSize)
   (using GUIFocusRingStyle)
   (using GUIBoxSpacing)
+  (using GUITextInputStyle)
   (rule TextInput (• bg gui-field-color) (• h gui-control-height) (• px 6)
+    (= placeholder-color gui-system-placeholder-color)
     (= corner-radius gui-control-radius)
     (= shadow gui-control-shadow)
     (blank)
@@ -57,6 +69,7 @@
   (implements UndoTarget)
   (implements TextEditing)
   (using GUIInlineOutset)
+  (using GUITextInputStyle)
   (rule This
     (= focus-mode (. FocusMode input))
     (= window-draggable false)
@@ -105,7 +118,10 @@
   (prop _ native-text-inset Length (= 0))
   (prop _ native-text-bottom-inset Length (= 0))
   (prop _ has-selection-request _ (= false))
+  (prop _ painted-layout (? TextLayout))
+  (prop _ replaced-layout (? TextLayout))
   (blank)
+  (depends shown-text-changed text placeholder is-secure fits-text wraps centers-wrapped-text is-effectively-enabled)
   (depends intrinsic-content-changed text placeholder fits-text wraps max-lines)
   (depends programmatic-text-changed text)
   (depends native-wraps-changed wraps)
@@ -164,6 +180,103 @@
     (= native-text-inset 0)
     (= native-text-bottom-inset 0)
     (= is-native-shown false)
+  )
+  (fn-do + close _
+    (call (?. painted-layout close))
+    (call (?. replaced-layout close))
+    (= painted-layout null)
+    (= replaced-layout null)
+    (call (. super close))
+  )
+  (fn-do + paint-self _
+    (param canvas Canvas)
+    (return-if (if native))
+    (blank)
+    (let area shown-text-area)
+    (return-if (if (or (== (. shown-text length) 0) (<= (. area width) 0) (<= (. area height) 0))))
+    (blank)
+    (let layout (call ensure-painted-layout))
+    (do-use (. canvas saved-state)
+      (= (. canvas text-color) shown-text-color)
+      (call (. canvas clip) area)
+      (call (. canvas draw-text) layout (call shown-text-frame layout) $text-alignment)
+    )
+  )
+  (fn-expr + shown-text String :get
+    (case? (== (. text length) 0)
+      placeholder
+    )
+    (case? is-secure
+      (* "•" (. text length))
+    )
+    (default
+      text
+    )
+  )
+  (fn-expr + shown-text-area Rect :get
+    (call Rect (. content x) (. box y) (. content width) (. box height))
+    (where
+      (lazy content content-bounds)
+      (lazy box bounds)
+    )
+  )
+  (fn-expr + create-shown-text-layout TextLayout
+    (call text-input-layout shown-text-request)
+  )
+  (fn-do + shown-text-frame Rect
+    (param layout TextLayout)
+    (let content content-bounds)
+    (return-if (call Rect (. content x) (. content y) (call max (. content width) (. layout width)) (. layout height)) (if fits-text))
+    (blank)
+    (if wraps
+      (let slack (if-expr centers-wrapped-text (/ (call max 0 (- (. content height) (. layout height))) 2) 0))
+      (return (call Rect (. content x) (+ (. content y) slack) (. content width) (. layout height)))
+    )
+    (let ascent (call round (. layout ascent)))
+    (let line-height (call min (. content height) (+ ascent (call ceil (. layout descent)))))
+    (let baseline (+ (. content y) (/ (- (. content height) line-height) 2) ascent))
+    (let room (- (. content width) (* text-input-text-inset 2)))
+    (return
+      (call Rect
+        (block
+          (arg (+ (. content x) text-input-text-inset))
+          (arg (- baseline (. layout baseline)))
+          (arg (call max room (. layout width)))
+          (arg (. layout height))
+        )
+      )
+    )
+  )
+  (fn-expr _ shown-text-color RGBA :get
+    (if-expr is-effectively-enabled color (call (. color with-alpha) (* (. color alpha) text-input-disabled-strength)))
+    (where
+      (lazy color (if-expr (. text length) $color $placeholder-color))
+    )
+  )
+  (fn-expr _ shown-text-request TextLayoutRequest :get
+    (if-expr (and wraps (not fits-text)) (call wrapped-request shown-text width) single-line)
+    (where
+      (lazy width (call gui-safe-span (. content-bounds width)))
+      (lazy single-line (call TextLayoutRequest shown-text font null (. TextOverflow clip)))
+      (lazy font (call Font $font-family $font-size $font-weight))
+    )
+  )
+  (fn-do _ ensure-painted-layout TextLayout
+    (call (?. replaced-layout close))
+    (= replaced-layout null)
+    (let request shown-text-request)
+    (let current painted-layout)
+    (return-if current (if (and current (== (. current request) request))))
+    (blank)
+    (let created (call text-input-layout request))
+    (= replaced-layout current)
+    (= painted-layout created)
+    (return created)
+  )
+  (fn-do _ shown-text-changed _
+    (if (not native)
+      (call invalidate-paint)
+    )
   )
   (fn-do + did-layout _
     (return-if (if (not native)))
@@ -372,15 +485,22 @@
   )
   (fn-do _ measure-wrapped Length
     (param width Length)
-    (let font (call Font $font-family $font-size $font-weight))
     (let sample (if-expr (. text length) text placeholder))
-    (let measured (if-expr (call (. sample ends-with) "\n") (str sample " ") sample))
-    (let segments (call (of List TextSegment) (call TextSegment 0 (if-expr (. measured length) measured " ") font)))
-    (let layout (use (call TextLayout segments font width (. TextOverflow clip) (. TextWrap word) $line-spacing)))
+    (let layout (use (call text-input-layout (call wrapped-request sample width))))
     (= wrapped-ascent (. layout ascent))
     (= wrapped-line-height (+ (. layout ascent) (. layout descent) (. layout leading)))
     (= wrapped-text-height (. layout height))
     (return (. layout height))
+  )
+  (fn-expr _ wrapped-request TextLayoutRequest
+    (param sample String)
+    (param width Length)
+    (call TextLayoutRequest filled font width (. TextOverflow clip) (. TextWrap word) $line-spacing)
+    (where
+      (lazy ended (if-expr (call (. sample ends-with) "\n") (str sample " ") sample))
+      (lazy filled (if-expr (. ended length) ended " "))
+      (lazy font (call Font $font-family $font-size $font-weight))
+    )
   )
   (fn-do _ fitted-content-size Dimensions
     (let sample (if-expr (. text length) text placeholder))
@@ -689,6 +809,25 @@
   (fn-do + redo _
     (if native
       (call C:brixGuiTextInputUndo native true)
+    )
+  )
+)
+
+(fn-do _ text-input-layout TextLayout
+  (param request TextLayoutRequest)
+  (return-if (call TextLayout request) (if (== (. request wrap) (. TextWrap no-wrap))))
+  (blank)
+  (let segments (call (of List TextSegment) (call TextSegment 0 (. request text) (. request font))))
+  (return
+    (call TextLayout
+      (block
+        (arg segments)
+        (arg (. request font))
+        (arg (. request maximum-width))
+        (arg (. request overflow))
+        (arg (. request wrap))
+        (arg (. request line-spacing))
+      )
     )
   )
 )

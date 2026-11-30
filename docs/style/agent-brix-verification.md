@@ -121,7 +121,6 @@ option. Write the preview in `.tmp/scratch` with mock data, and run it with
 - Give mock data only states the app can reach. When the app works out what a component shows, run
   the app's own code on mock records rather than writing the result by hand.
 - A preview has no window around it, so it can miss what the app's layout does to the component.
-  On macOS the system draws the text in a text field, so text fields are empty in previews.
 
 ### Live previews
 
