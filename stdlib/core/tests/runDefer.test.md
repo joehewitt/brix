@@ -2336,3 +2336,68 @@ thing
 closed
 none
 ```
+
+### A lazy local backed by a use, evaluated before a comprehension that captures it, stays open through the comprehension and ends when the function returns.
+
+```brix
+(main
+  (let values (call run))
+  (print "after")
+  (for (in value values)
+    (print value)
+  )
+)
+
+(type + Thing
+  (prop + base Int)
+  (fn-do + This _
+    (param base _)
+    (print (str "hello " base))
+  )
+  (fn-expr + begin-using _
+    this
+  )
+  (fn-do + end-using _
+    (print (str "bye " base))
+  )
+)
+
+(type + Holder (is Tuple)
+  (prop + base Int)
+  (prop + items (list Int))
+)
+
+(fn-do + make-holder Holder
+  (param thing Thing)
+  (print "holder")
+  (return (call Holder (. thing base) (list 1 2 3)))
+)
+
+(fn-do + step Int
+  (param holder Holder)
+  (param value Int)
+  (print (str "step " value))
+  (return (+ value (. holder base)))
+)
+
+(fn-expr + run (list Int)
+  (call List (in (call step holder each) (. holder items)))
+  (where
+    (lazy thing (use (call Thing 10)))
+    (lazy holder (call make-holder thing))
+  )
+)
+```
+
+```output
+hello 10
+holder
+step 1
+step 2
+step 3
+bye 10
+after
+11
+12
+13
+```
