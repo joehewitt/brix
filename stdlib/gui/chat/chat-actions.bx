@@ -4,6 +4,7 @@
 (import /gui)
 (import /gui/markdown)
 (import /time)
+(import /time/timer)
 
 (style-extend GUIDefaultTheme
   (rule chat-message-time (• text gui-muted-text-color)
@@ -47,7 +48,10 @@
   (prop + is-shown _ (= false))
   (prop + diffs (list AITurnDiff) (= (call (of List AITurnDiff))))
   (prop + copy-text _ (= (call chat-copy-text (?? #parts (. #message #parts)))))
+  (prop + is-stopped _ (= (== (. #message #finish-reason) (. AIFinishReason cancellation))))
   (event + diff-chosen AITurnDiff)
+  (blank)
+  (prop _ clock _ (= (call Timer 30s)))
   (blank)
   (rule This
     (when-style #is-user
@@ -59,10 +63,10 @@
       (if #is-user
         (<> Box (• flex 1))
       )
-      (if #is-shown
+      (if (or #is-shown #is-stopped)
         (if #is-user
           (<> Label (• chat-message-time) (• mr 4)
-            (= text (call chat-relative-time (. #message created-at) (call now)))
+            (= text (call chat-capitalized (call chat-relative-time (. #message created-at) (call now))))
           )
         )
         (if (> (. #copy-text length) 0)
@@ -71,8 +75,15 @@
           )
         )
         (if (not #is-user)
-          (<> Label (• chat-message-time) (• ml 4)
-            (= text (call chat-relative-time (. #message created-at) (call now)))
+          (if #is-stopped
+            (<> Label (• chat-message-time) (• ml 4)
+              (= text (call chat-stopped-text #message (## clock)))
+            )
+            (else
+              (<> Label (• chat-message-time) (• ml 4)
+                (= text (call chat-capitalized (call chat-relative-time (. #message created-at) (call now))))
+              )
+            )
           )
           (for (in diff #diffs (keyed-by (str (. diff before) ":" (. diff after))))
             (<> Box (• chat-turn-lines) (• flex-row) (• items-center)
@@ -133,14 +144,21 @@
   )
 )
 
+(fn-expr _ chat-stopped-text String
+  (param message AIChatMessage)
+  (param tick Duration)
+  (str "Stopped " (call chat-relative-time (. message created-at) (call now) (. message elapsed)))
+)
+
 (fn-expr + chat-relative-time String
   (param stamp Timestamp)
   (param current DateTime)
-  (case? (not sent)
+  (param elapsed Duration (= 0s))
+  (case? (not started)
     ""
   )
   (case? (< seconds 60)
-    "Just now"
+    "just now"
   )
   (case? (< seconds 3600)
     (call chat-ago (/ seconds 60) "minute")
@@ -149,7 +167,7 @@
     (call chat-ago (/ seconds 3600) "hour")
   )
   (case? (== days 1)
-    "Yesterday"
+    "yesterday"
   )
   (case? (< days 7)
     (call chat-capitalized (. sent day-of-week name))
@@ -161,7 +179,8 @@
     (str date ", " (. sent year))
   )
   (where
-    (lazy sent (call parse-iso8601 stamp (. current zone)))
+    (lazy started (call parse-iso8601 stamp (. current zone)))
+    (lazy sent (call DateTime (+ (. started since-epoch) (as (/ elapsed 1s) I64)) (. current zone)))
     (lazy seconds (as (- (. current since-epoch) (. sent since-epoch)) I64))
     (lazy days (as (- (/ (. current since-epoch) 86400) (/ (. sent since-epoch) 86400)) I64))
     (lazy date (str (call chat-capitalized (. sent month short-name)) " " (+ (. sent day number) 1)))
