@@ -18,13 +18,18 @@
   (prop + surface-extent _ (= (call Dimensions 620 512)))
   (event + ready (list PreviewSetting))
   (event + arranged String)
+  (event + applied Bool)
   (event + saved String)
   (event + troubled String)
   (blank)
   (prop _ asked (? SurfaceSizeRequest))
+  (prop _ is-set-up _ (= false))
   (fn-do + mounted _
-    (= arguments (list preview-name))
-    (= surface-extent (call preview-view-surface extent null))
+    (if (not is-set-up)
+      (= is-set-up true)
+      (= arguments (list preview-name))
+      (= surface-extent (call preview-view-surface extent null))
+    )
     (call (. super mounted))
   )
   (fn-expr + hit-contains _
@@ -85,6 +90,9 @@
         (= surface-extent (call preview-view-surface extent surface-extent))
         (call request-size)
         (<- arranged layout)
+      )
+      (case= "applied"
+        (<- applied true)
       )
       (case= "saved"
         (<- saved (call (. ([] fields "path") string)))
