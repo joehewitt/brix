@@ -13,6 +13,7 @@ extern "C" BRIX_WITHOUT_GC void brixPanicResume(void* panic);
 extern "C" BRIX_WITHOUT_GC void brixPanicBeginCleanup();
 extern "C" BRIX_WITHOUT_GC void brixPanicEndCleanup();
 extern "C" BRIX_WITHOUT_GC void brixPanicReturn();
+extern "C" void brixPreparePanicReturn();
 extern "C" BRIX_WITHOUT_GC void brixRaisePanic(void* panic, void** traceSlot);
 extern "C" void* brixTakePanic();
 extern "C" void* brixTaskFailure();

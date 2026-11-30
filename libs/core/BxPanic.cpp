@@ -543,6 +543,11 @@ brixPadTable() {
 }
 
 extern "C" void
+brixPreparePanicReturn() {
+    brixPadTable();
+}
+
+extern "C" void
 brixPanicReturn() {
     if (!brixActivePanicContext()->activePanic) {
         return;

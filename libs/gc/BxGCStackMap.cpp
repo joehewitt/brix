@@ -9,6 +9,8 @@
 #include <dlfcn.h>
 #include <ctime>
 #include <mutex>
+#include <pthread.h>
+#include <signal.h>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,7 @@
 extern "C" void* brixGetGCStackMapPointer(size_t* out_size);
 extern "C" void* brixGetGCRootMapPointer(size_t* out_size);
 extern "C" bool brixGCValidateAllocationABI(void);
+extern "C" void brixPreparePanicReturn(void);
 
 // *************************************************************************************************
 
@@ -163,8 +166,9 @@ struct BxGCRootMapSet {
 };
 
 static std::once_flag gGCMapSetOnce;
-static BxGCMapSet gGCMapSet;
+static BxGCMapSet& gGCMapSet = *new BxGCMapSet();
 static bool gGCMapSetLoaded = false;
+static std::once_flag gGCMapSetPrepareOnce;
 static std::once_flag gGCRootMapSetOnce;
 static BxGCRootMapSet gGCRootMapSet;
 static bool gGCRootMapSetLoaded = false;
@@ -451,15 +455,18 @@ brixGCParseMap(const char* cursor, size_t size, BxGCMapView* out, size_t* consum
     out->savedRegisters = reinterpret_cast<const BxGCMapSavedRegister*>(cursor);
     out->normalizeImagePointers = false;
 
-    for (uint32_t functionIndex = 0; functionIndex < header->functionCount; ++functionIndex) {
-        const BxGCMapFunction& function = out->functions[functionIndex];
-        if (function.address >= 0x100000000ull) {
-            out->normalizeImagePointers = true;
-        }
-    }
-
     *consumed = expectedSize;
     return true;
+}
+
+static bool
+brixGCMapNormalizesImagePointers(const BxGCMapView& map) {
+    for (uint32_t index = 0; index < map.header->functionCount; ++index) {
+        if (map.functions[index].address >= 0x100000000ull) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool
@@ -604,14 +611,9 @@ brixGCBuildMapSetIndexes(BxGCMapSet* out) {
 }
 
 static bool
-brixGCLoadMapSetUncached(BxGCMapSet* out) {
-    out->maps.clear();
-    out->functions.clear();
-    out->functionPrefixMaxEnds.clear();
-    out->safepoints.clear();
-    out->generation = 0;
-    out->hasOverlappingFunctions = false;
-    out->maps.reserve(1);
+brixGCParseMaps(std::vector<BxGCMapView>* out) {
+    out->clear();
+    out->reserve(1);
 
     size_t size = 0;
     void* data = brixGetGCStackMapPointer(&size);
@@ -638,15 +640,31 @@ brixGCLoadMapSetUncached(BxGCMapSet* out) {
             }
             return false;
         }
-        out->maps.push_back(map);
+        out->push_back(map);
         cursor += consumed;
     }
 
-    if (out->maps.empty()) {
+    if (out->empty()) {
         if (brixGCShouldAbortOnMapFailure()) {
             brixGCValidationAbort("missing __brix_gcmap records");
         }
         return false;
+    }
+    return true;
+}
+
+static bool
+brixGCLoadMapSetUncached(BxGCMapSet* out) {
+    out->functions.clear();
+    out->functionPrefixMaxEnds.clear();
+    out->safepoints.clear();
+    out->generation = 0;
+    out->hasOverlappingFunctions = false;
+    if (!brixGCParseMaps(&out->maps)) {
+        return false;
+    }
+    for (BxGCMapView& map : out->maps) {
+        map.normalizeImagePointers = brixGCMapNormalizesImagePointers(map);
     }
     brixGCBuildMapSetIndexes(out);
     return true;
@@ -739,6 +757,32 @@ brixGCGetMapSet(const BxGCMapSet** out) {
     }
     *out = &gGCMapSet;
     return true;
+}
+
+static void*
+brixGCPrepareLookups(void*) {
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#endif
+    const BxGCMapSet* mapSet = NULL;
+    brixGCGetMapSet(&mapSet);
+    brixPreparePanicReturn();
+    return NULL;
+}
+
+static void
+brixGCPrepareLookupsInBackground() {
+    sigset_t blocked;
+    sigset_t previous;
+    sigfillset(&blocked);
+    if (pthread_sigmask(SIG_SETMASK, &blocked, &previous) != 0) {
+        return;
+    }
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, brixGCPrepareLookups, NULL) == 0) {
+        pthread_detach(thread);
+    }
+    pthread_sigmask(SIG_SETMASK, &previous, NULL);
 }
 
 static void
@@ -1229,10 +1273,11 @@ brixGCStackMapLinkAnchor() {
 
 extern "C" bool
 brixGCValidateAllocationABI() {
-    const BxGCMapSet* mapSet = NULL;
-    if (!brixGCGetMapSet(&mapSet) || !mapSet || mapSet->maps.empty()) {
+    std::vector<BxGCMapView> maps;
+    if (!brixGCParseMaps(&maps)) {
         brixGCValidationAbort("missing or incompatible GC allocation ABI metadata");
     }
+    std::call_once(gGCMapSetPrepareOnce, brixGCPrepareLookupsInBackground);
     return true;
 }
 
