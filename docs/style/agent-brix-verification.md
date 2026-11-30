@@ -121,6 +121,44 @@ option. Write the preview in `.tmp/scratch` with mock data, and run it with
 - Give mock data only states the app can reach. When the app works out what a component shows, run
   the app's own code on mock records rather than writing the result by hand.
 - A preview has no window around it, so it can miss what the app's layout does to the component.
+  On macOS the system draws the text in a text field, so text fields are empty in previews.
+
+### Live previews
+
+When the user wants to try values themselves, give the preview controls, as in
+`(call Preview "short" (=> () (call account-row "Ada")) (:controls row-controls))`:
+
+```brix
+(prop _ row-controls (list PreviewControl)
+  (=
+    (list
+      (call number-control "Name size" "account-row.bx: account-name-size" 10 24
+        (block
+          (arg (=> (root) (as (. (call (of preview-first Label) root) $font-size) F64)))
+          (arg (=> (root value) :do (= (. (call (of preview-first Label) root) font-size) value)))
+        )
+      )
+    )
+  )
+)
+```
+
+The same program then runs in two ways. Run by itself, it writes images as before. Started by a
+`PreviewView` from `/gui/preview-view`, it draws one preview live inside another app, and sends its
+size and elements each time they change. The view is for looking at, so clicks don't reach it.
+
+- A control has a name, where its value is set in the code, a function that reads the value, and one
+  that sets it. A `number-control` also has limits and a step. A `color-control` works on an `RGBA`.
+- Read the starting value from a real element with `$`, so it is the one the code gives it.
+- `(of preview-first Kind)` finds the first element of a type, and `(of preview-all Kind)` finds all
+  of them. `preview-set-color` sets a theme color everywhere it is used.
+- Make a control change everything its value changes in the code. If one constant sets all four
+  sides of the padding, a control for it has to set all four. Otherwise the code won't match what
+  the user saw.
+- A value a control sets wins over every rule and state, so it also hides hover and pressed values.
+  Setting a theme color doesn't.
+- The JSON next to each image also says which program made it and which build of it. A rebuilt
+  program doesn't match older images, so render them again before running them live.
 
 ## Batch Diagnostics
 
