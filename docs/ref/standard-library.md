@@ -242,6 +242,12 @@ views of UIs that another process renders. `/gui/markdown`, `/gui/code-editor`, 
 and `/gui/chat` each gather a larger component. Icons from the Lucide set are each a module of their
 own, such as `/gui/icons/lucide/star`.
 
+A `/gui/chat` workspace can also float over an app's own canvas. Set its `mode` to
+`(. ChatMode canvas)`{.brix} and put the canvas behind it: the transcript gives way to bubbles above
+the composer, and clicks elsewhere reach the canvas. `ChatBubbles` shows the same bubbles over any
+`ChatComposer`. An app that gives the workspace `ChatCards` can put its own cards in replies, where
+an agent places one with a fenced `card` block that holds the card's ID.
+
 ### tui
 
 Terminal apps, written as markup with the same model as `gui`. `/tui` gathers apps, boxes, windows,

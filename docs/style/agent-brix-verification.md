@@ -115,9 +115,12 @@ option. Write the preview in `.tmp/scratch` with mock data, and run it with
   into absolute ones, edit the copy, and import it in place of the original. A style sheet can't
   declare a rule again, so a preview can't override one.
 - Show the user the images, and the gaps that matter, with the `show_preview` tool when you have
-  it. For several states or options, or more than one round, put them on the chat's canvas with
-  `canvas_place` instead, where the user can mark them up. Agree on a version before changing the
-  component, then preview the change itself.
+  it. For several states or options, or values the user wants to try, make a card with
+  `canvas_card` instead. They can flip through the options, adjust the controls and mark up the
+  pictures. Agree on a version before changing the component, then preview the change itself.
+- Keep the first option as the code is now. Make an option that only needs other values by giving
+  its controls those values. One that needs different code needs a program of its own, with the
+  same preview names.
 - Give mock data only states the app can reach. When the app works out what a component shows, run
   the app's own code on mock records rather than writing the result by hand.
 - A preview has no window around it, so it can miss what the app's layout does to the component.
@@ -147,7 +150,11 @@ The same program then runs in two ways. Run by itself, it writes images as befor
 size and elements each time they change. The view is for looking at, so clicks don't reach it.
 
 - A control has a name, where its value is set in the code, a function that reads the value, and one
-  that sets it. A `number-control` also has limits and a step. A `color-control` works on an `RGBA`.
+  that sets it. A `number-control` also has limits and a step. A `color-control` works on an `RGBA`,
+  a `switch-control` on a `Bool`, and a `text-control` on text. A `choice-control` takes the list of
+  texts to choose from. Add only the controls the user asked for, with short names.
+- The JSON next to each image lists the controls with the values the code gives them, so an app can
+  show them before the program runs. A version saved from a live preview keeps those values too.
 - Read the starting value from a real element with `$`, so it is the one the code gives it.
 - `(of preview-first Kind)` finds the first element of a type, and `(of preview-all Kind)` finds all
   of them. `preview-set-color` sets a theme color everywhere it is used.
