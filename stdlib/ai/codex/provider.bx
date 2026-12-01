@@ -11,6 +11,7 @@
 (blank)
 (prop + codex-default-model _ (= "gpt-6.1-sol"))
 (prop + codex-default-effort _ (= "xhigh"))
+(prop + codex-efforts (list String) (= (list "low" "medium" "high" "xhigh" "max" "ultra")))
 
 (type + CodexVariables (is (fn-type (? (map String String)))))
 
@@ -42,6 +43,12 @@
     (param mcp-servers _ (= (call (of List CodexMCPServer))))
     (param toolkits _ (= (call (of List AIToolkit))))
     (call super)
+  )
+  (fn-expr + takes-model Bool
+    true
+  )
+  (fn-expr + efforts (list String)
+    codex-efforts
   )
   (fn-do + account (? AIAccount) (?! AIError)
     (throw (call AIError (. AIErrorKind unknown) (str "Codex did not report its account: " failure)) (on-error (: failure Error)))
@@ -128,7 +135,7 @@
       )
     )
     (let key (str (call to-json (as settings JSON)) "\n" (call (. "\n" join) (call codex-mcp-arguments servers))))
-    (let turning (call codex-turn-settings effort reasoning-summary (. request response-schema)))
+    (let turning (call codex-turn-settings (?? (. request choice effort) effort) reasoning-summary (. request response-schema)))
     (let live (call reusable plan key))
     (return-if (call (. live ask) input turning request) (if live))
     (blank)
@@ -230,6 +237,7 @@
   (prop _ requests Size)
   (prop _ is-interrupting _ (= false))
   (prop _ has-exited _ (= false))
+  (prop _ checked-effort (? String))
   (fn-do + This _
     (param owner Codex)
     (param child Process)
@@ -305,7 +313,7 @@
   )
   (fn-do _ begin _
     (param next CodexTurn)
-    (call open-thread
+    (call prepare next
       (block
         (on-error (: failure AIError)
           (call fail next failure)
@@ -333,6 +341,34 @@
     (= (. decoder turn) (?? (. decoder turn) (call codex-result-turn result)))
     (if is-interrupting
       (call interrupt)
+    )
+  )
+  (fn-do _ prepare _ (?! AIError)
+    (param next CodexTurn)
+    (call open-thread)
+    (let choice (. next request choice))
+    (let chosen (. choice model))
+    (let opened (. decoder model))
+    (throw (call AIError (. AIErrorKind invalid-request) (str "Codex opened " opened " instead of " chosen)) (if (and chosen (> (. opened length) 0) (!= opened chosen))))
+    (blank)
+    (let effort (. choice effort))
+    (if (and effort (!= effort checked-effort))
+      (call check-effort effort (if-expr (> (. opened length) 0) opened (. next request model)))
+      (= checked-effort effort)
+    )
+  )
+  (fn-do _ check-effort _ (?! AIError)
+    (param effort String)
+    (param model String)
+    (let cursor (? String) null)
+    (while true
+      (let result (call request "model/list" (call codex-models-params cursor)))
+      (let efforts (call codex-model-efforts result model))
+      (throw (call AIError (. AIErrorKind invalid-request) (str "Codex can't use effort \"" effort "\" with " model ". Its efforts are: " (call (. ", " join) efforts))) (if (and efforts (has-not efforts effort))))
+      (blank)
+      (= cursor (call codex-next-cursor result))
+      (return-if (if (or efforts (not cursor))))
+      (blank)
     )
   )
   (fn-do _ open-thread _ (?! AIError)
@@ -530,6 +566,12 @@
   )
   (fn-do _ deliver _
     (param notice JSONRPCNotification)
+    (let rerouted (call codex-reroute (. notice method) (. notice params)))
+    (if (and rerouted turn (== (. rerouted thread) thread) (!= (. turn request choice model) null))
+      (call (. turn settle) (call AIError (. AIErrorKind invalid-request) (str "Codex switched from " (. rerouted original) " to " (. rerouted fallback) ", so this turn stopped instead of using a model that wasn't chosen")))
+      (call interrupt)
+      (return)
+    )
     (call emit notice
       (block
         (on-error (: failure AIError)

@@ -10,7 +10,7 @@
 (import /time/timestamp)
 (import /units)
 (blank)
-(prop _ ai-database-version _ (= 3))
+(prop _ ai-database-version _ (= 4))
 (prop _ ai-database-name _ (= "chats.db"))
 (prop _ ai-part-mark _ (= 1))
 (prop _ ai-part-raw-data _ (= 2))
@@ -25,7 +25,7 @@
 (prop _ ai-database-columns _
   (=
     (paragraph
-      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at"
+      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at, model, effort"
     )
   )
 )
@@ -61,6 +61,7 @@
   (prop + project (? String) (= null))
   (prop + activity _ (= (call AIChatActivity)))
   (prop + marks _ (= (call AIChatMarks)))
+  (prop + choice _ (= (call AIModelChoice)))
 )
 
 (type + AIChatSnippet (is Tuple)
@@ -186,7 +187,7 @@
     (let found
       (call (. database query-first)
         (block
-          (arg "select root_branch, title, is_kept from chats where id = ?")
+          (arg "select root_branch, title, is_kept, model, effort from chats where id = ?")
           (arg (=> (row) (call saved-chat row id)))
           (arg id)
         )
@@ -439,6 +440,8 @@
     (finally
       (catch (call (. database execute) "detach database source"))
     )
+    (let version (?? (call (. database query-first) "pragma source.user_version" (=> (row) (call (. row int) 0))) 0))
+    (let choice (if-expr (>= version 4) "model, effort" "null, null"))
     (let offset (?? (call (. database query-first) "select coalesce(max(listed), 0) from main.chats" (=> (row) (call (. row int) 0))) 0))
     (let ids (call (of List String)))
     (call (. database transaction) (:is-immediate true)
@@ -458,7 +461,7 @@
               (block
                 (arg
                   (paragraph
-                    "insert into main.chats (id, listed, owner, service, title, root_branch, is_kept, project) select id, listed + ?1, owner, service, title, root_branch, is_kept, ?2 from source.chats where id in (select id from temp.absorbed)"
+                    (str "insert into main.chats (id, listed, owner, service, title, root_branch, is_kept, project, model, effort) select id, listed + ?1, owner, service, title, root_branch, is_kept, ?2, " choice " from source.chats where id in (select id from temp.absorbed)")
                   )
                 )
                 (arg offset)
@@ -533,7 +536,7 @@
     (let keys (call (of List Int)))
     (while (call (. rows step))
       (+= summaries (call summary-row (. rows row) branches))
-      (+= keys (?? (call (. rows row optional-int) 12) 0))
+      (+= keys (?? (call (. rows row optional-int) 14) 0))
     )
     (let snippets
       (block
@@ -675,6 +678,8 @@
         (arg (. activity replied-at))
         (arg (. activity active-at))
         (arg (call encode-outcome (. activity outcome)))
+        (arg (. chat choice model))
+        (arg (. chat choice effort))
       )
     )
     (call (. database execute) "delete from branches where chat = ?" (. chat id))
@@ -811,6 +816,9 @@
   )
   (if (or (== version 1) (== version 2))
     (call (. database execute-script) (call ai-database-reindex))
+  )
+  (if (and (> version 0) (< version 4))
+    (call (. database execute-script) (call ai-database-add-choices))
   )
   (call (. database execute-script) "pragma synchronous = normal")
   (return (or (== version 1) (== version 2)))
@@ -953,6 +961,7 @@
       (arg (call (. row optional-string) 4))
       (arg activity)
       (arg marks)
+      (arg (call AIModelChoice (call (. row optional-string) 12) (call (. row optional-string) 13)))
     )
   )
   (where
@@ -1111,7 +1120,9 @@
     "    seen_at integer,"
     "    done_at integer,"
     "    archived_at integer,"
-    "    key integer"
+    "    key integer,"
+    "    model text,"
+    "    effort text"
     ") strict;"
     "create table if not exists branches ("
     "    chat text not null,"
@@ -1154,7 +1165,7 @@
     "    unique (chat, message, position)"
     ") strict;"
     (str (call ai-database-indexes))
-    "pragma user_version = 3;"
+    "pragma user_version = 4;"
     "commit;"
   )
 )
@@ -1187,6 +1198,16 @@
   )
 )
 
+(fn-expr _ ai-database-add-choices _
+  (paragraph
+    "begin immediate;"
+    "alter table chats add column model text;"
+    "alter table chats add column effort text;"
+    "pragma user_version = 4;"
+    "commit;"
+  )
+)
+
 (fn-expr _ ai-database-indexes _
   (paragraph
     "create index if not exists chats_by_owner on chats (owner, archived_at);"
@@ -1205,8 +1226,8 @@
 
 (fn-expr _ ai-database-put-chat _
   (paragraph
-    "insert into chats (id, listed, owner, service, title, root_branch, is_kept, project, sent_at, replied_at, active_at, outcome)"
-    "values (?1, case when ?2 then (select coalesce(max(listed), 0) + 1 from chats) end, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+    "insert into chats (id, listed, owner, service, title, root_branch, is_kept, project, sent_at, replied_at, active_at, outcome, model, effort)"
+    "values (?1, case when ?2 then (select coalesce(max(listed), 0) + 1 from chats) end, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
     "on conflict (id) do update set"
     "    listed = coalesce(chats.listed, excluded.listed),"
     "    owner = iif(chats.listed is null, excluded.owner, chats.owner),"
@@ -1219,6 +1240,8 @@
     "    replied_at = excluded.replied_at,"
     "    active_at = excluded.active_at,"
     "    outcome = excluded.outcome,"
+    "    model = excluded.model,"
+    "    effort = excluded.effort,"
     "    done_at = iif(excluded.sent_at > chats.done_at, null, chats.done_at),"
     "    archived_at = iif(excluded.sent_at > chats.archived_at, null, chats.archived_at)"
   )
@@ -1229,6 +1252,7 @@
   (param id String)
   (let chat (call AIChat id (call (. row string) 0) (call (. row optional-string) 1)))
   (= (. chat is-kept) (call (. row bool) 2))
+  (= (. chat choice) (call AIModelChoice (call (. row optional-string) 3) (call (. row optional-string) 4)))
   (return chat)
 )
 

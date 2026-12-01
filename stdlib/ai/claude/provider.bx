@@ -18,6 +18,7 @@
 (blank)
 (prop + claude-default-model _ (= "claude-opus-5-5"))
 (prop + claude-default-effort _ (= "xhigh"))
+(prop + claude-efforts (list String) (= (list "low" "medium" "high" "xhigh" "max")))
 
 (type + ClaudeVariables (is (fn-type (? (map String String)))))
 
@@ -53,6 +54,12 @@
     (param thinking-display (? String) (= null))
     (param toolkits _ (= (call (of List AIToolkit))))
     (call super)
+  )
+  (fn-expr + takes-model Bool
+    true
+  )
+  (fn-expr + efforts (list String)
+    claude-efforts
   )
   (fn-do + account (? AIAccount) (?! AIError)
     (throw (call AIError (. AIErrorKind unknown) (str "Claude Code did not report its account: " failure)) (on-error (: failure Error)))
@@ -257,9 +264,13 @@
     (let process (call claude-process program arguments working-directory has-task-tools base))
     (let basis (only-if (call claude-marks-basis merges) (if merges)))
     (let host (only-if (call ClaudeToolHost toolkits) (if toolkits)))
-    (let link (call ClaudeLink this process settings origin basis host))
+    (let link (call ClaudeLink this process settings (. request choice model) origin basis host))
     (+= links link)
     (+= running 1)
+    (let effort (. request choice effort))
+    (if effort
+      (call (. link confirm) effort)
+    )
     (return (call (. link ask) prompt original))
   )
   (fn-do _ reusable (? ClaudeLink)
@@ -333,10 +344,13 @@
   (prop _ is-interrupting _ (= false))
   (prop _ requests Size)
   (prop _ host (? ClaudeToolHost))
+  (prop _ chosen-model (? String))
+  (prop _ ending (? AIError))
   (fn-do + This _
     (param owner ClaudeCode)
     (param child Process)
     (param settings _)
+    (param chosen-model (? String))
     (param origin (? ClaudePoint) (= null))
     (param basis (? String) (= null))
     (param host (? ClaudeToolHost) (= null))
@@ -377,6 +391,30 @@
       )
     )
     (return asked)
+  )
+  (fn-do + confirm _ (?! AIError)
+    (param effort String)
+    (let is-confirmed false)
+    (finally
+      (if (not is-confirmed)
+        (call release)
+      )
+    )
+    (throw ending (if ending))
+    (blank)
+    (let asked (call request-id))
+    (let waiting (call (of SyncBufferedChannel ClaudeAnswer)))
+    (= ([] answers asked) waiting)
+    (finally
+      (-= ([] answers asked))
+    )
+    (catch (call (. process write) (str (call claude-settings-line asked) "\n")))
+    (let answer (<- waiting))
+    (if (not answer)
+      (throw (?? ending (call AIError (. AIErrorKind unknown) "Claude Code stopped before it confirmed its effort")))
+    )
+    (call claude-check-effort effort answer)
+    (= is-confirmed true)
   )
   (fn-do + steer _
     (param prompt String)
@@ -470,6 +508,8 @@
     (call (. process close))
     (call (. provider forget) this)
     (= is-closing true)
+    (let failure (?? ending (call AIError (. AIErrorKind unknown) (?? problem (call claude-exit-reason (?? status 0) (call (. output trim)))))))
+    (= ending failure)
     (do
       (inline (call (?. follower close)))
     )
@@ -482,7 +522,6 @@
       (call (. waiting close))
     )
     (= answers (call (of Map String (of SyncBufferedChannel ClaudeAnswer))))
-    (let failure (call AIError (. AIErrorKind unknown) (?? problem (call claude-exit-reason (?? status 0) (call (. output trim))))))
     (do
       (inline (call (?. turn settle) failure))
     )
@@ -504,6 +543,13 @@
   )
   (fn-do _ hear _
     (param line JSON)
+    (return-if (if ending))
+    (blank)
+    (let switched (only-if (call claude-model-switch line) (if chosen-model)))
+    (if switched
+      (call reject-switch switched)
+      (return)
+    )
     (let hosted (call claude-mcp-message line))
     (if hosted
       (do-new
@@ -537,6 +583,16 @@
       (= awaited (call claude-queued-turns line))
       (call end-turn)
     )
+  )
+  (fn-do _ reject-switch _
+    (param switched ClaudeModelSwitch)
+    (let failure (call AIError (. AIErrorKind invalid-request) (str "Claude Code switched from " (. switched original) " to " (. switched fallback) ", so this turn stopped instead of using a model that wasn't chosen")))
+    (= ending failure)
+    (= is-closing true)
+    (let stopped (call current))
+    (call (. stopped deliver) (call AIUsageEvent (call AIUsage)))
+    (call (. stopped settle) failure)
+    (call (. process terminate))
   )
   (fn-do _ serve _
     (param hosted ClaudeMCPMessage)

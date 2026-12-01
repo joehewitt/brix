@@ -308,8 +308,14 @@
   (prop + provider-json (? JSON))
 )
 
+(type + AIModelChoice (is Tuple)
+  (prop + model (? String) (= null))
+  (prop + effort (? String) (= null))
+)
+
 (type + AIRequest
   (prop + model String)
+  (prop + choice _ (= (call AIModelChoice)))
   (prop + messages (list AIMessage))
   (prop + options AICommonOptions)
   (prop + tools (list AITool))
@@ -545,6 +551,7 @@
   (param toolkits (list AIToolkit))
   (param request AIRequest)
   (let asked (call AIRequest (. request model) (call ai-toolkits-messages toolkits request)))
+  (= (. asked choice) (. request choice))
   (= (. asked options) (. request options))
   (= (. asked forks) (. request forks))
   (= (. asked chat-id) (. request chat-id))
@@ -573,6 +580,12 @@
 
 (type + AIProvider
   (prop + tool-tasks _ (= (call AIToolTasks)))
+  (fn-expr + takes-model Bool
+    false
+  )
+  (fn-expr + efforts (list String)
+    (call (of List String))
+  )
   (fn-do + account (? AIAccount) (?! AIError)
     (return null)
   )
