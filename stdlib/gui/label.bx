@@ -9,8 +9,8 @@
 (type + Label (is Box)
   (prop + text String)
   (prop + shorthand (? String))
+  (prop + text-layout (? TextLayout))
   (blank)
-  (prop _ text-layout (? TextLayout))
   (prop _ shorthand-layout (? TextLayout))
   (prop _ tight-selected-width Length (= -1))
   (prop _ tight-cap (? Length))
@@ -96,12 +96,7 @@
       (= (. canvas text-color) $color)
       (= (. canvas text-fill) $text-fill)
       (call (. canvas clip) content)
-      (let full (call ensure-text-layout canvas))
-      (let layout
-        (scope (if-expr abbreviated (call ensure-shorthand-layout (!! shorthand) (. content width)) full)
-          (lazy abbreviated (call abbreviates full (. content width)))
-        )
-      )
+      (let layout (call ensure-shown-text-layout))
       (call (. canvas draw-text) layout (call text-rect content layout) $text-alignment)
     )
   )
@@ -230,8 +225,12 @@
   (fn-expr + effective-font _ :get
     (call Font $font-family $font-size $font-weight $font-slant)
   )
+  (fn-do + ensure-shown-text-layout TextLayout
+    (let width (. content-bounds width))
+    (let full (call ensure-text-layout))
+    (return (if-expr (call abbreviates full width) (call ensure-shorthand-layout (!! shorthand) width) full))
+  )
   (fn-do + ensure-text-layout _
-    (param canvas Canvas)
     (let font effective-font)
     (let content-width (. content-bounds width))
     (let wrap-word (== $text-wrap (. TextWrap word)))
@@ -240,7 +239,6 @@
       (return (call ensure-tight-text-layout font content-width $text-overflow))
     )
     (blank)
-    (let ignored canvas)
     (if (not (call paint-layout-serves font wrap-word content-width))
       (call install-text-layout
         (block
