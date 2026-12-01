@@ -375,6 +375,63 @@ Exception: Markup branch host Shelf must declare markup-make-region, or extend M
         ^^^^^^^^
 ```
 
+### a row of a keyed markup loop that is only a call that reads its item
+
+```brix compile-error
+(main
+  (<> Box (id: box)
+    (for (in title (. box #titles) (keyed-by title))
+      (call make title)
+    )
+  )
+)
+
+(type + Box (is MarkupNode)
+  (prop + titles (list String))
+)
+
+(fn-do + make Box
+  (param title String)
+  (return (call Box))
+)
+```
+
+```output
+Exception: A row of a keyed loop that reads its item must be an element; put this call inside one, such as a Box
+<no file:5>
+          (call make title)
+          ^^^^^^^^^^^^^^^^^
+```
+
+### a row of a keyed markup loop that is only a call, with a name that is not found
+
+```brix compile-error
+(main
+  (<> Box (id: box)
+    (for (in title (. box #titles) (keyed-by title))
+      (call make titel title)
+    )
+  )
+)
+
+(type + Box (is MarkupNode)
+  (prop + titles (list String))
+)
+
+(fn-do + make Box
+  (param title String)
+  (param label String)
+  (return (call Box))
+)
+```
+
+```output
+Exception: Name "titel" not found; did you mean "title"?
+<no file:5>
+          (call make titel title)
+                     ^^^^^
+```
+
 ### in Brix, a member read from a value that may be null names the unwrap in Brix
 
 ```brix crash
