@@ -1674,6 +1674,9 @@ brixGuiWindowSetPresentationPending(void* ptr, bool pending) {
     }
 }
 
+extern "C" uint64_t brixGuiWindowFrameFiredNanoseconds(void* window) { return 0; }
+extern "C" void brixGuiWindowNoteFrameReady(void* window, uint64_t fired, uint64_t ready) {}
+
 extern "C" int32_t
 brixGuiWindowGetMaximumFramesPerSecond(void* window) {
     return static_cast<int32_t>([UIScreen mainScreen].maximumFramesPerSecond);
@@ -2022,6 +2025,7 @@ extern "C" double brixGuiTextInputGetFittingWidth(void* input) { return 0; }
 extern "C" double brixGuiTextInputGetFittingHeight(void* input) { return 0; }
 extern "C" double brixGuiTextInputGetFittingHeightForWidth(void* input, double width) { return 0; }
 extern "C" void brixGuiTextInputSetWraps(void* input, bool wraps) {}
+extern "C" void brixGuiTextInputSetAcceptsNewlines(void* input, bool acceptsNewlines) {}
 extern "C" void brixGuiTextInputSetSelection(void* input, const char* before, const char* selected) {}
 extern "C" void brixGuiTextInputSetPassedKeys(void* input, uint32_t keys) {}
 extern "C" void brixGuiTextInputSetLineMetrics(void* input, double lineHeight, double lineSpacing) {}
