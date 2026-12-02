@@ -13,7 +13,6 @@ from common import (BUILD, ROOT, RUNTIME_CONFIG, RUNTIME_INPUTS_NAME, RUNTIME_IN
 
 MANIFEST = os.path.join(ROOT, launcher.MANIFEST_NAME)
 RUNTIME_INPUTS = os.path.join(BUILD, RUNTIME_INPUTS_NAME)
-RUNTIME_LOCK = os.path.join(BUILD, 'runtime.lock')
 TOOLS = os.path.join(BUILD, 'tools')
 COMPILER = os.path.join(TOOLS, 'brix')
 OBJECT = COMPILER + '.o'
@@ -286,17 +285,14 @@ def runtime_current():
 
 
 def build_runtime(environment):
-    os.makedirs(BUILD, exist_ok=True)
-    with open(RUNTIME_LOCK, 'w') as file:
-        lock(file)
-        result = subprocess.run(
-            [sys.executable, RUNTIME_BUILDER, 'build', '--build', BUILD],
-            cwd=ROOT,
-            env=environment,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            universal_newlines=True,
-        )
+    result = subprocess.run(
+        [sys.executable, RUNTIME_BUILDER, 'build', '--build', BUILD],
+        cwd=ROOT,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        universal_newlines=True,
+    )
     if result.returncode != 0:
         raise Failure('Building the runtime failed:\n%s' % result.stderr.rstrip('\n'))
 

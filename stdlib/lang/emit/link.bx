@@ -12,7 +12,8 @@
 (import /unistd.h)
 
 (type + LinkPlan (is Tuple)
-  ; A link's linker command line, and the files besides the object that it reads.
+  ; A link's linker command line, and the files besides the object that it reads or that the runtime
+  ; it links was built from.
   (blank)
   (prop + arguments (list String))
   (prop + inputs (list String))
@@ -28,10 +29,10 @@
   ; always links, those whose headers the program imports, and every component they require. The
   ; target's entry in the config names its family, triple and libraries, and for Apple targets its
   ; SDK, the default SDK when it names none, or for Linux its sysroot and linker. The host's runtime
-  ; is built with the toolchain and has every component; another target's entry names its build
-  ; directory and the components built for it, and its runtime is built here when it is stale. On
-  ; the host, the runtime is the variant the environment chooses, and a sanitizer's runtime library
-  ; is linked with it.
+  ; has every component; another target's entry names its build directory and the components built
+  ; for it. A target's runtime is built here when it is stale, except a variant of the host's, which
+  ; the tools that choose it build. On the host, the runtime is the variant the environment chooses,
+  ; and a sanitizer's runtime library is linked with it.
   (let config (call runtime-config))
   (let platform (call target-config config target))
   (let variant (call runtime-variant config))
@@ -51,8 +52,9 @@
   (throw (call Error "BRIX_SANITIZER is supported only for Apple targets") (if (and (. variant sanitizer) (!= (. target object-format) .macho))))
   (blank)
   (let build-path (call (. variant build-path) (call target-build-path target platform)))
-  (if (!= (. target name) (. (call host-target) name))
-    (call build-runtime target build-path)
+  (let runtime-files (list String))
+  (if (or (!= (. target name) (. (call host-target) name)) (not (. variant is-chosen)))
+    (= runtime-files (call build-runtime target build-path))
   )
   (let components (call link-components config program target platform))
   (let family (call config-string platform "family"))
@@ -90,6 +92,7 @@
   (+= inputs (as (call runtime-config-path) String))
   (++= inputs (. linked library-files))
   (++= inputs (. linked archives))
+  (++= inputs runtime-files)
   (return (call LinkPlan arguments inputs))
 )
 

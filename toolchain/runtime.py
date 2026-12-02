@@ -13,10 +13,11 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import deps
 from checks import gc_allocation_abi
 from common import (BUILD, NANOSECONDS, ROOT, RUNTIME_CONFIG, RUNTIME_INPUTS_NAME, RUNTIME_INPUTS_VERSION, Failure,
-                    built_path, file_digest, file_entry, is_within, listing_entry, recorded_path, run_main, say, shown,
-                    xcrun)
+                    built_path, file_digest, file_entry, is_within, listing_entry, lock, recorded_path, run_main, say,
+                    shown, xcrun)
 
 CONFIG = RUNTIME_CONFIG
+LOCK_NAME = 'runtime.lock'
 HOST_FAMILY = 'macos'
 HOST_TARGETS = {'Linux': 'linux'}
 C_EXTENSIONS = ('.c', '.m')
@@ -41,12 +42,16 @@ def run(arguments):
     options = parse_arguments(arguments)
     with open(CONFIG) as file:
         config = json.load(file)
-    build = Build(config, options, os.environ)
-    if options.action == 'clean':
-        build.clean()
-        return 0
-    gc_allocation_abi.check(config)
-    return build.build()
+    root = os.path.abspath(options.build)
+    os.makedirs(root, exist_ok=True)
+    with open(os.path.join(root, LOCK_NAME), 'w') as file:
+        lock(file)
+        build = Build(config, options, os.environ)
+        if options.action == 'clean':
+            build.clean()
+            return 0
+        gc_allocation_abi.check(config)
+        return build.build()
 
 
 def target_dependencies(config, target, projects):

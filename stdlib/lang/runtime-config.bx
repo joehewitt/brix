@@ -4,6 +4,10 @@
 (import /os/file)
 (import /os/path)
 (import /os/process)
+(blank)
+(prop _ runtime-record-name _ (= "runtime.inputs.json"))
+(blank)
+(prop _ runtime-record-version _ (= 2))
 
 (fn-do + runtime-config JSON (?! Error)
   ; The project's runtime build config.
@@ -34,25 +38,104 @@
   )
 )
 
-(fn-do + build-runtime _ (?! Error)
+(fn-do + build-runtime (list String) (?! Error)
   (param target Target)
   (param build-path Path)
   ; Builds a target's runtime when it is stale, with the toolchain's runtime builder, along with
-  ; the dependencies its entry names. A toolchain without the builder has its runtimes built.
+  ; the dependencies its entry names, and gives the files the builder recorded it was built from, so
+  ; a compiler that keeps running knows to link again when they change. The host's runtime is stale
+  ; only when one of those files, or a folder that holds its sources, has changed since, as the
+  ; toolchain's launcher judges it. A toolchain without the builder has its runtimes built, and
+  ; gives no files.
   (let builder (/ toolchain-root "toolchain" "runtime.py"))
-  (return-if (if (not (. builder is-file))))
+  (return-if (call (of List String)) (if (not (. builder is-file))))
   (blank)
-  (let process
-    (call Process
-      (block
-        (arg (as builder String))
-        (arg (list "build" "--build" (as build-path String) "--target" (. target name)))
+  (let is-host (== (. target name) (. (call host-target) name)))
+  (if is-host
+    (let recorded (catch? (call read-runtime-record build-path)))
+    (if (and recorded (. recorded is-current))
+      (return (. recorded files))
+    )
+  )
+  (let arguments (list "build" "--build" (as build-path String)))
+  (if (not is-host)
+    (+= arguments "--target")
+    (+= arguments (. target name))
+  )
+  (let process (call Process (as builder String) (. ProcessStderr capture) arguments))
+  (let output (as (!! (. process stderr)) String))
+  (let status (?? (call (. process wait) null) 1))
+  (call (. process close))
+  (throw (call Error (str "Building the " (. target name) " runtime failed with status " status "\n" (call (. output trim)))) (if (!= status 0)))
+  (blank)
+  (return (?? (?. (catch? (call read-runtime-record build-path)) files) (call (of List String))))
+)
+
+(type _ RuntimeRecord (is Tuple)
+  (prop + files (list String))
+  (prop + is-current Bool)
+)
+
+(fn-do _ read-runtime-record RuntimeRecord (?! Error)
+  (param build-path Path)
+  (let text (call read-file-text (/ build-path runtime-record-name)))
+  (let record (call (. (call JSONReader "runtime record" (call parse-json text)) object)))
+  (let is-current (== (call (. ([] record "version") int)) runtime-record-version))
+  (let files (list String))
+  (for (in entry (call (. ([] record "files") items)))
+    (let fields (call (. entry items)))
+    (let path (call recorded-path (call (. ([] fields 0) string))))
+    (+= files (as path String))
+    (if (and is-current (not (call entry-matches path fields)))
+      (= is-current false)
+    )
+  )
+  (if is-current
+    (for (in entry (call (. ([] record "directories") items)))
+      (let fields (call (. entry items)))
+      (if (not (call listing-matches (call recorded-path (call (. ([] fields 0) string))) (call (. ([] fields 1) items))))
+        (= is-current false)
+        (break)
       )
     )
   )
-  (let status (?? (call (. process wait) null) 1))
-  (call (. process close))
-  (throw (call Error (str "Building the " (. target name) " runtime failed with status " status)) (if (!= status 0)))
+  (return (call RuntimeRecord files is-current))
+)
+
+(fn-do _ entry-matches Bool (?! Error)
+  (param path Path)
+  (param fields (list JSONReader))
+  (return-if false (if (== (call (. ([] fields 4) string)) "")))
+  (blank)
+  (let stat (catch? (. path stat)))
+  (return-if false (if (not stat)))
+  (blank)
+  (let modified (. stat mtime))
+  (return (and (== (. stat size) (call (. ([] fields 1) int))) (== (. modified s) (call (. ([] fields 2) int))) (== (. modified ns) (call (. ([] fields 3) int)))))
+)
+
+(fn-do _ listing-matches Bool (?! Error)
+  (param folder Path)
+  (param recorded (list JSONReader))
+  (let names (call (of List String) (in (call (. each string)) recorded)))
+  (let count 0)
+  (for (in entry (. folder entries))
+    (if (not (call (. (. entry name) starts-with) "."))
+      (return-if false (if (not (has names (. entry name)))))
+      (+= count 1)
+    )
+  )
+  (return (== count (. names length)))
+)
+
+(fn-expr _ recorded-path Path
+  (param path String)
+  (case? (call (. path starts-with) "/")
+    (call Path path)
+  )
+  (default
+    (/ toolchain-worktree path)
+  )
 )
 
 (fn-expr + runtime-file Path
