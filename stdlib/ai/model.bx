@@ -10,6 +10,11 @@
 (prop + ai-internal-turn-part _ (= "internal-turn"))
 (prop + ai-turn-diff-part _ (= "turn-diff"))
 
+(type + AITurnSpan (is Tuple)
+  (prop + before String)
+  (prop + after String)
+)
+
 (type + AITurnDiff (is Tuple)
   (prop + directory String)
   (prop + before String)
@@ -17,6 +22,12 @@
   (prop + files Int)
   (prop + additions Int)
   (prop + deletions Int)
+  (prop + spans (list AITurnSpan) (= (call (of List AITurnSpan))))
+)
+
+(fn-expr + ai-turn-diff-spans (list AITurnSpan)
+  (param diff AITurnDiff)
+  (if-expr (> (. diff spans length) 0) (. diff spans) (list (call AITurnSpan (. diff before) (. diff after))))
 )
 
 (fn-expr + ai-turn-diff-json JSON
@@ -29,6 +40,28 @@
       (entry "files" (. diff files))
       (entry "additions" (. diff additions))
       (entry "deletions" (. diff deletions))
+      (entry? "spans"
+        (only-if
+          (as
+            (call (of List JSON)
+              (in
+                (as
+                  (call (of Map String JSON)
+                    (block
+                      (entry "before" (. each before))
+                      (entry "after" (. each after))
+                    )
+                  )
+                  JSON
+                )
+                (. diff spans)
+              )
+            )
+            JSON
+          )
+          (if (> (. diff spans length) 0))
+        )
+      )
     )
   )
 )
@@ -44,7 +77,21 @@
   (let files (?? (catch? (call (. ([] fields "files") int))) 0))
   (let additions (?? (catch? (call (. ([] fields "additions") int))) 0))
   (let deletions (?? (catch? (call (. ([] fields "deletions") int))) 0))
-  (return (call AITurnDiff directory before after files additions deletions))
+  (let spans (call (of List AITurnSpan)))
+  (let raw-spans (catch? (call (. ([] fields "spans") items))))
+  (if raw-spans
+    (for (in item raw-spans)
+      (let span-fields (catch? (call (. item object))))
+      (if span-fields
+        (let span-before (catch? (call (. ([] span-fields "before") string))))
+        (let span-after (catch? (call (. ([] span-fields "after") string))))
+        (if (and span-before span-after)
+          (+= spans (call AITurnSpan span-before span-after))
+        )
+      )
+    )
+  )
+  (return (call AITurnDiff directory before after files additions deletions spans))
 )
 
 (fn-do + ai-reply-turn-diffs (list AITurnDiff)
