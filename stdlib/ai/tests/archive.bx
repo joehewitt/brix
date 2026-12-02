@@ -5,6 +5,7 @@
 (import /math/fake-random)
 (import /os/file)
 (import /os/path)
+(import /stream/aggregate)
 (import /test)
 (import /time/duration)
 (blank)
@@ -19,6 +20,8 @@
   (= cases (call (. cases then) "AI Chat Archive Round Trip" round-trip-tests))
   (= cases (call (. cases then) "AI Chat Archive Unsettled Turns" unsettled-turn-tests))
   (= cases (call (. cases then) "AI Chat Archive Damaged Files" damaged-file-tests))
+  (= cases (call (. cases then) "AI Chat Archive Done Kinds" done-kind-tests))
+  (= cases (call (. cases then) "AI Chat Archive V4 Upgrade" v4-upgrade-tests))
   (= cases (call (. cases then) "AI Chat Ids" chat-id-tests))
   (return cases)
 )
@@ -197,6 +200,185 @@
   (call (. detached active ask) "Unsaved")
   (call (. t expect) "a damaged chat list is left alone" "not a database" (call read-text database-path))
   (return t)
+)
+
+(fn-do + done-kind-tests TestCase
+  (param t TestCase)
+  (let directory (call fresh-archive-directory "done-kind"))
+  (finally
+    (inline (call clean-archive-directory directory))
+  )
+  (let database (call AIChatDatabase directory))
+  (let store (call AIChatStore (call test-services) database))
+  (let published (. store active))
+  (call (. published ask) "Published cobalt feature")
+  (let closed (call (. store new-session)))
+  (call (. closed ask) "Closed cobalt discussion")
+  (blank)
+  (call (. store mark-done) published true (. AIChatDoneKind done))
+  (call (. store mark-done) closed true (. AIChatDoneKind closed))
+  (call (. t check) "done kind is stored in memory as done" (== (. published document marks done-kind) (. AIChatDoneKind done)))
+  (call (. t check) "closed kind is stored in memory as closed" (== (. closed document marks done-kind) (. AIChatDoneKind closed)))
+  (blank)
+  (let groups (call (. database search-places) "cobalt"))
+  (call (. t expect) "search-places groups done and closed chats under done" 1 (. groups length))
+  (let done-group ([] groups 0))
+  (call (. t check) "group place is done" (== (. done-group place) (. AIChatPlace done)))
+  (call (. t expect) "both done and closed chats match search" 2 (. done-group found length))
+  (let saw-done false)
+  (let saw-closed false)
+  (for (in item (. done-group found))
+    (let has-snippet (call some (. item snippet) (:where (and (. each is-match) (== (. each text) "cobalt")))))
+    (if (== (. item summary id) (. published chat id))
+      (= saw-done (and (== (. item summary marks done-kind) (. AIChatDoneKind done)) has-snippet))
+      (else-if (== (. item summary id) (. closed chat id))
+        (= saw-closed (and (== (. item summary marks done-kind) (. AIChatDoneKind closed)) has-snippet))
+      )
+    )
+  )
+  (call (. t check) "search finds published chat with snippet" saw-done)
+  (call (. t check) "search finds closed chat with snippet" saw-closed)
+  (blank)
+  (let reopened (call AIChatStore (call test-services) (call AIChatDatabase directory)))
+  (let reopened-done (!! (call session-by-id reopened (. published chat id))))
+  (let reopened-closed (!! (call session-by-id reopened (. closed chat id))))
+  (call (. t check) "done kind persists across reopen" (and (!= (. reopened-done document marks done-at) null) (== (. reopened-done document marks done-kind) (. AIChatDoneKind done))))
+  (call (. t check) "closed kind persists across reopen" (and (!= (. reopened-closed document marks done-at) null) (== (. reopened-closed document marks done-kind) (. AIChatDoneKind closed))))
+  (blank)
+  (call (. reopened mark-done) reopened-done false)
+  (call (. t check) "unmarking done clears done-at and done-kind in memory" (and (== (. reopened-done document marks done-at) null) (== (. reopened-done document marks done-kind) null)))
+  (let after-unmark (call AIChatStore (call test-services) (call AIChatDatabase directory)))
+  (let unmarked (!! (call session-by-id after-unmark (. published chat id))))
+  (call (. t check) "unmarking done persists cleared done-at and done-kind" (and (== (. unmarked document marks done-at) null) (== (. unmarked document marks done-kind) null)))
+  (blank)
+  (call (. reopened select) reopened-closed)
+  (let marked-at (!! (. reopened-closed document marks done-at)))
+  (while (<= (call ai-chat-now) marked-at)
+    (call (. 50ms wait))
+  )
+  (call (. reopened-closed ask) "Reopen this conversation")
+  (call (. t check) "sending a new message clears done-at and done-kind in memory" (and (== (. reopened-closed document marks done-at) null) (== (. reopened-closed document marks done-kind) null)))
+  (let after-send (call AIChatStore (call test-services) (call AIChatDatabase directory)))
+  (let resent (!! (call session-by-id after-send (. closed chat id))))
+  (call (. t check) "sending a new message persists cleared done-at and done-kind" (and (== (. resent document marks done-at) null) (== (. resent document marks done-kind) null)))
+  (return t)
+)
+
+(fn-do + v4-upgrade-tests TestCase
+  (param t TestCase)
+  (let directory (call fresh-archive-directory "v4-upgrade"))
+  (finally
+    (inline (call clean-archive-directory directory))
+  )
+  (call (. directory make-directories))
+  (let database-path (/ directory "chats.db"))
+  (call alter database-path
+    (paragraph
+      "begin immediate;"
+      "create table chats ("
+      "    id text primary key,"
+      "    listed integer,"
+      "    owner text,"
+      "    service text,"
+      "    title text,"
+      "    root_branch text not null,"
+      "    is_kept integer not null,"
+      "    project text,"
+      "    sent_at integer,"
+      "    replied_at integer,"
+      "    active_at integer,"
+      "    outcome text,"
+      "    seen_at integer,"
+      "    done_at integer,"
+      "    archived_at integer,"
+      "    key integer,"
+      "    model text,"
+      "    effort text"
+      ") strict;"
+      "create table branches ("
+      "    chat text not null,"
+      "    id text not null,"
+      "    position integer not null,"
+      "    parent text,"
+      "    fork text,"
+      "    title text,"
+      "    forks integer not null,"
+      "    is_collapsed integer not null,"
+      "    prefix text not null,"
+      "    messages text not null,"
+      "    primary key (chat, id)"
+      ") strict, without rowid;"
+      "create table messages ("
+      "    chat text not null,"
+      "    id text not null,"
+      "    role text not null,"
+      "    created_at text not null,"
+      "    model text,"
+      "    finish_reason text,"
+      "    elapsed real,"
+      "    usage text,"
+      "    error text,"
+      "    primary key (chat, id)"
+      ") strict, without rowid;"
+      "create table parts ("
+      "    chat text not null,"
+      "    message text not null,"
+      "    position integer not null,"
+      "    kind text not null,"
+      "    id text not null,"
+      "    ref text,"
+      "    name text,"
+      "    flags integer not null,"
+      "    text text,"
+      "    data text,"
+      "    media text,"
+      "    signature text,"
+      "    unique (chat, message, position)"
+      ") strict;"
+      "create table search_rows ("
+      "    id integer primary key,"
+      "    chat text not null,"
+      "    message text not null,"
+      "    unique (chat, message)"
+      ") strict;"
+      "create virtual table search using fts5(text, prefix = '1 2 3', tokenize = 'unicode61 remove_diacritics 2');"
+      "insert into chats (id, listed, service, title, root_branch, is_kept, sent_at, replied_at, active_at, seen_at, done_at) values ('v4-chat', 1, 'echo', 'Older done chat', 'root', 0, 1700000000, 1700000001, 1700000001, 1700000001, 1700000010);"
+      "insert into branches (chat, id, position, forks, is_collapsed, prefix, messages) values ('v4-chat', 'root', 0, 0, 0, '[]', '[\"v4-chat:1\"]');"
+      "insert into messages (chat, id, role, created_at) values ('v4-chat', 'v4-chat:1', 'user', '2023-11-14T22:13:20Z');"
+      "insert into parts (chat, message, position, kind, id, flags, text) values ('v4-chat', 'v4-chat:1', 0, 'text', 'v4-chat:1:text', 0, 'Hello from v4');"
+      "pragma user_version = 4;"
+      "commit;"
+    )
+  )
+  (let upgraded (call AIChatStore (call test-services) (call AIChatDatabase directory)))
+  (call (. t check) "v4 database opens without error" (== (. upgraded error) null))
+  (let version (call read-version database-path))
+  (call (. t expect) "v4 database upgrades to version 5" 5 version)
+  (let preserved (!! (call session-by-id upgraded "v4-chat")))
+  (call (. t expect) "v4 row title is preserved" "Older done chat" (?? (. preserved title) ""))
+  (call (. t expect) "v4 row done-at is preserved" 1700000010 (?? (. preserved document marks done-at) 0))
+  (call (. t check) "v4 row done-kind defaults to null" (== (. preserved document marks done-kind) null))
+  (blank)
+  (call (. upgraded mark-done) preserved true (. AIChatDoneKind closed))
+  (let reopened (call AIChatStore (call test-services) (call AIChatDatabase directory)))
+  (let updated (!! (call session-by-id reopened "v4-chat")))
+  (call (. t check) "upgraded v5 database stores done-kind" (== (. updated document marks done-kind) (. AIChatDoneKind closed)))
+  (return t)
+)
+
+(fn-do _ session-by-id (? AIChatSession)
+  (param store AIChatStore)
+  (param id String)
+  (for (in session (. store sessions))
+    (return-if session (if (== (. session chat id) id)))
+  )
+  (return null)
+)
+
+(fn-do _ read-version Int
+  (param path Path)
+  (let database (use (call SQLite (str path))))
+  (return (?? (call (. database query-first) "pragma user_version" (=> (row) (call (. row int) 0))) 0))
 )
 
 (fn-expr _ test-services (list AIChatService)

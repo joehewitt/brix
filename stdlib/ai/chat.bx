@@ -126,6 +126,11 @@
   (variant archived)
 )
 
+(type + AIChatDoneKind (is Union)
+  (variant done)
+  (variant closed)
+)
+
 (type + AIChatActivity (is Tuple)
   (prop + sent-at (? Int) (= null))
   (prop + replied-at (? Int) (= null))
@@ -137,6 +142,7 @@
   (prop + seen-at (? Int) (= null))
   (prop + done-at (? Int) (= null))
   (prop + archived-at (? Int) (= null))
+  (prop + done-kind (? AIChatDoneKind) (= null))
 )
 
 (fn-do + chat-activity AIChatActivity
@@ -190,9 +196,10 @@
 (fn-expr + chat-marks-after AIChatMarks
   (param marks AIChatMarks)
   (param activity AIChatActivity)
-  (call AIChatMarks (. marks seen-at) (call kept (. marks done-at)) (call kept (. marks archived-at)))
+  (call AIChatMarks (. marks seen-at) kept-done (call kept (. marks archived-at)) (if-expr (!= kept-done null) (. marks done-kind) null))
   (where
     (lazy kept (=> ((: mark (? Int))) (if-expr (call ai-is-later (. activity sent-at) mark) null mark)))
+    (lazy kept-done (call kept (. marks done-at)))
   )
 )
 

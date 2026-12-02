@@ -57,13 +57,14 @@
   (fn-do + mark-done _
     (param session AIChatSession)
     (param is-done Bool)
+    (param kind AIChatDoneKind (= (. AIChatDoneKind done)))
     (let marks (. session document marks))
-    (= (. session document marks) (call AIChatMarks (. marks seen-at) (only-if (call ai-chat-now) (if is-done)) (. marks archived-at)))
+    (= (. session document marks) (call AIChatMarks (. marks seen-at) (only-if (call ai-chat-now) (if is-done)) (. marks archived-at) (only-if kind (if is-done))))
     (+= revision 1)
     (let target database)
     (return-if (if (not target)))
     (blank)
-    (call (. target mark-done) (. session chat id) is-done
+    (call (. target mark-done) (. session chat id) is-done kind
       (block
         (on-error (: failure Error)
           (= error (str (?? (. session title) (. session chat id)) " could not be marked: " failure))
@@ -77,7 +78,7 @@
     (let marks (. session document marks))
     (= (. session document marks)
       (scope (if-expr is-archived archived-marks (call AIChatMarks (. marks seen-at)))
-        (lazy archived-marks (call AIChatMarks (. marks seen-at) (. marks done-at) (call ai-chat-now)))
+        (lazy archived-marks (call AIChatMarks (. marks seen-at) (. marks done-at) (call ai-chat-now) (. marks done-kind)))
       )
     )
     (+= revision 1)
@@ -200,7 +201,7 @@
     (blank)
     (let at (call ai-chat-now))
     (let marks (. document marks))
-    (= (. document marks) (call AIChatMarks at (. marks done-at) (. marks archived-at)))
+    (= (. document marks) (call AIChatMarks at (. marks done-at) (. marks archived-at) (. marks done-kind)))
     (+= revision 1)
     (let target database)
     (return-if (if (not target)))

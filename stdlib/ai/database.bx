@@ -10,7 +10,7 @@
 (import /time/timestamp)
 (import /units)
 (blank)
-(prop _ ai-database-version _ (= 4))
+(prop _ ai-database-version _ (= 5))
 (prop _ ai-database-name _ (= "chats.db"))
 (prop _ ai-part-mark _ (= 1))
 (prop _ ai-part-raw-data _ (= 2))
@@ -25,7 +25,7 @@
 (prop _ ai-database-columns _
   (=
     (paragraph
-      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at, model, effort"
+      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at, model, effort, done_kind"
     )
   )
 )
@@ -289,10 +289,18 @@
   (fn-do + mark-done _ (?! Error)
     (param id String)
     (param is-done Bool)
+    (param kind AIChatDoneKind (= (. AIChatDoneKind done)))
     (let database (call opened false))
     (return-if (if (not database)))
     (blank)
-    (call (. database execute) "update chats set done_at = ?2 where id = ?1" id (only-if (call ai-chat-now) (if is-done)))
+    (call (. database execute)
+      (block
+        (arg "update chats set done_at = ?2, done_kind = ?3 where id = ?1")
+        (arg id)
+        (arg (only-if (call ai-chat-now) (if is-done)))
+        (arg (only-if (call encode-done-kind kind) (if is-done)))
+      )
+    )
     (call announce id)
   )
   (fn-do + mark-archived _ (?! Error)
@@ -305,7 +313,7 @@
       (call (. database execute) "update chats set archived_at = ?2 where id = ?1" id (call ai-chat-now))
     )
     (default
-      (call (. database execute) "update chats set archived_at = null, done_at = null where id = ?1" id)
+      (call (. database execute) "update chats set archived_at = null, done_at = null, done_kind = null where id = ?1" id)
     )
     (call announce id)
   )
@@ -536,7 +544,7 @@
     (let keys (call (of List Int)))
     (while (call (. rows step))
       (+= summaries (call summary-row (. rows row) branches))
-      (+= keys (?? (call (. rows row optional-int) 14) 0))
+      (+= keys (?? (call (. rows row optional-int) 15) 0))
     )
     (let snippets
       (block
@@ -820,6 +828,9 @@
   (if (and (> version 0) (< version 4))
     (call (. database execute-script) (call ai-database-add-choices))
   )
+  (if (and (> version 0) (< version 5))
+    (call (. database execute-script) (call ai-database-add-done-kind))
+  )
   (call (. database execute-script) "pragma synchronous = normal")
   (return (or (== version 1) (== version 2)))
 )
@@ -976,7 +987,31 @@
         )
       )
     )
-    (lazy marks (call AIChatMarks (call (. row optional-int) 9) (call (. row optional-int) 10) (call (. row optional-int) 11)))
+    (lazy marks (call AIChatMarks (call (. row optional-int) 9) (call (. row optional-int) 10) (call (. row optional-int) 11) (call decode-done-kind (call (. row optional-string) 14))))
+  )
+)
+
+(fn-expr _ encode-done-kind String
+  (param kind AIChatDoneKind)
+  (match kind
+    (case (. AIChatDoneKind done)
+      "done"
+    )
+    (case (. AIChatDoneKind closed)
+      "closed"
+    )
+  )
+)
+
+(fn-expr _ decode-done-kind (? AIChatDoneKind)
+  (param text (? String))
+  (match? text
+    (case= "done"
+      (. AIChatDoneKind done)
+    )
+    (case= "closed"
+      (. AIChatDoneKind closed)
+    )
   )
 )
 
@@ -1122,7 +1157,8 @@
     "    archived_at integer,"
     "    key integer,"
     "    model text,"
-    "    effort text"
+    "    effort text,"
+    "    done_kind text"
     ") strict;"
     "create table if not exists branches ("
     "    chat text not null,"
@@ -1165,7 +1201,7 @@
     "    unique (chat, message, position)"
     ") strict;"
     (str (call ai-database-indexes))
-    "pragma user_version = 4;"
+    "pragma user_version = 5;"
     "commit;"
   )
 )
@@ -1208,6 +1244,15 @@
   )
 )
 
+(fn-expr _ ai-database-add-done-kind _
+  (paragraph
+    "begin immediate;"
+    "alter table chats add column done_kind text;"
+    "pragma user_version = 5;"
+    "commit;"
+  )
+)
+
 (fn-expr _ ai-database-indexes _
   (paragraph
     "create index if not exists chats_by_owner on chats (owner, archived_at);"
@@ -1243,6 +1288,7 @@
     "    model = excluded.model,"
     "    effort = excluded.effort,"
     "    done_at = iif(excluded.sent_at > chats.done_at, null, chats.done_at),"
+    "    done_kind = iif(excluded.sent_at > chats.done_at, null, chats.done_kind),"
     "    archived_at = iif(excluded.sent_at > chats.archived_at, null, chats.archived_at)"
   )
 )
