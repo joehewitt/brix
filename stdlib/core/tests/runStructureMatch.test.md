@@ -1885,6 +1885,23 @@ Exception: "n" is bound by the alternative before this one but not by this one; 
                              ^^
 ```
 
+### A name one alternative of a loop's header binds is bound by the others too, since the body reads it whichever alternative an item takes.
+
+```brix crash
+(main
+  (for (in (| (| (tuple 0 z) (tuple 1 _))) (list (tuple 1 5) (tuple 0 6)))
+    (print (str "z " z))
+  )
+)
+```
+
+```output
+Exception: "z" is bound by the alternative before this one but not by this one; bind it in each alternative
+<no file:3>
+      (for (in (| (| (tuple 0 z) (tuple 1 _))) (list (tuple 1 5) (tuple 0 6)))
+                                 ^^^^^^^^^^^
+```
+
 ### A pattern binds a name once; one written twice in it is an error, not a test that the two places are equal.
 
 ```brix crash

@@ -255,12 +255,14 @@
     (param id SyntaxId)
     (param pattern SyntaxId)
     (param want Want (= (call Want)))
+    (param header Bool (= false))
     ; The type a match's arms give, joined, each arm checked against the subject. A match written as
     ; a statement is one for its own arms alone, and runs them as steps, so a match standing as a
     ; step in one of them is a statement too. Arms of conditions alone with no else, where a type is
     ; expected that is no optional, give an optional of it, which whatever expects it converts. An
     ; integer an arm gives written with no suffix takes the type expected, or with none expected,
-    ; the type of the first arm that gives one written with one.
+    ; the type of the first arm that gives one written with one. The pattern of a loop's header is
+    ; typed as arms too (`header`).
     (let expected arms-expected)
     (= arms-expected no-type)
     (let subject (. matching subject))
@@ -279,6 +281,7 @@
           (arg (call (. tree is-alternative) pattern))
           (arg no-slot)
           (arg 0)
+          (arg header)
         )
       )
     )
@@ -738,24 +741,32 @@
     ; test gave, so what the condition calls is recorded once. An arm whose value is a case named by
     ; its symbol alone, where a type is expected of the match, gives the case of that type where it
     ; can (`armed-symbol`). The body of an arm that runs as markup content (`content-arms`) gives
-    ; the element its lines, and the match nothing.
+    ; the element its lines, and the match nothing. In a loop's header, two alternatives neither of
+    ; which is an arm share a slot for each name, so they bind the same names, as a pattern's do.
     (if (== id 0)
       (return false)
     )
     (match ([] (. tree nodes) id)
       (case (call .node-type-or row)
+        (let shared (and (. arming header) (not (or (call (. tree is-arm) (. row left)) (call (. tree is-arm) (. row right))))))
         (let left (call collect-arms (. row left) subject))
+        (let left-types (if-expr shared (call alternative-types (. row left)) (call (of List TypeId))))
+        (let right false)
         (if (or (not (call fails-present (. row left))) untyped (not (call (. types is-optional) subject)))
-          (let right (call collect-arms (. row right) subject))
-          (return (or left right))
+          (= right (call collect-arms (. row right) subject))
+          (else
+            (call (. facts set-plan) instance id .plan-present-after)
+            (call (. narrowing narrow-condition) (. matching case) true)
+            (= arming (= (. arming present-depth) (+ (. arming present-depth) 1)))
+            (= right (call collect-arms (. row right) (call (. types optional-inner) subject)))
+            (= arming (= (. arming present-depth) (- (. arming present-depth) 1)))
+          )
         )
         (lazy untyped (or (== subject no-type) (== subject invalid-type)))
-        (call (. facts set-plan) instance id .plan-present-after)
-        (call (. narrowing narrow-condition) (. matching case) true)
-        (= arming (= (. arming present-depth) (+ (. arming present-depth) 1)))
-        (let present (call collect-arms (. row right) (call (. types optional-inner) subject)))
-        (= arming (= (. arming present-depth) (- (. arming present-depth) 1)))
-        (return (or left present))
+        (if shared
+          (call check-alternative-names (. row left) left-types (. row right))
+        )
+        (return (or left right))
       )
       (case (call .node-type-transform row)
         (let is-else (call (. tree pattern-is-else) (. row pattern)))
@@ -1058,16 +1069,9 @@
       )
       (case (call .node-type-or row)
         (call check-alternative (. row left) subject)
-        (let left-slots (list SlotId))
-        (let left-types (list TypeId))
-        (call alternative-slots (. row left) left-slots)
-        (for (in slot left-slots)
-          (+= left-types (call (. frame known) slot))
-        )
+        (let left-types (call alternative-types (. row left)))
         (call check-alternative (. row right) subject)
-        (let right-slots (list SlotId))
-        (call alternative-slots (. row right) right-slots)
-        (call check-alternative-names (. row left) left-slots left-types (. row right) right-slots)
+        (call check-alternative-names (. row left) left-types (. row right))
       )
       (case (call .node-type-panic row)
         (call check-pattern (. row pattern) subject)
@@ -1326,10 +1330,10 @@
     )
     (call check-pattern pattern subject)
   )
-  (fn-do _ alternative-slots _
+  (fn-do _ alternative-slots (list SlotId)
     (param pattern SyntaxId)
-    (param slots (list SlotId))
     ; The locals an alternative of a pattern binds, each once.
+    (let slots (list SlotId))
     (for (in id (.. (call (. tree subtree-start) pattern) pattern))
       (let resolution (call (. bindings resolution-of) (. frame binding) id))
       (let declares (!= (/and/ (. resolution flags) (. ResolutionFlag resolution-declares)) 0))
@@ -1337,15 +1341,26 @@
         (+= slots (. resolution slot))
       )
     )
+    (return slots)
+  )
+  (fn-do _ alternative-types (list TypeId)
+    (param pattern SyntaxId)
+    ; What is known of each local an alternative binds once it is typed, in the order
+    ; `alternative-slots` gives them.
+    (let known (list TypeId))
+    (for (in slot (call alternative-slots pattern))
+      (+= known (call (. frame known) slot))
+    )
+    (return known)
   )
   (fn-do _ check-alternative-names _
     (param left SyntaxId)
-    (param left-slots (list SlotId))
     (param left-types (list TypeId))
     (param right SyntaxId)
-    (param right-slots (list SlotId))
     ; The alternatives of `| a | b` bind the same names, each of one type, since the arm reads the
     ; names whichever alternative matched.
+    (let left-slots (call alternative-slots left))
+    (let right-slots (call alternative-slots right))
     (for (in position (..< 0 (. left-slots length)))
       (let slot ([] left-slots position))
       (let name (. ([] (. bindings slots) slot) name text))
