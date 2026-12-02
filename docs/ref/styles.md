@@ -731,7 +731,8 @@ its instances made with markup, in the order of [Which rules apply](#which-rules
   It takes no parameter, a sheet cannot declare one, and `•` cannot name it. Today it takes effect
   only in a program that loads `/core/style`, which a module that declares a style sheet does.
 - **A class's `content`** can set defaults too: assignments on its root `(<> This …)` are at the
-  defaults layer.
+  defaults layer. Where one reads an element the content names, the root's defaults are applied
+  once the content has made its elements.
 
 ## Reading style values
 

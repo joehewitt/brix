@@ -473,6 +473,59 @@ node TextStyle seg=owned gen=1 mask=3 ink=13 bold=1
 node TextStyle seg=owned gen=1 mask=3 ink=2 bold=1
 ```
 
+### A root <This> style declaration that reads an element the content names below it is applied once the content has run, and follows that element's tracked state.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> BatchDemo (id: demo)
+    (<> Fancy (id: fancy))
+  )
+  (blank)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (call style-computed-snapshot fancy))
+  (= (. fancy stats blank) false)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (call style-computed-snapshot fancy))
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TextStyle (is Style)
+  (prop + ink I64 (= 7))
+)
+
+(type + Stats (is Box)
+  (prop + blank _ (= true))
+)
+
+(type + Fancy (is Box)
+  (using TextStyle)
+  (content
+    (<> This
+      (= ink (if-expr (. stats #blank) 1 2))
+      (<> Stats (id: stats))
+    )
+  )
+)
+```
+
+```output
+node TextStyle seg=owned gen=1 mask=1 ink=1
+node TextStyle seg=owned gen=2 mask=1 ink=2
+```
+
 ### Attributes authored on a node inside component content override that node's own class defaults; they sit on the content layer between class defaults and style-sheet rules.
 
 ```brix

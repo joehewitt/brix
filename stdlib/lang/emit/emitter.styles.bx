@@ -2981,18 +2981,20 @@
   )
   (fn-do + apply-style-defaults _
     (param level TypeId)
+    (param after-markup Bool)
     ; The style defaults of a class of the object a constructor has made, which its rule `• This`
     ; declares at the defaults layer, applied once the class's rules have run: at a site of their
     ; own, which is then made ready, in the module that writes the rule; then the rules its root
     ; `<This` applies, which share one site, made ready after the last. A rule that declares no
-    ; style has no site, and only sets the properties it names.
+    ; style has no site, and only sets the properties it names. Those `after-markup` are applied
+    ; apart, once the markup has run (`apply-markup-style-defaults`).
     (let association (call make-operand .operand-void 0))
     (let place (call (. tables first-application) (. unit instance)))
     (let began (. U32 max))
     (while (!= place (. U32 max))
       (let application ([] (. facts style-applications) place))
       (let next (call (. tables next-application) place))
-      (if (call is-default application level)
+      (if (and (call is-default application level) (== (. application after-markup) after-markup))
         (let row (call (. facts style-site-of) (. unit instance) (. application module) (. application site)))
         (let number (if-expr row (. row number) (. U32 max)))
         (if (!= number began)
@@ -3022,12 +3024,24 @@
     ; its applications on, is applied at the same site as `application`, and so shares its site.
     (while (!= place (. U32 max))
       (let later ([] (. facts style-applications) place))
-      (if (call is-default later level)
+      (if (and (call is-default later level) (== (. later after-markup) (. application after-markup)))
         (return (and (== (. later module) (. application module)) (== (. later site) (. application site))))
       )
       (= place (call (. tables next-application) place))
     )
     (return false)
+  )
+  (fn-do + apply-markup-style-defaults _
+    (param type TypeId)
+    (let chain (list TypeId))
+    (let level (? TypeId) type)
+    (while (and level (call (. tables is-class) level))
+      (+= chain level)
+      (= level (call (. types base-of) level))
+    )
+    (for (in index (..< 0 (. chain length)))
+      (call apply-style-defaults ([] chain (- (. chain length) 1 index)) true)
+    )
   )
   (fn-do + apply-class-rule _
     (param rule ClassRule)
