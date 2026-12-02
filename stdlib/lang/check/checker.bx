@@ -534,32 +534,39 @@
     )
     (return callee)
   )
-  (fn-do + lambda-fit TypeId
+  (fn-do + lambda-fit LambdaFit
     (param closure TypeId)
     (param args (of ImmutableArray TypeId ArenaBacking))
     ; The type a closure returns for the arguments a candidate of a call would pass it, or the
     ; invalid type when its body does not type with them: that candidate is not the one, and what
-    ; the body got wrong under it is not reported. A body that was refused says nothing of the
-    ; candidate, so the function being typed is refused with it.
+    ; the body got wrong under it is not reported. A type the body names that names nothing is
+    ; wrong under every candidate, so it is reported and stops the call. A body that was refused
+    ; says nothing of the candidate, so the function being typed is refused with it.
     (let diagnosed (. facts diagnostics length))
     (let callee (call demand-lambda closure args))
     (if (== callee no-instance)
-      (return invalid-type)
+      (return (call LambdaFit))
     )
     (call demand-errors callee)
-    (let declined (call (. facts declined-since) diagnosed callee))
-    (if (call (. facts drop-diagnostics) diagnosed callee)
-      (call (. instances set-returns) callee invalid-type no-type .return-failed)
-      (if declined
-        (call decline (. frame declaration syntax))
+    (if (!= (. facts diagnostics length) diagnosed)
+      (let declined (call (. facts declined-since) diagnosed callee))
+      (if (call (. facts drop-diagnostics) diagnosed callee (call (. program store-atom) "Type not found"))
+        (call (. instances set-returns) callee invalid-type no-type .return-failed)
+        (if declined
+          (call decline (. frame declaration syntax))
+        )
       )
-      (return invalid-type)
     )
     (let signature ([] (. instances signatures) callee))
     (if (== (. signature return-state) .return-pending)
-      (return invalid-type)
+      (return (call LambdaFit))
     )
-    (return (. signature returns))
+    (if (!= (. signature return-state) .return-failed)
+      (return (call LambdaFit (. signature returns)))
+    )
+    (let unfound (call (. facts stated) callee (call (. program store-atom) "Type not found")))
+    (return-if (call LambdaFit (. signature returns)) (if (not unfound)))
+    (return (call LambdaFit (. signature returns) (. unfound module) (. unfound syntax)))
   )
   (fn-do + binding-return BoundReturn
     (param binding TypeId)

@@ -1787,6 +1787,29 @@ Exception: Type "Arena" not found; it is declared in /core/arena, which this mod
 ```
 
 ```brix crash
+(type _ Holder (is Tuple)
+  (prop + view (fn-type Bool))
+)
+
+(main
+  (let holder (call Holder (=> () (call take null))))
+  (print (call (. holder view)))
+)
+
+(fn-expr _ take Bool
+  (param value (? Arena))
+  (== value null)
+)
+```
+
+```output
+Exception: Type "Arena" not found; it is declared in /core/arena, which this module does not import. Add the import /core/arena
+<no file:12>
+      (param value (? Arena))
+                      ^^^^^
+```
+
+```brix crash
 (prop _ size (? Arena) (= null))
 (blank)
 
