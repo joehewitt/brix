@@ -2726,6 +2726,79 @@ X;x;
 y;X;x;
 ```
 
+### A call that is a line of an element in a keyed row, given an element whose attribute reads the row's item, is not given again: the attribute follows the item its key comes to hold.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> Demo (id: demo)
+    (for (in item (. demo #items) (keyed-by (. item id)))
+      (<> Box
+        (call wrap
+          (block
+            (arg (<> Text (= text (. item text))))
+          )
+        )
+      )
+    )
+  )
+  (blank)
+  (let region (!! (. demo %first-child)))
+  (let first (!! (. (!! (. region %first-child)) %first-child)))
+  (print (call row-texts demo))
+  (= ([] (. demo items) 0) (call RowData "a" "Z"))
+  (print (call row-texts demo))
+  (print (if-expr (== first (!! (. (!! (. region %first-child)) %first-child))) "kept" "made again"))
+  (+= (. demo items) (call RowData "c" "C"))
+  (print (call row-texts demo))
+)
+
+(fn-expr + wrap Box
+  (param inner Box)
+  inner
+)
+
+(fn-do + row-texts String
+  (param demo Demo)
+  (let parts (list String) (call (of List String)))
+  (for (in row (. (!! (. demo %first-child)) children))
+    (for (in child (. row children))
+      (+= parts (. (as child Text) text))
+    )
+  )
+  (return (call (. "," join) parts))
+)
+
+(type + Text (is Box)
+  (prop + text String (= ""))
+)
+
+(type + RowData
+  (prop + id String)
+  (prop + text String)
+  (fn-do + This _
+    (param id String)
+    (param text String)
+  )
+)
+
+(type + Demo (is Box)
+  (prop + items (list RowData))
+  (fn-do + This _
+    (= items (call (of List RowData) (list (call RowData "a" "A") (call RowData "b" "B"))))
+  )
+)
+```
+
+```output
+A,B
+Z,B
+kept
+Z,B,C
+```
+
 ### An item of a keyed loop read untracked for its key and tracked in its body updates when the tracked property changes.
 
 ```brix
