@@ -747,12 +747,30 @@
           (lazy plain-probe (or (== (. call form) .call-probe) (== (. call form) .call-probe-head)))
         )
       )
-      (if (and (not probes) (not (call (. facts answers-in-place) instance (. call syntax))))
+      (if (and (not probes) (not (call (. facts answers-in-place) instance (. call syntax))) (not (call keeps-properties (. call callee))))
         (return true)
       )
       (= position (call (. facts prior-call) position))
     )
     (return false)
+  )
+  (fn-expr + keeps-properties Bool
+    (param callee InstanceId)
+    (and (!= callee no-instance) (== (. row module) (. text module)) joins)
+    (where
+      (lazy row ([] (. instances rows) callee))
+      (lazy text (call (. types type-decl) .string))
+      (lazy joins
+        (match ([] (. ([] (. program modules) (. row module)) decls) (. row decl))
+          (case (call .decl-function fn)
+            (and (== (. fn owner) (. text decl)) (== (. fn name) (. types concat-atom)))
+          )
+          (default
+            false
+          )
+        )
+      )
+    )
   )
   (fn-do _ converts-since Bool
     (param start Size)

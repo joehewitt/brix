@@ -3717,6 +3717,37 @@ true
 2
 ```
 
+### Joining texts in `str` changes no property, so what a test found of a property holds past each piece, read with `#` or not.
+
+```brix
+(main
+  (let row (call Row))
+  (print (. row tip))
+  (= (. row alert) (call Alert "Task" "needs you"))
+  (print (. row tip))
+  (print (call (. row line)))
+)
+
+(type + Alert (is Tuple)
+  (prop + title String)
+  (prop + text String)
+)
+
+(type + Row
+  (prop + alert (? Alert) (= null))
+  (prop + tip _ (= (if-expr (!= #alert null) (str (. #alert title) ": " (. #alert text)) "none")))
+  (fn-expr + line String
+    (if-expr alert (str (. alert text) " (" (. alert title) ")") "none")
+  )
+)
+```
+
+```output
+none
+Task: needs you
+needs you (Task)
+```
+
 ### A row of a table read at an index is read in place, with no call, so what a test found of a property holds past it.
 
 ```brix

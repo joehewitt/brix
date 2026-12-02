@@ -172,6 +172,59 @@ Exception: Property "length" is read from String?, which may be null; unwrap it 
              ^^^^^^^^^^^^^^^
 ```
 
+### property of an optional read in a property's value
+
+```brix crash
+(main
+  (let row (call Row))
+  (print (. row tip))
+)
+
+(type + Alert (is Tuple)
+  (prop + text String)
+)
+
+(type + Row
+  (prop + alert (? Alert) (= null))
+  (prop + tip String (= (. alert text)))
+)
+```
+
+```output
+Exception: Property "text" is read from Alert?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:13>
+      (prop + tip String (= (. alert text)))
+                            ^^^^^^^^^^^^^^
+```
+
+### property of an optional a test narrowed, read after a conversion that runs code
+
+```brix crash
+(main
+  (let row (call Row))
+  (print (call (. row line)))
+)
+
+(type + Alert (is Tuple)
+  (prop + n Int)
+  (prop + text String)
+)
+
+(type + Row
+  (prop + alert (? Alert) (= null))
+  (fn-expr + line String
+    (if-expr (!= alert null) (str (as (. alert n) String) (. alert text)) "")
+  )
+)
+```
+
+```output
+Exception: Property "alert" was tested earlier, but code ran since that may change it, so the test no longer holds here; bind the property to a local before testing it, and read the local
+<no file:15>
+        (if-expr (!= alert null) (str (as (. alert n) String) (. alert text)) "")
+                                                                 ^^^^^
+```
+
 ### method of an optional
 
 ```brix crash

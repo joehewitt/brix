@@ -7436,7 +7436,7 @@
     ; write of a style, which ends what is known of properties as a call does, a call the compiler
     ; answers with no call of its own (`answers-in-place`), and a store to a property of an object
     ; read from a local or the receiver (`forget-store-root`). Anything else leaves what is known in
-    ; doubt, and a property read in doubt is declined.
+    ; doubt, and a property read in doubt is an error.
     (match? ([] (. tree nodes) id)
       (case .node-integer-syntax
         (return false)
@@ -7495,6 +7495,14 @@
         )
         (if (and (call is-type-test (. row op)) (== (call (. facts plan-of) instance id) .plan-is) (call tests-type (. row rhs)))
           (return false)
+        )
+        (if (and (or (== (. row op) .concat-string-op) (== (. row op) .concat-op)) joined)
+          (return false)
+        )
+        (lazy joined
+          (scope (and (!= fact no-fact) (call (. frame keeps-properties) (. ([] (. facts calls) fact) callee)))
+            (lazy fact (call (. facts own-call) instance id))
+          )
         )
         (let branches
           (scope (or short-circuits (== (. row op) .if-op) (== (. row op) .else-op))
@@ -9304,6 +9312,16 @@
     (param id SyntaxId)
     (call (. frame diagnose) id .not-supported)
   )
+  (fn-do _ refuse-doubted-read _
+    (param id SyntaxId)
+    (param name Atom)
+    (let message
+      (paragraph
+        (str "Property \"" (. name text) "\" was tested earlier, but code ran since that may change it, so the test no longer holds here; bind the property to a local before testing it, and read the local")
+      )
+    )
+    (call (. frame diagnose) id .stated (call (. program store-atom) message))
+  )
   (fn-do _ infer-integer TypeId
     (param id SyntaxId)
     (param text String)
@@ -10851,7 +10869,7 @@
     )
     (let resolution (call (. bindings resolution-of) (. frame binding) id))
     (if (and (== (. resolution kind) .resolve-member) (call (. frame is-doubted) (call member-key (. resolution module) (. resolution decl))))
-      (call decline id)
+      (call refuse-doubted-read id name)
       (return (call Found invalid-type))
     )
     (if (and (== (. resolution kind) .resolve-member) (. frame members-narrowed))
@@ -11200,7 +11218,7 @@
       (call decline id)
       (return (call Found invalid-type))
     )
-    (call (. frame diagnose) id .property-not-found name)
+    (call (. frame diagnose) id .property-not-found name receiver)
     (return (call Found invalid-type))
   )
   (fn-expr _ is-batch-flush Bool
@@ -14393,7 +14411,7 @@
       (if (!= lhs (. types string-type))
         (call (. conversions convert) id left lhs (. types string-type) .reason-operator)
       )
-      (call (. calls concat-call) id right rhs)
+      (call (. calls concat-call) id right rhs (and (== lhs (. types string-type)) (== rhs (. types string-type))))
       (return (. types string-type))
     )
     (let lhs-value (if-expr (call (. types is-optional) lhs) (call (. types optional-inner) lhs) lhs))
@@ -16752,7 +16770,7 @@
       )
       (if (and key (call (. frame is-doubted) key))
         (if (not (call (. want asks) .want-store))
-          (call decline id)
+          (call refuse-doubted-read id name)
           (return (call Found invalid-type))
         )
         (= doubted true)
