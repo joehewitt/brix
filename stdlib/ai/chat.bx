@@ -647,12 +647,12 @@
 (fn-expr + chat-request-messages (list AIMessage) (?! AIError)
   (param chat AIChat)
   (param branch-id String)
-  (in (call AIMessage (. each role) (call chat-request-parts (. each parts))) (call chat-transcript chat branch-id) (when (. each joins-request)))
+  (in (call AIMessage (. each role) (call chat-request-parts (. each parts))) (call chat-transcript chat branch-id) (when (and (. each joins-request) (> (. (call chat-request-parts (. each parts)) length) 0))))
 )
 
-(fn-expr _ chat-request-parts (list AIMessagePart)
+(fn-expr + chat-request-parts (list AIMessagePart)
   (param parts (list AIMessagePart))
-  (call (of List AIMessagePart) (in each parts (when (not (call chat-part-is-internal each)))))
+  (call (of List AIMessagePart) (in each parts (when (not (call chat-part-is-ui-only each)))))
 )
 
 (fn-do + chat-next-message-number Size
@@ -726,6 +726,18 @@
 (fn-expr _ chat-part-is-internal Bool
   (param part AIMessagePart)
   (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-internal-turn-part))
+)
+
+(fn-expr _ chat-part-is-ui-only Bool
+  (param part AIMessagePart)
+  (match part
+    (case (: extension AIExtensionPart)
+      (or (== (. extension part-type) ai-internal-turn-part) (== (. extension part-type) ai-turn-diff-part) (== (. extension part-type) ai-merge-diff-part))
+    )
+    (default
+      false
+    )
+  )
 )
 
 (fn-do _ chat-compaction-floor Size
