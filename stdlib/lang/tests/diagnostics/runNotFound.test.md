@@ -17,6 +17,41 @@ Exception: Type "Bitmap" not found; it is declared in /core/bitmap, which this m
                    ^^^^^^
 ```
 
+### type arguments given to an imported type that takes none
+
+```brix crash
+(import /core/markup)
+(blank)
+
+(main
+  (let shelf (call Shelf))
+)
+
+(type + Shelf (is (of MarkupNode Shelf)))
+```
+
+```output
+Exception: Type "MarkupNode" takes no type arguments; write MarkupNode alone
+<no file:9>
+    (type + Shelf (is (of MarkupNode Shelf)))
+                      ^^^^^^^^^^^^^^^^^^^^^
+```
+
+### more type arguments than a type takes
+
+```brix crash
+(main
+  (let items (of List Int Int Int) (list))
+)
+```
+
+```output
+Exception: Type "List" takes at most 2 type arguments, and 3 are given
+<no file:3>
+      (let items (of List Int Int Int) (list))
+                 ^^^^^^^^^^^^^^^^^^^^^
+```
+
 ### misspelled local
 
 ```brix crash
