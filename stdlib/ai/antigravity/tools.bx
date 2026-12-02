@@ -7,8 +7,8 @@
 
 (fn-expr + antigravity-tool-title (? String)
   (param call AIToolCallPart)
-  (case? (and title (> (. title length) 0))
-    title
+  (case? (and summary (> (. summary length) 0))
+    summary
   )
   (default
     (match (. call tool-name)
@@ -27,14 +27,21 @@
       (case= "search_web"
         (str "Search " (?? (call ai-argument arguments "query") "the web"))
       )
+      (case? (call (. it starts-with) "mcp_")
+        (call antigravity-mcp-title it)
+      )
+      (case? (and title (> (. title length) 0))
+        title
+      )
       (default
-        (call antigravity-mcp-title (. call tool-name))
+        it
       )
     )
   )
   (where
     (lazy arguments (. call arguments))
-    (lazy title (call ai-argument arguments antigravity-title-field))
+    (lazy summary (call antigravity-first-line (call ai-argument arguments "toolSummary")))
+    (lazy title (call antigravity-first-line (call ai-argument arguments antigravity-title-field)))
   )
 )
 
@@ -138,7 +145,7 @@
 (fn-expr _ antigravity-mcp-title String
   (param name String)
   (case? (and (>= (. parts length) 3) (== ([] parts 0) "mcp"))
-    (str ([] parts 1) ": " ([] parts 2))
+    (str ([] parts 1) ": " (call (. "_" join) ([] parts (..< 2 (. parts length)))))
   )
   (default
     name
