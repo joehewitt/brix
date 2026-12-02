@@ -182,3 +182,25 @@ Exception: Kind.b is an enum value, not a union case; match it with "(case= .b â
         (case .b (print "b"))
               ^^
 ```
+
+### a text pattern that chooses between texts names the grammar to write
+
+```brix crash
+(main
+  (match "notes.txt"
+    (case (all (| "notes" "todo") ...rest)
+      (print rest)
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+```
+
+```output
+Exception: A text pattern holds only texts, names given texts and one rest; to choose between texts or test a part, write a grammar, as in "(~ (seq (| "a" "b") (: rest (* .))) â€¦)"
+<no file:4>
+        (case (all (| "notes" "todo") ...rest)
+                   ^^^^^^^^^^^^^^^^^^
+```

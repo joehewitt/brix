@@ -204,7 +204,8 @@
   ; The pattern the walker emits. `failing` is the block a test that fails goes to, and
   ; `exact-class` says a class test there passes the class alone, no subclass of it. `testing` says
   ; the pattern only tests its subject, as an `is` does, and binds nothing; `declaring` that the
-  ; names it binds are locals of a declaration or of the header of a loop, and `tested` is the
+  ; names it binds are locals of a declaration or of the header of a loop, and `rejoins` that it is
+  ; an alternative after the first, whose locals are the cells the first gave them. `tested` is the
   ; expression a test reads its subject from, or none. `arm-it` is the slot `it`
   ; names in the arm being emitted. `case-subject` is the subject of the match whose arms are
   ; emitted: `checks-row` says the type pass checked it as a row of a table, `checked-row` is its
@@ -216,6 +217,7 @@
   (prop + testing Bool)
   (prop + tested SyntaxId (= 0))
   (prop + declaring Bool)
+  (prop + rejoins Bool)
   (prop + arm-it SlotId (= no-slot))
   (prop + read-in-place SyntaxId (= 0))
   (prop + case-subject SyntaxId (= 0))
@@ -18355,8 +18357,9 @@
     ; cell, since nothing assigns it, or, where nested functions capture it, the place the
     ; environment that holds it has for it. One the program tracks has no shape here. A pattern
     ; that only tests binds nothing. The name of a pattern a declaration
-    ; is written with is a local: it gets its cell here, and the value is stored there, or in
-    ; the environment of a function that yields, which keeps its locals from step to step.
+    ; is written with is a local: it gets its cell here, unless an alternative before it gave it
+    ; one, and the value is stored there, or in the environment of a function that yields, which
+    ; keeps its locals from step to step.
     (if (. matching testing)
       (return)
     )
@@ -18388,7 +18391,9 @@
       (if (call is-captured (. resolution slot))
         (call keep-captured (. resolution slot) (. value operand) type name)
         (else-if (!= layout void-layout)
-          (= ([] (. unit cells) place) (call (. ir add-local) layout (!= (/and/ (. row flags) (. SlotFlag slot-address-taken)) 0)))
+          (if (or (not (. matching rejoins)) (== ([] (. unit cells) place) no-local))
+            (= ([] (. unit cells) place) (call (. ir add-local) layout (!= (/and/ (. row flags) (. SlotFlag slot-address-taken)) 0)))
+          )
           (call store-local ([] (. unit cells) place) (. value operand) name)
         )
       )

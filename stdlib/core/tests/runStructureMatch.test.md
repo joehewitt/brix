@@ -4197,6 +4197,85 @@ scalar
 scalar
 ```
 
+### Alternatives written inside an entry of a map pattern are tried in turn
+
+```brix
+(main
+  (print (call kind-of "a"))
+  (print (call kind-of "b"))
+  (print (call kind-of "c"))
+)
+
+(fn-do _ kind-of String
+  (param name String)
+  (let fields (call (of Map String String)))
+  (= ([] fields "type") name)
+  (match fields
+    (case (list (= "type" (| "a" "b")))
+      (return "one of them")
+    )
+    (default
+      (return "something else")
+    )
+  )
+)
+```
+
+```output
+one of them
+one of them
+something else
+```
+
+### Alternatives written inside an item of a list pattern bind one name, which the alternative taken fills
+
+```brix
+(main
+  (for (in pair (list (tuple 0 5) (tuple 6 0) (tuple 7 7)))
+    (print (call other pair))
+  )
+)
+
+(fn-expr _ other Int
+  (param pair (tuple Int Int))
+  (match (list pair)
+    (case (list (| (tuple 0 z) (tuple z 0)))
+      z
+    )
+    (default
+      -1
+    )
+  )
+)
+```
+
+```output
+5
+6
+-1
+```
+
+### Alternatives in the header of a loop bind one name, which the alternative taken fills
+
+```brix
+(main
+  (let pairs (list (tuple 0 5) (tuple 6 0) (tuple 7 7)))
+  (for (in (| (| (tuple 0 z) (tuple z 0))) pairs)
+    (print z)
+  )
+  (for (in (| (list (| (tuple 0 z) (tuple z 0)))) (list (list (tuple 0 1)) (list (tuple 2 0))))
+    (print z)
+  )
+)
+```
+
+```output
+5
+6
+1
+2
+```
+
 ### An arm that raises a panic where its condition holds, written among other arms
 
 ```brix

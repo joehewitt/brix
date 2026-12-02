@@ -4540,6 +4540,11 @@
         (call declare-pattern (. row value) kind flags group)
       )
       (case (call .node-type-or row)
+        (if (or (call is-arm (. row left)) (call is-arm (. row right)))
+          (call declare-pattern (. row left) kind flags group)
+          (call declare-pattern (. row right) kind flags group)
+          (return)
+        )
         (let start (as (. names length) U32))
         (call declare-pattern (. row left) kind flags group)
         (let floor alternative-floor)
@@ -4585,23 +4590,29 @@
       )
     )
   )
+  (fn-expr _ is-arm Bool
+    (param id SyntaxId)
+    ; Whether a pattern is an arm, written with what it gives or raises, whose names are its own,
+    ; rather than an alternative, whose names the others share.
+    (or (is ([] (. tree nodes) id) .node-type-transform) (is ([] (. tree nodes) id) .node-type-panic))
+  )
   (fn-do _ declare-bound SlotId
     (param name Atom)
     (param kind SlotKind)
     (param syntax SyntaxId)
     (param flags SlotMask)
     (param group SyntaxId)
-    ; A name an arm's pattern binds. One that an alternative before it binds, as `n` in
-    ; `| .a(n) | .b(n)`, is the slot that alternative declared, which the one taken fills; one that
-    ; the same alternative binds again is an error.
+    ; A name an arm's pattern or a loop's header binds. One that an alternative before it binds, as
+    ; `n` in `| .a(n) | .b(n)`, is the slot that alternative declared, which the one taken fills; one
+    ; that the same alternative of an arm binds again is an error.
     (let position (call lookup-position name))
-    (if (and position (== kind .slot-pattern))
+    (if (and position (or (== kind .slot-pattern) (== kind .slot-loop-item)))
       (let earlier ([] (. bindings slots) ([] name-slots position)))
       (if (and (== (. earlier kind) kind) (== (. earlier scope) current-scope))
         (if (and (>= position alternative-floor) (< position alternative-ceiling))
           (return ([] name-slots position))
         )
-        (if (>= position pattern-floor)
+        (if (and (== kind .slot-pattern) (>= position pattern-floor))
           (let message
             (paragraph
               (str "\"" (. name text) "\" is bound twice in this pattern; give each place a name of its own")

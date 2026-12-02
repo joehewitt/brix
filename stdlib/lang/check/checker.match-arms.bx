@@ -2278,11 +2278,23 @@
     ; `starts-with` the texts before the rest and `ends-with` those after, each a call recorded at
     ; the pattern. A name given a text is bound to that text, and a rest with a name to what lies
     ; between, each a `String`. One with no rest or with several, or with a text that is not ASCII,
-    ; is declined.
+    ; is declined. A part beside a rest that is no text, such as alternatives or a test, is an error
+    ; that names the grammar to write instead.
     (let parts (list SyntaxId))
     (call (. tree text-parts) pattern parts)
     (if (== (. parts length) 0)
-      (return false)
+      (let stray (call (. tree stray-text-part) pattern))
+      (if (== stray 0)
+        (return false)
+      )
+      (call (. frame diagnose)
+        (block
+          (arg stray)
+          (arg .stated)
+          (arg (call (. program store-atom) "A text pattern holds only texts, names given texts and one rest; to choose between texts or test a part, write a grammar, as in \"(~ (seq (| \"a\" \"b\") (: rest (* .))) …)\""))
+        )
+      )
+      (return true)
     )
     (let rest SyntaxId 0)
     (let rests 0)
