@@ -1540,13 +1540,144 @@ guiMainQueueRunHost(void*) {
 
 // **********************************************************************************************
 
+struct BxGuiCover {
+    NSRect rect;
+    CGFloat radius;
+};
+
+@interface BxGuiPeerCovers : NSObject {
+@public
+    std::vector<BxGuiCover> pending;
+    std::vector<BxGuiCover> local;
+    NSRect bounds;
+}
+
+@property(nonatomic, strong) CAShapeLayer* mask;
+
+@end
+
+@implementation BxGuiPeerCovers
+@end
+
+static char guiPeerCoversKey;
+
+static BxGuiPeerCovers*
+guiViewCovers(NSView* view) {
+    return view ? objc_getAssociatedObject(view, &guiPeerCoversKey) : nil;
+}
+
+static bool
+guiCoverContains(const BxGuiCover& cover, NSPoint point) {
+    NSRect rect = cover.rect;
+    if (point.x < NSMinX(rect) || point.x >= NSMaxX(rect) || point.y < NSMinY(rect) || point.y >= NSMaxY(rect)) {
+        return false;
+    }
+    CGFloat radius = std::min(cover.radius, std::min(NSWidth(rect), NSHeight(rect)) / 2);
+    if (radius <= 0) {
+        return true;
+    }
+    CGFloat dx = std::max(NSMinX(rect) + radius - point.x, point.x - (NSMaxX(rect) - radius));
+    CGFloat dy = std::max(NSMinY(rect) + radius - point.y, point.y - (NSMaxY(rect) - radius));
+    return dx <= 0 || dy <= 0 || dx * dx + dy * dy <= radius * radius;
+}
+
+static bool
+guiViewCoversPoint(NSView* view, NSPoint local) {
+    BxGuiPeerCovers* covers = guiViewCovers(view);
+    if (!covers) {
+        return false;
+    }
+    for (const BxGuiCover& cover : covers->local) {
+        if (guiCoverContains(cover, local)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void
+guiSubtractRect(std::vector<NSRect>& rects, NSRect hole) {
+    std::vector<NSRect> remaining;
+    for (const NSRect& rect : rects) {
+        NSRect cut = NSIntersectionRect(rect, hole);
+        if (NSIsEmptyRect(cut)) {
+            remaining.push_back(rect);
+            continue;
+        }
+        if (NSMinY(cut) > NSMinY(rect)) {
+            remaining.push_back(NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), NSMinY(cut) - NSMinY(rect)));
+        }
+        if (NSMaxY(cut) < NSMaxY(rect)) {
+            remaining.push_back(NSMakeRect(NSMinX(rect), NSMaxY(cut), NSWidth(rect), NSMaxY(rect) - NSMaxY(cut)));
+        }
+        if (NSMinX(cut) > NSMinX(rect)) {
+            remaining.push_back(NSMakeRect(NSMinX(rect), NSMinY(cut), NSMinX(cut) - NSMinX(rect), NSHeight(cut)));
+        }
+        if (NSMaxX(cut) < NSMaxX(rect)) {
+            remaining.push_back(NSMakeRect(NSMaxX(cut), NSMinY(cut), NSMaxX(rect) - NSMaxX(cut), NSHeight(cut)));
+        }
+    }
+    rects.swap(remaining);
+}
+
+static std::vector<NSRect>
+guiUncoveredRects(NSView* view, NSRect area, NSView* space) {
+    std::vector<NSRect> rects(1, area);
+    BxGuiPeerCovers* covers = guiViewCovers(view);
+    if (covers) {
+        for (const BxGuiCover& cover : covers->local) {
+            guiSubtractRect(rects, space == view ? cover.rect : [space convertRect:cover.rect fromView:view]);
+        }
+    }
+    return rects;
+}
+
 @interface BxGuiFlippedView : NSView
 @end
+
+static NSView*
+guiDirectSubview(NSView* container, NSView* view) {
+    NSView* cursor = view;
+    while (cursor && [cursor superview] != container) {
+        cursor = [cursor superview];
+    }
+    return cursor;
+}
+
+static bool
+guiSubviewCoversPoint(NSView* container, NSView* subview, NSPoint containerPoint) {
+    return guiViewCovers(subview) && guiViewCoversPoint(subview, [subview convertPoint:containerPoint fromView:container]);
+}
 
 @implementation BxGuiFlippedView
 
 - (BOOL)isFlipped {
     return YES;
+}
+
+- (NSView*)hitTest:(NSPoint)point {
+    NSView* hit = [super hitTest:point];
+    NSView* child = hit && hit != self ? guiDirectSubview(self, hit) : nil;
+    if (!child || !guiViewCovers(child)) {
+        return hit;
+    }
+    NSPoint local = [self convertPoint:point fromView:[self superview]];
+    if (!guiSubviewCoversPoint(self, child, local)) {
+        return hit;
+    }
+    NSArray<NSView*>* subviews = [self subviews];
+    NSUInteger index = [subviews indexOfObjectIdenticalTo:child];
+    while (index != NSNotFound && index > 0) {
+        NSView* below = subviews[--index];
+        if (guiSubviewCoversPoint(self, below, local)) {
+            continue;
+        }
+        NSView* belowHit = [below hitTest:local];
+        if (belowHit) {
+            return belowHit;
+        }
+    }
+    return self;
 }
 
 - (void)mouseDown:(NSEvent*)event {
@@ -1760,7 +1891,7 @@ guiViewHitBounds(NSView* view) {
 static BOOL
 guiTextControlContains(NSView* control, NSPoint superviewPoint) {
     NSPoint local = [control convertPoint:superviewPoint fromView:[control superview]];
-    return NSPointInRect(local, guiViewHitBounds(control));
+    return NSPointInRect(local, guiViewHitBounds(control)) && !guiViewCoversPoint(control, local);
 }
 
 static BOOL
@@ -1769,7 +1900,7 @@ guiViewBlocksCanvas(NSView* view, NSPoint windowPoint) {
         return NO;
     }
     NSPoint local = [view convertPoint:windowPoint fromView:nil];
-    if (!NSPointInRect(local, guiViewHitBounds(view))) {
+    if (!NSPointInRect(local, guiViewHitBounds(view)) || guiViewCoversPoint(view, local)) {
         return NO;
     }
     // A box host is a clipping container, not a control, so only its real controls block the canvas.
@@ -1864,7 +1995,9 @@ guiCollectCursorPeerRects(NSView* container, NSView* target, std::vector<NSRect>
         if (objc_getAssociatedObject(subview, &guiPeerOwnsCursorKey)) {
             NSRect visible = [subview visibleRect];
             if (!NSIsEmptyRect(visible)) {
-                holes.push_back([subview convertRect:visible toView:target]);
+                for (const NSRect& rect : guiUncoveredRects(subview, visible, subview)) {
+                    holes.push_back([subview convertRect:rect toView:target]);
+                }
             }
             continue;
         }
@@ -1878,27 +2011,7 @@ guiAddCursorRectsAroundPeers(NSView* view, NSCursor* cursor) {
     guiCollectCursorPeerRects([view superview], view, holes);
     std::vector<NSRect> rects(1, [view bounds]);
     for (const NSRect& hole : holes) {
-        std::vector<NSRect> remaining;
-        for (const NSRect& rect : rects) {
-            NSRect cut = NSIntersectionRect(rect, hole);
-            if (NSIsEmptyRect(cut)) {
-                remaining.push_back(rect);
-                continue;
-            }
-            if (NSMinY(cut) > NSMinY(rect)) {
-                remaining.push_back(NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), NSMinY(cut) - NSMinY(rect)));
-            }
-            if (NSMaxY(cut) < NSMaxY(rect)) {
-                remaining.push_back(NSMakeRect(NSMinX(rect), NSMaxY(cut), NSWidth(rect), NSMaxY(rect) - NSMaxY(cut)));
-            }
-            if (NSMinX(cut) > NSMinX(rect)) {
-                remaining.push_back(NSMakeRect(NSMinX(rect), NSMinY(cut), NSMinX(cut) - NSMinX(rect), NSHeight(cut)));
-            }
-            if (NSMaxX(cut) < NSMaxX(rect)) {
-                remaining.push_back(NSMakeRect(NSMaxX(cut), NSMinY(cut), NSMaxX(rect) - NSMaxX(cut), NSHeight(cut)));
-            }
-        }
-        rects.swap(remaining);
+        guiSubtractRect(rects, hole);
     }
     for (const NSRect& rect : rects) {
         [view addCursorRect:rect cursor:cursor];
@@ -4684,7 +4797,9 @@ static bool
 guiTextControlAddCursorRect(BxGuiTextControlField* control) {
     NSCursor* cursor = guiCursorForStyle(control.cursorStyle, true, control.customCursor);
     if (cursor) {
-        [control addCursorRect:guiViewHitBounds(control) cursor:cursor];
+        for (const NSRect& rect : guiUncoveredRects(control, guiViewHitBounds(control), control)) {
+            [control addCursorRect:rect cursor:cursor];
+        }
     }
     return cursor != nil;
 }
@@ -5012,8 +5127,11 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
     }
     NSRect hit = [self convertRect:guiViewHitBounds(control) fromView:control];
     NSRect area = NSIntersectionRect([self visibleRect], hit);
-    if (!NSIsEmptyRect(area)) {
-        [self addCursorRect:area cursor:[NSCursor IBeamCursor]];
+    if (NSIsEmptyRect(area)) {
+        return;
+    }
+    for (const NSRect& rect : guiUncoveredRects(control, area, self)) {
+        [self addCursorRect:rect cursor:[NSCursor IBeamCursor]];
     }
 }
 
@@ -7859,6 +7977,236 @@ brixGuiPeerDispatchKeyEvent(void* peer, void* eventPtr) {
     if (guiWindow && event) {
         [guiWindow dispatchPeerKeyEvent:event];
     }
+}
+
+static NSView*
+guiCoverRootView(NSView* view) {
+    for (NSView* cursor = [view superview]; cursor; cursor = [cursor superview]) {
+        if ([cursor isKindOfClass:[BxGuiFlippedView class]] && ![cursor isKindOfClass:[BxGuiBoxHostView class]]) {
+            return cursor;
+        }
+    }
+    return nil;
+}
+
+static CGFloat
+guiCoverRadius(CGFloat radius, NSRect from, NSRect to) {
+    if (radius <= 0 || NSWidth(from) <= 0) {
+        return 0;
+    }
+    return radius * NSWidth(to) / NSWidth(from);
+}
+
+static void
+guiApplyCoverMask(NSView* view, BxGuiPeerCovers* covers) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    CALayer* layer = [view layer];
+    if (covers->local.empty()) {
+        if (covers.mask && layer.mask == covers.mask) {
+            layer.mask = nil;
+        }
+        covers.mask = nil;
+        [CATransaction commit];
+        return;
+    }
+    if (!layer) {
+        [view setWantsLayer:YES];
+        layer = [view layer];
+    }
+    CAShapeLayer* mask = covers.mask;
+    if (!mask || layer.mask != mask) {
+        mask = [CAShapeLayer layer];
+        mask.fillColor = [[NSColor blackColor] CGColor];
+        covers.mask = mask;
+        layer.mask = mask;
+    }
+    CGRect area = [layer bounds];
+    mask.frame = area;
+    CGMutablePathRef covered = CGPathCreateMutable();
+    for (const BxGuiCover& cover : covers->local) {
+        NSRect rect = [view convertRectToLayer:cover.rect];
+        CGFloat radius = std::min(guiCoverRadius(cover.radius, cover.rect, rect), std::min(NSWidth(rect), NSHeight(rect)) / 2);
+        if (radius > 0) {
+            CGPathAddRoundedRect(covered, nullptr, NSRectToCGRect(rect), radius, radius);
+        } else {
+            CGPathAddRect(covered, nullptr, NSRectToCGRect(rect));
+        }
+    }
+    CGPathRef whole = CGPathCreateWithRect(area, nullptr);
+    CGPathRef shown = CGPathCreateCopyBySubtractingPath(whole, covered, false);
+    CGAffineTransform shift = CGAffineTransformMakeTranslation(-CGRectGetMinX(area), -CGRectGetMinY(area));
+    CGPathRef placed = CGPathCreateCopyByTransformingPath(shown, &shift);
+    mask.path = placed;
+    CGPathRelease(placed);
+    CGPathRelease(shown);
+    CGPathRelease(whole);
+    CGPathRelease(covered);
+    [CATransaction commit];
+}
+
+static void
+guiInvalidateCoveredCursorRects(NSView* control) {
+    NSWindow* window = [control window];
+    if (window) {
+        [window invalidateCursorRectsForView:control];
+        if ([control isKindOfClass:[NSControl class]]) {
+            NSText* editor = [static_cast<NSControl*>(control) currentEditor];
+            if (editor) {
+                [window invalidateCursorRectsForView:editor];
+            }
+        }
+    }
+    guiInvalidatePeerCursorRects(control);
+}
+
+static BxGuiPeerCovers*
+guiPeerCovers(void* peer) {
+    return peer ? objc_getAssociatedObject((__bridge NSObject*)peer, &guiPeerCoversKey) : nil;
+}
+
+static void
+guiMoveCovers(NSView* from, NSView* to) {
+    BxGuiPeerCovers* covers = guiViewCovers(from);
+    if (!covers) {
+        return;
+    }
+    objc_setAssociatedObject(from, &guiPeerCoversKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(to, &guiPeerCoversKey, covers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    covers.mask = nil;
+    guiApplyCoverMask(to, covers);
+}
+
+extern "C" void
+brixGuiPeerBeginCovers(void* peer) {
+    BxGuiPeerCovers* covers = guiPeerCovers(peer);
+    if (covers) {
+        covers->pending.clear();
+    }
+}
+
+extern "C" void
+brixGuiPeerAddCover(void* peer, double x, double y, double width, double height, double radius) {
+    if (!peer) {
+        return;
+    }
+    BxGuiPeerCovers* covers = guiPeerCovers(peer);
+    if (!covers) {
+        covers = [[BxGuiPeerCovers alloc] init];
+        objc_setAssociatedObject((__bridge NSObject*)peer, &guiPeerCoversKey, covers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    covers->pending.push_back({NSMakeRect(x, y, width, height), radius});
+}
+
+extern "C" void
+brixGuiPeerCommitCovers(void* peer) {
+    BxGuiPeerCovers* covers = guiPeerCovers(peer);
+    if (!covers || (covers->pending.empty() && covers->local.empty())) {
+        return;
+    }
+    NSView* control = guiPeerControl(peer);
+    if (!control) {
+        return;
+    }
+    if (guiViewCovers(control) != covers) {
+        objc_setAssociatedObject(control, &guiPeerCoversKey, covers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSRect bounds = [control bounds];
+    NSView* root = covers->pending.empty() ? nil : guiCoverRootView(control);
+    std::vector<BxGuiCover> local;
+    if (root) {
+        for (const BxGuiCover& cover : covers->pending) {
+            NSRect rect = [control convertRect:cover.rect fromView:root];
+            if (NSIntersectsRect(rect, bounds)) {
+                local.push_back({rect, guiCoverRadius(cover.radius, cover.rect, rect)});
+            }
+        }
+    }
+    bool same = local.size() == covers->local.size() && NSEqualRects(bounds, covers->bounds);
+    for (size_t index = 0; same && index < local.size(); ++index) {
+        same = NSEqualRects(local[index].rect, covers->local[index].rect) &&
+            local[index].radius == covers->local[index].radius;
+    }
+    if (same) {
+        return;
+    }
+    covers->local.swap(local);
+    covers->bounds = bounds;
+    guiApplyCoverMask(control, covers);
+    guiInvalidateCoveredCursorRects(control);
+}
+
+extern "C" bool
+brixGuiPeerIsCoveredAt(void* peer, double windowX, double windowY) {
+    BxGuiPeerCovers* covers = guiPeerCovers(peer);
+    if (!covers || covers->local.empty()) {
+        return false;
+    }
+    NSView* control = guiPeerControl(peer);
+    return guiViewCoversPoint(control, [control convertPoint:NSMakePoint(windowX, windowY) fromView:nil]);
+}
+
+extern "C" uint32_t
+brixGuiPeerDebugCoverCount(void* peer) {
+    BxGuiPeerCovers* covers = guiPeerCovers(peer);
+    return covers ? static_cast<uint32_t>(covers->pending.size()) : 0;
+}
+
+extern "C" double
+brixGuiPeerDebugCoverBound(void* peer, uint32_t index, uint32_t component) {
+    BxGuiPeerCovers* covers = guiPeerCovers(peer);
+    if (!covers || index >= covers->pending.size()) {
+        return 0;
+    }
+    const BxGuiCover& cover = covers->pending[index];
+    switch (component) {
+        case 0: return NSMinX(cover.rect);
+        case 1: return NSMinY(cover.rect);
+        case 2: return NSWidth(cover.rect);
+        case 3: return NSHeight(cover.rect);
+        default: return cover.radius;
+    }
+}
+
+static NSPoint
+guiPeerPointFromRoot(NSView* control, double x, double y) {
+    NSView* root = guiCoverRootView(control);
+    return root ? [control convertPoint:NSMakePoint(x, y) fromView:root] : NSMakePoint(x, y);
+}
+
+extern "C" bool
+brixGuiPeerDebugShowsPoint(void* peer, double x, double y) {
+    NSView* control = guiPeerControl(peer);
+    if (!control || [control isHidden]) {
+        return false;
+    }
+    NSPoint local = guiPeerPointFromRoot(control, x, y);
+    if (!NSPointInRect(local, [control bounds])) {
+        return false;
+    }
+    CALayer* layer = [control layer];
+    CAShapeLayer* mask = guiViewCovers(control).mask;
+    if (!mask || layer.mask != mask) {
+        return true;
+    }
+    NSPoint point = [control convertPointToLayer:local];
+    CGRect area = [layer bounds];
+    return CGPathContainsPoint(mask.path, nullptr, CGPointMake(point.x - CGRectGetMinX(area), point.y - CGRectGetMinY(area)), false);
+}
+
+extern "C" bool
+brixGuiPeerDebugCursorAt(void* peer, double x, double y) {
+    NSView* control = guiPeerControl(peer);
+    if (!control || !guiIsTextControl(control)) {
+        return false;
+    }
+    NSPoint local = guiPeerPointFromRoot(control, x, y);
+    for (const NSRect& rect : guiUncoveredRects(control, guiViewHitBounds(control), control)) {
+        if (NSPointInRect(local, rect)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 extern "C" void
@@ -10713,6 +11061,7 @@ brixGuiTextInputSetSecure(void* ptr, bool secure) {
     if ([old superview]) {
         [[old superview] replaceSubview:old with:control];
     }
+    guiMoveCovers(old, control);
     input.control = control;
     [input applyCellLineMetrics];
     if (hadFocus && [control window]) {

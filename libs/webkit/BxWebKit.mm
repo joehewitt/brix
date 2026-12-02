@@ -373,6 +373,14 @@ webViewFinishScript(const std::shared_ptr<BxWebViewScriptState>& state, bool suc
     return nil;
 }
 
+- (void)mouseMoved:(NSEvent*)event {
+    NSPoint point = [event locationInWindow];
+    if (brixGuiPeerIsCoveredAt((__bridge void*)self.webHost, point.x, point.y)) {
+        return;
+    }
+    [super mouseMoved:event];
+}
+
 - (NSView*)previousValidKeyView {
     return nil;
 }

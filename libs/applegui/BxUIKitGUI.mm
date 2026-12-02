@@ -1890,6 +1890,14 @@ extern "C" void brixGuiPeerSetVisible(void* peer, bool visible) {}
 extern "C" void brixGuiPeerSetOpacity(void* peer, double opacity) {}
 extern "C" void brixGuiPeerSetPassesScroll(void* peer, bool passesScroll) {}
 extern "C" void brixGuiPeerDispatchKeyEvent(void* peer, void* event) {}
+extern "C" void brixGuiPeerBeginCovers(void* peer) {}
+extern "C" void brixGuiPeerAddCover(void* peer, double x, double y, double width, double height, double radius) {}
+extern "C" void brixGuiPeerCommitCovers(void* peer) {}
+extern "C" bool brixGuiPeerIsCoveredAt(void* peer, double windowX, double windowY) { return false; }
+extern "C" uint32_t brixGuiPeerDebugCoverCount(void* peer) { return 0; }
+extern "C" double brixGuiPeerDebugCoverBound(void* peer, uint32_t index, uint32_t component) { return 0; }
+extern "C" bool brixGuiPeerDebugShowsPoint(void* peer, double x, double y) { return false; }
+extern "C" bool brixGuiPeerDebugCursorAt(void* peer, double x, double y) { return false; }
 
 // **********************************************************************************************
 
