@@ -797,12 +797,53 @@
   )
 )
 
+(type + ClaudeCommandEvent (is Tuple)
+  (prop + uuid String)
+  (prop + state String)
+)
+
+(fn-expr + claude-command-event (? ClaudeCommandEvent)
+  (param line JSON)
+  (match? (call json-object line)
+    (case (list (= "type" "command_lifecycle") (= "command_uuid" (: uuid String)) (= "state" (: state String)))
+      (call ClaudeCommandEvent uuid state)
+    )
+  )
+)
+
+(fn-do + claude-requesting-uuids (list String)
+  (param line JSON)
+  (let found (call (of List String)))
+  (let root (call json-object line))
+  (return-if found (if (or (not root) (!= (call json-string ([] root "type")) "system") (!= (call json-string ([] root "subtype")) "status") (!= (call json-string ([] root "status")) "requesting") (call json-string ([] root "parent_tool_use_id")))))
+  (blank)
+  (let uuids ([] root "user_message_uuids"))
+  (if (= (| (: items (list JSON))) uuids)
+    (for (in item items)
+      (if (= (| (: uuid String)) item)
+        (+= found uuid)
+      )
+    )
+  )
+  (return found)
+)
+
 (fn-expr + claude-is-result _
   (param line JSON)
   (and (== (call json-string (?[] root "type")) "result") (not (call json-string (?[] root "parent_tool_use_id"))))
   (where
     (lazy root (call json-object line))
   )
+)
+
+(fn-expr + claude-result-succeeds Bool
+  (param line JSON)
+  (and (call claude-is-result line) (not (call json-flag (?[] (call json-object line) "is_error"))))
+)
+
+(fn-expr + claude-result-usage AIUsage
+  (param line JSON)
+  (call claude-usage (call json-object (?[] (call json-object line) "usage")))
 )
 
 (fn-expr + claude-is-requesting _
@@ -821,6 +862,7 @@
 (fn-expr + claude-user-line _
   (param prompt JSON)
   (param priority (? String) (= null))
+  (param uuid (? String) (= null))
   (call to-json root)
   (where
     (lazy root
@@ -838,6 +880,7 @@
           (entry "parent_tool_use_id" (as null JSON))
           (entry "session_id" "default")
           (:priority? priority)
+          (:uuid? uuid)
         )
       )
     )

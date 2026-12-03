@@ -11,6 +11,67 @@
 (prop + ai-turn-diff-part _ (= "turn-diff"))
 (prop + ai-merge-diff-part _ (= "merge-diff"))
 
+(type + AISteerStatus (is Union)
+  (variant queued)
+  (variant read)
+)
+
+(type + AISteer (is Tuple)
+  (prop + text String)
+  (prop + status AISteerStatus (= (. AISteerStatus read)))
+)
+
+(fn-expr + ai-steer-json JSON
+  (param steer AISteer)
+  (call (of Map String JSON)
+    (block
+      (:text (. steer text))
+      (:status (if-expr (== (. steer status) (. AISteerStatus queued)) "queued" "read"))
+    )
+  )
+)
+
+(fn-do + ai-steer-from AISteer
+  (param data JSON)
+  (match data
+    (case (: text String)
+      (return (call AISteer text (. AISteerStatus read)))
+    )
+    (case (: fields (map String JSON))
+      (let text
+        (match ([] fields "text")
+          (case (: found String)
+            found
+          )
+          (default
+            ""
+          )
+        )
+      )
+      (let status
+        (match ([] fields "status")
+          (case= "queued"
+            (. AISteerStatus queued)
+          )
+          (default
+            (. AISteerStatus read)
+          )
+        )
+      )
+      (return (call AISteer text status))
+    )
+    (default
+      (return (call AISteer "" (. AISteerStatus read)))
+    )
+  )
+)
+
+(fn-expr + ai-steer-part-of AIExtensionPart
+  (param id String)
+  (param steer AISteer)
+  (call AIExtensionPart id "" ai-steer-part (call ai-steer-json steer))
+)
+
 (type + AITurnSpan (is Tuple)
   (prop + before String)
   (prop + after String)
@@ -791,6 +852,7 @@
   (fn-do + steer _ (?! AIError)
     (param parts (list AIMessagePart))
     (param prompt String)
+    (param steer-id String (= ""))
     (throw (call AIError (. AIErrorKind invalid-request) "This provider can't take a message while it replies"))
   )
   (fn-expr + complete _ (?! AIError)
@@ -886,6 +948,14 @@
   )
 )
 
+(type + AISteerReadEvent (is AIEvent)
+  (prop + steer-id String)
+  (fn-do + This _
+    (param steer-id _)
+    (call super)
+  )
+)
+
 (type + AIDoneEvent (is AIEvent)
   (prop + finish-reason AIFinishReason)
   (prop + usage (? AIUsage))
@@ -900,6 +970,12 @@
   (prop + parts (list AIMessagePart))
   (prop + usage _ (= (call AIUsage)))
   (prop + finish-reason (? AIFinishReason))
+  (blank)
+  (prop _ read-steers _ (= (call (of Map String Bool))))
+  (fn-expr + has-read-steer Bool
+    (param id String)
+    (has read-steers id)
+  )
   (fn-do + apply _ (?! AIError)
     (param event AIEvent)
     (match event
@@ -924,6 +1000,9 @@
       (case (: changed AIUsageEvent)
         (= usage (call merge-ai-usage usage (. changed usage)))
       )
+      (case (: read AISteerReadEvent)
+        (call mark-steer-read (. read steer-id))
+      )
       (case (: done AIDoneEvent)
         (if (. done usage)
           (= usage (call merge-ai-usage usage (. done usage)))
@@ -931,6 +1010,22 @@
         (= finish-reason (. done finish-reason))
       )
       (throw (call AIError (. AIErrorKind invalid-response) "Unknown AI stream event"))
+    )
+  )
+  (fn-do _ mark-steer-read _
+    (param id String)
+    (= ([] read-steers id) true)
+    (let index (call ai-part-index parts id))
+    (return-if (if (== index null)))
+    (blank)
+    (let existing ([] parts index))
+    (if (= (| (: extension AIExtensionPart)) existing)
+      (if (== (. extension part-type) ai-steer-part)
+        (let steer (call ai-steer-from (. extension data)))
+        (let updated (call ai-steer-part-of (. extension id) (call AISteer (. steer text) (. AISteerStatus read))))
+        (call (. parts remove) index)
+        (+= parts updated)
+      )
     )
   )
 )

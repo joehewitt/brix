@@ -131,6 +131,7 @@
   (prop + model _ (= ""))
   (prop + parent (? AntigravityPoint))
   (prop + recorded (? AntigravityRecorded))
+  (prop + had-step-usage _ (= false))
   (blank)
   (prop _ text-id (? String))
   (prop _ text-body _ (= ""))
@@ -156,6 +157,12 @@
     (blank)
     (= has-marked true)
     (yield (call AIPartEndEvent (call mark-part active)))
+  )
+  (fn-do + has-open-tools Bool
+    (for (in (tuple _ state) tools)
+      (return-if true (if (and (not (. state is-done)) (not (. state is-daemon)))))
+    )
+    (return false)
   )
   (fn-do + take-open-backgroundable (list AntigravityToolState)
     (let found (call (of List AntigravityToolState)))
@@ -198,6 +205,9 @@
         (yield-all (call decode-tool-call update))
       )
       (case= "usage_update"
+        (if (call antigravity-usage-is-step update)
+          (= had-step-usage true)
+        )
         (let counted (call antigravity-usage update))
         (= usage counted)
         (yield (call AIUsageEvent counted))
@@ -231,6 +241,7 @@
     (= parent null)
     (= usage null)
     (= has-marked false)
+    (= had-step-usage false)
   )
   (fn-expr _ mark-part _
     (param session String)
@@ -1081,6 +1092,11 @@
       path
     )
   )
+)
+
+(fn-expr + antigravity-usage-is-step Bool
+  (param update (map String JSON))
+  (> (?? (call json-size ([] update "used")) (call json-size ([] update "totalTokens")) (call json-size ([] update "inputTokens")) 0) 0)
 )
 
 (fn-expr _ antigravity-usage AIUsage
