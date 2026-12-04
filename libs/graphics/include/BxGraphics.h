@@ -70,6 +70,7 @@ extern "C" void* brixGraphicsImageDecodeData(
     bool prefersEmbedded
 );
 extern "C" bool brixGraphicsImageMeasureData(const uint8_t* bytes, uint64_t length, double* measures);
+extern "C" bool brixGraphicsImageMeasureFile(const char* path, double* measures);
 extern "C" void* brixGraphicsImageDecodeFile(
     const char* path,
     int32_t maxPixelSize,

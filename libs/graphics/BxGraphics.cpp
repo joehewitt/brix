@@ -1757,22 +1757,8 @@ imagePropertyNumber(CFDictionaryRef properties, CFStringRef key, double fallback
     return number;
 }
 
-extern "C" bool
-brixGraphicsImageMeasureData(const uint8_t* bytes, uint64_t length, double* measures) {
-    if (!bytes || !length || !measures) {
-        return false;
-    }
-    CFDataRef data = CFDataCreateWithBytesNoCopy(
-        kCFAllocatorDefault,
-        bytes,
-        static_cast<CFIndex>(length),
-        kCFAllocatorNull
-    );
-    if (!data) {
-        return false;
-    }
-    CGImageSourceRef source = CGImageSourceCreateWithData(data, nullptr);
-    CFRelease(data);
+static bool
+measureImageSource(CGImageSourceRef source, double* measures) {
     if (!source) {
         return false;
     }
@@ -1801,6 +1787,44 @@ brixGraphicsImageMeasureData(const uint8_t* bytes, uint64_t length, double* meas
     measures[2] = dpiX;
     measures[3] = dpiY;
     return true;
+}
+
+extern "C" bool
+brixGraphicsImageMeasureData(const uint8_t* bytes, uint64_t length, double* measures) {
+    if (!bytes || !length || !measures) {
+        return false;
+    }
+    CFDataRef data = CFDataCreateWithBytesNoCopy(
+        kCFAllocatorDefault,
+        bytes,
+        static_cast<CFIndex>(length),
+        kCFAllocatorNull
+    );
+    if (!data) {
+        return false;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithData(data, nullptr);
+    CFRelease(data);
+    return measureImageSource(source, measures);
+}
+
+extern "C" bool
+brixGraphicsImageMeasureFile(const char* path, double* measures) {
+    if (!path || !measures) {
+        return false;
+    }
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+        kCFAllocatorDefault,
+        reinterpret_cast<const UInt8*>(path),
+        static_cast<CFIndex>(strlen(path)),
+        false
+    );
+    if (!url) {
+        return false;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithURL(url, nullptr);
+    CFRelease(url);
+    return measureImageSource(source, measures);
 }
 
 extern "C" void*
