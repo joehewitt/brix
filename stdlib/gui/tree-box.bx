@@ -72,19 +72,31 @@
       )
     )
     (blank)
-    (rule VirtualSlotRoot
-      (= (. motion position) gui-motion-quick)
-      (blank)
-      (when-style #is-sticky
-        (= backdrop-blur tree-box-sticky-blur)
-        (blank)
-        (rule TreeBoxItem (• bg gui-sticky-row-color) (• mt tree-box-sticky-gap)
+    (when-style (not #has-sections)
+      (rule VirtualSlotRoot
+        (when-style #is-sticky
+          (= backdrop-blur tree-box-sticky-blur)
           (blank)
-          (when-style #is-selected
-            (= background-color (call (. gui-pressed-color over) gui-sticky-row-color))
+          (rule TreeBoxItem (• bg gui-sticky-row-color) (• mt tree-box-sticky-gap)
+            (blank)
+            (when-style #is-selected
+              (= background-color (call (. gui-pressed-color over) gui-sticky-row-color))
+            )
           )
         )
       )
+    )
+    (blank)
+    (when-style #has-sections
+      (rule VirtualSlotRoot
+        (when-style #is-sticky (• bg gui-panel-color)
+          (= backdrop-blur 0)
+        )
+      )
+    )
+    (blank)
+    (rule VirtualSlotRoot
+      (= (. motion position) gui-motion-quick)
       (blank)
       (when-style #is-carried
         (rule TreeBoxItem (• bg gui-raised-color)
@@ -132,6 +144,7 @@
   (prop + measures-rows _ (= false))
   (prop + is-drop-root _ (= false))
   (prop + has-sticky-parents _ (= false))
+  (prop + has-sections _ (= false))
   (prop + sticky-inset Length (= 0))
   (prop + has-chevrons _ (= true))
   (prop + chevron-width Length (= (if-expr #has-chevrons tree-box-chevron-width 0)))
@@ -159,6 +172,7 @@
   (prop _ placement (? (of TreeBoxDrop Item)))
   (prop _ held-key (? String))
   (prop _ sticky-rows (? (of TreeBoxStickyRows Item)))
+  (prop _ sections _ (= (call TreeBoxSections)))
   (blank)
   (rule This
     (= overflow-y (. ScrollOverflow visible))
@@ -189,13 +203,14 @@
             (block
               (arg (if-expr #is-carrying null #drop-gap))
               (arg #sticky-rows)
+              (arg (only-if sections (if #has-sections)))
               (arg #held-rows)
               (arg #measures-rows)
             )
           )
         )
         (= overscan-rows tree-box-overscan-rows)
-        (= sticky-inset (- #sticky-inset tree-box-sticky-gap))
+        (= sticky-inset (if-expr #has-sections #sticky-inset (- #sticky-inset tree-box-sticky-gap)))
         (blank)
         (<> (of TreeBoxItem Item) (id: tree-row) (slot: row) (param: slot)
           (= tree this)
@@ -208,7 +223,7 @@
       (if (!= #drop-gap null)
         (<> TreeBoxDropSlot (• absolute) (• cover .parent)
           (<> Box (• absolute)
-            (= left (call (. PositionOffset coord) (call tree-box-mark-inset #drop-depth #chevron-width)))
+            (= left (call (. PositionOffset coord) (call tree-box-mark-inset (call tree-box-indent-depth #drop-depth #has-sections) #chevron-width)))
             (= right (call (. PositionOffset coord) tree-box-row-inset))
             (= top
               (call (. PositionOffset coord)
@@ -231,6 +246,9 @@
   )
   (whenever-rule #has-sticky-parents
     (= sticky-rows (only-if (call (of TreeBoxStickyRows Item) entries) (if has-sticky-parents)))
+  )
+  (whenever-rule #has-sections
+    (call rebuild-entries)
   )
   (subscribe-for (on event (. rows scroll-changed) (when arrival))
     (= drop-scroll (. event position y))
@@ -311,6 +329,7 @@
   )
   (fn-expr + selection-order (list String)
     (spread entries)
+    (pipe ?> (not (. each is-section)))
     (pipe *> (. each key))
   )
   (fn-expr + title-for-key String
@@ -325,7 +344,7 @@
     (param row (? ListItem))
     (match? row
       (case (of TreeBoxItem Item)
-        (?. (. it entry) key)
+        (only-if (?. (. it entry) key) (if (not (?? (?. (. it entry) is-section) false))))
       )
     )
   )
@@ -651,6 +670,12 @@
     (= entries next)
     (= is-empty (== (. next length) 0))
     (= sticky-rows (only-if (call (of TreeBoxStickyRows Item) next) (if has-sticky-parents)))
+    (call (. sections clear))
+    (for (in index (..< 0 (. next length)))
+      (if (. ([] next index) is-section)
+        (+= (. sections rows) (as index I64))
+      )
+    )
     (call (. entry-source replace) next)
   )
   (fn-do _ move-cursor _
@@ -749,7 +774,8 @@
         )
       )
       (let expanded (and has-children (call is-expanded key) (not (has dragged-keys key))))
-      (+= target (call (of TreeBoxEntry Item) item key depth parent-key has-children expanded))
+      (let is-section (and has-sections (== depth 0) has-children))
+      (+= target (call (of TreeBoxEntry Item) item key depth parent-key has-children expanded is-section))
       (if expanded
         (let child-items (call children-for key item))
         (if (!= child-items null)
@@ -1117,9 +1143,10 @@
   (prop + item (? Item) (= (?. #entry item)))
   (prop + depth Index (= (?? (?. #entry depth) 0)))
   (prop + is-expanded Bool (= (?? (?. #entry is-expanded) false)))
-  (prop + indent Length (= (call tree-box-indent #depth)))
+  (prop + is-section Bool (= (?? (?. #entry is-section) false)))
+  (prop + indent Length (= (call tree-box-indent (call tree-box-indent-depth #depth (?? (?. #tree #has-sections) false)))))
   (prop + chevron-width Length (= (?? (?. #tree #chevron-width) tree-box-chevron-width)))
-  (prop + shows-hover _ (= (and #is-hover-within (not #is-selected))))
+  (prop + shows-hover _ (= (and #is-hover-within (not #is-selected) (not #is-section))))
   (prop + is-drop-target _ (= false))
   (prop + is-dragged _ (= false))
   (blank)
@@ -1203,6 +1230,7 @@
   (prop + parent-key (? String))
   (prop + has-children Bool)
   (prop + is-expanded Bool)
+  (prop + is-section Bool)
   (fn-do + This _
     (param item _)
     (param key _)
@@ -1210,6 +1238,18 @@
     (param parent-key _)
     (param has-children _)
     (param is-expanded _)
+    (param is-section _ (= false))
+  )
+)
+
+(type _ TreeBoxSections
+  (implements VirtualStackedRows)
+  (prop + rows (list I64))
+  (fn-expr + stacked-headers _ :get
+    rows
+  )
+  (fn-do + clear _
+    (call (. rows clear))
   )
 )
 
@@ -1347,20 +1387,25 @@
 (fn-expr _ tree-box-layout VirtualLayout
   (param gap (? Index))
   (param sticky (? VirtualStickyRows))
+  (param sections (? VirtualStackedRows))
   (param held (list I64))
   (param measures Bool)
   (case? (> (. held length) 0)
-    (call TreeBoxHeldLayout (call tree-box-stuck-layout gap sticky measures) held)
+    (call TreeBoxHeldLayout (call tree-box-stuck-layout gap sticky sections measures) held)
   )
   (default
-    (call tree-box-stuck-layout gap sticky measures)
+    (call tree-box-stuck-layout gap sticky sections measures)
   )
 )
 
 (fn-expr _ tree-box-stuck-layout VirtualLayout
   (param gap (? Index))
   (param sticky (? VirtualStickyRows))
+  (param sections (? VirtualStackedRows))
   (param measures Bool)
+  (case? (!= sections null)
+    (call VerticalStackedLayout (call tree-box-row-layout gap measures) sections)
+  )
   (case? (!= sticky null)
     (call VerticalStickyLayout (call tree-box-row-layout gap measures) sticky)
   )
@@ -1406,7 +1451,7 @@
     (let a ([] current index))
     (let b ([] next index))
     (return-if false (if (or (!= (. a key) (. b key)) (!= (. a depth) (. b depth)) (!= (. a parent-key) (. b parent-key)))))
-    (return-if false (if (or (!= (. a has-children) (. b has-children)) (!= (. a is-expanded) (. b is-expanded)))))
+    (return-if false (if (or (!= (. a has-children) (. b has-children)) (!= (. a is-expanded) (. b is-expanded)) (!= (. a is-section) (. b is-section)))))
     (return-if false (if (not (== (. a item) (. b item)))))
     (blank)
     (+= index 1)
@@ -1450,6 +1495,12 @@
 (fn-expr _ tree-box-indent Length
   (param depth Index)
   (* (as depth Length) tree-box-indent-width)
+)
+
+(fn-expr _ tree-box-indent-depth Index
+  (param depth Index)
+  (param has-sections Bool)
+  (if-expr (and has-sections (> depth 0)) (- depth 1) depth)
 )
 
 (type _ TreeBoxHeldLayout
@@ -1513,5 +1564,11 @@
     (param domain VirtualSequenceDomain)
     (param window VirtualWindow)
     (call (. inner sticky-margin) address domain window)
+  )
+  (fn-expr + sticky-end-margin _
+    (param address I64)
+    (param domain VirtualSequenceDomain)
+    (param window VirtualWindow)
+    (call (. inner sticky-end-margin) address domain window)
   )
 )
