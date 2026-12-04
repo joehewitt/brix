@@ -461,9 +461,8 @@
     (finally
       (catch (call (. database execute) "detach database source"))
     )
-    (let version (?? (call (. database query-first) "pragma source.user_version" (=> (row) (call (. row int) 0))) 0))
-    (let choice (if-expr (>= version 4) "model, effort" "null, null"))
-  (let setup (if-expr (>= version 6) "instructions, persona" "null, null"))
+    (let shared (call absorbed-chat-columns database))
+    (let columns (call (. ", " join) shared))
     (let offset (?? (call (. database query-first) "select coalesce(max(listed), 0) from main.chats" (=> (row) (call (. row int) 0))) 0))
     (let ids (call (of List String)))
     (call (. database transaction) (:is-immediate true)
@@ -483,7 +482,7 @@
               (block
                 (arg
                   (paragraph
-                    (str "insert into main.chats (id, listed, owner, service, title, root_branch, is_kept, project, model, effort, instructions, persona) select id, listed + ?1, owner, service, title, root_branch, is_kept, ?2, " choice ", " setup " from source.chats where id in (select id from temp.absorbed)")
+                    (str "insert into main.chats (id, listed, project, " columns ") select id, listed + ?1, ?2, " columns " from source.chats where id in (select id from temp.absorbed)")
                   )
                 )
                 (arg offset)
@@ -532,7 +531,7 @@
         (=> () :do
           (block
             (for (in id ids)
-              (catch (call refresh database id))
+              (catch (call refresh database id (has-not shared "seen_at")))
             )
           )
         )
@@ -642,7 +641,7 @@
         (=> () :do
           (block
             (for (in id ids)
-              (catch (call refresh database id))
+              (catch (call refresh database id true))
             )
           )
         )
@@ -652,6 +651,7 @@
   (fn-do _ refresh _ (?! Error)
     (param database SQLite)
     (param id String)
+    (param fills-seen Bool)
     (let was-written (!= ([] written id) null))
     (let chat (call load id))
     (if (not was-written)
@@ -662,7 +662,7 @@
       (block
         (arg
           (paragraph
-            "update chats set sent_at = ?2, replied_at = ?3, active_at = ?4, outcome = ?5, seen_at = coalesce(seen_at, ?3) where id = ?1"
+            "update chats set sent_at = ?2, replied_at = ?3, active_at = ?4, outcome = ?5, seen_at = iif(?6, coalesce(seen_at, ?3), seen_at) where id = ?1"
           )
         )
         (arg id)
@@ -670,6 +670,7 @@
         (arg (. activity replied-at))
         (arg (. activity active-at))
         (arg (call encode-outcome (. activity outcome)))
+        (arg fills-seen)
       )
     )
     (call index-text database id "" (call chat-search-title chat))
@@ -871,6 +872,24 @@
   )
   (call (. database execute-script) "pragma synchronous = normal")
   (return (or (== version 1) (== version 2)))
+)
+
+(fn-do _ absorbed-chat-columns (list String) (?! Error)
+  (param database SQLite)
+  (let found (call (of List String)))
+  (let rows
+    (use
+      (call (. database prepare)
+        (paragraph
+          "select name from pragma_table_info('chats', 'source') where name in (select name from pragma_table_info('chats', 'main')) and name not in ('id', 'listed', 'project', 'key')"
+        )
+      )
+    )
+  )
+  (while (call (. rows step))
+    (+= found (call (. rows row string) 0))
+  )
+  (return found)
 )
 
 (fn-do _ index-text _ (?! Error)
