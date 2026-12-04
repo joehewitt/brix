@@ -11,6 +11,7 @@
 (fn-do + tests TestRender
   (let cases (call TestCase "Jev Response Decoding"))
   (call (. cases run) jev-response-tests)
+  (= cases (call (. cases then) "Jev Error Kinds" jev-error-kind-tests))
   (return cases)
 )
 
@@ -50,4 +51,22 @@
   (call (. t expect) "input usage" 304 (!! (. response usage input-tokens)))
   (call (. t expect) "output usage" 18 (!! (. response usage output-tokens)))
   (return t)
+)
+
+(fn-do + jev-error-kind-tests _
+  (param t TestCase)
+  (call (. t expect) "a bad gateway is a server error" (. AIErrorKind server) (call status-error-kind (. HTTPStatus bad-gateway)))
+  (call (. t expect) "an unavailable service is a server error" (. AIErrorKind server) (call status-error-kind (. HTTPStatus service-unavailable)))
+  (call (. t expect) "a gateway timeout is a server error" (. AIErrorKind server) (call status-error-kind (. HTTPStatus gateway-timeout)))
+  (call (. t expect) "a bad request is an invalid request" (. AIErrorKind invalid-request) (call status-error-kind (. HTTPStatus bad-request)))
+  (return t)
+)
+
+(fn-expr _ status-error-kind (? AIErrorKind)
+  (param status HTTPStatus)
+  (match? (catch (call (. (call Jev "test") decode) (call HTTPResponse status "{}")))
+    (case (: error AIError)
+      (. error kind)
+    )
+  )
 )
