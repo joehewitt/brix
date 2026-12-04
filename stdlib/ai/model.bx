@@ -566,6 +566,23 @@
     (param messages (list AIMessage) (= (call (of List AIMessage))))
     (lazy options (call AICommonOptions))
   )
+  (fn-do + with-messages AIRequest
+    (param given (list AIMessage))
+    (let made (call AIRequest model given))
+    (= (. made choice) choice)
+    (= (. made options) options)
+    (= (. made tools) (call (of List AITool) tools))
+    (= (. made tool-choice) tool-choice)
+    (= (. made response-schema) response-schema)
+    (= (. made web-search) web-search)
+    (= (. made image-output) image-output)
+    (= (. made audio-output) audio-output)
+    (= (. made video-output) video-output)
+    (= (. made provider-json) provider-json)
+    (= (. made forks) forks)
+    (= (. made chat-id) chat-id)
+    (return made)
+  )
 )
 
 (type + AIUsage (is Tuple)
@@ -780,15 +797,10 @@
   (return (call ai-toolkit-messages messages (call ai-toolkits-context toolkits request)))
 )
 
-(fn-do + ai-toolkit-request AIRequest
+(fn-expr + ai-toolkit-request AIRequest
   (param toolkits (list AIToolkit))
   (param request AIRequest)
-  (let asked (call AIRequest (. request model) (call ai-toolkits-messages toolkits request)))
-  (= (. asked choice) (. request choice))
-  (= (. asked options) (. request options))
-  (= (. asked forks) (. request forks))
-  (= (. asked chat-id) (. request chat-id))
-  (return asked)
+  (call (. request with-messages) (call ai-toolkits-messages toolkits request))
 )
 
 (fn-do + ai-toolkit-parts (stream AIPartEndEvent)
