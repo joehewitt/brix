@@ -1291,6 +1291,32 @@ one!
 ...three
 ```
 
+### A global map whose values are closures written in its entries is read by the module.
+
+```brix
+(prop + greetings (map String (fn-type String))
+  (=
+    (call (of Map String (fn-type String))
+      (block
+        (entry "dog" (=> () "woof"))
+        (entry "cat" (=> () "meow"))
+      )
+    )
+  )
+)
+(blank)
+
+(main
+  (print (call (!! ([] greetings "dog"))))
+  (print (call (!! ([] greetings "cat"))))
+)
+```
+
+```output
+woof
+meow
+```
+
 ### Globals initialized from case constants of the same module read the constants' values.
 
 ```brix

@@ -3,6 +3,7 @@
 (import ./instances)
 (import ./narrowing-key)
 (import ./peer-ids)
+(import ./type-store)
 (import ./types)
 (import /core/arena)
 (import /core/table)
@@ -5971,6 +5972,7 @@
   (fn-do + fold-initializers (list InstanceId)
     (param bindings Bindings)
     (param scope (list Bool))
+    (param types Types)
     ; Moves the facts of the value of every global and of every case of an enum to the main of
     ; its module, where emission and the dumps read them: the types and facts at its nodes, the
     ; locals it retained, and every row that names it. A node the main typed itself keeps the
@@ -6023,7 +6025,7 @@
       (if (!= ([] mains id) no-instance)
         (let binding (. ([] (. instances rows) id) binding))
         (let slot-count (if-expr (!= binding no-binding) (. ([] (. bindings bindings) binding) slots count) 0))
-        (call fold-nodes (as id InstanceId) ([] mains id) slot-count)
+        (call fold-nodes (as id InstanceId) ([] mains id) slot-count types)
       )
     )
     (for (in position (..< 0 (. calls length)))
@@ -6100,6 +6102,7 @@
     (param from InstanceId)
     (param into InstanceId)
     (param slot-count U32)
+    (param types Types)
     ; The locals of an initializer are a few of its main's, which begin at its base among them.
     (let row ([] (. instances rows) from))
     (if (. row may-panic)
@@ -6141,7 +6144,7 @@
       (let conversion ([] node-conversions slot))
       (= ([] node-conversions slot) no-fact)
       (= ([] node-conversion-tails slot) no-fact)
-      (call fold-conversions into syntax conversion)
+      (call fold-conversions into syntax conversion types)
       (let force ([] node-forces slot))
       (= ([] node-forces slot) no-fact)
       (call fold-forces into syntax force)
@@ -6185,6 +6188,7 @@
     (param into InstanceId)
     (param syntax SyntaxId)
     (param first FactId)
+    (param types Types)
     ; Gives a main the conversions its initializer recorded at a node, as it is given the calls.
     (let own (list FactId))
     (let slot (call node-slot into syntax))
@@ -6205,7 +6209,7 @@
           (= ([] own position) no-fact)
           (= repeated true)
         )
-        (lazy alike (call same-conversion ([] conversions ([] own position)) ([] conversions conversion)))
+        (lazy alike (call same-conversion types ([] conversions ([] own position)) ([] conversions conversion)))
       )
       (if (not repeated)
         (call link-conversion into syntax conversion)
@@ -6272,13 +6276,14 @@
     (return true)
   )
   (fn-expr _ same-conversion Bool
+    (param types Types)
     (param first ConversionFact)
     (param other ConversionFact)
     ; Whether two conversions recorded at one site are the same conversion.
     (and same-kind (== (. first callee) (. other callee)) (== (. first ratio) (. other ratio)))
     (where
       (lazy same-kind (and same-types (== (. first kind) (. other kind)) (== (. first reason) (. other reason))))
-      (lazy same-types (and (== (. first from) (. other from)) (== (. first to) (. other to))))
+      (lazy same-types (and (call (. types same-but-closures) (. first from) (. other from)) (call (. types same-but-closures) (. first to) (. other to))))
     )
   )
   (fn-do _ fold-loose _
