@@ -109,17 +109,13 @@
 (fn-do + ai-chat-services (list AIChatService)
   (param accounts AIChatAccounts)
   (param setup _ (= (call AIChatSetup)))
-  (let drawing (call ai-chat-drawing accounts setup))
-  (let toolkits (call (of List AIToolkit) (. setup toolkits)))
+  (let toolkits (call (of List AIToolkit)))
+  (+=? toolkits (call ai-chat-drawing accounts setup))
+  (++= toolkits (. setup toolkits))
   (+= toolkits (call AIQuestionToolkit))
-  (let hosted (call (of List AIToolkit)))
-  (if drawing
-    (+= hosted drawing)
-  )
-  (++= hosted toolkits)
   (let services (call (of List AIChatService)))
   (for (in agent (. setup agents))
-    (+= services (call ai-chat-service accounts setup agent drawing toolkits hosted))
+    (+= services (call ai-chat-service accounts setup agent toolkits))
   )
   (return services)
 )
@@ -139,13 +135,11 @@
   (param accounts AIChatAccounts)
   (param setup AIChatSetup)
   (param agent AIChatAgent)
-  (param drawing (? AIImageToolkit))
   (param toolkits (list AIToolkit))
-  (param hosted (list AIToolkit))
   (let suffix (. setup suffix))
   (match agent
     (case (. AIChatAgent claude)
-      (let claude (call ai-chat-claude setup hosted))
+      (let claude (call ai-chat-claude setup toolkits))
       (return
         (call AIChatService
           (block
@@ -164,7 +158,7 @@
       )
     )
     (case (. AIChatAgent codex)
-      (let codex (call ai-chat-codex setup hosted))
+      (let codex (call ai-chat-codex setup toolkits))
       (return
         (call AIChatService
           (block
@@ -182,7 +176,7 @@
       )
     )
     (case (. AIChatAgent antigravity)
-      (let antigravity (call ai-chat-antigravity setup hosted))
+      (let antigravity (call ai-chat-antigravity setup toolkits))
       (return
         (call AIChatService
           (block
@@ -200,21 +194,20 @@
       )
     )
     (case (. AIChatAgent openai)
-      (let painting
-        (call AIImagingProvider
+      (let openai
+        (call AIToolLoop
           (block
             (arg (call (. accounts responder) (?? (. setup effort) openai-default-effort)))
-            (arg drawing)
+            (arg toolkits)
           )
         )
       )
-      (++= (. painting toolkits) toolkits)
       (return
         (call AIChatService
           (block
             (arg (str "openai" suffix))
             (arg "ChatGPT")
-            (arg painting)
+            (arg openai)
             (arg openai-default-model)
             (:instructions (. setup instructions))
             (:namer (call openai-chat-namer (. accounts titler)))
