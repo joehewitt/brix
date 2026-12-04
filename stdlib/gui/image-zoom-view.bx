@@ -38,6 +38,13 @@
   (style-domains page-color (domain paint))
 )
 
+(type _ ImageZoomScrollClaim (is Union)
+  (variant open)
+  (variant zoom)
+  (variant pan)
+  (variant pass)
+)
+
 (type + ImageZoomView (is ImageView)
   (implements ZoomOwner)
   (using GUIImageZoomStyle)
@@ -45,6 +52,7 @@
   (prop + blank (? Dimensions))
   (prop + is-zoomed _ (= false))
   (prop + is-immersed _ (= false))
+  (prop + shares-scroll _ (= false))
   (prop + previous-x (? Image))
   (prop + next-x (? Image))
   (prop + previous-y (? Image))
@@ -59,6 +67,7 @@
   (prop _ swipe _ (:= (call SwipeTracker this)))
   (prop _ framing _ (:= (call ZoomFrame this this)))
   (prop _ shown-zoom (? F64) (= null))
+  (prop _ scroll-claim ImageZoomScrollClaim (= (. ImageZoomScrollClaim open)))
   (blank)
   (depends invalidate-paint blank)
   (blank)
@@ -100,6 +109,9 @@
   )
   (fn-expr + is-fit _ :get
     (. framing is-fit)
+  )
+  (fn-expr + is-pinching Bool :get
+    (. framing is-pinching)
   )
   (fn-expr + fit-zoom F64 :get
     (case? (or (<= (. natural width) 0) (<= (. natural height) 0))
@@ -197,10 +209,14 @@
     (blank)
     (call (. framing pan-by) delta)
   )
-  (fn-do _ handle-scroll _
+  (fn-do + handle-scroll _
     (param event ScrollEvent)
     (return-if (if (not has-content)))
     (blank)
+    (if shares-scroll
+      (call handle-shared-scroll event)
+      (return)
+    )
     (let is-modified (or (. event modifiers command) (. event modifiers control) (. event modifiers option)))
     (if (and (. framing is-fit) (not is-modified) (not (. framing is-pinching)))
       (call prepare-swipe)
@@ -211,6 +227,37 @@
     )
     (let ignored (call (. framing handle-scroll) event))
     (call (. event cancel))
+  )
+  (fn-do _ handle-shared-scroll _
+    (param event ScrollEvent)
+    (let is-momentum (!= (. event momentum-phase) (. ScrollPhase none)))
+    (let is-phased (or is-momentum (!= (. event phase) (. ScrollPhase none))))
+    (if (or (not is-phased) (== (. event phase) (. ScrollPhase began)) (== (. event phase) (. ScrollPhase may-begin)))
+      (= scroll-claim (. ImageZoomScrollClaim open))
+    )
+    (let is-zooming (or (. event modifiers command) (. event modifiers control) (. event modifiers option)))
+    (if (or (== scroll-claim (. ImageZoomScrollClaim zoom)) (and is-zooming (not is-momentum)))
+      (if is-zooming
+        (= scroll-claim (. ImageZoomScrollClaim zoom))
+        (if (!= (. event delta-y) 0)
+          (let ignored (call (. framing handle-scroll) event))
+        )
+      )
+      (call (. event cancel))
+      (return)
+    )
+    (return-if (if (or (. framing is-fit) (== scroll-claim (. ImageZoomScrollClaim pass)))))
+    (blank)
+    (if (or (!= (. event delta-x) 0) (!= (. event delta-y) 0))
+      (let before (. framing center))
+      (let ignored (call (. framing handle-scroll) event))
+      (if (== scroll-claim (. ImageZoomScrollClaim open))
+        (= scroll-claim (if-expr (== before (. framing center)) (. ImageZoomScrollClaim pass) (. ImageZoomScrollClaim pan)))
+      )
+    )
+    (if (== scroll-claim (. ImageZoomScrollClaim pan))
+      (call (. event cancel))
+    )
   )
   (fn-do _ prepare-swipe _
     (let content content-bounds)
@@ -304,7 +351,7 @@
       (call (. event cancel))
     )
   )
-  (fn-do _ handle-pointer-down _
+  (fn-do + handle-pointer-down _
     (param event PointerDownEvent)
     (return-if (if (not has-content)))
     (blank)
