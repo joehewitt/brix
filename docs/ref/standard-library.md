@@ -240,13 +240,17 @@ Other modules are imported by path: `/gui/desktop` (the trash and opening URLs),
 images with their layout), `/gui/preview-view` (running those previews live in another app), and
 views of UIs that another process renders. `/gui/markdown`, `/gui/code-editor`, `/gui/file-browsing`
 and `/gui/chat` each gather a larger component. Icons from the Lucide set are each a module of their
-own, such as `/gui/icons/lucide/star`.
+own, such as `/gui/icons/lucide/star`, and so are the icons of AI providers, such as
+`/gui/icons/ai/claude`.
 
 A `/gui/chat` workspace can also float over an app's own canvas. Set its `mode` to
 `(. ChatMode canvas)`{.brix} and put the canvas behind it: the transcript gives way to bubbles above
 the composer, and clicks elsewhere reach the canvas. `ChatBubbles` shows the same bubbles over any
 `ChatComposer`. An app that gives the workspace `ChatCards` can put its own cards in replies, where
 an agent places one with a fenced `card` block that holds the card's ID.
+
+`ChatServiceIcon` shows the icon of a chat service's `brand`, which it looks up in
+`chat-brand-icons`. An app adds an entry there to give a service of its own an icon.
 
 ### tui
 
@@ -300,7 +304,8 @@ image generation. Each provider is imported on its own: `/ai/claude` and `/ai/co
 command-line tools, `/ai/openai/completions`, `/ai/openai/responses` and `/ai/openai/images` call
 the OpenAI API, and `/ai/mcp` serves tools over MCP. `AIToolLoop` runs toolkits over a provider
 that has no tools of its own, such as `/ai/openai/responses`, and `/ai/imaging` adds a toolkit that
-draws. `/ai/services` connects the default setup.
+draws. `/ai/services` connects the default setup and gives each chat service a `brand` naming its
+provider.
 
 ## Embedding
 
