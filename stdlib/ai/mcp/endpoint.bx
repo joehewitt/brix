@@ -41,6 +41,7 @@
   (prop + allowed-origins (list String))
   (prop + cache-ttl Milliseconds (= 0ms))
   (prop + results (? MCPResultLog))
+  (prop + stamps-results _ (= true))
   (fn-do + This _
     (param path String)
     (= post (. this respond-mcp))
@@ -98,7 +99,7 @@
     (if (and (== (. rpc method) "tools/call") (has (call mcp-meta rpc) "progressToken"))
       (return (call HTTPResponse (call call-events rpc (. request headers))))
     )
-    (return (call mcp-http-response (. HTTPStatus ok) (call dispatch rpc (. request headers) null)))
+    (return (call mcp-http-response (. HTTPStatus ok) (call dispatch rpc (. request headers))))
   )
   (fn-do _ check-request _ (?! MCPProtocolError)
     (param request HTTPRequest)
@@ -249,10 +250,10 @@
     (blank)
     (<- updates (call dispatch rpc headers updates))
   )
-  (fn-do _ dispatch JSONRPCResponse
+  (fn-do + dispatch JSONRPCResponse
     (param rpc JSONRPCRequest)
-    (param headers (list HTTPHeader))
-    (param updates (? (of SyncBufferedChannel JSONRPCMessage)))
+    (param headers (list HTTPHeader) (= (call (of List HTTPHeader))))
+    (param updates (? (of SyncBufferedChannel JSONRPCMessage)) (= null))
     (let outcome (catch (call method-result rpc headers updates)))
     (return
       (match outcome
@@ -406,12 +407,16 @@
   )
   (fn-do _ cacheable (map String JSON)
     (param fields (map String JSON))
+    (return-if fields (if (not stamps-results)))
+    (blank)
     (= ([] fields "ttlMs") (as cache-ttl Int))
     (= ([] fields "cacheScope") "public")
     (return (call complete fields))
   )
   (fn-do _ complete (map String JSON)
     (param fields (map String JSON))
+    (return-if fields (if (not stamps-results)))
+    (blank)
     (let info
       (call (of Map String JSON)
         (block
