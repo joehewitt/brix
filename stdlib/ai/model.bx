@@ -387,6 +387,26 @@
   )
 )
 
+(fn-expr + ai-argument (? String)
+  (param arguments JSON)
+  (param name String)
+  (match? arguments
+    (case (: fields (map String JSON))
+      (match? ([] fields name)
+        (case (: text String)
+          text
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + ai-tool-matches-name Bool
+  (param tool-name String)
+  (param bare String)
+  (or (== tool-name bare) (call (. tool-name ends-with) (str "__" bare)) (call (. tool-name ends-with) (str "_" bare)))
+)
+
 (type + AIToolResultPart (is AIMessagePartBase)
   (prop + call-id String)
   (prop + output JSON)
@@ -645,6 +665,18 @@
   (prop + parts (list AIMessagePart))
 )
 
+(type + AITaskStatus (is Union)
+  (variant pending)
+  (variant active)
+  (variant done)
+)
+
+(type + AITask (is Tuple)
+  (prop + id String)
+  (prop + subject String)
+  (prop + status AITaskStatus)
+)
+
 (type + AIToolKind (is Union)
   (variant command)
   (variant read)
@@ -814,6 +846,14 @@
   (fn-expr + tool-input (? String)
     (param call AIToolCallPart)
     null
+  )
+  (fn-expr + is-task-call Bool
+    (param call AIToolCallPart)
+    false
+  )
+  (fn-do + follow-tasks _
+    (param tasks (of List AITask))
+    (param parts (list AIMessagePart))
   )
   (fn-do + read-task-output (? String)
     (param task AIToolTask)

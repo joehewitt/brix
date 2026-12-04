@@ -1,0 +1,161 @@
+(import /ai/model)
+(import /data/json)
+(import /stream/aggregate)
+(blank)
+(prop _ claude-task-create-tool _ (= "TaskCreate"))
+(prop _ claude-task-update-tool _ (= "TaskUpdate"))
+(prop _ claude-task-tools _ (= (list "TaskCreate" "TaskUpdate" "TaskList" "TaskGet")))
+(prop _ claude-task-missing _ (= "Task not found"))
+
+(fn-expr + claude-is-task-call Bool
+  (param call AIToolCallPart)
+  (has claude-task-tools (. call tool-name))
+)
+
+(fn-do + claude-follow-tasks _
+  (param tasks (of List AITask))
+  (param parts (list AIMessagePart))
+  (for (in part parts)
+    (if (= (| (: call AIToolCallPart)) part)
+      (if (== (. call tool-name) claude-task-create-tool)
+        (let subject (call ai-argument (. call arguments) "subject"))
+        (if subject
+          (call claude-add-task tasks subject (call claude-task-number (call claude-task-output parts call)))
+        )
+        (else-if (== (. call tool-name) claude-task-update-tool)
+          (let id (call ai-argument (. call arguments) "taskId"))
+          (if id
+            (call claude-update-task
+              (block
+                (arg tasks)
+                (arg id)
+                (arg (call ai-argument (. call arguments) "status"))
+                (arg (call ai-argument (. call arguments) "subject"))
+                (arg (== (call claude-task-output parts call) claude-task-missing))
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ claude-add-task _
+  (param tasks (of List AITask))
+  (param subject String)
+  (param number (? String))
+  (if (call all tasks (:where (== (. each status) (. AITaskStatus done))))
+    (call (. tasks clear))
+  )
+  (let highest (call claude-highest-task tasks))
+  (let order (?? (call claude-task-order (?? number "")) (+ highest 1)))
+  (if (<= order highest)
+    (call claude-restart-tasks tasks order)
+  )
+  (+= tasks (call AITask (str order) subject (. AITaskStatus pending)))
+)
+
+(fn-do _ claude-restart-tasks _
+  (param tasks (of List AITask))
+  (param order Int)
+  (let dropped (- (. tasks length) (- order 1)))
+  (if (> dropped 0)
+    (call (. tasks remove) 0 dropped)
+  )
+  (let first (- order (. tasks length)))
+  (for (in index (..< 0 (. tasks length)))
+    (let task ([] tasks index))
+    (= ([] tasks index) (call AITask (str (+ first index)) (. task subject) (. task status)))
+  )
+)
+
+(fn-do _ claude-highest-task Int
+  (param tasks (list AITask))
+  (let highest 0)
+  (for (in task tasks)
+    (let order (call claude-task-order (. task id)))
+    (if (and order (> order highest))
+      (= highest order)
+    )
+  )
+  (return highest)
+)
+
+(fn-expr _ claude-task-order (? Int)
+  (param id String)
+  (match? id
+    (~ (seq (: order (of \num Int)) (! .))
+      order
+    )
+  )
+)
+
+(fn-do _ claude-update-task _
+  (param tasks (of List AITask))
+  (param id String)
+  (param status (? String))
+  (param subject (? String))
+  (param is-missing Bool)
+  (for (in index (..< 0 (. tasks length)))
+    (if (== (. ([] tasks index) id) id)
+      (if is-missing
+        (call (. tasks clear))
+        (return)
+      )
+      (if (== status "deleted")
+        (call (. tasks remove) index)
+        (return)
+      )
+      (let task ([] tasks index))
+      (= ([] tasks index) (call AITask id (?? subject (. task subject)) (?? (call claude-task-status status) (. task status))))
+      (return)
+    )
+  )
+)
+
+(fn-expr _ claude-task-status (? AITaskStatus)
+  (param status (? String))
+  (case? (== status "completed")
+    (. AITaskStatus done)
+  )
+  (case? (== status "in_progress")
+    (. AITaskStatus active)
+  )
+  (case? (== status "pending")
+    (. AITaskStatus pending)
+  )
+  (default
+    null
+  )
+)
+
+(fn-do _ claude-task-output String
+  (param parts (list AIMessagePart))
+  (param call AIToolCallPart)
+  (for (in part parts)
+    (if (= (| (: result AIToolResultPart)) part)
+      (return-if (?? (. result text-output) "") (if (== (. result call-id) (. call call-id))))
+    )
+  )
+  (return "")
+)
+
+(fn-expr _ claude-task-number (? String)
+  (param text String)
+  (case? (== start null)
+    null
+  )
+  (case? (not (. number length))
+    null
+  )
+  (default
+    number
+  )
+  (where
+    (lazy start (call (. text find) "#"))
+    (lazy rest ([] text (... (+ start 1))))
+    (lazy end (call (. rest find) " "))
+    (lazy number (if-expr (!= end null) ([] rest (..< 0 end)) rest))
+  )
+)

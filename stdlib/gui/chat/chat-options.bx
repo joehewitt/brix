@@ -1,0 +1,32 @@
+(import ./chat-caches)
+(import /ai)
+(import /stream/aggregate)
+(import /ui/input)
+
+(type + ChatInsertion (is Union)
+  (variant pins-end)
+  (variant pins-prompt)
+)
+
+(type + ChatWording (is Tuple)
+  (prop + greeting _ (= ""))
+  (prop + placeholder _ (= "Send a message"))
+  (prop + branch-placeholder _ (= "Send a message"))
+)
+
+(type + ChatOptions (is Tuple)
+  (prop + services (list AIChatService) (= (call (of List AIChatService))))
+  (prop + caches _ (= (call ChatBlockCaches)))
+  (prop + images (? AIImageStore) (= null))
+  (prop + wording _ (= (call ChatWording)))
+  (prop + branch-modifiers (? PointerModifiers) (= null))
+  (prop + has-folds _ (= false))
+  (prop + insertion _ (= (. ChatInsertion pins-prompt)))
+  (prop + hidden-tools (list String) (= (call (of List String))))
+)
+
+(fn-expr + chat-hides-call Bool
+  (param options ChatOptions)
+  (param call AIToolCallPart)
+  (or (call ai-is-question-call call) (call some (. options hidden-tools) (:where (call ai-tool-matches-name (. call tool-name) each))))
+)
