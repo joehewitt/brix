@@ -125,8 +125,9 @@
   (param parts (list AIMessagePart))
   (let texts (call (of List String)))
   (for (in part parts)
-    (if (= (| (: text AITextPart)) part)
-      (let trimmed (call (. text text trim)))
+    (let said (call chat-said-text part))
+    (if said
+      (let trimmed (call (. said trim)))
       (if (> (. trimmed length) 0)
         (+= texts trimmed)
       )
@@ -141,6 +142,18 @@
     )
   )
   (return (call (. "\n\n" join) texts))
+)
+
+(fn-expr + chat-said-text (? String)
+  (param part AIMessagePart)
+  (match? part
+    (case (: said AITextPart)
+      (. said text)
+    )
+    (case (: refusal AIRefusalPart)
+      (. refusal text)
+    )
+  )
 )
 
 (fn-expr + chat-message-selection (? MarkdownView)
