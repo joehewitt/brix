@@ -172,7 +172,9 @@
   ; that returns no value states its own class, but one that is a rule states nothing, and gives
   ; what its arms give; an operator that answers yes or no states Bool whether or not it says so.
   ; A function with statements that states a value or an error, as a parameter bound to what a
-  ; function that raises answers, states the value: each return raises the error in its place.
+  ; function that raises answers, states the value: each return raises the error in its place. A
+  ; method a class below declares again that states a stream states the iterable of its items, the
+  ; case of the stream a generator gives, which each of them answers.
   (let tree (. ([] (. types program modules) module) tree))
   (let constructs
     (scope (and plain-constructor (== (call rule-match (. types program) module decl) 0))
@@ -193,7 +195,58 @@
       )
     )
   )
+  (if (and (call states-stream types stated) (call redeclared-below types module decl self))
+    (return (call iterable-over types stated))
+  )
   (return stated)
+)
+
+(fn-expr _ states-stream Bool
+  (param types Types)
+  (param stated TypeId)
+  (and (!= stated no-type) (!= stated invalid-type) (== (. ref module) (. stream module)) (== (. ref decl) (. stream decl)))
+  (where
+    (lazy ref (call class-ref types stated))
+    (lazy stream (. types stream-decl))
+  )
+)
+
+(fn-do _ redeclared-below Bool
+  (param types Types)
+  (param module ModuleId)
+  (param decl DeclId)
+  (param self TypeId)
+  (if (or (== self no-type) (== self invalid-type))
+    (return false)
+  )
+  (match? ([] (. ([] (. types program modules) module) decls) decl)
+    (case (call .decl-function fn)
+      (let method (or (== (. fn kind) .function-decl) (== (. fn kind) .getter-decl)))
+      (if (and method (. fn name) (not (. fn is-static)) (!= (. fn owner) 0))
+        (return (call (. types declared-below) self (. fn name)))
+      )
+    )
+  )
+  (return false)
+)
+
+(fn-do _ iterable-over TypeId
+  (param types Types)
+  (param stream TypeId)
+  (let item
+    (match ([] (. types rows) stream)
+      (case (call .type-class row)
+        (call (. types child-type) (. row args) 0)
+      )
+      (default
+        invalid-type
+      )
+    )
+  )
+  (let iterable (. types iterable-decl))
+  (let mark (. types scratch types mark))
+  (call (. types scratch types push) item)
+  (return (call (. types class-with-args) (. iterable module) (. iterable decl) mark))
 )
 
 (fn-do + answers-bool Bool

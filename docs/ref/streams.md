@@ -93,6 +93,10 @@ A function that reads items in order should take `(stream Item)`{.brix}, which t
 One that must reach any position asks for `Indexable'Item`, and one that subscribes asks for
 `Broadcastable'Item`.
 
+A function that returns `(stream Item)`{.brix} returns the kind its body makes: an `Iterable'Item`
+when it yields, and an `Indexable'Item` when it gives a list. A method that a class below declares
+again returns an `Iterable'Item`, so each class may answer with a generator or a list.
+
 ### Reading a stream again
 
 A function that takes a stream cannot tell which kind it was given, and the kinds differ when read
@@ -188,6 +192,8 @@ finished
   and a later loop over it reads nothing. A list or a range gives its items again to each loop.
 - **Ending.** A generator ends when its body finishes, or at a `return` or a `return-if` whose
   condition holds. A value given to `return` is worked out and dropped.
+- **No yields.** A function with a step body that states a stream and neither yields nor returns a
+  value is a generator of no items, so one that only raises raises where it is read.
 - **Cleanup.** A `finally` form in a generator runs when it finishes: at its end, when a loop over it
   leaves early by `break`, `return` or an error, or when the generator raises.
 

@@ -3230,6 +3230,46 @@ pair:3::0
 word:2:w:0
 ```
 
+### An optional union answers `case`, `name`, `type` and the name of a case through `?.`, and null where it holds nothing.
+
+```brix
+(main
+  (let missing (? Kind) null)
+  (print (?? (?. missing name) "none"))
+  (print (?? (?. missing case) 9))
+  (let kind (? Kind) (. Kind second))
+  (print (?? (?. kind name) "none"))
+  (print (?? (?. kind case) 9))
+  (let mixed (? Mixed) (call (. Mixed some) 4))
+  (print (?? (?. mixed name) "none"))
+  (print (?? (?. mixed type) "none"))
+  (print (?? (?. mixed some) 0))
+  (let gone (? Mixed) null)
+  (print (?? (?. gone some) 0))
+)
+
+(type + Kind (is Union)
+  (variant first)
+  (variant second)
+)
+
+(type + Mixed (is Union)
+  (variant none)
+  (variant some Int)
+)
+```
+
+```output
+none
+9
+second
+1
+some
+Class:core/number:I64
+4
+0
+```
+
 ### A member of a union of objects is the member of the object it holds, with the arguments evaluated once.
 
 ```brix

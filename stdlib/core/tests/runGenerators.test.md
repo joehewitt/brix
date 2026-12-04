@@ -3679,3 +3679,155 @@ Exception: Iterable'Bool has no truth to test; read the values it gives instead
       (print (if-expr (call found (list 1 2 3) 2) "found" "missing"))
                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
+
+### A step body that states a stream and neither yields nor returns a value is a generator of no items, so an error it raises is raised where it is read.
+
+```brix
+(main
+  (let made (call failing))
+  (print "made")
+  (print (is (catch (call collect made)) Problem))
+  (for (in n (call nothing))
+    (print n)
+  )
+  (print "nothing")
+  (for (in n (call early))
+    (print n)
+  )
+  (print (catch (call drain (call Ready))))
+  (print (is (catch (call drain (call Source))) Problem))
+)
+
+(type + Problem (is Error))
+
+(fn-do + failing (stream Int) (?! Problem)
+  (throw (call Problem "failed"))
+)
+
+(fn-do + nothing (stream Int)
+)
+
+(fn-do + early (stream Int)
+  (print "early")
+  (return)
+)
+
+(fn-do + collect (list Int) (?! Problem)
+  (param items (stream Int))
+  (let values (list Int) (call (of List Int)))
+  (for (in n items)
+    (+= values n)
+  )
+  (return values)
+)
+
+(type + Source
+  (fn-do + items (stream Int) (?! Problem)
+    (throw (call Problem "unset"))
+  )
+  (fn-do + more (stream Int)
+  )
+)
+
+(type + Ready (is Source)
+  (fn-do + items (stream Int) (?! Problem)
+    (yield 1)
+  )
+  (fn-do + more (stream Int)
+    (yield 2)
+  )
+)
+
+(fn-do + drain (list Int) (?! Problem)
+  (param source Source)
+  (let values (list Int) (call (of List Int)))
+  (for (in n (call (. source items)))
+    (+= values n)
+  )
+  (for (in n (call (. source more)))
+    (+= values n)
+  )
+  (return values)
+)
+```
+
+```output
+made
+true
+nothing
+early
+1, 2
+true
+```
+
+```brix compile-error
+(main
+  (for (in n (call listed))
+    (print n)
+  )
+)
+
+(fn-do + listed (stream Int)
+  (call (of List Int) 1)
+)
+```
+
+```output
+Exception: Function listed ends with a value it does not return; return it with "(return value)", or remove it
+<no file:9>
+      (call (of List Int) 1)
+      ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### A method declared to return a stream that a class below declares again returns the iterable of its items, so a list in one class and a generator in another both answer it.
+
+```brix
+(main
+  (for (in source (list (call Source) (call Counted) (call Kept)))
+    (for (in n (call (. source items)))
+      (print n)
+    )
+  )
+  (let listed Yielded (call Listed))
+  (for (in n (call (. listed items)))
+    (print n)
+  )
+)
+
+(type + Source
+  (fn-expr + items (stream Int)
+    (call (of List Int) 7)
+  )
+)
+
+(type + Counted (is Source)
+  (fn-do + items (stream Int)
+    (yield 1)
+    (yield 2)
+  )
+)
+
+(type + Kept (is Source)
+)
+
+(type + Yielded
+  (fn-do + items (stream Int)
+    (yield 3)
+  )
+)
+
+(type + Listed (is Yielded)
+  (fn-expr + items (stream Int)
+    (list 4 5)
+  )
+)
+```
+
+```output
+7
+1
+2
+7
+4
+5
+```
