@@ -685,6 +685,7 @@
         (let sticky-line (only-if (call virtual-floor (+ shown-y sticky-offset)) (if (!= sticky-offset null))))
         (= (. recycler window sticky-line) sticky-line)
         (= (. recycler window sticky-end) (only-if (+ sticky-line (call virtual-floor sticky-span)) (if (and sticky-line sticky-span))))
+        (= (. recycler window fill-height) (call virtual-floor (- (. content height) top-inset bottom-inset)))
         (= sticky-fraction
           (scope (if-expr (!= sticky-line null) sticky-shift 0)
             (lazy sticky-shift (- (+ shown-y (!! sticky-offset)) (call virtual-length sticky-line)))
@@ -724,7 +725,7 @@
               (if moved
                 (+= anchor-y (- (. moved y) held-y))
                 (if (not pins-end)
-                  (+= target-y (call virtual-length (- (. moved y) held-y)))
+                  (= target-y (call reachable-scroll-y (+ target-y (call virtual-length (- (. moved y) held-y))) content))
                 )
               )
             )
@@ -785,6 +786,15 @@
           (arg glide-motion)
         )
       )
+    )
+  )
+  (fn-expr _ reachable-scroll-y Length
+    (param target Length)
+    (param content Rect)
+    (call max 0 (call min target (- reach (. content height))))
+    (where
+      (lazy natural (+ (call virtual-length (. recycler window known-height)) top-inset bottom-inset))
+      (lazy reach (call max natural reserved-height))
     )
   )
   (fn-do _ reveal-arranged _
