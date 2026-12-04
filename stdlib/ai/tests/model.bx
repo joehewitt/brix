@@ -185,8 +185,11 @@
   (call (. t expect) "unfinished arguments keep what arrived" "{\"pattern\": \"*.yu" (call text-of (. call arguments)))
   (blank)
   (call (. reply apply) (call AIPartDeltaEvent "call" (call AIToolArgumentsDelta "mi\"}")))
-  (call (. t expect) "finished arguments are decoded" "*.yumi" (call pattern-of (. call arguments)))
-  (call (. t check) "decoded arguments are no longer text" (is-not (. call arguments) String))
+  (call (. t expect) "complete arguments stay text until the part ends" "{\"pattern\": \"*.yumi\"}" (call text-of (. call arguments)))
+  (blank)
+  (call (. reply apply) (call AIPartEndEvent (call AIToolCallPart "call" "call-1" "Glob" (call (of Map String JSON) (entry "pattern" "*.yumi")))))
+  (let ended (as ([] (. reply parts) 0) AIToolCallPart))
+  (call (. t expect) "the ended part's arguments are decoded" "*.yumi" (call pattern-of (. ended arguments)))
   (return t)
 )
 
