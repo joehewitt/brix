@@ -23,6 +23,7 @@
   (= cases (call (. cases then) "AI Chat Archive Done Kinds" done-kind-tests))
   (= cases (call (. cases then) "AI Chat Archive V4 Upgrade" v4-upgrade-tests))
   (= cases (call (. cases then) "AI Chat Ids" chat-id-tests))
+  (= cases (call (. cases then) "AI Chat Archive Steer Reads" steer-read-tests))
   (return cases)
 )
 
@@ -366,6 +367,35 @@
   (return t)
 )
 
+(fn-do + steer-read-tests TestCase
+  (param t TestCase)
+  (let directory (call fresh-archive-directory "steer-read"))
+  (finally
+    (inline (call clean-archive-directory directory))
+  )
+  (let store (call AIChatStore (list (call echo-service (call AIProvider))) (call AIChatDatabase directory)))
+  (let session (. store active))
+  (call (. session begin-turn) "Count")
+  (call (. session apply-event) (call AIPartBeginEvent (call AITextPart "before" "One")))
+  (call (. session apply-event) (call AIPartBeginEvent (call ai-steer-part-of "steer:1" (call AISteer "Faster" (. AISteerStatus queued)))))
+  (call (. session apply-event) (call AIPartBeginEvent (call AITextPart "after" "Two")))
+  (call (. session apply-event) (call AISteerReadEvent "steer:1"))
+  (call (. session apply-event) (call AIDoneEvent (. AIFinishReason stop) (call AIUsage)))
+  (call (. session finish-reply))
+  (blank)
+  (let reopened (call AIChatStore (list (call echo-service (call AIProvider))) (call AIChatDatabase directory)))
+  (let restored (!! (call session-by-id reopened (. session chat id))))
+  (call (. reopened select) restored)
+  (call (. t expect)
+    (block
+      (arg "a reply whose steer was read reopens with its parts in the order it shows them")
+      (arg (call part-ids (. ([] (. session messages) 1) parts)))
+      (arg (call part-ids (. ([] (. restored messages) 1) parts)))
+    )
+  )
+  (return t)
+)
+
 (fn-do _ session-by-id (? AIChatSession)
   (param store AIChatStore)
   (param id String)
@@ -391,6 +421,11 @@
   (param role AIMessageRole)
   (param text String)
   (call AIChatMessage id role text "2026-08-21T00:00:00Z")
+)
+
+(fn-expr _ part-ids _
+  (param parts (list AIMessagePart))
+  (call (. ", " join) (in (call ai-part-id each) parts))
 )
 
 (fn-expr _ message-ids _
