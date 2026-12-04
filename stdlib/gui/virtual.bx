@@ -148,6 +148,8 @@
   (prop _ restored-scroll (? Point))
   (prop _ reveal-goal (? VirtualRevealGoal))
   (prop _ reveal-alignment _ (= (. ScrollAlignment start)))
+  (prop _ reveal-through (? I64))
+  (prop _ reveal-reach Length)
   (prop _ natural-window _ (:= (call VirtualWindow)))
   (prop _ natural-size Dimensions)
   (prop _ awaits-arrange Bool)
@@ -418,7 +420,16 @@
     (= restored-scroll null)
     (= reveal-goal goal)
     (= reveal-alignment alignment)
+    (= reveal-through null)
     (call invalidate-bindings)
+  )
+  (fn-do + reveal-range _
+    (param first I64)
+    (param last I64)
+    (param reach Length)
+    (call reveal-address (=> () first) (. ScrollAlignment nearest))
+    (= reveal-through last)
+    (= reveal-reach reach)
   )
   (fn-do + scroll-to-address Bool
     (param address I64)
@@ -510,6 +521,18 @@
     (let covered (call virtual-ceil (+ top-inset bottom-inset)))
     (return (call VirtualRect (. natural x) (- (. natural y) margin) (. natural width) (+ (. natural height) margin footer-margin covered)))
   )
+  (fn-do _ address-reveal-range (? VirtualRect)
+    (param address I64)
+    (param through (? I64))
+    (let rect (call address-reveal-rect address))
+    (let first (call address-rect address))
+    (let last (only-if (call address-rect through) (if through)))
+    (return-if rect (if (or (not rect) (not first) (not last))))
+    (blank)
+    (let follows (- (+ (. last y) (. last height)) (+ (. first y) (. first height))))
+    (let extra (call max 0 (call min (call virtual-length follows) reveal-reach)))
+    (return (call VirtualRect (. rect x) (. rect y) (. rect width) (+ (. rect height) (call virtual-ceil extra))))
+  )
   (fn-do _ reserve-through _
     (param target Length)
     (= reserved-height (+ target (. content-bounds height)))
@@ -590,6 +613,8 @@
     (= restored-scroll null)
     (let revealing reveal-goal)
     (= reveal-goal null)
+    (let through reveal-through)
+    (= reveal-through null)
     (let revealed (? I64) null)
     (let sticky-offset (only-if (call sticky-line-offset) (if has-sticky-rows)))
     (= arranged-sticky-offset sticky-offset)
@@ -607,7 +632,7 @@
       )
       (else-if revealing
         (let address (call revealing))
-        (let rect (only-if (call address-reveal-rect address) (if (!= address null))))
+        (let rect (only-if (call address-reveal-range address through) (if (!= address null))))
         (if rect
           (= revealed address)
           (= target-y
@@ -690,7 +715,7 @@
               (if pin-rect
                 (= held-address (!! held))
                 (= held-y (. pin-rect y))
-                (else-if has-stable-anchor
+                (else-if (and has-stable-anchor (> target-y 0))
                   (= held-address stable-anchor-address)
                   (= held-y stable-anchor-y)
                 )
