@@ -180,12 +180,14 @@
     )
     (call settle-focus)
     (if (not error)
+      (call forget branch-id)
       (<- branch-closed branch-id)
     )
   )
   (fn-do + remove _
     (param branch-id String)
     (= error null)
+    (let family (call chat-branch-family (. document chat) branch-id))
     (call (. document remove) branch-id
       (block
         (on-error (: failure Error)
@@ -194,12 +196,21 @@
       )
     )
     (call settle-focus)
-    (if (not error)
-      (<- branch-closed branch-id)
+    (return-if (if error))
+    (blank)
+    (for (in (tuple removed _) family)
+      (call forget removed)
+      (<- branch-closed removed)
     )
   )
   (fn-do + dismiss _
     (= error null)
+  )
+  (fn-do _ forget _
+    (param branch-id String)
+    (-= ([] queues branch-id))
+    (-= ([] bubbles branch-id))
+    (call (. memory forget) branch-id)
   )
   (fn-do _ settle-focus _
     (let current focus)

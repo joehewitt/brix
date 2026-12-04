@@ -1,6 +1,7 @@
 (import ./media)
 (import ./model)
 (import ./questions)
+(import /math)
 (import /stream/aggregate)
 (import /stream/combine)
 (import /time/datetime)
@@ -602,11 +603,10 @@
 
 (fn-do + chat-next-branch-id String
   (param chat AIChat)
-  (let number (. chat branches length))
-  (while (call chat-branch chat (str "branch-" number))
-    (+= number 1)
-  )
-  (return (str "branch-" number))
+  (let hex String (as (call entropy-bytes 8) Hex))
+  (let id (str "branch-" hex))
+  (return-if id (if (not (call chat-branch chat id))))
+  (return (call chat-next-branch-id chat))
 )
 
 (fn-expr + chat-branch-title String

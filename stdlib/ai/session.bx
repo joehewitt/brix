@@ -93,6 +93,7 @@
   (prop + activity _ (= (call AIChatActivity)))
   (prop + marks _ (= (call AIChatMarks)))
   (prop + revision U64)
+  (prop + is-closed _ (= false))
   (event + committed Bool)
   (event + progressed AIChatProgress)
   (blank)
@@ -237,7 +238,20 @@
       (throw (call AIError (. AIErrorKind invalid-request) "A reply is in progress") (if (and (. open is-busy) (has family (. open branch-id)))))
     )
     (call change (call remove-chat-branch chat branch-id))
+    (for (in open sessions)
+      (if (has family (. open branch-id))
+        (call (. open close))
+      )
+    )
     (call prune)
+  )
+  (fn-do + close _
+    (return-if (if is-closed))
+    (blank)
+    (= is-closed true)
+    (for (in open sessions)
+      (call (. open close))
+    )
   )
   (fn-do _ next-message-id _
     (= issued (call chat-next-message-number chat issued))
@@ -292,7 +306,7 @@
     (param branch-id String)
     (param prompt String)
     (let namer (. service namer))
-    (return-if (if (or (not namer) (. chat title) (not (. prompt length)) (not (call awaits-name branch-id)))))
+    (return-if (if (or is-closed (not namer) (. chat title) (not (. prompt length)) (not (call awaits-name branch-id)))))
     (blank)
     (let request (call ai-chat-naming-request namer prompt))
     (do-new
@@ -381,6 +395,7 @@
   (prop + revision U64)
   (prop + turn-count Size)
   (prop + live-turn-diff (? AITurnDiff) (= null))
+  (prop + is-closed _ (= false))
   (event + streamed AIEvent)
   (blank)
   (prop _ folded (? AIReply))
@@ -441,19 +456,13 @@
       (call steer prompt context)
       (return)
     )
-    (let request (call begin-turn prompt context images is-internal))
-    (let turn generation)
-    (= task
-      (do-new
-        (call run-reply request turn)
-      )
-    )
+    (call run-turn (call begin-turn prompt context images is-internal))
   )
   (fn-do + ask _ (?! AIError)
     (param prompt String)
     (param context (? String) (= null))
-    (let request (call begin-turn prompt context))
-    (call read-reply request generation)
+    (let running (use (call run-turn (call begin-turn prompt context))))
+    (call (. running wait))
   )
   (fn-do + stop _ (?! AIError)
     (let running task)
@@ -465,6 +474,12 @@
   (fn-do + stop-all _ (?! AIError)
     (call (. service provider stop-work) (call List (call flat-map (*> messages (. each parts)))))
     (call stop)
+  )
+  (fn-do + close _
+    (return-if (if is-closed))
+    (blank)
+    (= is-closed true)
+    (catch (call finish-reply (. AIFinishReason cancellation)))
   )
   (fn-expr + tool-tasks _ :get
     (. service provider tool-tasks)
@@ -489,6 +504,7 @@
     (param context (? String) (= null))
     (param images (list AIImage) (= (call (of List AIImage))))
     (param is-internal _ (= false))
+    (throw (call AIError (. AIErrorKind invalid-request) "This chat was closed") (if (or is-closed (. document is-closed))))
     (throw (call AIError (. AIErrorKind invalid-request) "A reply is already in progress") (if is-busy))
     (blank)
     (let asked
@@ -721,11 +737,33 @@
     (call (. document commit))
     (call follow)
   )
+  (fn-do _ run-turn Task
+    (param request AIRequest)
+    (let turn generation)
+    (let running
+      (do-new
+        (call run-reply request turn)
+      )
+    )
+    (= task running)
+    (return running)
+  )
   (fn-do _ run-reply _
     (param request AIRequest)
     (param turn U64)
+    (finally
+      (inline (call end-turn turn))
+    )
     (if (call accepts turn)
       (call read-reply request turn)
+    )
+  )
+  (fn-do _ end-turn _
+    (param turn U64)
+    (return-if (if (not (call accepts turn))))
+    (blank)
+    (do (without cancel)
+      (catch (call finish-reply (. AIFinishReason cancellation)))
     )
   )
   (fn-do _ read-reply _
@@ -820,7 +858,7 @@
   )
   (fn-do _ follow _
     (+= follows 1)
-    (return-if (if is-following))
+    (return-if (if (or is-following is-closed)))
     (blank)
     (= is-following true)
     (= listener
