@@ -552,7 +552,7 @@
   (let maybe-usage (call json-object ([] root "usage")))
   (if maybe-usage
     (let update (call openai-usage maybe-usage))
-    (= (. state usage) (call merge-openai-stream-usage (. state usage) update))
+    (= (. state usage) (call merge-ai-usage (. state usage) update))
     (yield (call AIUsageEvent update))
   )
   (blank)
@@ -787,24 +787,6 @@
     (lazy completion-details (call json-object ([] value "completion_tokens_details")))
     (lazy cached-input-tokens (only-if (call json-size ([] prompt-details "cached_tokens")) (if prompt-details)))
     (lazy reasoning-tokens (only-if (call json-size ([] completion-details "reasoning_tokens")) (if completion-details)))
-  )
-)
-
-(fn-expr _ merge-openai-stream-usage _
-  (param target AIUsage)
-  (param update AIUsage)
-  (call AIUsage
-    (block
-      (:input-tokens (?? (. update input-tokens) (. target input-tokens)))
-      (:output-tokens (?? (. update output-tokens) (. target output-tokens)))
-      (:total-tokens (?? (. update total-tokens) (. target total-tokens)))
-      (:cached-input-tokens (?? (. update cached-input-tokens) (. target cached-input-tokens)))
-      (:cache-creation-tokens (?? (. update cache-creation-tokens) (. target cache-creation-tokens)))
-      (:cache-read-tokens (?? (. update cache-read-tokens) (. target cache-read-tokens)))
-      (:reasoning-tokens (?? (. update reasoning-tokens) (. target reasoning-tokens)))
-      (:thought-tokens (?? (. update thought-tokens) (. target thought-tokens)))
-      (:tool-prompt-tokens (?? (. update tool-prompt-tokens) (. target tool-prompt-tokens)))
-    )
   )
 )
 
