@@ -302,7 +302,7 @@
         (arg "update chats set done_at = ?2, done_kind = ?3 where id = ?1")
         (arg id)
         (arg (only-if (call ai-chat-now) (if is-done)))
-        (arg (only-if (call encode-done-kind kind) (if is-done)))
+        (arg (only-if (. kind name) (if is-done)))
       )
     )
     (call announce id)
@@ -669,7 +669,7 @@
         (arg (. activity sent-at))
         (arg (. activity replied-at))
         (arg (. activity active-at))
-        (arg (call encode-outcome (. activity outcome)))
+        (arg (only-if (. activity outcome name) (if (. activity outcome))))
         (arg fills-seen)
       )
     )
@@ -700,7 +700,7 @@
         (arg (. activity sent-at))
         (arg (. activity replied-at))
         (arg (. activity active-at))
-        (arg (call encode-outcome (. activity outcome)))
+        (arg (only-if (. activity outcome name) (if (. activity outcome))))
         (arg (. chat choice model))
         (arg (. chat choice effort))
         (arg (. chat instructions))
@@ -793,7 +793,7 @@
       (block
         (arg chat-id)
         (arg (. message id))
-        (arg (call encode-role (. message role)))
+        (arg (. message role name))
         (arg (as (. message created-at) String))
         (arg (. message model))
         (arg (only-if (call to-json (call encode-finish-reason reason)) (if reason)))
@@ -1058,18 +1058,6 @@
   )
 )
 
-(fn-expr _ encode-done-kind String
-  (param kind AIChatDoneKind)
-  (match kind
-    (case (. AIChatDoneKind done)
-      "done"
-    )
-    (case (. AIChatDoneKind closed)
-      "closed"
-    )
-  )
-)
-
 (fn-expr _ decode-done-kind (? AIChatDoneKind)
   (param text (? String))
   (match? text
@@ -1078,18 +1066,6 @@
     )
     (case= "closed"
       (. AIChatDoneKind closed)
-    )
-  )
-)
-
-(fn-expr _ encode-outcome (? String)
-  (param outcome (? AIChatOutcome))
-  (match? outcome
-    (case (. AIChatOutcome asks)
-      "asks"
-    )
-    (case (. AIChatOutcome failed)
-      "failed"
     )
   )
 )
@@ -1527,7 +1503,7 @@
           (arg "web-search")
           (arg (. search id))
           (arg (. search search-id))
-          (arg (call encode-search-status (. search status)))
+          (arg (. search status name))
           (:text (. search query))
         )
       )
@@ -1736,27 +1712,6 @@
   (only-if (call to-json (call (of List JSON) (in (call encode-citation each) citations))) (if citations))
 )
 
-(fn-expr _ encode-role _
-  (param role AIMessageRole)
-  (match role
-    (case (. AIMessageRole developer)
-      "developer"
-    )
-    (case (. AIMessageRole system)
-      "system"
-    )
-    (case (. AIMessageRole user)
-      "user"
-    )
-    (case (. AIMessageRole assistant)
-      "assistant"
-    )
-    (case (. AIMessageRole tool)
-      "tool"
-    )
-  )
-)
-
 (fn-expr _ decode-role _ (?! Error)
   (param name String)
   (match name
@@ -1813,24 +1768,6 @@
     )
   )
   (return citations)
-)
-
-(fn-expr _ encode-search-status _
-  (param status AIWebSearchStatus)
-  (match status
-    (case (. AIWebSearchStatus started)
-      "started"
-    )
-    (case (. AIWebSearchStatus searching)
-      "searching"
-    )
-    (case (. AIWebSearchStatus completed)
-      "completed"
-    )
-    (case (. AIWebSearchStatus failed)
-      "failed"
-    )
-  )
 )
 
 (fn-expr _ decode-search-status _ (?! Error)
@@ -2076,26 +2013,11 @@
 (fn-expr _ encode-finish-reason JSON
   (param reason AIFinishReason)
   (match reason
-    (case (. AIFinishReason stop)
-      "stop"
-    )
-    (case (. AIFinishReason length)
-      "length"
-    )
-    (case (. AIFinishReason tool-calls)
-      "tool-calls"
-    )
-    (case (. AIFinishReason content-filter)
-      "content-filter"
-    )
-    (case (. AIFinishReason cancellation)
-      "cancellation"
-    )
-    (case (. AIFinishReason error)
-      "error"
-    )
     (case (: other AIProviderFinishReason)
       (call saved-source "provider" (. other reason) (. other provider-id))
+    )
+    (default
+      (. reason name)
     )
   )
 )
@@ -2133,7 +2055,7 @@
   (let fields
     (call (of Map String JSON)
       (block
-        (:kind (call encode-error-kind (. error kind)))
+        (:kind (. error kind name))
         (:message (. error service-message))
         (entry "isRetryable" (. error is-retryable))
         (entry? "rateLimitReset" (. error rate-limit-reset))
@@ -2155,39 +2077,6 @@
       (arg (call saved-int ([] fields "httpStatus")))
       (arg (call saved-flag ([] fields "isRetryable")))
       (arg (call saved-text ([] fields "rateLimitReset")))
-    )
-  )
-)
-
-(fn-expr _ encode-error-kind _
-  (param kind AIErrorKind)
-  (match kind
-    (case (. AIErrorKind authentication)
-      "authentication"
-    )
-    (case (. AIErrorKind rate-limit)
-      "rate-limit"
-    )
-    (case (. AIErrorKind context-length)
-      "context-length"
-    )
-    (case (. AIErrorKind server)
-      "server"
-    )
-    (case (. AIErrorKind timeout)
-      "timeout"
-    )
-    (case (. AIErrorKind cancellation)
-      "cancellation"
-    )
-    (case (. AIErrorKind invalid-request)
-      "invalid-request"
-    )
-    (case (. AIErrorKind invalid-response)
-      "invalid-response"
-    )
-    (case (. AIErrorKind unknown)
-      "unknown"
     )
   )
 )
