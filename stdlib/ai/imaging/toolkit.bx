@@ -71,7 +71,9 @@
   )
   (fn-expr + transcript (list AIMessage)
     (param messages (list AIMessage))
-    (call ai-image-transcript messages images)
+    (case-each (in message (call prompt messages))
+      (if-expr (== (. message role) (. AIMessageRole assistant)) (call ai-located-reply message images) message)
+    )
   )
   (fn-do + run AIToolkitResult (?! Error)
     (param request AIRequest)
@@ -1213,24 +1215,6 @@
   )
 )
 
-(fn-do _ ai-image-transcript (list AIMessage)
-  (param messages (list AIMessage))
-  (param images AIImageStore)
-  (let transcript (call (of List AIMessage)))
-  (for (in message messages)
-    (if (== (. message role) (. AIMessageRole assistant))
-      (call ai-split-image-reply transcript (. message parts) images)
-      (else-if (== (. message role) (. AIMessageRole user))
-        (+= transcript (call ai-stashed-attachments message images))
-      )
-      (else
-        (+= transcript message)
-      )
-    )
-  )
-  (return transcript)
-)
-
 (fn-do _ ai-stashed-attachments AIMessage
   (param message AIMessage)
   (param images AIImageStore)
@@ -1272,58 +1256,33 @@
   (return (call AIMessage (. message role) parts (. message name)))
 )
 
-(fn-do _ ai-split-image-reply _
-  (param transcript (list AIMessage))
-  (param parts (list AIMessagePart))
+(fn-expr _ ai-located-reply AIMessage
+  (param message AIMessage)
   (param images AIImageStore)
-  (let said (call (of List AIMessagePart)))
-  (let seen (call (of List AIMessagePart)))
-  (for (in part parts)
-    (if (= (| (: result AIToolResultPart)) part)
-      (if said
-        (call ai-show-tool-images transcript seen)
-        (+= transcript (call AIMessage (. AIMessageRole assistant) said))
-        (= said (call (of List AIMessagePart)))
-      )
-      (let answered (call (of List AIMessagePart)))
-      (+= answered result)
-      (+= transcript (call AIMessage (. AIMessageRole tool) answered))
-      (for (in index (..< 0 (. result images length)))
-        (let image ([] (. result images) index))
-        (if (not (call (. images is-gone) image))
-          (+= seen (call AIImagePart (str (. result id) ":image-" index) (call (. images located) image)))
+  (call AIMessage (. message role) parts (. message name))
+  (where
+    (lazy parts (call (of List AIMessagePart) (in (call ai-located-part each images) (. message parts))))
+  )
+)
+
+(fn-expr _ ai-located-part AIMessagePart
+  (param part AIMessagePart)
+  (param images AIImageStore)
+  (match part
+    (case (: result AIToolResultPart)
+      (call AIToolResultPart
+        (block
+          (arg (. result id))
+          (arg (. result call-id))
+          (arg (. result output))
+          (arg (. result text-output))
+          (arg (. result is-error))
+          (arg (call (of List AIImage) (in (call (. images located) each) (. result images) (when (not (call (. images is-gone) each))))))
         )
-      )
-      (else-if (= (| (: call AIToolCallPart)) part)
-        (if (call ai-has-tool-result parts (. call call-id))
-          (+= said call)
-        )
-      )
-      (else-if (is-not part AIImagePart)
-        (+= said part)
       )
     )
+    (default
+      part
+    )
   )
-  (call ai-show-tool-images transcript seen)
-  (if said
-    (+= transcript (call AIMessage (. AIMessageRole assistant) said))
-  )
-)
-
-(fn-do _ ai-show-tool-images _
-  (param transcript (list AIMessage))
-  (param seen (list AIMessagePart))
-  (return-if (if (not seen)))
-  (blank)
-  (let parts (call (of List AIMessagePart)))
-  (+= parts (call AITextPart "tool-images" "Images returned by the tools above:"))
-  (++= parts seen)
-  (+= transcript (call AIMessage (. AIMessageRole user) parts))
-  (call (. seen clear))
-)
-
-(fn-expr _ ai-has-tool-result _
-  (param parts (list AIMessagePart))
-  (param call-id String)
-  (call some parts (:where (and (is each AIToolResultPart) (== (. (as each AIToolResultPart) call-id) call-id))))
 )

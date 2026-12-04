@@ -1,7 +1,9 @@
 (import /ai/media)
 (import /ai/model)
+(import /ai/openai/responses)
 (import /ai/tool-loop)
 (import /data/json)
+(import /stream/aggregate)
 (import /test)
 (blank)
 
@@ -16,6 +18,7 @@
   (= cases (call (. cases then) "AI Turn Diff Spans" ai-turn-diff-tests))
   (= cases (call (. cases then) "AI Merge Diff" ai-merge-diff-tests))
   (= cases (call (. cases then) "AI Toolkit Request Fields" ai-toolkit-request-tests))
+  (= cases (call (. cases then) "AI Tool Loop Shown Images" ai-shown-image-tests))
   (return cases)
 )
 
@@ -46,6 +49,58 @@
   (call (. t expect) "a caller tool call ends the loop's turn" (. AIFinishReason tool-calls) (!! (. reply finish-reason)))
   (call (. t expect) "the tool loop leaves the caller's tool call unanswered" 1 (. reply parts length))
   (return t)
+)
+
+(fn-do + ai-shown-image-tests TestCase
+  (param t TestCase)
+  (let events (call (of List AIEvent)))
+  (+= events (call AIPartEndEvent (call AIToolCallPart "show" "call-1" "show" (call object-schema))))
+  (+= events (call AIDoneEvent (. AIFinishReason tool-calls) (call AIUsage)))
+  (let chat (call ScriptedAIProvider events))
+  (let loop (call AIToolLoop chat (call (of List AIToolkit) (list (call ShowToolkit)))))
+  (let asked (call AIRequest "mock-model" (list (call AIMessage (. AIMessageRole user) "Show me a cat"))))
+  (let reply (call AIReply))
+  (for (in event (call (. loop stream) asked))
+    (call (. reply apply) event)
+  )
+  (call (. t check) "the reply shows the user the tool's image" (call some (. reply parts) (:where (is each AIImagePart))))
+  (call (. t expect) "the tool loop asks the chat again after the toolkit answers" 2 (. chat seen length))
+  (let next ([] (. chat seen) 1))
+  (call (. t expect) "OpenAI Responses takes the next round" "user function_call function_call_output user" (=> () (call responses-item-kinds next)))
+  (call (. t expect) "the model sees the image the tool returned for it" "https://example.com/seen.png" (=> () (call responses-image-urls next)))
+  (return t)
+)
+
+(fn-expr _ responses-item-kinds String (?! AIError)
+  (param request AIRequest)
+  (call (. " " join) (in (call responses-item-kind each) (call responses-input request)))
+)
+
+(fn-expr _ responses-item-kind String
+  (param item JSON)
+  (?? (call json-string ([] fields "role")) (call json-string ([] fields "type")) "")
+  (where
+    (lazy fields (as item (map String JSON)))
+  )
+)
+
+(fn-do _ responses-image-urls String (?! AIError)
+  (param request AIRequest)
+  (let urls (call (of List String)))
+  (for (in item (call responses-input request))
+    (let content (call json-array ([] (as item (map String JSON)) "content")))
+    (if content
+      (for (in part content)
+        (+=? urls (call json-string ([] (as part (map String JSON)) "image_url")))
+      )
+    )
+  )
+  (return (call (. " " join) urls))
+)
+
+(fn-expr _ responses-input (list JSON) (?! AIError)
+  (param request AIRequest)
+  (as ([] (as (call openai-responses-request-value request) (map String JSON)) "input") (list JSON))
 )
 
 (fn-do _ expect-request-kept _
@@ -107,6 +162,27 @@
     (param call AIToolCallPart)
     (call AIToolkitResult "noted")
   )
+)
+
+(type + ShowToolkit
+  (implements AIToolkit)
+  (fn-expr + tools (list AITool)
+    (call (of List AITool) (list (call AITool "show" "Shows a picture" (call object-schema))))
+  )
+  (fn-expr + context (? String)
+    (param request AIRequest)
+    null
+  )
+  (fn-expr + run AIToolkitResult (?! Error)
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (call AIToolkitResult "shown" (list (call picture "seen")) (list (call picture "shown")))
+  )
+)
+
+(fn-expr _ picture AIImage
+  (param name String)
+  (call AIImage (call AIFile (call AIURLSource (str "https://example.com/" name ".png")) ai-format-png))
 )
 
 (fn-do + ai-merge-diff-tests TestCase
