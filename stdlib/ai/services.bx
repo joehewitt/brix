@@ -5,13 +5,16 @@
 (import /ai/imaging)
 (import /ai/openai/completions)
 (import /ai/openai/images)
+(import /ai/openai/models)
 (import /ai/openai/namer)
 (import /ai/openai/responses)
 (import /net/url)
 (import /os/env)
 (import /os/path)
+(import /stream/aggregate)
 (blank)
 (prop + ai-default-image-model _ (= "gpt-image-2.5-flare"))
+(prop + ai-models (list AIModel) (= (++ claude-models openai-models antigravity-models)))
 (prop _ ai-naming-effort _ (= "low"))
 (prop _ ai-codex-reviewer _ (= "auto_review"))
 (prop _ ai-codex-summary _ (= "auto"))
@@ -104,6 +107,19 @@
 
 (fn-expr + ai-image-model String
   (?? (call env "OPENAI_IMAGE_MODEL") ai-default-image-model)
+)
+
+(fn-expr + ai-model (? AIModel)
+  (param id String)
+  (call first (in each ai-models (when (or (== (. each id) id) (has (. each aliases) id)))))
+)
+
+(fn-expr + ai-model-named (? AIModel)
+  (param wanted String)
+  (?? (call ai-model wanted) (call first (in each ai-models (when (== (. each name lowercased) key)))))
+  (where
+    (lazy key (. wanted lowercased))
+  )
 )
 
 (fn-do + ai-chat-services (list AIChatService)

@@ -302,10 +302,11 @@ Conversations with AI models. `/ai` gathers the model of a conversation (message
 events), branching chats, chat sessions and their storage in SQLite, API keys and sign-ins, and
 image generation. Each provider is imported on its own: `/ai/claude` and `/ai/codex` drive those
 command-line tools, `/ai/openai/completions`, `/ai/openai/responses` and `/ai/openai/images` call
-the OpenAI API, and `/ai/mcp` serves tools over MCP. `AIToolLoop` runs toolkits over a provider
-that has no tools of its own, such as `/ai/openai/responses`, and `/ai/imaging` adds a toolkit that
-draws. `/ai/services` connects the default setup and gives each chat service a `brand` naming its
-provider.
+the OpenAI API, and `/ai/mcp` serves tools over MCP. Each provider lists the models it offers.
+`AIToolLoop` runs toolkits over a provider that has no tools of its own, such as
+`/ai/openai/responses`, and `/ai/imaging` adds a toolkit that draws. `/ai/services` connects the
+default setup, gives each chat service a `brand` naming its provider, and finds any provider's model
+by ID or name with `ai-model` and `ai-model-named`.
 
 ## Embedding
 
