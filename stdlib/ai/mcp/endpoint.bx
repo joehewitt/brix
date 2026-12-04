@@ -379,7 +379,7 @@
           (arg rpc)
           (arg headers)
           (arg name)
-          (arg (call json-object ([] params "arguments")))
+          (arg (call mcp-object ([] params "arguments")))
           (arg progress-token)
           (arg (call tool name))
           (arg updates)
@@ -514,24 +514,17 @@
 
 (fn-expr _ mcp-params (map String JSON)
   (param rpc JSONRPCRequest)
-  (call json-object (. rpc params))
+  (call mcp-object (. rpc params))
 )
 
 (fn-expr _ mcp-meta (map String JSON)
   (param rpc JSONRPCRequest)
-  (call json-object ([] (call mcp-params rpc) "_meta"))
+  (call mcp-object ([] (call mcp-params rpc) "_meta"))
 )
 
-(fn-expr _ json-object (map String JSON)
+(fn-expr _ mcp-object (map String JSON)
   (param value (? JSON))
-  (match value
-    (case (: fields (map String JSON))
-      fields
-    )
-    (default
-      (call (of Map String JSON))
-    )
-  )
+  (?? (call json-object value) (call (of Map String JSON)))
 )
 
 (fn-expr _ mcp-header-value String (?! SyntaxError)

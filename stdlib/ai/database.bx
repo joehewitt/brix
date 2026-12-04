@@ -1471,7 +1471,7 @@
   (param messages (map String AIChatMessage))
   (let result (call (of List AIChatMessage)))
   (for (in id ids)
-    (let message ([] messages (?? (call saved-text id) "")))
+    (let message ([] messages (?? (call json-string id) "")))
     (throw (call Error "A saved chat branch names a missing message") (if (not message)))
     (blank)
     (+= result message)
@@ -1642,7 +1642,7 @@
     (lazy result-text
       (block
         (case? (!= (/and/ flags ai-part-same-text) 0)
-          (call saved-text output)
+          (call json-string output)
         )
         (default
           (call (. row optional-string) 6)
@@ -1761,8 +1761,8 @@
         (block
           (arg (call saved-string fields "title"))
           (arg (call saved-string fields "url"))
-          (arg (call saved-count ([] fields "start")))
-          (arg (call saved-count ([] fields "end")))
+          (arg (call json-size ([] fields "start")))
+          (arg (call json-size ([] fields "end")))
         )
       )
     )
@@ -1814,11 +1814,11 @@
       (block
         (arg (call decode-file-source ([] fields "source")))
         (arg (call saved-string fields "mimeType"))
-        (arg (call saved-text ([] fields "filename")))
+        (arg (call json-string ([] fields "filename")))
       )
     )
   )
-  (let expires (call saved-text ([] fields "expirationTime")))
+  (let expires (call json-string ([] fields "expirationTime")))
   (if (!= expires null)
     (= (. file expiration-time) (as expires Timestamp))
   )
@@ -1898,9 +1898,9 @@
   (call AIImage
     (block
       (arg (call decode-file ([] fields "file")))
-      (arg (?? (call saved-count ([] fields "width")) 0))
-      (arg (?? (call saved-count ([] fields "height")) 0))
-      (arg (call saved-text ([] fields "sourceId")))
+      (arg (?? (call json-size ([] fields "width")) 0))
+      (arg (?? (call json-size ([] fields "height")) 0))
+      (arg (call json-string ([] fields "sourceId")))
     )
   )
   (where
@@ -1932,9 +1932,9 @@
     (block
       (arg (call decode-file ([] fields "file")))
       (arg (call saved-duration ([] fields "duration")))
-      (arg (call saved-text ([] fields "transcript")))
-      (arg (call saved-text ([] fields "sourceId")))
-      (arg (call saved-text ([] fields "providerOutputId")))
+      (arg (call json-string ([] fields "transcript")))
+      (arg (call json-string ([] fields "sourceId")))
+      (arg (call json-string ([] fields "providerOutputId")))
     )
   )
   (where
@@ -1966,10 +1966,10 @@
   (call AIVideo
     (block
       (arg (call decode-file ([] fields "file")))
-      (arg (?? (call saved-count ([] fields "width")) 0))
-      (arg (?? (call saved-count ([] fields "height")) 0))
+      (arg (?? (call json-size ([] fields "width")) 0))
+      (arg (?? (call json-size ([] fields "height")) 0))
       (arg (?? (call saved-duration ([] fields "duration")) 0s))
-      (arg (call saved-text ([] fields "sourceId")))
+      (arg (call json-string ([] fields "sourceId")))
       (arg (call saved-percent ([] fields "progress")))
     )
   )
@@ -1997,15 +1997,15 @@
   (param fields (map String JSON))
   (call AIUsage
     (block
-      (:input-tokens (call saved-count ([] fields "inputTokens")))
-      (:output-tokens (call saved-count ([] fields "outputTokens")))
-      (:total-tokens (call saved-count ([] fields "totalTokens")))
-      (:cached-input-tokens (call saved-count ([] fields "cachedInputTokens")))
-      (:cache-creation-tokens (call saved-count ([] fields "cacheCreationTokens")))
-      (:cache-read-tokens (call saved-count ([] fields "cacheReadTokens")))
-      (:reasoning-tokens (call saved-count ([] fields "reasoningTokens")))
-      (:thought-tokens (call saved-count ([] fields "thoughtTokens")))
-      (:tool-prompt-tokens (call saved-count ([] fields "toolPromptTokens")))
+      (:input-tokens (call json-size ([] fields "inputTokens")))
+      (:output-tokens (call json-size ([] fields "outputTokens")))
+      (:total-tokens (call json-size ([] fields "totalTokens")))
+      (:cached-input-tokens (call json-size ([] fields "cachedInputTokens")))
+      (:cache-creation-tokens (call json-size ([] fields "cacheCreationTokens")))
+      (:cache-read-tokens (call json-size ([] fields "cacheReadTokens")))
+      (:reasoning-tokens (call json-size ([] fields "reasoningTokens")))
+      (:thought-tokens (call json-size ([] fields "thoughtTokens")))
+      (:tool-prompt-tokens (call json-size ([] fields "toolPromptTokens")))
     )
   )
 )
@@ -2074,9 +2074,9 @@
     (block
       (arg (call decode-error-kind (call saved-string fields "kind")))
       (arg (call saved-string fields "message"))
-      (arg (call saved-int ([] fields "httpStatus")))
-      (arg (call saved-flag ([] fields "isRetryable")))
-      (arg (call saved-text ([] fields "rateLimitReset")))
+      (arg (call json-int ([] fields "httpStatus")))
+      (arg (?? (call json-bool ([] fields "isRetryable")) false))
+      (arg (call json-string ([] fields "rateLimitReset")))
     )
   )
 )
@@ -2132,89 +2132,38 @@
   )
 )
 
-(fn-expr _ saved-object _ (?! Error)
+(fn-do _ saved-object (map String JSON) (?! Error)
   (param label String)
   (param value (? JSON))
-  (match value
-    (case (: fields (map String JSON))
-      fields
-    )
-    (throw (call Error (str label " must be an object")))
-  )
+  (let fields (call json-object value))
+  (throw (call Error (str label " must be an object")) (if (not fields)))
+  (blank)
+  (return fields)
 )
 
-(fn-expr _ saved-list _ (?! Error)
+(fn-do _ saved-list (list JSON) (?! Error)
   (param label String)
   (param value (? JSON))
-  (match value
-    (case (: items (list JSON))
-      items
-    )
-    (throw (call Error (str label " must be a list")))
-  )
+  (let items (call json-array value))
+  (throw (call Error (str label " must be a list")) (if (not items)))
+  (blank)
+  (return items)
 )
 
-(fn-expr _ saved-string _ (?! Error)
+(fn-do _ saved-string String (?! Error)
   (param fields (map String JSON))
   (param key String)
-  (match ([] fields key)
-    (case (: text String)
-      text
-    )
-    (throw (call Error (str "Saved field " key " must be text")))
-  )
-)
-
-(fn-expr _ saved-text _
-  (param value (? JSON))
-  (match? value
-    (case String)
-  )
-)
-
-(fn-expr _ saved-int (? Int)
-  (param value (? JSON))
-  (match? value
-    (case Int)
-  )
-)
-
-(fn-expr _ saved-count (? Size)
-  (param value (? JSON))
-  (match? value
-    (case (all Int ({} (>= it 0))))
-  )
-)
-
-(fn-expr _ saved-number (? Float)
-  (param value (? JSON))
-  (match? value
-    (case (: number Float)
-      number
-    )
-    (case (: number Int)
-      (as number Float)
-    )
-  )
-)
-
-(fn-expr _ saved-flag _
-  (param value (? JSON))
-  (?? flag false)
-  (where
-    (lazy flag
-      (match? value
-        (case Bool)
-      )
-    )
-  )
+  (let text (call json-string ([] fields key)))
+  (throw (call Error (str "Saved field " key " must be text")) (if (not text)))
+  (blank)
+  (return text)
 )
 
 (fn-expr _ saved-duration (? Duration)
   (param value (? JSON))
   (only-if (* seconds 1s) (if (!= seconds null)))
   (where
-    (lazy seconds (call saved-number value))
+    (lazy seconds (call json-number value))
   )
 )
 
@@ -2222,6 +2171,6 @@
   (param value (? JSON))
   (only-if (* amount 1%) (if (!= amount null)))
   (where
-    (lazy amount (call saved-number value))
+    (lazy amount (call json-number value))
   )
 )
