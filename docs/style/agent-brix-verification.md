@@ -102,7 +102,9 @@ option. Write the preview in `.tmp/scratch` with mock data, and run it with
 ```
 
 - Each `Preview` has a name, a function that makes the component, and a `width`. Names in `clicks`
-  are clicked in order, and the one in `hover` is then hovered. `appearance` is dark unless set.
+  are clicked in order, the keys in `keys` are then pressed, the one in `hover` is then hovered,
+  and the one in `press` is then pressed and held. `(:keys (list (. Key tab)))` gives the first
+  control keyboard focus, so it shows its focus ring. `appearance` is dark unless set.
 - For each preview, `write-previews` saves a PNG at 2x and a JSON file that lists its elements in
   points, and prints their names. Text is named by its words, an icon or a painted box by the text
   nearest it, as in `Remove › icon 1` and `Remove › surface 1`. Repeated text is numbered, as in
