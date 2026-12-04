@@ -1,8 +1,8 @@
+(import /ai/cli)
 (import /ai/images)
 (import /ai/media)
 (import /ai/model)
 (import /data/json)
-(import /data/jsonrpc)
 (import /stream/aggregate)
 (blank)
 (prop + codex-provider-id _ (= "codex"))
@@ -65,40 +65,12 @@
   (prop + params (map String JSON))
 )
 
-(type + CodexMCPServer (is Tuple)
-  (prop + name String)
-  (prop + url String)
-  (prop + headers (map String String) (= (call (of Map String String))))
-  (prop + chat-header (? String) (= null))
-)
-
-(fn-do + codex-mcp-servers-for (list CodexMCPServer)
-  (param servers (list CodexMCPServer))
-  (param chat-id (? String))
-  (let resolved (call (of List CodexMCPServer)))
-  (for (in server servers)
-    (let header (. server chat-header))
-    (if (and header (> (. header length) 0) chat-id (> (. chat-id length) 0))
-      (let headers (call (of Map String String)))
-      (for (in (tuple key value) (. server headers))
-        (= ([] headers key) value)
-      )
-      (= ([] headers header) chat-id)
-      (+= resolved (call CodexMCPServer (. server name) (. server url) headers))
-      (else
-        (+= resolved server)
-      )
-    )
-  )
-  (return resolved)
-)
-
 (fn-do + codex-mcp-arguments (list String)
-  (param servers (list CodexMCPServer))
+  (param servers (list CLIMCPServer))
   (let args (call (of List String)))
   (for (in server servers)
     (+= args "-c")
-    (+= args (str "mcp_servers." (. server name) ".url=" (call codex-toml-string (. server url))))
+    (+= args (str "mcp_servers." (. server name) ".url=" (call codex-toml-string (?? (. server url) ""))))
     (for (in (tuple key value) (. server headers))
       (+= args "-c")
       (+= args (str "mcp_servers." (. server name) ".http_headers." (call codex-toml-string key) "=" (call codex-toml-string value)))
@@ -851,13 +823,6 @@
   )
 )
 
-(fn-expr + codex-response-key (? String)
-  (param response JSONRPCResponse)
-  (match? (. response id)
-    (case String)
-  )
-)
-
 (fn-expr _ codex-billing AIAccountBilling
   (param kind (? String))
   (match kind
@@ -895,17 +860,6 @@
         )
       )
     )
-  )
-)
-
-(fn-expr + codex-exit-reason _
-  (param status Int)
-  (param errors String)
-  (case? (> (. errors length) 0)
-    errors
-  )
-  (default
-    (str "Codex exited with status " status)
   )
 )
 

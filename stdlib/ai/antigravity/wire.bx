@@ -1,3 +1,4 @@
+(import /ai/cli)
 (import /ai/mcp)
 (import /ai/media)
 (import /ai/model)
@@ -21,59 +22,6 @@
       "Antigravity is not signed in. Run \"agy acp --login\" in a terminal, then try again."
     )
   )
-)
-
-(type + AntigravityMCPServer (is Tuple)
-  (prop + name String)
-  (prop + url String)
-  (prop + headers (map String String) (= (call (of Map String String))))
-  (prop + chat-header (? String) (= null))
-  (prop + results (? MCPResultLog) (= null))
-  (fn-expr + json (map String JSON) :get
-    (call (of Map String JSON)
-      (block
-        (:type "http")
-        (:name name)
-        (:url url)
-        (:headers header-list)
-      )
-    )
-    (where
-      (lazy header-list
-        (call (of List JSON)
-          (block
-            (arg (in (call antigravity-mcp-header ([] each 0) ([] each 1)) headers))
-          )
-        )
-      )
-    )
-  )
-)
-
-(fn-do + antigravity-mcp-servers-for (list AntigravityMCPServer)
-  (param servers (list AntigravityMCPServer))
-  (param chat-id (? String))
-  (let resolved (call (of List AntigravityMCPServer)))
-  (for (in server servers)
-    (let header (?? (. server chat-header) ""))
-    (if (and chat-id (> (. chat-id length) 0) (or (> (. header length) 0) (. server results)))
-      (let headers (call (of Map String String)))
-      (for (in (tuple key value) (. server headers))
-        (= ([] headers key) value)
-      )
-      (if (> (. header length) 0)
-        (= ([] headers header) chat-id)
-      )
-      (if (. server results)
-        (= ([] headers mcp-result-key-header) chat-id)
-      )
-      (+= resolved (call AntigravityMCPServer (. server name) (. server url) headers null (. server results)))
-      (else
-        (+= resolved server)
-      )
-    )
-  )
-  (return resolved)
 )
 
 (fn-expr + antigravity-mcp-tool-name (? String)
@@ -580,13 +528,13 @@
 
 (fn-do + antigravity-new-session-params (map String JSON)
   (param directory String)
-  (param servers (list AntigravityMCPServer))
+  (param servers (list CLIMCPServer))
   (param instructions (? String))
   (let params
     (call (of Map String JSON)
       (block
         (:cwd directory)
-        (entry "mcpServers" (call (of List JSON) (in (as (. each json) JSON) servers)))
+        (entry "mcpServers" (call (of List JSON) (in (call antigravity-mcp-json each) servers)))
       )
     )
   )
@@ -617,12 +565,12 @@
 (fn-expr + antigravity-resume-session-params (map String JSON)
   (param session-id String)
   (param directory String)
-  (param servers (list AntigravityMCPServer))
+  (param servers (list CLIMCPServer))
   (call (of Map String JSON)
     (block
       (entry "sessionId" session-id)
       (:cwd directory)
-      (entry "mcpServers" (call (of List JSON) (in (as (. each json) JSON) servers)))
+      (entry "mcpServers" (call (of List JSON) (in (call antigravity-mcp-json each) servers)))
     )
   )
 )
@@ -808,29 +756,32 @@
   )
 )
 
-(fn-expr + antigravity-response-key (? String)
-  (param response JSONRPCResponse)
-  (match? (. response id)
-    (case String)
-  )
-)
-
-(fn-expr + antigravity-exit-reason _
-  (param status Int)
-  (param errors String)
-  (case? (> (. errors length) 0)
-    errors
-  )
-  (default
-    (str "Antigravity exited with status " status)
-  )
-)
-
 (fn-expr _ antigravity-has-auth-text Bool
   (param text String)
   (or (!= (call (. lower find) "authentication required") null) (!= (call (. lower find) "sign in") null) (!= (call (. lower find) "not authenticated") null))
   (where
     (lazy lower (. text lowercased))
+  )
+)
+
+(fn-expr + antigravity-mcp-json JSON
+  (param server CLIMCPServer)
+  (call (of Map String JSON)
+    (block
+      (:type "http")
+      (:name (. server name))
+      (:url (. server url))
+      (:headers headers)
+    )
+  )
+  (where
+    (lazy headers
+      (call (of List JSON)
+        (block
+          (arg (in (call antigravity-mcp-header ([] each 0) ([] each 1)) (. server headers)))
+        )
+      )
+    )
   )
 )
 

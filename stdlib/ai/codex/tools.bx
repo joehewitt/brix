@@ -1,26 +1,26 @@
 (import ./wire)
+(import /ai/cli)
 (import /ai/model)
 (import /data/json)
-(import /os/path)
 (import /stream/aggregate)
 
 (fn-expr + codex-tool-title (? String)
   (param call AIToolCallPart)
   (match (. call tool-name)
     (case= codex-command-tool
-      (call codex-first-line (call codex-command arguments))
+      (call cli-first-line (call codex-command arguments))
     )
     (case= codex-patch-tool
       (call codex-patch-title arguments)
     )
     (case= codex-image-tool
-      (str "View " (?? (call codex-file-name (call ai-argument arguments "path")) "an image"))
+      (str "View " (?? (call cli-file-name (call ai-argument arguments "path")) "an image"))
     )
     (case= codex-agent-tool
       (call codex-agent-title (call ai-argument arguments "action"))
     )
     (default
-      (call codex-mcp-title (. call tool-name))
+      (call cli-mcp-title (. call tool-name) "__")
     )
   )
   (where
@@ -185,7 +185,7 @@
   )
   (where
     (lazy count (. (call codex-changes arguments) length))
-    (lazy name (call codex-file-name (call codex-patch-path arguments)))
+    (lazy name (call cli-file-name (call codex-patch-path arguments)))
   )
 )
 
@@ -207,36 +207,5 @@
     (default
       "Work with agents"
     )
-  )
-)
-
-(fn-expr _ codex-file-name (? String)
-  (param path (? String))
-  (only-if (. (call Path path 0) name) (if path))
-)
-
-(fn-expr _ codex-first-line (? String)
-  (param text (? String))
-  (case? (== text null)
-    null
-  )
-  (case? (!= (call (. text find) "\n") null)
-    (str (call (. ([] text (..< 0 (!! (call (. text find) "\n")))) trim)) " …")
-  )
-  (default
-    (call (. text trim))
-  )
-)
-
-(fn-expr _ codex-mcp-title String
-  (param name String)
-  (case? (and (>= (. parts length) 3) (== ([] parts 0) "mcp"))
-    (str ([] parts 1) ": " ([] parts 2))
-  )
-  (default
-    name
-  )
-  (where
-    (lazy parts (call List (call (. name split) "__")))
   )
 )

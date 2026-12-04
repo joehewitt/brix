@@ -1,3 +1,4 @@
+(import /ai/cli)
 (import /ai/media)
 (import /ai/model)
 (import /ai/tool-tasks)
@@ -291,54 +292,6 @@
   )
 )
 
-(type + ClaudeMCPServer (is Tuple)
-  (prop + name String)
-  (prop + url (? String))
-  (prop + tools (list String))
-  (prop + headers (map String String) (= (call (of Map String String))))
-  (prop + chat-header (? String) (= null))
-  (fn-expr + json (map String JSON) :get
-    (case? url
-      (call (of Map String JSON)
-        (block
-          (:type "http")
-          (:url url)
-          (:headers? (only-if (call (of Map String JSON) (in (tuple ([] each 0) (as ([] each 1) JSON)) headers)) (if (> (. headers length) 0))))
-        )
-      )
-    )
-    (default
-      (call (of Map String JSON)
-        (block
-          (:type "sdk")
-          (:name name)
-        )
-      )
-    )
-  )
-)
-
-(fn-do + claude-mcp-servers-for (list ClaudeMCPServer)
-  (param servers (list ClaudeMCPServer))
-  (param chat-id (? String))
-  (let resolved (call (of List ClaudeMCPServer)))
-  (for (in server servers)
-    (let header (. server chat-header))
-    (if (and header (> (. header length) 0) chat-id (> (. chat-id length) 0))
-      (let headers (call (of Map String String)))
-      (for (in (tuple key value) (. server headers))
-        (= ([] headers key) value)
-      )
-      (= ([] headers header) chat-id)
-      (+= resolved (call ClaudeMCPServer (. server name) (. server url) (. server tools) headers))
-      (else
-        (+= resolved server)
-      )
-    )
-  )
-  (return resolved)
-)
-
 (fn-expr + claude-arguments (list String)
   (param request AIRequest)
   (param tools (? (list String)) (= null))
@@ -348,7 +301,7 @@
   (param resume (? ClaudeResume) (= null))
   (param is-persistent _ (= true))
   (param effort (? String) (= null))
-  (param mcp-servers (list ClaudeMCPServer) (= (call (of List ClaudeMCPServer))))
+  (param mcp-servers (list CLIMCPServer) (= (call (of List CLIMCPServer))))
   (param thinking-display (? String) (= null))
   (item "--print")
   (item "--input-format")
@@ -1015,13 +968,13 @@
 )
 
 (fn-expr _ claude-mcp-config String
-  (param servers (list ClaudeMCPServer))
+  (param servers (list CLIMCPServer))
   (call to-json config)
   (where
     (lazy config
       (call (of Map String JSON)
         (block
-          (entry "mcpServers" (call (of Map String JSON) (in (tuple (. each name) (. each json)) servers)))
+          (entry "mcpServers" (call (of Map String JSON) (in (tuple (. each name) (call claude-mcp-json each)) servers)))
         )
       )
     )
@@ -1029,11 +982,36 @@
 )
 
 (fn-do _ claude-mcp-tools (stream String)
-  (param servers (list ClaudeMCPServer))
+  (param servers (list CLIMCPServer))
   (for (in server servers)
     (for (in tool (. server tools))
       (yield (str "mcp__" (. server name) "__" tool))
     )
+  )
+)
+
+(fn-expr _ claude-mcp-json JSON
+  (param server CLIMCPServer)
+  (case? url
+    (call (of Map String JSON)
+      (block
+        (:type "http")
+        (:url url)
+        (:headers? (only-if (call (of Map String JSON) (in (tuple ([] each 0) (as ([] each 1) JSON)) headers)) (if (> (. headers length) 0))))
+      )
+    )
+  )
+  (default
+    (call (of Map String JSON)
+      (block
+        (:type "sdk")
+        (:name (. server name))
+      )
+    )
+  )
+  (where
+    (lazy url (. server url))
+    (lazy headers (. server headers))
   )
 )
 

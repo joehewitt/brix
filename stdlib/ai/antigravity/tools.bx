@@ -1,7 +1,7 @@
 (import ./wire)
+(import /ai/cli)
 (import /ai/model)
 (import /data/json)
-(import /os/path)
 (import /stream/aggregate)
 
 (fn-expr + antigravity-tool-title (? String)
@@ -12,22 +12,22 @@
   (default
     (match (. call tool-name)
       (case= "run_command"
-        (call antigravity-first-line (call ai-argument arguments "CommandLine"))
+        (call cli-first-line (call ai-argument arguments "CommandLine"))
       )
       (case= "read_file"
-        (str "Read " (?? (call antigravity-file-name (call ai-argument arguments "Path")) "a file"))
+        (str "Read " (?? (call cli-file-name (call ai-argument arguments "Path")) "a file"))
       )
       (case= "edit_file"
-        (str "Edit " (?? (call antigravity-file-name (call ai-argument arguments "Path")) "a file"))
+        (str "Edit " (?? (call cli-file-name (call ai-argument arguments "Path")) "a file"))
       )
       (case= "write_file"
-        (str "Write " (?? (call antigravity-file-name (call ai-argument arguments "Path")) "a file"))
+        (str "Write " (?? (call cli-file-name (call ai-argument arguments "Path")) "a file"))
       )
       (case= "search_web"
         (str "Search " (?? (call ai-argument arguments "query") "the web"))
       )
       (case? (call (. it starts-with) "mcp_")
-        (call antigravity-mcp-title it)
+        (call cli-mcp-title it "_")
       )
       (case? (and title (> (. title length) 0))
         title
@@ -39,8 +39,8 @@
   )
   (where
     (lazy arguments (. call arguments))
-    (lazy summary (call antigravity-first-line (call ai-argument arguments "toolSummary")))
-    (lazy title (call antigravity-first-line (call ai-argument arguments antigravity-title-field)))
+    (lazy summary (call cli-first-line (call ai-argument arguments "toolSummary")))
+    (lazy title (call cli-first-line (call ai-argument arguments antigravity-title-field)))
   )
 )
 
@@ -117,39 +117,5 @@
     (default
       (. AIToolKind other)
     )
-  )
-)
-
-(fn-expr _ antigravity-file-name (? String)
-  (param path (? String))
-  (only-if (. (call Path path 0) name) (if path))
-)
-
-(fn-expr _ antigravity-first-line (? String)
-  (param text (? String))
-  (case? (== text null)
-    null
-  )
-  (case? (!= found null)
-    (str (call (. ([] text (..< 0 found)) trim)) " …")
-  )
-  (default
-    (call (. text trim))
-  )
-  (where
-    (lazy found (only-if (call (. text find) "\n") (if text)))
-  )
-)
-
-(fn-expr _ antigravity-mcp-title String
-  (param name String)
-  (case? (and (>= (. parts length) 3) (== ([] parts 0) "mcp"))
-    (str ([] parts 1) ": " (call (. "_" join) ([] parts (..< 2 (. parts length)))))
-  )
-  (default
-    name
-  )
-  (where
-    (lazy parts (call List (call (. name split) "_")))
   )
 )
