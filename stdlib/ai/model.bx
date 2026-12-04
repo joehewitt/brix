@@ -511,9 +511,27 @@
   (prop + provider-json (? JSON))
 )
 
+(type + AISpeed (is Union)
+  (variant standard)
+  (variant fast)
+  (variant ultrafast)
+)
+
+(type + AIPermission (is Union)
+  (variant read-only)
+  (variant ask)
+  (variant auto)
+  (variant full)
+)
+
+(prop + ai-speeds (list AISpeed) (= (list (. AISpeed standard) (. AISpeed fast) (. AISpeed ultrafast))))
+(prop + ai-permissions (list AIPermission) (= (list (. AIPermission read-only) (. AIPermission ask) (. AIPermission auto) (. AIPermission full))))
+
 (type + AIModelChoice (is Tuple)
   (prop + model (? String) (= null))
   (prop + effort (? String) (= null))
+  (prop + speed (? AISpeed) (= null))
+  (prop + permission (? AIPermission) (= null))
 )
 
 (type + AIModel (is Tuple)
@@ -830,6 +848,15 @@
     (call (of List AIModel))
   )
   (fn-expr + default-effort (? String)
+    null
+  )
+  (fn-expr + speeds (list AISpeed)
+    (call (of List AISpeed))
+  )
+  (fn-expr + permissions (list AIPermission)
+    (call (of List AIPermission))
+  )
+  (fn-expr + default-permission (? AIPermission)
     null
   )
   (fn-do + account (? AIAccount) (?! AIError)
@@ -1195,4 +1222,47 @@
       (:tool-prompt-tokens (?? (. update tool-prompt-tokens) (. target tool-prompt-tokens)))
     )
   )
+)
+
+(fn-expr + ai-speed-name String
+  (param speed AISpeed)
+  (match speed
+    (case (. AISpeed standard)
+      "standard"
+    )
+    (case (. AISpeed fast)
+      "fast"
+    )
+    (case (. AISpeed ultrafast)
+      "ultrafast"
+    )
+  )
+)
+
+(fn-expr + ai-speed-named (? AISpeed)
+  (param name (? String))
+  (call first (in each ai-speeds (when (== (call ai-speed-name each) name))))
+)
+
+(fn-expr + ai-permission-name String
+  (param permission AIPermission)
+  (match permission
+    (case (. AIPermission read-only)
+      "read-only"
+    )
+    (case (. AIPermission ask)
+      "ask"
+    )
+    (case (. AIPermission auto)
+      "auto"
+    )
+    (case (. AIPermission full)
+      "full"
+    )
+  )
+)
+
+(fn-expr + ai-permission-named (? AIPermission)
+  (param name (? String))
+  (call first (in each ai-permissions (when (== (call ai-permission-name each) name))))
 )

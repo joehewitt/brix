@@ -653,12 +653,94 @@
   (param effort (? String))
   (param summary (? String))
   (param schema (? JSON))
+  (param speed (? AISpeed) (= null))
   (call (of Map String JSON)
     (block
       (:effort? effort)
       (:summary? summary)
       (entry? "outputSchema" schema)
+      (entry? "serviceTierForTurn" (only-if (call codex-service-tier speed) (if speed)))
     )
+  )
+)
+
+(fn-expr + codex-service-tier String
+  (param speed AISpeed)
+  (match speed
+    (case (. AISpeed standard)
+      "default"
+    )
+    (case (. AISpeed fast)
+      "priority"
+    )
+    (case (. AISpeed ultrafast)
+      "ultrafast"
+    )
+  )
+)
+
+(fn-expr + codex-tier-speed (? AISpeed)
+  (param tier (? String))
+  (match? tier
+    (case= "priority"
+      (. AISpeed fast)
+    )
+    (case= "ultrafast"
+      (. AISpeed ultrafast)
+    )
+  )
+)
+
+(fn-expr + codex-sandbox String
+  (param permission AIPermission)
+  (match permission
+    (case (. AIPermission read-only)
+      "read-only"
+    )
+    (case (. AIPermission ask)
+      "read-only"
+    )
+    (case (. AIPermission auto)
+      "workspace-write"
+    )
+    (case (. AIPermission full)
+      "danger-full-access"
+    )
+  )
+)
+
+(fn-expr + codex-approval-policy String
+  (param permission AIPermission)
+  (match permission
+    (case (. AIPermission read-only)
+      "never"
+    )
+    (case (. AIPermission ask)
+      "untrusted"
+    )
+    (case (. AIPermission auto)
+      "on-request"
+    )
+    (case (. AIPermission full)
+      "never"
+    )
+  )
+)
+
+(fn-expr + codex-permission-level (? AIPermission)
+  (param sandbox (? String))
+  (param approval-policy (? String))
+  (case? (and (== sandbox "read-only") (== approval-policy "never"))
+    (. AIPermission read-only)
+  )
+  (case? (and (== sandbox "workspace-write") (== approval-policy "on-request"))
+    (. AIPermission auto)
+  )
+  (case? (and (== sandbox "danger-full-access") (== approval-policy "never"))
+    (. AIPermission full)
+  )
+  (default
+    null
   )
 )
 
@@ -672,7 +754,7 @@
   )
 )
 
-(fn-do + codex-model-efforts (? (list String))
+(fn-do + codex-listed-model (? (map String JSON))
   (param result JSON)
   (param model String)
   (let listed (?[] (call json-object result) "data"))
@@ -680,20 +762,55 @@
   (blank)
   (for (in item (as listed (list JSON)))
     (let entry (call json-object item))
-    (let offered (?[] entry "supportedReasoningEfforts"))
-    (let is-found (or (== (call json-string (?[] entry "model")) model) (== (call json-string (?[] entry "id")) model)))
-    (if (and is-found (is offered (list JSON)))
-      (let efforts (call (of List String)))
-      (for (in option (as offered (list JSON)))
-        (let effort (call json-string (?[] (call json-object option) "reasoningEffort")))
-        (if effort
-          (+= efforts effort)
-        )
-      )
-      (return efforts)
-    )
+    (return-if entry (if (or (== (call json-string (?[] entry "model")) model) (== (call json-string (?[] entry "id")) model))))
   )
   (return null)
+)
+
+(fn-do + codex-model-efforts (? (list String))
+  (param entry (? (map String JSON)))
+  (let offered (?[] entry "supportedReasoningEfforts"))
+  (return-if null (if (is-not offered (list JSON))))
+  (blank)
+  (let efforts (call (of List String)))
+  (for (in option (as offered (list JSON)))
+    (let effort (call json-string (?[] (call json-object option) "reasoningEffort")))
+    (if effort
+      (+= efforts effort)
+    )
+  )
+  (return efforts)
+)
+
+(fn-do + codex-model-speeds (? (list AISpeed))
+  (param entry (? (map String JSON)))
+  (let offered (?[] entry "serviceTiers"))
+  (return-if null (if (is-not offered (list JSON))))
+  (blank)
+  (let speeds (list (. AISpeed standard)))
+  (for (in option (as offered (list JSON)))
+    (+=? speeds (call codex-tier-speed (call json-string (?[] (call json-object option) "id"))))
+  )
+  (return speeds)
+)
+
+(fn-do + codex-check-effort _ (?! AIError)
+  (param entry (? (map String JSON)))
+  (param effort String)
+  (param model String)
+  (let efforts (call codex-model-efforts entry))
+  (throw (call AIError (. AIErrorKind invalid-request) (str "Codex can't use effort \"" effort "\" with " model ". Its efforts are: " (call (. ", " join) efforts))) (if (and efforts (has-not efforts effort))))
+)
+
+(fn-do + codex-check-speed _ (?! AIError)
+  (param entry (? (map String JSON)))
+  (param speed AISpeed)
+  (param model String)
+  (let speeds (call codex-model-speeds entry))
+  (return-if (if (or (not speeds) (has speeds speed))))
+  (blank)
+  (let named (call (. ", " join) (in (call ai-speed-name each) speeds)))
+  (throw (call AIError (. AIErrorKind invalid-request) (str "Codex can't use speed \"" (call ai-speed-name speed) "\" with " model ". Its speeds are: " named)))
 )
 
 (fn-expr + codex-next-cursor (? String)

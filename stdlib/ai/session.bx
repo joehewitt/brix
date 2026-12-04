@@ -67,11 +67,23 @@
     (throw (call AIError (. AIErrorKind invalid-request) (str title " has no model \"" model "\"")) (if (and model (> (. models length) 0) (not (call some models (:where (== (. each id) model)))))))
     (blank)
     (let effort (. choice effort))
-    (return-if (if (== effort null)))
-    (blank)
-    (let efforts (call (. provider efforts)))
-    (throw (call AIError (. AIErrorKind invalid-request) (str title " can't use a chosen effort")) (if (== (. efforts length) 0)))
-    (throw (call AIError (. AIErrorKind invalid-request) (str title " has no effort \"" effort "\". Its efforts are: " (call (. ", " join) efforts))) (if (has-not efforts effort)))
+    (if effort
+      (let efforts (call (. provider efforts)))
+      (throw (call AIError (. AIErrorKind invalid-request) (str title " can't use a chosen effort")) (if (== (. efforts length) 0)))
+      (throw (call AIError (. AIErrorKind invalid-request) (str title " has no effort \"" effort "\". Its efforts are: " (call (. ", " join) efforts))) (if (has-not efforts effort)))
+    )
+    (let speed (. choice speed))
+    (if speed
+      (let speeds (call (. provider speeds)))
+      (throw (call AIError (. AIErrorKind invalid-request) (str title " can't use a chosen speed")) (if (== (. speeds length) 0)))
+      (throw (call AIError (. AIErrorKind invalid-request) (str title " has no speed \"" (call ai-speed-name speed) "\". Its speeds are: " (call (. ", " join) (in (call ai-speed-name each) speeds)))) (if (has-not speeds speed)))
+    )
+    (let permission (. choice permission))
+    (if permission
+      (let permissions (call (. provider permissions)))
+      (throw (call AIError (. AIErrorKind invalid-request) (str title " can't use a chosen permission")) (if (== (. permissions length) 0)))
+      (throw (call AIError (. AIErrorKind invalid-request) (str title " has no permission \"" (call ai-permission-name permission) "\". Its permissions are: " (call (. ", " join) (in (call ai-permission-name each) permissions)))) (if (has-not permissions permission)))
+    )
   )
 )
 

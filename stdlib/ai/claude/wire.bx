@@ -30,6 +30,7 @@
 
 (type + ClaudeDecoder
   (prop + permission-mode (? String))
+  (prop + speed (? AISpeed))
   (prop + parent (? ClaudePoint))
   (prop + basis (? String))
   (prop + session-id (? String))
@@ -66,6 +67,7 @@
       )
       (case (list (= "type" "system") (= "subtype" "init") (= "session_id" (: id String)) (= "model" (: model String)))
         (call check-permission-mode model (call json-string ([] root "permissionMode")))
+        (call check-speed model (call json-string ([] root "fast_mode_state")) (call json-string ([] root "fast_mode_disabled_reason")))
         (yield-all (call decode-session id model))
       )
       (case (list (= "type" "system") (= "subtype" "compact_boundary"))
@@ -103,6 +105,16 @@
     (blank)
     (let reason (str "Claude Code would not use permission mode \"" wanted "\" with " model))
     (throw (call AIError (. AIErrorKind invalid-request) (str reason "; it started in \"" granted "\"")))
+  )
+  (fn-do _ check-speed _ (?! AIError)
+    (param model String)
+    (param state (? String))
+    (param reason (? String))
+    (let wanted speed)
+    (return-if (if (or (== wanted null) (== wanted (. AISpeed standard)) (!= state "off"))))
+    (blank)
+    (let cause (if-expr reason (str " (" reason ")") ""))
+    (throw (call AIError (. AIErrorKind invalid-request) (str "Claude Code can't use speed \"" (call ai-speed-name wanted) "\" with " model cause)))
   )
   (fn-do _ decode-session (stream AIEvent)
     (param id String)
@@ -314,12 +326,13 @@
   (item? (only-if "--no-session-persistence" (if (not is-persistent))))
   (spread (call claude-flag "--model" (only-if (. request model) (if (. request model length)))))
   (spread (call claude-flag "--effort" (?? (. request choice effort) effort)))
+  (spread (call claude-flag "--settings" (only-if (call claude-speed-settings speed) (if speed))))
   (spread (call claude-flag "--thinking-display" thinking-display))
   (spread (call claude-flag "--append-system-prompt" (call claude-instructions request)))
   (spread (call claude-flag "--json-schema" schema))
   (spread (call claude-flag "--tools" offered))
   (spread (call claude-flag "--allowedTools" approved))
-  (spread (call claude-flag "--permission-mode" permission-mode))
+  (spread (call claude-flag "--permission-mode" (call claude-chosen-mode (. request choice) permission-mode)))
   (spread (call claude-flag "--mcp-config" (only-if (call claude-mcp-config mcp-servers) (if (. mcp-servers length)))))
   (spread (call claude-flag "--resume" (?. point session)))
   (spread (call claude-flag "--resume-session-at" (?. point entry)))
@@ -339,6 +352,60 @@
     )
     (lazy plan (?? resume (call claude-resume request)))
     (lazy point (. plan point))
+    (lazy speed (. request choice speed))
+  )
+)
+
+(fn-expr + claude-speed-settings String
+  (param speed AISpeed)
+  (call to-json
+    (call (of Map String JSON)
+      (block
+        (entry "fastMode" (!= speed (. AISpeed standard)))
+      )
+    )
+  )
+)
+
+(fn-expr + claude-permission-mode String
+  (param permission AIPermission)
+  (match permission
+    (case (. AIPermission read-only)
+      "dontAsk"
+    )
+    (case (. AIPermission ask)
+      "default"
+    )
+    (case (. AIPermission auto)
+      "auto"
+    )
+    (case (. AIPermission full)
+      "bypassPermissions"
+    )
+  )
+)
+
+(fn-expr + claude-permission-level (? AIPermission)
+  (param mode (? String))
+  (match? mode
+    (case= "dontAsk"
+      (. AIPermission read-only)
+    )
+    (case= "auto"
+      (. AIPermission auto)
+    )
+    (case= "bypassPermissions"
+      (. AIPermission full)
+    )
+  )
+)
+
+(fn-expr + claude-chosen-mode (? String)
+  (param choice AIModelChoice)
+  (param fallback (? String))
+  (if-expr permission (call claude-permission-mode permission) fallback)
+  (where
+    (lazy permission (. choice permission))
   )
 )
 
