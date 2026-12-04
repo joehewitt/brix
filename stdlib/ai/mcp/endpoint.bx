@@ -212,23 +212,22 @@
     (param rpc JSONRPCRequest)
     (param headers (list HTTPHeader))
     (let updates (of SyncBufferedChannel JSONRPCMessage))
-    (let runner (call MCPCallRunner))
     (let is-answered false)
-    (finally
-      (call (. updates close))
-      (if (not is-answered)
-        (call (?. (. runner task) cancel))
-      )
-    )
-    (blank)
-    (= (. runner task)
+    (let task
       (do-new
-        (inline (call run-call rpc headers updates runner))
+        (inline (call run-call rpc headers updates))
         (on-failure failure
           (<- stderr (str "MCP call " (. rpc method) " failed: " failure "\n"))
         )
       )
     )
+    (finally
+      (call (. updates close))
+      (if (not is-answered)
+        (call (. task cancel))
+      )
+    )
+    (blank)
     (for (in message updates)
       (= is-answered (is message JSONRPCResponse))
       (yield (call ServerSentEvent (str message)))
@@ -238,7 +237,6 @@
     (param rpc JSONRPCRequest)
     (param headers (list HTTPHeader))
     (param updates (of SyncBufferedChannel JSONRPCMessage))
-    (param runner MCPCallRunner)
     (finally
       (let failure (. (call Task) failure))
       (if (and failure (not (. (call Task) is-canceled)) (not (. (call Task) is-terminating)))
@@ -440,10 +438,6 @@
     (param origin (? String))
     (or (not origin) (has allowed-origins origin) (call is-loopback-origin origin))
   )
-)
-
-(type _ MCPCallRunner
-  (prop + task (? Task))
 )
 
 (type _ MCPProtocolError (is JSONRPCError)
