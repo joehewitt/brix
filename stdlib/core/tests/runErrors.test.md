@@ -1156,6 +1156,28 @@ Exception: Error transformer catch requires an error type
                                    ^^^^^^^^^^^^^^
 ```
 
+### A transformer cannot replace a panic, which passes every transformer and ends its task
+
+```brix compile-error
+(main
+  (print (call f))
+)
+
+(type + AppError (is Error))
+
+(fn-do + f Int (?! AppError)
+  (throw (call AppError "terminated") (on-error (: terminated TaskTerminationError)))
+  (return 1)
+)
+```
+
+```output
+Exception: An error transformer cannot replace TaskTerminationError, a panic: panics pass every handler and end their task; undo work in a finally, or handle the failure with on-failure where the task starts
+<no file:9>
+      (throw (call AppError "terminated") (on-error (: terminated TaskTerminationError)))
+                                                                  ^^^^^^^^^^^^^^^^^^^^
+```
+
 ### Inferred errors cannot retroactively change the ABI of a recursive function.
 
 ```brix crash
@@ -5901,6 +5923,8 @@ true
 
 (type + Wrapped (is Error))
 
+(type + Unrelated (is Error))
+
 (fn-do + fetch Int (?! Wrapped)
   (param fail Bool)
   (throw (call Wrapped "bad") (if fail))
@@ -5920,8 +5944,8 @@ true
   (let response
     (call fetch fail
       (block
-        (on-error (: canceled TaskCancelationError)
-          (throw (call Wrapped (str canceled)))
+        (on-error (: unrelated Unrelated)
+          (throw (call Wrapped (str unrelated)))
         )
       )
     )
@@ -6195,6 +6219,43 @@ Exception: Attached catch handler type must be an Error subtype
 <no file:11>
             (on-error other
                       ^^^^^
+```
+
+### A handler cannot take a panic, which passes every handler and ends its task
+
+```brix compile-error
+(main
+  (print (call run))
+)
+
+(type + Missing (is Error))
+
+(fn-do + run String
+  (let text
+    (call read
+      (block
+        (on-error (: canceled TaskCancelationError)
+          "canceled"
+        )
+        (on-error Missing
+          "missing"
+        )
+      )
+    )
+  )
+  (return text)
+)
+
+(fn-do + read String (?! Missing)
+  (return "read")
+)
+```
+
+```output
+Exception: A handler cannot take TaskCancelationError, a panic: panics pass every handler and end their task; undo work in a finally, or handle the failure with on-failure where the task starts
+<no file:12>
+            (on-error (: canceled TaskCancelationError)
+                                  ^^^^^^^^^^^^^^^^^^^^
 ```
 
 ### A getter can declare an error it raises, which a read of the property handles.

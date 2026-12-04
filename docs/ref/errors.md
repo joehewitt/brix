@@ -367,6 +367,9 @@ bad bytes
 - **Nothing to handle.** A handler on a call that cannot fail is an error: `"plain()" cannot fail,
   so the catch attached to it has nothing to handle; remove the catch, or attach it to a call
   that can fail`.
+- **Panics.** A handler that names a panic is an error, since a panic passes every handler:
+  `A handler cannot take TaskCancelationError, a panic`. Undo work in a `finally`, or handle the
+  failure with `on-failure` where the task starts; see [Panics](#panics).
 
 ### Transforming errors
 
@@ -403,7 +406,7 @@ disk unavailable
   before the function's cleanups run.
 - **Rules.** The new error's expression may not call a function that raises, so that translating
   one error cannot raise another, and two transformers that could take the same error are an
-  error.
+  error. So is a transformer that names a panic, which no transformer replaces.
 
 ```brix
 (main
