@@ -269,10 +269,18 @@
   (param painter AIProvider)
   (param requests (list AIRequest))
   (let results (of SyncBufferedChannel AIIndexedPainted))
+  (let painters (call (of List Task)))
+  (finally
+    (for (in painting painters)
+      (call (. painting cancel-later))
+    )
+  )
   (for (in index (..< 0 (. requests length)))
     (let request ([] requests index))
-    (do-new
-      (<- results (call AIIndexedPainted index (call ai-paint-caught painter request)))
+    (+= painters
+      (do-new
+        (<- results (call AIIndexedPainted index (call ai-paint-caught painter request)))
+      )
     )
   )
   (let painted (call (of List AIPainted) (in (call AIPainted null null) requests)))

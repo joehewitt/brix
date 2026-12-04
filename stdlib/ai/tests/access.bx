@@ -1,0 +1,60 @@
+(import /ai/access)
+(import /os/path)
+(import /test)
+(import /time/duration)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "AI Access Cancelled Ask"))
+  (call (. cases run) cancel-tests)
+  (= cases (call (. cases then) "AI Access Patience" patience-tests))
+  (return cases)
+)
+
+(fn-do _ cancel-tests TestCase
+  (param t TestCase)
+  (let access (call unkeyed-access))
+  (let first
+    (do-new
+      (call (. access ask) "First" 1hours)
+    )
+  )
+  (let second
+    (do-new
+      (call (. access ask) "Second" 1hours)
+    )
+  )
+  (call (. 1ms wait))
+  (call (. t check) "two waiting asks show the prompt" (. access is-asking))
+  (call (. first close))
+  (call (. t check) "an ask still waiting keeps the prompt" (. access is-asking))
+  (call (. second close))
+  (call (. t check) "cancelling the last ask clears the prompt" (not (. access is-asking)))
+  (call (. t expect) "a cancelled ask ends as cancelled" (. TaskEnd cancelled) (. second end))
+  (return t)
+)
+
+(fn-do _ patience-tests TestCase
+  (param t TestCase)
+  (let access (call unkeyed-access))
+  (call (. t expect) "an unanswered ask gives up after its patience" false (call (. access ask) "Patience" 5ms))
+  (call (. t check) "an ask that gave up clears the prompt" (not (. access is-asking)))
+  (let declined
+    (do-new
+      (call (. 1ms wait))
+      (call (. access decline))
+    )
+  )
+  (call (. t expect) "a declined ask is refused" false (call (. access ask) "Declined" 1hours))
+  (call (. t check) "a declined ask clears the prompt" (not (. access is-asking)))
+  (call (. declined wait))
+  (return t)
+)
+
+(fn-expr _ unkeyed-access AIAccess
+  (call AIAccess (call AIAccessStore (call Path "access.json")) "images" (. AIAccessKind api-key) "Images")
+)

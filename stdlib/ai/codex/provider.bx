@@ -405,9 +405,11 @@
     (let id (call request-id))
     (let waiting (call (of SyncBufferedChannel JSONRPCOutcome)))
     (= ([] answers id) waiting)
+    (finally
+      (-= ([] answers id))
+    )
     (call send (call to-json (. (call JSONRPCRequest id method params) json)))
     (let outcome (<- waiting))
-    (-= ([] answers id))
     (throw (call AIError (. AIErrorKind unknown) (str "Codex stopped before it answered " method)) (if (not outcome)))
     (blank)
     (match outcome
