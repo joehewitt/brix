@@ -10,7 +10,7 @@
 (import /time/timestamp)
 (import /units)
 (blank)
-(prop _ ai-database-version _ (= 5))
+(prop _ ai-database-version _ (= 6))
 (prop _ ai-database-name _ (= "chats.db"))
 (prop _ ai-part-mark _ (= 1))
 (prop _ ai-part-raw-data _ (= 2))
@@ -187,7 +187,7 @@
     (let found
       (call (. database query-first)
         (block
-          (arg "select root_branch, title, is_kept, model, effort from chats where id = ?")
+          (arg "select root_branch, title, is_kept, model, effort, instructions, persona from chats where id = ?")
           (arg (=> (row) (call saved-chat row id)))
           (arg id)
         )
@@ -450,6 +450,7 @@
     )
     (let version (?? (call (. database query-first) "pragma source.user_version" (=> (row) (call (. row int) 0))) 0))
     (let choice (if-expr (>= version 4) "model, effort" "null, null"))
+  (let setup (if-expr (>= version 6) "instructions, persona" "null, null"))
     (let offset (?? (call (. database query-first) "select coalesce(max(listed), 0) from main.chats" (=> (row) (call (. row int) 0))) 0))
     (let ids (call (of List String)))
     (call (. database transaction) (:is-immediate true)
@@ -469,7 +470,7 @@
               (block
                 (arg
                   (paragraph
-                    (str "insert into main.chats (id, listed, owner, service, title, root_branch, is_kept, project, model, effort) select id, listed + ?1, owner, service, title, root_branch, is_kept, ?2, " choice " from source.chats where id in (select id from temp.absorbed)")
+                    (str "insert into main.chats (id, listed, owner, service, title, root_branch, is_kept, project, model, effort, instructions, persona) select id, listed + ?1, owner, service, title, root_branch, is_kept, ?2, " choice ", " setup " from source.chats where id in (select id from temp.absorbed)")
                   )
                 )
                 (arg offset)
@@ -688,6 +689,8 @@
         (arg (call encode-outcome (. activity outcome)))
         (arg (. chat choice model))
         (arg (. chat choice effort))
+        (arg (. chat instructions))
+        (arg (. chat persona))
       )
     )
     (call (. database execute) "delete from branches where chat = ?" (. chat id))
@@ -830,6 +833,9 @@
   )
   (if (and (> version 0) (< version 5))
     (call (. database execute-script) (call ai-database-add-done-kind))
+  )
+  (if (and (> version 0) (< version 6))
+    (call (. database execute-script) (call ai-database-add-setup))
   )
   (call (. database execute-script) "pragma synchronous = normal")
   (return (or (== version 1) (== version 2)))
@@ -1158,7 +1164,9 @@
     "    key integer,"
     "    model text,"
     "    effort text,"
-    "    done_kind text"
+    "    done_kind text,"
+    "    instructions text,"
+    "    persona text"
     ") strict;"
     "create table if not exists branches ("
     "    chat text not null,"
@@ -1201,7 +1209,7 @@
     "    unique (chat, message, position)"
     ") strict;"
     (str (call ai-database-indexes))
-    "pragma user_version = 5;"
+    "pragma user_version = 6;"
     "commit;"
   )
 )
@@ -1253,6 +1261,16 @@
   )
 )
 
+(fn-expr _ ai-database-add-setup _
+  (paragraph
+    "begin immediate;"
+    "alter table chats add column instructions text;"
+    "alter table chats add column persona text;"
+    "pragma user_version = 6;"
+    "commit;"
+  )
+)
+
 (fn-expr _ ai-database-indexes _
   (paragraph
     "create index if not exists chats_by_owner on chats (owner, archived_at);"
@@ -1271,8 +1289,8 @@
 
 (fn-expr _ ai-database-put-chat _
   (paragraph
-    "insert into chats (id, listed, owner, service, title, root_branch, is_kept, project, sent_at, replied_at, active_at, outcome, model, effort)"
-    "values (?1, case when ?2 then (select coalesce(max(listed), 0) + 1 from chats) end, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)"
+    "insert into chats (id, listed, owner, service, title, root_branch, is_kept, project, sent_at, replied_at, active_at, outcome, model, effort, instructions, persona)"
+    "values (?1, case when ?2 then (select coalesce(max(listed), 0) + 1 from chats) end, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)"
     "on conflict (id) do update set"
     "    listed = coalesce(chats.listed, excluded.listed),"
     "    owner = iif(chats.listed is null, excluded.owner, chats.owner),"
@@ -1287,6 +1305,8 @@
     "    outcome = excluded.outcome,"
     "    model = excluded.model,"
     "    effort = excluded.effort,"
+    "    instructions = excluded.instructions,"
+    "    persona = excluded.persona,"
     "    done_at = iif(excluded.sent_at > chats.done_at, null, chats.done_at),"
     "    done_kind = iif(excluded.sent_at > chats.done_at, null, chats.done_kind),"
     "    archived_at = iif(excluded.sent_at > chats.archived_at, null, chats.archived_at)"
@@ -1299,6 +1319,8 @@
   (let chat (call AIChat id (call (. row string) 0) (call (. row optional-string) 1)))
   (= (. chat is-kept) (call (. row bool) 2))
   (= (. chat choice) (call AIModelChoice (call (. row optional-string) 3) (call (. row optional-string) 4)))
+  (= (. chat instructions) (call (. row optional-string) 5))
+  (= (. chat persona) (call (. row optional-string) 6))
   (return chat)
 )
 

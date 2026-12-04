@@ -9,6 +9,7 @@
 (blank)
 (prop + openai-default-model _ (= "gpt-6.1-sol"))
 (prop + openai-default-effort _ (= "xhigh"))
+(prop + openai-efforts (list String) (= (list "low" "medium" "high" "xhigh" "max" "ultra")))
 
 (type + OpenAIResponses (is AIProvider)
   (prop + api-key String)
@@ -24,6 +25,12 @@
   )
   (fn-expr + takes-model Bool
     true
+  )
+  (fn-expr + models (list AIModel)
+    (call ai-family-models "GPT")
+  )
+  (fn-expr + efforts (list String)
+    openai-efforts
   )
   (fn-expr + default-effort (? String)
     reasoning-effort
@@ -77,7 +84,7 @@
     (call openai-responses-request-value
       (block
         (arg request)
-        (arg (. provider reasoning-effort))
+        (arg (?? (. request choice effort) (. provider reasoning-effort)))
         (arg (. provider reasoning-summary))
       )
     )
