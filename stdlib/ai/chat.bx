@@ -669,15 +669,12 @@
   (call (of List AIMessagePart) (in each parts (when (not (call chat-part-is-ui-only each)))))
 )
 
-(fn-do + chat-next-message-number Size
+(fn-do + chat-next-message-id String
   (param chat AIChat)
-  (param issued Size (= 0))
-  (let count (call chat-message-count chat))
-  (let number (+ (if-expr (> issued count) issued count) 1))
-  (while (call chat-has-message chat (call chat-message-id chat number))
-    (+= number 1)
-  )
-  (return number)
+  (let hex String (as (call entropy-bytes 8) Hex))
+  (let id (str (. chat id) ":" hex))
+  (return-if id (if (not (call chat-has-message chat id))))
+  (return (call chat-next-message-id chat))
 )
 
 (fn-do _ ai-prompt-parts (list AIMessagePart)
@@ -692,12 +689,6 @@
     (+= parts (call AIImagePart (str id ":image:" (. parts length)) image))
   )
   (return parts)
-)
-
-(fn-expr + chat-message-id _
-  (param chat AIChat)
-  (param number Size)
-  (str (. chat id) ":" number)
 )
 
 (fn-expr + chat-title _

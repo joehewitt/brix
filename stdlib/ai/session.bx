@@ -98,7 +98,6 @@
   (event + progressed AIChatProgress)
   (blank)
   (prop _ sessions (list AIChatSession))
-  (prop _ issued Size)
   (fn-do + This _
     (param chat _)
     (param service _)
@@ -134,7 +133,6 @@
   (fn-do + restore _ (?! AIError)
     (param saved AIChat)
     (= chat saved)
-    (= issued 0)
     (= title (. saved title))
     (= branches (call chat-branch-summaries saved))
     (= is-empty (call chat-is-empty saved))
@@ -247,10 +245,6 @@
     (for (in open sessions)
       (call (. open close))
     )
-  )
-  (fn-do _ next-message-id _
-    (= issued (call chat-next-message-number chat issued))
-    (return (call chat-message-id chat issued))
   )
   (fn-do _ append _ (?! AIError)
     (param branch-id String)
@@ -513,7 +507,7 @@
     (let asked
       (call AIChatMessage
         (block
-          (arg (call (. document next-message-id)))
+          (arg (call chat-next-message-id chat))
           (arg (. AIMessageRole user))
           (arg prompt)
           (arg (as (call now) ISO8601))
@@ -665,7 +659,7 @@
         (return)
       )
     )
-    (let message-id (call (. document next-message-id)))
+    (let message-id (call chat-next-message-id chat))
     (let part (call AIExtensionPart (str message-id ":" ai-merge-diff-part ":0") "" ai-merge-diff-part (call ai-merge-diff-json diff)))
     (let created
       (call AIChatMessage
@@ -838,7 +832,7 @@
     (let answer
       (call AIChatMessage
         (block
-          (arg (call (. document next-message-id)))
+          (arg (call chat-next-message-id chat))
           (arg (. AIMessageRole assistant))
           (arg (. assembling parts))
           (arg (as (call now) ISO8601))
