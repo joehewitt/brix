@@ -117,18 +117,8 @@
   )
   (fn-do _ begin-turn CodexTurn (?! AIError)
     (param request AIRequest)
-    (let input (call codex-input (if-expr toolkits (call ai-toolkit-request toolkits request) request)))
     (let plan (call codex-resume request))
-    (if (. plan is-merged)
-      (throw
-        (call AIError
-          (block
-            (arg (. AIErrorKind invalid-request))
-            (arg "Codex can't continue this chat because its branches were rearranged")
-          )
-        )
-      )
-    )
+    (let input (call codex-input (if-expr toolkits (call ai-toolkit-request toolkits request) request) (!= (. plan basis) null)))
     (let servers (call codex-mcp-servers-for mcp-servers (. request chat-id)))
     (let settings
       (call codex-thread-settings
@@ -159,6 +149,7 @@
           (arg key)
           (arg (call codex-open plan settings is-persistent toolkits))
           (arg (. plan point))
+          (arg (. plan basis))
         )
       )
     )
@@ -251,10 +242,12 @@
     (param settings _)
     (param opening CodexOpen)
     (param origin (? CodexPoint) (= null))
+    (param basis (? String) (= null))
     (lazy provider owner)
     (lazy process child)
     (= (. this opening) opening)
     (= (. decoder parent) origin)
+    (= (. decoder basis) basis)
     (call send (call to-json (. (call JSONRPCRequest (call request-id) "initialize" (call codex-initialize-params (> (. (call codex-dynamic-tools (. owner toolkits)) length) 0))) json)))
     (call send (call to-json (. (call JSONRPCNotification "initialized" null) json)))
     (do-new

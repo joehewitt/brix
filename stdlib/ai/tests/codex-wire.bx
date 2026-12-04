@@ -1,0 +1,160 @@
+(import /ai)
+(import /ai/codex/wire)
+(import /data/json)
+(import /test)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "Codex Wire Resume"))
+  (call (. cases run) resume-tests)
+  (= cases (call (. cases then) "Codex Wire Replay Input" replay-input-tests))
+  (= cases (call (. cases then) "Codex Wire Marks" mark-tests))
+  (return cases)
+)
+
+(fn-do _ resume-tests TestCase
+  (param t TestCase)
+  (let basis (call codex-marks-basis (call codex-marks (call unfolded))))
+  (call (. t expect) "a linear transcript resumes its last turn" "thread-1@turn-3" (call resumed-at (call linear)))
+  (call (. t expect) "an unfolded transcript starts a new thread" "none" (call resumed-at (call unfolded)))
+  (call (. t expect) "the new thread records what it replays" basis (?? (. (call plan (call unfolded)) basis) ""))
+  (call (. t expect) "the new thread is started, not resumed" "thread/start" (. (call codex-open (call plan (call unfolded)) (call (of Map String JSON))) method))
+  (call (. t expect) "a replayed thread resumes on later turns" "thread-4@turn-4" (call resumed-at (call replayed (call unfolded) basis)))
+  (call (. t expect) "a replay whose history moved replays again" "none" (call resumed-at (call replayed (call reshuffled) basis)))
+  (return t)
+)
+
+(fn-do _ replay-input-tests TestCase
+  (param t TestCase)
+  (call (. t expect) "a resumed thread is sent only the new prompt" "Merge them" (=> () (call input-text (call unfolded) false)))
+  (call (. t expect)
+    (block
+      (arg "a new thread is sent the transcript before the new prompt")
+      (arg
+        (paragraph
+          "Previous conversation context:"
+          ""
+          "User:"
+          "Plan the parser"
+          ""
+          "Assistant:"
+          "Parser plan"
+          ""
+          "User:"
+          "Try a lexer first"
+          ""
+          "Assistant:"
+          "Lexer sketch"
+          ""
+          "User:"
+          "Now write tests"
+          ""
+          "Assistant:"
+          "Tests written"
+          ""
+          "Continue from here:"
+          ""
+          "Merge them"
+        )
+      )
+      (arg (=> () (call input-text (call unfolded) true)))
+    )
+  )
+  (return t)
+)
+
+(fn-do _ mark-tests TestCase
+  (param t TestCase)
+  (let part (call codex-mark-part (call CodexMark (call CodexPoint "thread-1" "turn-1") null "1234") "gpt"))
+  (call (. t expect) "a mark keeps its basis" "1234" (?? (?. (call codex-part-mark part) basis) ""))
+  (return t)
+)
+
+(fn-expr _ linear (list AIMessage)
+  (item (call prompt "Plan the parser"))
+  (item (call reply "Parser plan" (call CodexMark (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Now write tests"))
+  (item (call reply "Tests written" (call CodexMark (call CodexPoint "thread-1" "turn-3") (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Merge them"))
+  (pipe |> List)
+)
+
+(fn-expr _ unfolded (list AIMessage)
+  (item (call prompt "Plan the parser"))
+  (item (call reply "Parser plan" (call CodexMark (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Try a lexer first"))
+  (item (call reply "Lexer sketch" (call CodexMark (call CodexPoint "thread-2" "turn-2") (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Now write tests"))
+  (item (call reply "Tests written" (call CodexMark (call CodexPoint "thread-1" "turn-3") (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Merge them"))
+  (pipe |> List)
+)
+
+(fn-expr _ reshuffled (list AIMessage)
+  (item (call prompt "Plan the parser"))
+  (item (call reply "Parser plan" (call CodexMark (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Now write tests"))
+  (item (call reply "Tests written" (call CodexMark (call CodexPoint "thread-1" "turn-3") (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Try a lexer first"))
+  (item (call reply "Lexer sketch" (call CodexMark (call CodexPoint "thread-2" "turn-2") (call CodexPoint "thread-1" "turn-1"))))
+  (item (call prompt "Merge them"))
+  (pipe |> List)
+)
+
+(fn-expr _ replayed (list AIMessage)
+  (param earlier (list AIMessage))
+  (param basis String)
+  (spread earlier)
+  (item (call reply "Merged" (call CodexMark (call CodexPoint "thread-4" "turn-4") null basis)))
+  (item (call prompt "Go on"))
+  (pipe |> List)
+)
+
+(fn-expr _ prompt AIMessage
+  (param text String)
+  (call AIMessage (. AIMessageRole user) text)
+)
+
+(fn-expr _ reply AIMessage
+  (param text String)
+  (param mark CodexMark)
+  (call AIMessage (. AIMessageRole assistant) parts)
+  (where
+    (lazy parts (list AIMessagePart)
+      (block
+        (item (call AITextPart "text" text))
+        (item (call codex-mark-part mark "gpt"))
+      )
+    )
+  )
+)
+
+(fn-expr _ plan CodexResume
+  (param messages (list AIMessage))
+  (call codex-resume (call AIRequest "gpt" messages))
+)
+
+(fn-expr _ resumed-at String
+  (param messages (list AIMessage))
+  (if-expr point (str (. point thread) "@" (?? (. point turn) "")) "none")
+  (where
+    (lazy point (. (call plan messages) point))
+  )
+)
+
+(fn-expr _ input-text String (?! AIError)
+  (param messages (list AIMessage))
+  (param replays Bool)
+  (match ([] (call codex-input (call AIRequest "gpt" messages) replays) 0)
+    (case (map "text" (: text String))
+      text
+    )
+    (default
+      ""
+    )
+  )
+)

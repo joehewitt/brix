@@ -51,12 +51,13 @@
 (type + CodexMark (is Tuple)
   (prop + point CodexPoint)
   (prop + parent (? CodexPoint) (= null))
+  (prop + basis (? String) (= null))
 )
 
 (type + CodexResume (is Tuple)
   (prop + point (? CodexPoint) (= null))
   (prop + forks _ (= false))
-  (prop + is-merged _ (= false))
+  (prop + basis (? String) (= null))
 )
 
 (type + CodexOpen (is Tuple)
@@ -116,6 +117,7 @@
   (prop + turn (? String))
   (prop + model _ (= ""))
   (prop + parent (? CodexPoint))
+  (prop + basis (? String))
   (blank)
   (prop _ begun _ (= (call (of Map String Bool))))
   (prop _ sections _ (= (call (of Map String Index))))
@@ -192,6 +194,7 @@
   (fn-do + end-turn _
     (= turn null)
     (= parent null)
+    (= basis null)
     (= usage null)
     (= begun (call (of Map String Bool)))
     (= sections (call (of Map String Index)))
@@ -200,7 +203,7 @@
   )
   (fn-expr _ mark-part _
     (param thread String)
-    (call codex-mark-part (call CodexMark (call CodexPoint thread turn) parent) model)
+    (call codex-mark-part (call CodexMark (call CodexPoint thread turn) parent basis) model)
   )
   (fn-do _ decode-steer (stream AIEvent)
     (param item (? (map String JSON)))
@@ -352,7 +355,7 @@
     (call CodexResume (. ([] marks (- (. marks length) 1)) point) (. request forks))
   )
   (default
-    (call CodexResume null false true)
+    (call CodexResume null false (call codex-marks-basis marks))
   )
   (where
     (lazy marks (call codex-marks (. request messages)))
@@ -375,12 +378,25 @@
 
 (fn-do + codex-marks-chain Bool
   (param marks (list CodexMark))
-  (for (in index (..< 1 (. marks length)))
+  (let index (- (. marks length) 1))
+  (while (> index 0)
     (let mark ([] marks index))
+    (return-if true (if (and (. mark basis) (== (. mark basis) (call codex-marks-basis ([] marks (..< 0 index)))))))
+    (blank)
     (let parent (?? (. mark parent) (call CodexPoint (. mark point thread))))
     (return-if false (if (not (call codex-same-point parent (. ([] marks (- index 1)) point)))))
+    (blank)
+    (-= index 1)
   )
   (return true)
+)
+
+(fn-expr + codex-marks-basis String
+  (param marks (list CodexMark))
+  (str (call hash-for points))
+  (where
+    (lazy points (call (. "|" join) (in (str (. each point thread) "@" (?? (. each point turn) "")) marks)))
+  )
 )
 
 (fn-expr + codex-same-point _
@@ -414,6 +430,7 @@
       (:model model)
       (entry? "turn_id" (. mark point turn))
       (:parent? (call codex-parent-data mark))
+      (:basis? (. mark basis))
     )
   )
 )
@@ -447,8 +464,8 @@
   (let point (call CodexPoint id (call json-string ([] fields "turn_id"))))
   (let parent (call json-object ([] fields "parent")))
   (let parent-id (call json-string (?[] parent "thread_id")))
-  (return-if (call CodexMark point) (if (or (not parent) (not parent-id))))
-  (return (call CodexMark point (call CodexPoint parent-id (call json-string ([] parent "turn_id")))))
+  (let origin (only-if (call CodexPoint parent-id (call json-string (?[] parent "turn_id"))) (if parent-id)))
+  (return (call CodexMark point origin (call json-string ([] fields "basis"))))
 )
 
 (fn-expr + codex-part-thread (? String)
@@ -471,6 +488,7 @@
 
 (fn-do + codex-input (list JSON) (?! AIError)
   (param request AIRequest)
+  (param replays _ (= false))
   (throw (call AIError (. AIErrorKind invalid-request) "Codex runs its own tools") (if (. request tools length)))
   (blank)
   (let prompts (call (of List String)))
@@ -497,6 +515,10 @@
   (blank)
   (throw (call AIError (. AIErrorKind invalid-request) "Codex needs a prompt") (if (and (not (. prompts length)) (not (. images length)))))
   (blank)
+  (let context (only-if (call codex-replay-context (. request messages)) (if replays)))
+  (if context
+    (call (. prompts insert) context 0)
+  )
   (let input (call (of List JSON)))
   (let text (call (. "\n\n" join) prompts))
   (if (. text length)
@@ -885,6 +907,26 @@
   (default
     (str "Codex exited with status " status)
   )
+)
+
+(fn-do _ codex-replay-context (? String)
+  (param messages (list AIMessage))
+  (let lines (call (of List String)))
+  (let replayed Size 0)
+  (for (in message messages)
+    (if (call codex-instructs message)
+      (continue)
+    )
+    (let text (call (. (call ai-parts-text (. message parts)) trim)))
+    (if (. text length)
+      (+= lines (str (if-expr (== (. message role) (. AIMessageRole user)) "User" "Assistant") ":\n" text))
+    )
+    (if (call codex-parts-thread (. message parts))
+      (= replayed (. lines length))
+    )
+  )
+  (return-if null (if (not replayed)))
+  (return (str "Previous conversation context:\n\n" (call (. "\n\n" join) ([] lines (..< 0 replayed))) "\n\nContinue from here:"))
 )
 
 (fn-expr _ codex-instructs _
