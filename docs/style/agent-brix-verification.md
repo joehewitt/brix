@@ -117,12 +117,18 @@ option. Write the preview in `.tmp/scratch` with mock data, and run it with
   into absolute ones, edit the copy, and import it in place of the original. A style sheet can't
   declare a rule again, so a preview can't override one.
 - Show the user the images, and the gaps that matter, with the `show_preview` tool when you have
-  it. For several states or options, or values the user wants to try, make a card with
-  `canvas_card` instead. They can flip through the options, adjust the controls and mark up the
-  pictures. Agree on a version before changing the component, then preview the change itself.
-- Keep the first option as the code is now. Make an option that only needs other values by giving
-  its controls those values. One that needs different code needs a program of its own, with the
-  same preview names.
+  it. For multiple screens or states, or a proposal with options and controls the user can try,
+  use `canvas_card` instead to create or update a board of frames. Each frame tracks its own
+  revisions, and updating a board records a change only for the frames whose rendered PNG bytes
+  changed; group related states (such as `"Inbox"` and `"Inbox · Empty"`) into frames sharing a
+  group. Keep each board's preview program in `.tmp/previews/<board-slug>/` and never delete it,
+  so the user can refresh the board directly from current code, and keep mock data fixed with no
+  clocks, randomness, or mid-flight animations.
+- A proposal attaches `options` and `controls` to a single change, scoped to the frames in
+  `scope` (or every frame when omitted). Keep the first option as the code is now, with no values;
+  other options give control values or point to their own `previews` folder and `program` with the
+  same preview names. Agree on a version before changing the component, then re-render and update
+  the board to confirm the change.
 - Give mock data only states the app can reach. When the app works out what a component shows, run
   the app's own code on mock records rather than writing the result by hand.
 - A preview has no window around it, so it can miss what the app's layout does to the component.
