@@ -10,7 +10,7 @@
 (import /time/timestamp)
 (import /units)
 (blank)
-(prop _ ai-database-version _ (= 6))
+(prop _ ai-database-version _ (= 7))
 (prop _ ai-database-name _ (= "chats.db"))
 (prop _ ai-part-mark _ (= 1))
 (prop _ ai-part-raw-data _ (= 2))
@@ -25,7 +25,7 @@
 (prop _ ai-database-columns _
   (=
     (paragraph
-      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at, model, effort, done_kind"
+      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at, model, effort, done_kind, backburner_at"
     )
   )
 )
@@ -303,6 +303,15 @@
     )
     (call announce id)
   )
+  (fn-do + mark-backburner _ (?! Error)
+    (param id String)
+    (param at (? Int))
+    (let database (call opened false))
+    (return-if (if (not database)))
+    (blank)
+    (call (. database execute) "update chats set backburner_at = ?2 where id = ?1" id at)
+    (call announce id)
+  )
   (fn-do + mark-archived _ (?! Error)
     (param id String)
     (param is-archived Bool)
@@ -313,7 +322,7 @@
       (call (. database execute) "update chats set archived_at = ?2 where id = ?1" id (call ai-chat-now))
     )
     (default
-      (call (. database execute) "update chats set archived_at = null, done_at = null, done_kind = null where id = ?1" id)
+      (call (. database execute) "update chats set archived_at = null, done_at = null, done_kind = null, backburner_at = null where id = ?1" id)
     )
     (call announce id)
   )
@@ -545,7 +554,7 @@
     (let keys (call (of List Int)))
     (while (call (. rows step))
       (+= summaries (call summary-row (. rows row) branches))
-      (+= keys (?? (call (. rows row optional-int) 15) 0))
+      (+= keys (?? (call (. rows row optional-int) 16) 0))
     )
     (let snippets
       (block
@@ -837,6 +846,9 @@
   (if (and (> version 0) (< version 6))
     (call (. database execute-script) (call ai-database-add-setup))
   )
+  (if (and (> version 0) (< version 7))
+    (call (. database execute-script) (call ai-database-add-backburner))
+  )
   (call (. database execute-script) "pragma synchronous = normal")
   (return (or (== version 1) (== version 2)))
 )
@@ -993,7 +1005,17 @@
         )
       )
     )
-    (lazy marks (call AIChatMarks (call (. row optional-int) 9) (call (. row optional-int) 10) (call (. row optional-int) 11) (call decode-done-kind (call (. row optional-string) 14))))
+    (lazy marks
+      (call AIChatMarks
+        (block
+          (arg (call (. row optional-int) 9))
+          (arg (call (. row optional-int) 10))
+          (arg (call (. row optional-int) 11))
+          (arg (call decode-done-kind (call (. row optional-string) 14)))
+          (arg (call (. row optional-int) 15))
+        )
+      )
+    )
   )
 )
 
@@ -1166,7 +1188,8 @@
     "    effort text,"
     "    done_kind text,"
     "    instructions text,"
-    "    persona text"
+    "    persona text,"
+    "    backburner_at integer"
     ") strict;"
     "create table if not exists branches ("
     "    chat text not null,"
@@ -1209,7 +1232,7 @@
     "    unique (chat, message, position)"
     ") strict;"
     (str (call ai-database-indexes))
-    "pragma user_version = 6;"
+    "pragma user_version = 7;"
     "commit;"
   )
 )
@@ -1271,6 +1294,15 @@
   )
 )
 
+(fn-expr _ ai-database-add-backburner _
+  (paragraph
+    "begin immediate;"
+    "alter table chats add column backburner_at integer;"
+    "pragma user_version = 7;"
+    "commit;"
+  )
+)
+
 (fn-expr _ ai-database-indexes _
   (paragraph
     "create index if not exists chats_by_owner on chats (owner, archived_at);"
@@ -1309,7 +1341,8 @@
     "    persona = excluded.persona,"
     "    done_at = iif(excluded.sent_at > chats.done_at, null, chats.done_at),"
     "    done_kind = iif(excluded.sent_at > chats.done_at, null, chats.done_kind),"
-    "    archived_at = iif(excluded.sent_at > chats.archived_at, null, chats.archived_at)"
+    "    archived_at = iif(excluded.sent_at > chats.archived_at, null, chats.archived_at),"
+    "    backburner_at = iif(excluded.sent_at > chats.backburner_at, null, chats.backburner_at)"
   )
 )
 

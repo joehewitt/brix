@@ -147,6 +147,7 @@
   (prop + done-at (? Int) (= null))
   (prop + archived-at (? Int) (= null))
   (prop + done-kind (? AIChatDoneKind) (= null))
+  (prop + backburner-at (? Int) (= null))
 )
 
 (fn-do + chat-activity AIChatActivity
@@ -200,7 +201,15 @@
 (fn-expr + chat-marks-after AIChatMarks
   (param marks AIChatMarks)
   (param activity AIChatActivity)
-  (call AIChatMarks (. marks seen-at) kept-done (call kept (. marks archived-at)) (if-expr (!= kept-done null) (. marks done-kind) null))
+  (call AIChatMarks
+    (block
+      (arg (. marks seen-at))
+      (arg kept-done)
+      (arg (call kept (. marks archived-at)))
+      (arg (if-expr (!= kept-done null) (. marks done-kind) null))
+      (arg (call kept (. marks backburner-at)))
+    )
+  )
   (where
     (lazy kept (=> ((: mark (? Int))) (if-expr (call ai-is-later (. activity sent-at) mark) null mark)))
     (lazy kept-done (call kept (. marks done-at)))
