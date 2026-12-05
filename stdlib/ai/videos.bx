@@ -14,6 +14,9 @@
 (prop + ai-video-job-limit Size (= 2))
 (prop _ ai-video-owner _ (= "chat-videos"))
 (prop _ ai-video-extensions _ (= (list "mp4" "mov" "webm")))
+(prop _ ai-video-retry-first Duration (= 2s))
+(prop _ ai-video-retry-longest Duration (= 60s))
+(prop _ ai-video-retry-window Duration (= 10minutes))
 
 (type + AIVideoModel (is Tuple)
   (prop + name String)
@@ -264,8 +267,11 @@
       (call wind-down job)
     )
     (call take-slot)
+    (let holds-slot true)
     (finally
-      (call give-slot)
+      (if holds-slot
+        (call give-slot)
+      )
     )
     (if (== (. job phase) (. AIVideoPhase waiting))
       (return-if (if (. job is-released)))
@@ -273,9 +279,28 @@
       (= (. job phase) (. AIVideoPhase submitting))
       (call persist job)
     )
-    (let outcome (catch (call film job request)))
-    (if (= (| (: failure Error)) outcome)
-      (call fail job failure)
+    (let asked request)
+    (let pause ai-video-retry-first)
+    (let waited Duration 0s)
+    (while true
+      (let outcome (catch (call film job asked)))
+      (return-if (if (is-not outcome Error)))
+      (blank)
+      (let failure (as outcome Error))
+      (let delay (if-expr (. job token) (call ai-video-retry-delay failure pause) 0s))
+      (if (or (<= delay 0s) (> (+ waited delay) ai-video-retry-window))
+        (call fail job failure)
+        (return)
+      )
+      (+= waited delay)
+      (= pause (if-expr (> (* pause 2) ai-video-retry-longest) ai-video-retry-longest (* pause 2)))
+      (= (. job note) (str "Trying again after a problem: " (. failure message)))
+      (call give-slot)
+      (= holds-slot false)
+      (call (. delay wait))
+      (call take-slot)
+      (= holds-slot true)
+      (= asked (call ai-video-follow-up job))
     )
   )
   (fn-do _ film _ (?! Error)
@@ -339,7 +364,12 @@
       (=? (. job usage) (. made usage))
       (let format (. made file mime-type))
       (let target (/ directory (str (. job id) "." (call ai-video-extension format))))
-      (let partial (call Path (str target ".part") 0))
+      (let partial (call claim-part target))
+      (finally
+        (if (. partial exists)
+          (catch (call (. partial delete)))
+        )
+      )
       (call ai-video-write (. made file) partial)
       (call (. partial move) target)
       (= (. job video) (call ai-video-with made (call AIFile (call AIProviderFileSource ai-video-owner (. job id)) format)))
@@ -356,7 +386,6 @@
     (do (without cancel)
       (= (. job failure) (call ai-video-error failure))
       (= (. job phase) (if-expr (and (. job token) (call ai-video-is-recoverable failure)) (. AIVideoPhase interrupted) (. AIVideoPhase failed)))
-      (call discard-parts job)
       (call persist job)
     )
     (call (. job end))
@@ -378,7 +407,6 @@
         (= (. job is-abandoned) (?? (catch? (call (. jobs abandon) token)) false))
       )
       (= (. job phase) (if-expr (and token (not (. job is-abandoned))) (. AIVideoPhase interrupted) (. AIVideoPhase canceled)))
-      (call discard-parts job)
       (call persist job)
     )
     (call (. job end))
@@ -453,25 +481,25 @@
     (param job AIVideoJob)
     (call write-file-atomically (call sidecar (. job id)) (call to-json (call ai-video-record job)))
   )
-  (fn-do _ discard-parts _
-    (param job AIVideoJob)
-    (for (in extension ai-video-extensions)
-      (let partial (/ directory (str (. job id) "." extension ".part")))
-      (if (. partial exists)
-        (catch (call (. partial delete)))
-      )
-    )
-  )
   (fn-expr _ sidecar Path
     (param id String)
     (/ directory (str id ".json"))
   )
-  (fn-do _ next-id String
-    (+= last-number 1)
-    (while (or (call path (str "vid-" last-number)) (. (call sidecar (str "vid-" last-number)) exists))
+  (fn-do _ next-id String (?! Error)
+    (while true
       (+= last-number 1)
+      (let id (str "vid-" last-number))
+      (return-if id (if (and (not (call path id)) (call ai-video-claim (call sidecar id)))))
     )
-    (return (str "vid-" last-number))
+  )
+  (fn-do _ claim-part Path (?! Error)
+    (param target Path)
+    (let attempt Size 0)
+    (while true
+      (+= attempt 1)
+      (let candidate (call Path (str target "." attempt ".part") 0))
+      (return-if candidate (if (call ai-video-claim candidate)))
+    )
   )
 )
 
@@ -704,6 +732,48 @@
   (param data ([] Byte))
   (let file (use (call (of File Byte) path (+ (. FileFlags write-mode) (. FileFlags create-mode) (. FileFlags truncate-mode)))))
   (call (. file write) data (. data size))
+)
+
+(fn-do _ ai-video-claim Bool (?! Error)
+  (param path Path)
+  (let made (catch? (call (of File Byte) path (+ (. FileFlags write-mode) (. FileFlags create-mode) (. FileFlags exclusive-mode)))))
+  (if made
+    (catch? (call (. made close)))
+    (return true)
+  )
+  (throw (call IOError (str "Unable to create " path)) (if (not (. path exists))))
+  (blank)
+  (return false)
+)
+
+(fn-expr _ ai-video-retry-delay Duration
+  (param failure Error)
+  (param pause Duration)
+  (match failure
+    (case (: known AIError)
+      (if-expr (. known is-retryable) (call ai-video-retry-after (. known rate-limit-reset) pause) 0s)
+    )
+    (default
+      pause
+    )
+  )
+)
+
+(fn-expr _ ai-video-retry-after Duration
+  (param header (? String))
+  (param pause Duration)
+  (match text
+    (~ (seq (+ (chars "0-9")) (! .))
+      (* (if-expr (< seconds 1) 1 (if-expr (> seconds 3600) 3600 seconds)) 1s)
+    )
+    (default
+      pause
+    )
+  )
+  (where
+    (lazy text (call (. (?? header "") trim)))
+    (lazy seconds (call Int text))
+  )
 )
 
 (fn-expr _ ai-video-is-recoverable Bool
