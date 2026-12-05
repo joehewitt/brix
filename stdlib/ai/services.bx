@@ -77,6 +77,7 @@
   (prop + fal AIAccess)
   (prop + titler OpenAIResponses)
   (prop + painter OpenAIImages)
+  (prop + fal-painter FalImages)
   (prop + filmer FalVideos)
   (blank)
   (prop _ endpoint URL)
@@ -94,6 +95,7 @@
     (= titler (call OpenAIResponses key endpoint (:reasoning-effort ai-naming-effort)))
     (= painter (call OpenAIImages key endpoint))
     (= fal (call AIAccess store "fal" (. AIAccessKind api-key) "fal" (:variable "FAL_KEY")))
+    (= fal-painter (call FalImages (?? (. fal key) "") (:key-generation (. fal generation))))
     (= filmer (call FalVideos (?? (. fal key) "") (:key-generation (. fal generation))))
   )
   (subscribe-for (on key (. openai keyed))
@@ -104,6 +106,8 @@
     )
   )
   (subscribe-for (on key (. fal keyed))
+    (= (. fal-painter api-key) key)
+    (= (. fal-painter key-generation) (. fal generation))
     (= (. filmer api-key) key)
     (= (. filmer key-generation) (. fal generation))
   )
@@ -120,7 +124,10 @@
 
 (fn-expr + ai-image-services (list AIImageService)
   (param accounts AIChatAccounts)
-  (list (call AIImageService "openai" "OpenAI" (. accounts painter) openai-image-models "openai" (. accounts openai)))
+  (list
+    (call AIImageService "openai" "OpenAI" (. accounts painter) openai-image-models "openai" (. accounts openai))
+    (call AIImageService "fal" "fal" (. accounts fal-painter) fal-image-models "fal" (. accounts fal))
+  )
 )
 
 (fn-expr + ai-model (? AIModel)
