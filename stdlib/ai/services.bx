@@ -130,6 +130,11 @@
   )
 )
 
+(fn-expr + ai-video-services (list AIVideoService)
+  (param accounts AIChatAccounts)
+  (list (call AIVideoService "fal" "fal" (. accounts filmer) (call fal-video-choices) "fal" (. accounts fal)))
+)
+
 (fn-expr + ai-model (? AIModel)
   (param id String)
   (call first (in each ai-models (when (or (== (. each id) id) (has (. each aliases) id)))))
@@ -169,11 +174,7 @@
   (param accounts AIChatAccounts)
   (param setup AIChatSetup)
   (let videos (. setup videos))
-  (let filming (?? (. setup filming) (only-if (call AIVideoToolkit (. accounts filmer) videos (call fal-video-choices) (. setup images)) (if videos))))
-  (return-if null (if (not filming)))
-  (blank)
-  (= (. filming access) (. accounts fal))
-  (return filming)
+  (return (?? (. setup filming) (only-if (call AIVideoToolkit (call ai-video-services accounts) videos (. setup images)) (if videos))))
 )
 
 (fn-do _ ai-chat-service AIChatService

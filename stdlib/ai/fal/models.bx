@@ -1,5 +1,6 @@
 (import ./client)
 (import ./files)
+(import /ai/filming/catalog)
 (import /ai/media)
 (import /ai/model)
 (import /ai/videos)
@@ -223,7 +224,21 @@
 
 (fn-expr + fal-video-choices (list AIVideoModel)
   (param catalog (list FalVideoModel) (= fal-video-models))
-  (call (of List AIVideoModel) (in (call AIVideoModel (. each model family lowercased) (. each model id) (. each model title) (. each description)) catalog))
+  (call (of List AIVideoModel) (in (call fal-video-choice each) catalog))
+)
+
+(fn-expr _ fal-video-choice AIVideoModel
+  (param offered FalVideoModel)
+  (call AIVideoModel
+    (block
+      (arg (. offered model family lowercased))
+      (arg (. offered model id))
+      (arg (. offered model title))
+      (arg (. offered description))
+      (arg (call (of List AIVideoTier) (in (call AIVideoTier each (call fal-resolution-title each)) (. offered dialect resolutions))))
+      (arg (. offered dialect default-resolution))
+    )
+  )
 )
 
 (fn-expr + fal-video-model (? FalVideoModel)
@@ -477,15 +492,36 @@
 (fn-do _ fal-video-resolution (? String)
   (param resolutions (list String))
   (param options AIVideoOptions)
-  (let width (. options width))
-  (let height (. options height))
-  (return-if null (if (or (not resolutions) (and (not width) (not height)))))
+  (let short (call fal-video-lines options))
+  (return-if null (if (or (not resolutions) (not short))))
   (blank)
-  (let short (as (if-expr (and width height) (if-expr (< width height) width height) (?? width height 0)) Int))
   (for (in each resolutions)
     (return-if each (if (>= (call fal-resolution-lines each) short)))
   )
   (return ([] resolutions (- (. resolutions length) 1)))
+)
+
+(fn-do _ fal-video-lines (? Int)
+  (param options AIVideoOptions)
+  (let named (. options resolution))
+  (return-if (call fal-resolution-lines named) (if named))
+  (blank)
+  (let width (. options width))
+  (let height (. options height))
+  (return-if null (if (and (not width) (not height))))
+  (return (as (if-expr (and width height) (if-expr (< width height) width height) (?? width height 0)) Int))
+)
+
+(fn-expr _ fal-resolution-title String
+  (param name String)
+  (match name
+    (~ (seq (: size (of \num U32)) "k" (! .))
+      (str size "K")
+    )
+    (default
+      name
+    )
+  )
 )
 
 (fn-expr _ fal-resolution-lines Int
