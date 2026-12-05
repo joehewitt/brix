@@ -28,7 +28,8 @@ extern "C" void* brixVideoPlayerCreate(
     bool loops,
     double rate,
     double volume,
-    bool muted
+    bool muted,
+    int64_t limit
 );
 extern "C" void brixVideoPlayerRelease(void* player);
 extern "C" BRIX_WITHOUT_GC int32_t brixVideoPlayerGetEventDescriptor(void* player);
@@ -48,23 +49,21 @@ extern "C" BRIX_WITHOUT_GC int64_t brixVideoPlayerGetPosition(void* player);
 extern "C" BRIX_WITHOUT_GC bool brixVideoPlayerIsSeeking(void* player);
 extern "C" BRIX_WITHOUT_GC int64_t brixVideoPlayerGetSeekNanos(void* player);
 
-extern "C" BRIX_WITHOUT_GC uint64_t brixVideoPlayerTakeFrame(
-    void* player,
-    int64_t targetNanos,
-    int64_t lastMetalFrame
-);
+extern "C" BRIX_WITHOUT_GC uint64_t brixVideoPlayerTakeFrame(void* player, int64_t targetNanos);
 extern "C" BRIX_WITHOUT_GC int64_t brixVideoPlayerGetNextDue(void* player);
-extern "C" BRIX_WITHOUT_GC void* brixVideoPlayerGetFrameSurface(void* player);
-extern "C" BRIX_WITHOUT_GC uint32_t brixVideoPlayerGetFrameSurfaceId(void* player);
+extern "C" BRIX_WITHOUT_GC void* brixVideoPlayerCopyFrame(void* player);
 extern "C" BRIX_WITHOUT_GC int64_t brixVideoPlayerGetFrameTime(void* player);
 extern "C" BRIX_WITHOUT_GC int64_t brixVideoPlayerGetFrameIndex(void* player);
-extern "C" BRIX_WITHOUT_GC void brixVideoPlayerReleaseRetired(void* player, int64_t completedMetalFrame);
 extern "C" BRIX_WITHOUT_GC void brixVideoPlayerNotePresent(
     void* player,
     uint64_t serial,
     int64_t targetNanos,
     int64_t presentedNanos
 );
+
+extern "C" BRIX_WITHOUT_GC void brixVideoFrameRelease(void* frame);
+extern "C" BRIX_WITHOUT_GC void* brixVideoFrameGetSurface(void* frame);
+extern "C" BRIX_WITHOUT_GC uint32_t brixVideoFrameGetSurfaceId(void* frame);
 
 extern "C" BRIX_WITHOUT_GC uint64_t brixVideoPlayerGetFramesCopied(void* player);
 extern "C" BRIX_WITHOUT_GC uint64_t brixVideoPlayerGetFramesShown(void* player);

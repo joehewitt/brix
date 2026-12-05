@@ -21,7 +21,6 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -78,11 +77,6 @@ struct BxVideoFrame {
     uint64_t serial = 0;
 };
 
-struct BxVideoRetiree {
-    CVPixelBufferRef buffer;
-    int64_t after;
-};
-
 struct BxVideoShown {
     uint64_t serial = 0;
     CMTime itemTime = kCMTimeInvalid;
@@ -117,16 +111,22 @@ struct BxVideoEngine {
     uint64_t nextSerial = 1;
 };
 
+struct BxVideoSlots {
+    std::mutex lock;
+    std::condition_variable freed;
+    int64_t active = 0;
+};
+
 struct BxVideoPlayer {
     BxMediaAsset* asset = nullptr;
     std::shared_ptr<BxVideoSignal> signal;
+    int64_t limit = 1;
     CMTime duration = kCMTimeInvalid;
     int64_t durationFlicks = 0;
     int64_t start = 0;
     std::mutex frames;
     std::deque<BxVideoFrame> queue;
     BxVideoFrame current;
-    std::vector<BxVideoRetiree> retired;
     BxVideoShown shown[kBxShownRing];
     bool hasAnchor = false;
     int64_t anchorHost = 0;
@@ -152,6 +152,42 @@ struct BxVideoPlayer {
 static BxVideoPlayer*
 getPlayer(void* ptr) {
     return static_cast<BxVideoPlayer*>(ptr);
+}
+
+static BxVideoSlots&
+videoSlots() {
+    static BxVideoSlots* slots = new BxVideoSlots();
+    return *slots;
+}
+
+static bool
+isClosing(BxVideoPlayer* player) {
+    std::lock_guard<std::mutex> guard(player->signal->lock);
+    return player->signal->closing;
+}
+
+static bool
+acquireSlot(BxVideoPlayer* player) {
+    BxVideoSlots& slots = videoSlots();
+    std::unique_lock<std::mutex> lock(slots.lock);
+    while (true) {
+        if (isClosing(player)) {
+            return false;
+        }
+        if (slots.active < player->limit) {
+            slots.active += 1;
+            return true;
+        }
+        slots.freed.wait(lock);
+    }
+}
+
+static void
+releaseSlot() {
+    BxVideoSlots& slots = videoSlots();
+    std::lock_guard<std::mutex> guard(slots.lock);
+    slots.active -= 1;
+    slots.freed.notify_all();
 }
 
 static const mach_timebase_info_data_t&
@@ -429,12 +465,18 @@ engineOpen(BxVideoPlayer* player) {
     AVMutableComposition* composition = [AVMutableComposition composition];
     CMTimeRange range = CMTimeRangeMake(kCMTimeZero, player->duration);
     for (int64_t index = 0; index < engine.repeats; ++index) {
+        if (isClosing(player)) {
+            return;
+        }
         NSError* failure = nil;
         CMTime at = CMTimeMultiply(player->duration, static_cast<int32_t>(index));
         if (![composition insertTimeRange:range ofAsset:asset->asset atTime:at error:&failure]) {
             fail(player, failure, "The media could not be prepared for playback");
             return;
         }
+    }
+    if (isClosing(player)) {
+        return;
     }
     engine.item = [[AVPlayerItem alloc] initWithAsset:composition];
     engine.item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmSpectral;
@@ -451,6 +493,9 @@ engineOpen(BxVideoPlayer* player) {
         }
         engine.output.suppressesPlayerRendering = YES;
         [engine.item addOutput:engine.output];
+    }
+    if (isClosing(player)) {
+        return;
     }
     engine.player = [[AVPlayer alloc] initWithPlayerItem:engine.item];
     engine.player.actionAtItemEnd = AVPlayerActionAtItemEndPause;
@@ -654,10 +699,6 @@ playerFree(BxVideoPlayer* player) {
             CVPixelBufferRelease(frame.buffer);
         }
         player->queue.clear();
-        for (BxVideoRetiree& retiree : player->retired) {
-            CVPixelBufferRelease(retiree.buffer);
-        }
-        player->retired.clear();
         if (player->current.buffer) {
             CVPixelBufferRelease(player->current.buffer);
             player->current.buffer = nullptr;
@@ -674,6 +715,10 @@ static void
 engineRun(BxVideoPlayer* player) {
     pthread_setname_np("brix.video.engine");
     std::shared_ptr<BxVideoSignal> signal = player->signal;
+    if (!acquireSlot(player)) {
+        playerFree(player);
+        return;
+    }
     @autoreleasepool {
         engineOpen(player);
     }
@@ -710,6 +755,7 @@ engineRun(BxVideoPlayer* player) {
         engineClose(player);
     }
     playerFree(player);
+    releaseSlot();
 }
 
 static void
@@ -729,7 +775,7 @@ send(void* ptr, BxVideoCommand command) {
 }
 
 extern "C" void*
-brixVideoPlayerCreate(void* assetPtr, int64_t start, bool loops, double rate, double volume, bool muted) {
+brixVideoPlayerCreate(void* assetPtr, int64_t start, bool loops, double rate, double volume, bool muted, int64_t limit) {
     BxMediaAsset* asset = static_cast<BxMediaAsset*>(assetPtr);
     if (!asset) {
         return nullptr;
@@ -738,6 +784,7 @@ brixVideoPlayerCreate(void* assetPtr, int64_t start, bool loops, double rate, do
     bxMediaAssetRetain(asset);
     player->asset = asset;
     player->signal = std::make_shared<BxVideoSignal>();
+    player->limit = std::max<int64_t>(1, limit);
     player->duration = asset->duration;
     player->durationFlicks = asset->durationFlicks;
     player->start = std::max<int64_t>(0, std::min(start, std::max<int64_t>(0, asset->durationFlicks - 1)));
@@ -767,9 +814,14 @@ brixVideoPlayerRelease(void* ptr) {
         return;
     }
     std::shared_ptr<BxVideoSignal> signal = player->signal;
-    std::lock_guard<std::mutex> guard(signal->lock);
-    signal->closing = true;
-    signal->wake.notify_one();
+    {
+        std::lock_guard<std::mutex> guard(signal->lock);
+        signal->closing = true;
+        signal->wake.notify_one();
+    }
+    BxVideoSlots& slots = videoSlots();
+    std::lock_guard<std::mutex> guard(slots.lock);
+    slots.freed.notify_all();
 }
 
 extern "C" int32_t
@@ -892,7 +944,7 @@ brixVideoPlayerGetSeekNanos(void* ptr) {
 }
 
 extern "C" uint64_t
-brixVideoPlayerTakeFrame(void* ptr, int64_t targetNanos, int64_t lastMetalFrame) {
+brixVideoPlayerTakeFrame(void* ptr, int64_t targetNanos) {
     BxVideoPlayer* player = getPlayer(ptr);
     if (!player) {
         return 0;
@@ -923,9 +975,7 @@ brixVideoPlayerTakeFrame(void* ptr, int64_t targetNanos, int64_t lastMetalFrame)
     }
     BxVideoFrame next = player->queue.front();
     player->queue.pop_front();
-    if (player->current.buffer) {
-        player->retired.push_back(BxVideoRetiree{player->current.buffer, lastMetalFrame});
-    }
+    CVPixelBufferRelease(player->current.buffer);
     player->current = next;
     BxVideoShown& shown = player->shown[next.serial % kBxShownRing];
     shown.serial = next.serial;
@@ -951,23 +1001,28 @@ brixVideoPlayerGetNextDue(void* ptr) {
 }
 
 extern "C" void*
-brixVideoPlayerGetFrameSurface(void* ptr) {
+brixVideoPlayerCopyFrame(void* ptr) {
     BxVideoPlayer* player = getPlayer(ptr);
     if (!player) {
         return nullptr;
     }
     std::lock_guard<std::mutex> guard(player->frames);
-    return player->current.buffer ? CVPixelBufferGetIOSurface(player->current.buffer) : nullptr;
+    return player->current.buffer ? CVPixelBufferRetain(player->current.buffer) : nullptr;
+}
+
+extern "C" void
+brixVideoFrameRelease(void* frame) {
+    CVPixelBufferRelease(static_cast<CVPixelBufferRef>(frame));
+}
+
+extern "C" void*
+brixVideoFrameGetSurface(void* frame) {
+    return frame ? CVPixelBufferGetIOSurface(static_cast<CVPixelBufferRef>(frame)) : nullptr;
 }
 
 extern "C" uint32_t
-brixVideoPlayerGetFrameSurfaceId(void* ptr) {
-    BxVideoPlayer* player = getPlayer(ptr);
-    if (!player) {
-        return 0;
-    }
-    std::lock_guard<std::mutex> guard(player->frames);
-    IOSurfaceRef surface = player->current.buffer ? CVPixelBufferGetIOSurface(player->current.buffer) : nullptr;
+brixVideoFrameGetSurfaceId(void* frame) {
+    IOSurfaceRef surface = static_cast<IOSurfaceRef>(brixVideoFrameGetSurface(frame));
     return surface ? IOSurfaceGetID(surface) : 0;
 }
 
@@ -989,25 +1044,6 @@ brixVideoPlayerGetFrameIndex(void* ptr) {
     }
     std::lock_guard<std::mutex> guard(player->frames);
     return player->current.buffer ? player->current.index : -1;
-}
-
-extern "C" void
-brixVideoPlayerReleaseRetired(void* ptr, int64_t completedMetalFrame) {
-    BxVideoPlayer* player = getPlayer(ptr);
-    if (!player) {
-        return;
-    }
-    std::lock_guard<std::mutex> guard(player->frames);
-    std::vector<BxVideoRetiree>& retired = player->retired;
-    size_t kept = 0;
-    for (size_t index = 0; index < retired.size(); ++index) {
-        if (retired[index].after <= completedMetalFrame) {
-            CVPixelBufferRelease(retired[index].buffer);
-        } else {
-            retired[kept++] = retired[index];
-        }
-    }
-    retired.resize(kept);
 }
 
 extern "C" void

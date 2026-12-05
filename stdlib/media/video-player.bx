@@ -130,11 +130,10 @@
   )
   (fn-do + take-frame U64
     (param target Nanoseconds)
-    (param last-metal-frame I64)
     (let engine native)
     (return-if 0u (if (not engine)))
     (blank)
-    (let serial (call C:brixVideoPlayerTakeFrame engine (as target I64) last-metal-frame))
+    (let serial (call C:brixVideoPlayerTakeFrame engine (as target I64)))
     (if (!= serial shown-serial)
       (= shown-serial serial)
       (= is-seeking (call C:brixVideoPlayerIsSeeking engine))
@@ -155,24 +154,14 @@
       (lazy due (if-expr engine (call C:brixVideoPlayerGetNextDue engine) 0i64))
     )
   )
-  (fn-expr + frame-surface Pointer :get
-    (if-expr engine (call C:brixVideoPlayerGetFrameSurface engine) (call Pointer))
-    (where
-      (lazy engine native)
-    )
-  )
-  (fn-expr + frame-surface-id U32 :get
-    (if-expr engine (call C:brixVideoPlayerGetFrameSurfaceId engine) 0u32)
-    (where
-      (lazy engine native)
-    )
-  )
-  (fn-do + release-retired _
-    (param completed-metal-frame I64)
+  (fn-do + hold-frame (? VideoFrame)
     (let engine native)
-    (if engine
-      (call C:brixVideoPlayerReleaseRetired engine completed-metal-frame)
-    )
+    (return-if null (if (not engine)))
+    (blank)
+    (let held (call C:brixVideoPlayerCopyFrame engine))
+    (return-if null (if (not held)))
+    (blank)
+    (return (call VideoFrame held))
   )
   (fn-do + note-present _
     (param serial U64)
@@ -224,7 +213,7 @@
     (blank)
     (call make-room)
     (let start (if-expr (== status (. VideoPlayerStatus ended)) 0i64 (as position I64)))
-    (let created (call C:brixVideoPlayerCreate source start loops rate volume is-muted))
+    (let created (call C:brixVideoPlayerCreate source start loops rate volume is-muted (call max 1 video-player-limit)))
     (return-if null (if (not created)))
     (blank)
     (= native created)
@@ -255,6 +244,10 @@
     (return-if (if (< fd 0)))
     (blank)
     (do-new
+      (finally
+        (call C:brixReleaseEventDescriptor fd)
+        (call C:close fd)
+      )
       (while true
         (call wait-until-readable fd)
         (let events (call C:brixVideoPlayerDrainEvents fd))
@@ -265,8 +258,6 @@
           (call receive engine events)
         )
       )
-      (call C:brixReleaseEventDescriptor fd)
-      (call C:close fd)
     )
   )
   (fn-do _ receive _
@@ -319,6 +310,34 @@
     (if engine
       (call C:brixVideoPlayerSetMuted engine is-muted)
     )
+  )
+)
+
+(type + VideoFrame
+  (implements Closable)
+  (prop _ native (? Pointer))
+  (fn-do + This _
+    (param held Pointer)
+    (= native held)
+  )
+  (fn-expr + surface Pointer :get
+    (if-expr held (call C:brixVideoFrameGetSurface held) (call Pointer))
+    (where
+      (lazy held native)
+    )
+  )
+  (fn-expr + surface-id U32 :get
+    (if-expr held (call C:brixVideoFrameGetSurfaceId held) 0u32)
+    (where
+      (lazy held native)
+    )
+  )
+  (fn-do + close _
+    (let held native)
+    (return-if (if (not held)))
+    (blank)
+    (= native null)
+    (call C:brixVideoFrameRelease held)
   )
 )
 
