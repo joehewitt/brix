@@ -17,7 +17,9 @@
 )
 
 (type + FrameClockHost (is Interface)
-  (fn-do + request-clock-frame _)
+  (fn-do + request-clock-frame _
+    (param not-before Nanoseconds (= 0ns))
+  )
 )
 
 (type + FrameOwner (is Interface)
@@ -60,15 +62,19 @@
     (param owner (? FrameOwner))
     (param animation FrameAnimation)
     (param due Nanoseconds)
+    (let earliest (call earliest-due))
     (let running (call animator-of animation))
     (if running
       (= (. running due) due)
-      (return)
+      (else
+        (let started (call FrameAnimator owner animation))
+        (= (. started due) due)
+        (+= animators started)
+      )
     )
-    (let started (call FrameAnimator owner animation))
-    (= (. started due) due)
-    (+= animators started)
-    (call (. host request-clock-frame))
+    (if (or (not earliest) (< due earliest))
+      (call (. host request-clock-frame) due)
+    )
   )
   (fn-do + next-due Nanoseconds
     (let wanted (call wanted-interval))
@@ -114,11 +120,11 @@
       (= display-time display)
     )
     (let real (if-expr (and was-running (> elapsed 0ns)) elapsed interval))
-    (call step (* real time-scale))
+    (call step (* real time-scale) display)
   )
   (fn-do + advance _
     (param span Duration)
-    (call step (as span Nanoseconds))
+    (call step (as span Nanoseconds) 0ns)
   )
   (fn-do + finish-all _
     (let running animators)
@@ -178,13 +184,14 @@
   )
   (fn-do _ step _
     (param delta Nanoseconds)
+    (param display Nanoseconds)
     (+= now delta)
     (let outer (call swap-markup-cause markup-cause-none))
     (let running animators)
     (let count (. running length))
     (for (in index (..< 0 count))
       (let animator ([] running index))
-      (if (not (. animator is-done))
+      (if (and (not (. animator is-done)) (call (. animator is-due) display))
         (call advance-animator animator delta)
       )
     )
@@ -246,6 +253,13 @@
     )
     (where
       (lazy attached (. owner frame-clock))
+    )
+  )
+  (fn-expr + is-due Bool
+    (param display Nanoseconds)
+    (or (not deadline) (<= display 0ns) (>= display deadline))
+    (where
+      (lazy deadline due)
     )
   )
   (fn-do + restart _
