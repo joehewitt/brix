@@ -34,6 +34,7 @@
 (type + FalImageQualityStyle (is Union)
   (variant none)
   (variant rendering-speed)
+  (variant resolution)
 )
 
 (type + FalImageDialect (is Tuple)
@@ -74,6 +75,48 @@
   (=
     (call (of List FalImageModel)
       (block
+        (item
+          (call FalImageModel
+            (block
+              (arg
+                (call AIModel
+                  (block
+                    (arg "nano-banana-2.1")
+                    (arg "Nano Banana")
+                    (arg "Nano Banana")
+                    (arg "2.1")
+                    (arg "Nano Banana 2.1")
+                    (arg (list "nano-banana" "nano-banana-2" "google/nano-banana-2.1" "google/nano-banana-2.1/edit"))
+                  )
+                )
+              )
+              (:tiers
+                (call (of List AIImageTier)
+                  (block
+                    (item (call AIImageTier "1k" "1K" (. AIQuality low)))
+                    (item (call AIImageTier "2k" "2K" (. AIQuality medium)))
+                    (item (call AIImageTier "4k" "4K" (. AIQuality high)))
+                  )
+                )
+              )
+              (:default-tier "1k")
+              (:dialect
+                (call FalImageDialect
+                  (block
+                    (:output-formats (list "png" "jpeg" "webp"))
+                    (:quality-style (. FalImageQualityStyle resolution))
+                  )
+                )
+              )
+              (:routes
+                (list
+                  (call FalImageRoute (. FalImageMode text) "google/nano-banana-2.1" (:size-style (. FalImageSizeStyle aspect-ratio)))
+                  (call FalImageRoute (. FalImageMode edit) "google/nano-banana-2.1/edit" "image_urls" (. FalImageInputStyle multiple) 14 (. FalImageSizeStyle aspect-ratio))
+                )
+              )
+            )
+          )
+        )
         (item
           (call FalImageModel
             (block
@@ -437,7 +480,10 @@
     )
     (case (. FalImageSizeStyle aspect-ratio)
       (if (and width height)
-        (throw (call AIError (. AIErrorKind invalid-request) (str title " does not support custom pixel dimensions with a transparent background")))
+        (if (== (. route mode) (. FalImageMode transparent))
+          (throw (call AIError (. AIErrorKind invalid-request) (str title " does not support custom pixel dimensions with a transparent background")))
+        )
+        (throw (call AIError (. AIErrorKind invalid-request) (str title " does not support custom pixel dimensions")))
       )
       (let ratio (call fal-image-ratio-name (. options aspect-ratio)))
       (if ratio
@@ -466,6 +512,9 @@
     (case (. FalImageQualityStyle rendering-speed)
       (= ([] input "rendering_speed") (call fal-rendering-speed quality))
     )
+    (case (. FalImageQualityStyle resolution)
+      (= ([] input "resolution") (call fal-resolution-tier quality))
+    )
   )
 )
 
@@ -480,6 +529,21 @@
     )
     (default
       "QUALITY"
+    )
+  )
+)
+
+(fn-expr _ fal-resolution-tier String
+  (param quality AIQuality)
+  (match quality
+    (case (. AIQuality low)
+      "1K"
+    )
+    (case (. AIQuality medium)
+      "2K"
+    )
+    (default
+      "4K"
     )
   )
 )
