@@ -535,23 +535,55 @@
   (param path Path)
   (param text String)
   (param perms (? FilePermissions) (= null))
-  (let temporary (call Path (str path "." (. (call Task) id) ".saving") 0))
+  (call write-atomically path
+    (=> (temporary) :do
+      (block
+        (let file (call File temporary (+ (. FileFlags write-mode) (. FileFlags truncate-mode))))
+        (do-use file
+          (call (. file write) text)
+          (throw (call Error (str "Unable to flush " path)) (if (call (. file flush))))
+        )
+      )
+    )
+    perms
+  )
+)
+
+(fn-do + write-atomically _ (?! Error)
+  (param path Path)
+  (param write (fn-type Void (?! Error) (param temporary Path)))
+  (param perms (? FilePermissions) (= null))
+  (let exact (?? perms (call kept-perms path)))
+  (let temporary (call claim-temporary path (?? exact all-rw-perm)))
+  (let is-placed false)
   (finally
-    (if (. temporary exists)
+    (if (not is-placed)
       (catch (call (. temporary delete)))
     )
   )
-  (let exact (?? perms (call kept-perms path)))
-  (let mode (+ (. FileFlags write-mode) (. FileFlags create-mode) (. FileFlags truncate-mode)))
-  (let file (call File temporary mode (?? exact all-rw-perm)))
-  (do-use file
-    (if exact
-      (throw (call Error (str "Unable to set permissions of " path)) (if (call C:fchmod (. file fd) exact)))
-    )
-    (call (. file write) text)
-    (throw (call Error (str "Unable to flush " path)) (if (call (. file flush))))
+  (if exact
+    (call (. temporary change-mode) exact)
   )
+  (call write temporary)
   (call (. temporary move) path)
+  (= is-placed true)
+)
+
+(fn-do _ claim-temporary Path (?! Error)
+  (param path Path)
+  (param perms FilePermissions)
+  (let mode (+ (. FileFlags write-mode) (. FileFlags create-mode) (. FileFlags exclusive-mode)))
+  (let stem (str path "." (. (call Task) id)))
+  (for (in attempt (..< 0 1000))
+    (let temporary (call Path (if-expr (== attempt 0) (str stem ".saving") (str stem "-" attempt ".saving")) 0))
+    (let fd (call open-path (str temporary) (as mode I32) perms))
+    (if (>= fd 0)
+      (call (. (call File fd false false) close))
+      (return temporary)
+    )
+    (throw (call current-file-error) (if (!= (call C:brixGetErrNo) C:EEXIST)))
+  )
+  (throw (call Error (str "No free temporary name beside " path)))
 )
 
 (fn-do _ kept-perms (? FilePermissions)
