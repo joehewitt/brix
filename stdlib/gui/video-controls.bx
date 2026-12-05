@@ -455,10 +455,12 @@
   (fn-do + animate-full-screen _
     (param is-entering Bool)
     (param duration Seconds)
-    (return-if (if (or (not is-open) (not filled))))
+    (let host filled)
+    (return-if (if (or (not is-open) (not host))))
     (blank)
     (let motion (call ease-in-out duration))
     (if is-entering
+      (= safe-insets (call video-full-screen-safe-insets host))
       (= stage (. VideoFullScreenStage expanding))
       (call move-reveal 1.0 motion)
       (else
@@ -474,6 +476,7 @@
   (fn-do + did-layout _
     (call (. super did-layout))
     (if (!= stage (. VideoFullScreenStage closed))
+      (call measure-source)
       (call place-video)
     )
   )
@@ -580,7 +583,7 @@
       (call set-video-place (call Point 0 0) (- 1 (* rest video-full-screen-unsourced-shrink)) fade)
       (return)
     )
-    (let start (/ (. from width) (. fitted width)))
+    (let start (call min (/ (. from width) (. fitted width)) (/ (. from height) (. fitted height))))
     (let factor (+ start (* (- 1 start) reveal)))
     (let pivot (. frame center))
     (let center (. fitted center))

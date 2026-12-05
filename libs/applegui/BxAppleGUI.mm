@@ -841,6 +841,7 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, assign) BOOL fullScreenAnimated;
 @property(nonatomic, assign) BOOL contentAnimatesFullScreen;
 @property(nonatomic, assign) NSRect fullScreenRestoreFrame;
+@property(nonatomic, assign) NSRect fullScreenFrame;
 @property(nonatomic, assign) NSTimeInterval fullScreenTransitionDuration;
 @property(nonatomic, assign) NSInteger wantedFullScreen;
 @property(nonatomic, assign) BOOL presentationPending;
@@ -902,6 +903,7 @@ struct BxGuiCommandShortcut {
 
 - (NSWindow*)effectiveWindow;
 - (BOOL)pausesForFullScreen;
+- (NSRect)settledFullScreenFrame:(NSScreen*)screen;
 - (void)requestRenderFrameWithCallback:(BxGuiActionCallback)callback
                                context:(void*)context
                              notBefore:(uint64_t)notBeforeNanoseconds;
@@ -2336,10 +2338,13 @@ guiResponderEditsTextInput(NSResponder* responder) {
 }
 
 static NSRect
-guiSafeScreenFrame(NSScreen* screen) {
+guiFullScreenFrame(NSScreen* screen) {
     NSRect frame = [screen frame];
     if (@available(macOS 12.0, *)) {
         NSEdgeInsets insets = [screen safeAreaInsets];
+        if (insets.top > 0) {
+            insets.top = MAX(insets.top, NSMaxY(frame) - NSMaxY([screen visibleFrame]));
+        }
         frame.origin.x += insets.left;
         frame.origin.y += insets.bottom;
         frame.size.width -= insets.left + insets.right;
@@ -3745,6 +3750,10 @@ guiPresentCanvas(
     }
 }
 
+- (NSRect)settledFullScreenFrame:(NSScreen*)screen {
+    return NSIsEmptyRect(self.fullScreenFrame) ? guiFullScreenFrame(screen) : self.fullScreenFrame;
+}
+
 - (void)fillFullScreenFrame {
     NSWindow* window = self.window;
     NSScreen* screen = [window screen] ?: [NSScreen mainScreen];
@@ -3754,7 +3763,7 @@ guiPresentCanvas(
     if (!(window.styleMask & NSWindowStyleMaskFullScreen)) {
         window.styleMask |= NSWindowStyleMaskFullScreen;
     }
-    [self placeFrameKeepingChildren:guiSafeScreenFrame(screen)];
+    [self placeFrameKeepingChildren:[self settledFullScreenFrame:screen]];
 }
 
 - (NSArray<NSWindow*>*)fullScreenAnimationWindows:(NSWindow*)window {
@@ -3774,6 +3783,8 @@ guiPresentCanvas(
         return nil;
     }
     self.fullScreenRestoreFrame = [window frame];
+    NSScreen* screen = [window screen] ?: [NSScreen mainScreen];
+    self.fullScreenFrame = screen ? guiFullScreenFrame(screen) : NSZeroRect;
     [self resumeFullScreenFrames];
     return [self fullScreenAnimationWindows:window];
 }
@@ -3824,6 +3835,7 @@ guiPresentCanvas(
 
 - (void)windowDidExitFullScreen:(NSNotification*)notification {
     self.fullScreenRestoreFrame = NSZeroRect;
+    self.fullScreenFrame = NSZeroRect;
     self.stoplightsSuspended = NO;
     [self updateStoplights];
     [self dispatchWindowEventKind:11 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
@@ -3835,6 +3847,7 @@ guiPresentCanvas(
     [self updateStoplights];
     if (self.fullScreenAnimated) {
         self.fullScreenRestoreFrame = NSZeroRect;
+        self.fullScreenFrame = NSZeroRect;
         [self dispatchWindowEventKind:17 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
     }
     [self finishFullScreenTransition];
@@ -3843,6 +3856,7 @@ guiPresentCanvas(
 - (void)windowDidFailToExitFullScreen:(NSWindow*)window {
     if (self.fullScreenAnimated) {
         [self fillFullScreenFrame];
+        [self dispatchWindowEventKind:10 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
         [self dispatchWindowEventKind:17 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
     }
     [self finishFullScreenTransition];
@@ -9903,7 +9917,7 @@ guiWindowScreenBound(void* ptr, uint32_t component, BxGuiScreenArea area) {
         return 0;
     }
     NSRect screenRect = area == BxGuiScreenArea::visible ? [screen visibleFrame]
-        : area == BxGuiScreenArea::safe ? guiSafeScreenFrame(screen)
+        : area == BxGuiScreenArea::safe ? [guiWindow settledFullScreenFrame:screen]
         : [screen frame];
     NSRect windowRect = [window convertRectFromScreen:screenRect];
     NSRect content = [guiWindow.contentView convertRect:windowRect fromView:nil];
