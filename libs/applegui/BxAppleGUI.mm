@@ -838,6 +838,7 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, assign) BOOL allowsZoom;
 @property(nonatomic, assign) BOOL stoplightsSuspended;
 @property(nonatomic, assign) BOOL fullScreenTransitioning;
+@property(nonatomic, assign) NSInteger wantedFullScreen;
 @property(nonatomic, assign) BOOL presentationPending;
 @property(nonatomic, assign) BOOL presentationHeldFrame;
 @property(nonatomic, strong) NSView* contentView;
@@ -3675,12 +3676,25 @@ guiPresentCanvas(
 
 - (void)finishFullScreenTransition {
     self.fullScreenTransitioning = NO;
+    [self applyWantedFullScreen];
     BOOL resume = NO;
     @synchronized(self) {
         resume = self.renderScheduled && !self.closed;
     }
     if (resume) {
         guiFrameSchedulerRequest(self);
+    }
+}
+
+- (void)applyWantedFullScreen {
+    NSInteger wanted = self.wantedFullScreen;
+    if (wanted == 0 || self.fullScreenTransitioning || self.closed || !self.window) {
+        return;
+    }
+    self.wantedFullScreen = 0;
+    BOOL isFullScreen = (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    if (isFullScreen != (wanted > 0)) {
+        [self.window toggleFullScreen:nil];
     }
 }
 
@@ -7227,6 +7241,16 @@ brixGuiWindowPerformTitlebarDoubleClick(void* ptr) {
     } else {
         [host.window performZoom:nil];
     }
+}
+
+extern "C" void
+brixGuiWindowSetFullScreen(void* ptr, bool fullScreen) {
+    BxGuiWindowHost* host = getWindow(ptr);
+    if (!host || host.closed || host.embedded || host.panel || !host.window) {
+        return;
+    }
+    host.wantedFullScreen = fullScreen ? 1 : -1;
+    [host applyWantedFullScreen];
 }
 
 extern "C" void

@@ -1484,6 +1484,7 @@ extern "C" void brixGuiWindowSetKind(void* window, uint32_t kind) {}
 extern "C" void brixGuiWindowSetAllowsZoom(void* window, bool allowsZoom) {}
 extern "C" bool brixGuiWindowRequestDrag(void* window, uint64_t token) { return false; }
 extern "C" void brixGuiWindowPerformTitlebarDoubleClick(void* window) {}
+extern "C" void brixGuiWindowSetFullScreen(void* window, bool fullScreen) {}
 extern "C" void brixGuiWindowSetContentSize(void* window, double width, double height) {}
 extern "C" double brixGuiWindowGetPosition(void* window, uint32_t component) { return 0; }
 extern "C" void brixGuiWindowSetPosition(void* window, double x, double y) {}
