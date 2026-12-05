@@ -4132,3 +4132,29 @@ Exception: @no-return is not supported on getters
       (fn-expr + size Int :get @no-return
       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
+
+### A test of a property that cannot be null finds nothing of it, so a read after other code ran is not in doubt.
+
+```brix
+(main
+  (print (call (. (call Spot null 80) label)))
+)
+
+(type + Login (is (tuple (: user String) (: pass String)))
+  (fn-to-expr + String
+    (str user ":" pass)
+  )
+)
+
+(type + Spot (is Tuple)
+  (prop + auth (? Login))
+  (prop + port U16 (= 0))
+  (fn-expr + label String
+    (str (if-expr auth (as auth String) "") (if-expr port (str ":" port) ""))
+  )
+)
+```
+
+```output
+:80
+```
