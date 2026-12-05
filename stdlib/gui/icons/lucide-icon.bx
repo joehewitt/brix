@@ -205,6 +205,39 @@
   (return (str (call (. "\n" join) lines) "\n"))
 )
 
+(fn-do + lucide-glyph-is-valid Bool
+  (param program (list Coord))
+  (let limit (. program length))
+  (let cursor Index 0)
+  (while (< cursor limit)
+    (return-if false (if (> (+ cursor 2) limit)))
+    (blank)
+    (let kind (call lucide-glyph-whole ([] program cursor) 4))
+    (return-if false (if (== kind null)))
+    (blank)
+    (+= cursor 2)
+    (if (== (as kind U32 LucideGlyphShape) (. LucideGlyphShape path))
+      (return-if false (if (> (+ cursor 2) limit)))
+      (blank)
+      (let count (call lucide-glyph-whole ([] program cursor) limit))
+      (let size (call lucide-glyph-whole ([] program (+ cursor 1)) limit))
+      (return-if false (if (or (== count null) (== size null))))
+      (blank)
+      (let end (+ cursor 2 size))
+      (return-if false (if (or (> end limit) (!= (call lucide-glyph-op-count program (+ cursor 2) end) count))))
+      (blank)
+      (= cursor end)
+      (else
+        (let need Size (if-expr (== (as kind U32 LucideGlyphShape) (. LucideGlyphShape circle)) 3 4))
+        (return-if false (if (> (+ cursor need) limit)))
+        (blank)
+        (+= cursor need)
+      )
+    )
+  )
+  (return true)
+)
+
 (fn-expr + lucide-glyph-number String
   (param value F64)
   (if-expr (== rounded 0) "0" (str rounded))
@@ -379,6 +412,54 @@
     )
   )
   (return ops)
+)
+
+(fn-do _ lucide-glyph-whole (? Index)
+  (param value Coord)
+  (param most Index)
+  (return-if null (if (not (and (>= value 0) (<= value most) (== value (call floor value))))))
+  (blank)
+  (return (as value Index))
+)
+
+(fn-do _ lucide-glyph-op-count (? Size)
+  (param program (list Coord))
+  (param start Index)
+  (param end Index)
+  (let count Size 0)
+  (let cursor start)
+  (while (< cursor end)
+    (let op (call lucide-glyph-whole ([] program cursor) 5))
+    (return-if null (if (== op null)))
+    (blank)
+    (+= cursor (+ 1 (call lucide-glyph-operands (as op U32 LucideGlyphOp))))
+    (+= count 1)
+  )
+  (return (only-if count (if (== cursor end))))
+)
+
+(fn-expr _ lucide-glyph-operands Size
+  (param op LucideGlyphOp)
+  (match op
+    (case= (. LucideGlyphOp move-to)
+      2
+    )
+    (case= (. LucideGlyphOp line-to)
+      2
+    )
+    (case= (. LucideGlyphOp cubic-to)
+      6
+    )
+    (case= (. LucideGlyphOp quadratic-to)
+      4
+    )
+    (case= (. LucideGlyphOp arc-to)
+      7
+    )
+    (default
+      0
+    )
+  )
 )
 
 (fn-do _ lucide-glyph-path-data String
