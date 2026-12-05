@@ -35,6 +35,10 @@ static const int64_t kBxLagLimitNanos = 100000000;
 static const int64_t kBxLagWeight = 8;
 static const int64_t kBxDueToleranceNanos = 1000000;
 static const int64_t kBxConsumerPatienceNanos = 500000000;
+static const int64_t kBxScrubToleranceNanos = 80000000;
+static const int64_t kBxSeekSlackNanos = 50000000;
+static const int64_t kBxSeekStallNanos = 120000000;
+static const int64_t kBxChaseWaitNanos = 20000000;
 static const size_t kBxQueueLimit = 8;
 static const size_t kBxShownRing = 8;
 static const double kBxLoopSpanSeconds = 1800;
@@ -99,6 +103,11 @@ struct BxVideoEngine {
     bool muted = false;
     bool seekInFlight = false;
     bool seekIsUser = false;
+    bool seekExact = true;
+    bool seekPatient = true;
+    bool seekLanded = false;
+    CMTime seekAim = kCMTimeInvalid;
+    int64_t chaseAt = 0;
     int64_t seekRepeat = 0;
     bool clearsTarget = false;
     uint64_t seekGeneration = 0;
@@ -132,6 +141,7 @@ struct BxVideoPlayer {
     int64_t anchorHost = 0;
     CMTime anchorItem = kCMTimeZero;
     double anchorRate = 0;
+    bool showsNewest = true;
     int64_t lagNanos = kBxDefaultLagNanos;
     bool isLagMeasured = false;
     std::atomic<int32_t> status{kBxVideoPlayerLoading};
@@ -316,28 +326,52 @@ extrapolate(BxVideoPlayer* player, int64_t host) {
 }
 
 static void
-clearQueue(BxVideoPlayer* player) {
+clearQueue(BxVideoPlayer* player, size_t kept) {
     std::lock_guard<std::mutex> guard(player->frames);
-    for (BxVideoFrame& frame : player->queue) {
-        CVPixelBufferRelease(frame.buffer);
+    while (player->queue.size() > kept) {
+        CVPixelBufferRelease(player->queue.front().buffer);
+        player->queue.pop_front();
     }
-    player->queue.clear();
 }
 
 static void
-issueSeek(BxVideoPlayer* player, int64_t repeat, CMTime offset, bool exact, bool isUser) {
+dropAhead(BxVideoPlayer* player, CMTime stopped) {
+    if (!CMTIME_IS_NUMERIC(stopped)) {
+        return;
+    }
+    std::lock_guard<std::mutex> guard(player->frames);
+    while (!player->queue.empty() && CMTimeCompare(player->queue.back().itemTime, stopped) > 0) {
+        CVPixelBufferRelease(player->queue.back().buffer);
+        player->queue.pop_back();
+    }
+}
+
+static CMTime
+seekTolerance(bool exact) {
+    return exact ? kCMTimeZero : CMTimeMake(kBxScrubToleranceNanos, kBxNanosPerSecond);
+}
+
+static void
+issueSeek(BxVideoPlayer* player, int64_t repeat, CMTime offset, bool exact, bool isUser, bool isPatient) {
     BxVideoEngine& engine = player->engine;
     CMTime target = CMTimeAdd(CMTimeMultiply(player->duration, static_cast<int32_t>(repeat)), offset);
+    if (engine.seekInFlight) {
+        [engine.item cancelPendingSeeks];
+    }
     engine.seekGeneration += 1;
     engine.seekRepeat = repeat;
     uint64_t generation = engine.seekGeneration;
     std::shared_ptr<BxVideoSignal> signal = player->signal;
-    CMTime tolerance = exact ? kCMTimeZero : kCMTimePositiveInfinity;
+    CMTime tolerance = seekTolerance(exact);
     engine.seekInFlight = true;
     engine.seekIsUser = isUser;
+    engine.seekExact = exact;
+    engine.seekPatient = isPatient;
+    engine.seekLanded = false;
+    engine.seekAim = target;
     engine.seekStarted = hostNanos();
     engine.lastQueued = kCMTimeNegativeInfinity;
-    clearQueue(player);
+    clearQueue(player, engine.wantsPlay ? 0 : 1);
     [engine.player seekToTime:target toleranceBefore:tolerance toleranceAfter:tolerance completionHandler:^(BOOL finished) {
         std::lock_guard<std::mutex> guard(signal->lock);
         signal->seekDone = std::max(signal->seekDone, generation);
@@ -355,13 +389,41 @@ requestSeek(BxVideoPlayer* player, int64_t time, bool exact) {
     if (player->status.load() == kBxVideoPlayerEnded) {
         setStatus(player, kBxVideoPlayerPaused);
     }
-    if (engine.seekInFlight) {
+    if (engine.seekInFlight || engine.hasPendingSeek) {
         engine.hasPendingSeek = true;
         engine.pendingTime = clamped;
         engine.pendingExact = exact;
         return;
     }
-    issueSeek(player, repeat, bxTimeFromFlicks(clamped), exact, true);
+    issueSeek(player, repeat, bxTimeFromFlicks(clamped), exact, true, true);
+}
+
+static void
+issuePending(BxVideoPlayer* player, bool isPatient) {
+    BxVideoEngine& engine = player->engine;
+    engine.hasPendingSeek = false;
+    engine.chaseAt = 0;
+    issueSeek(player, engine.seekRepeat, bxTimeFromFlicks(engine.pendingTime), engine.pendingExact, true, isPatient);
+}
+
+static void
+chase(BxVideoPlayer* player) {
+    BxVideoEngine& engine = player->engine;
+    if (!engine.hasPendingSeek) {
+        return;
+    }
+    if (engine.seekInFlight) {
+        if (engine.seekLanded || (engine.seekExact && !engine.pendingExact)) {
+            issuePending(player, true);
+        } else if (engine.seekPatient && hostNanos() - engine.seekStarted > kBxSeekStallNanos) {
+            issuePending(player, false);
+        }
+        return;
+    }
+    if (engine.awaitsFrameUntil != 0 && hostNanos() < engine.chaseAt) {
+        return;
+    }
+    issuePending(player, true);
 }
 
 static void
@@ -371,13 +433,12 @@ finishSeek(BxVideoPlayer* player, uint64_t done) {
         return;
     }
     engine.seekInFlight = false;
-    engine.awaitsFrameUntil = hostNanos() + kBxFrameAwaitNanos;
+    engine.awaitsFrameUntil = engine.seekLanded ? 0 : hostNanos() + kBxFrameAwaitNanos;
     if (engine.seekIsUser) {
         player->seekNanos.store(hostNanos() - engine.seekStarted);
     }
     if (engine.hasPendingSeek) {
-        engine.hasPendingSeek = false;
-        issueSeek(player, engine.seekRepeat, bxTimeFromFlicks(engine.pendingTime), engine.pendingExact, true);
+        engine.chaseAt = hostNanos() + kBxChaseWaitNanos;
         return;
     }
     engine.clearsTarget = engine.seekIsUser;
@@ -410,6 +471,7 @@ apply(BxVideoPlayer* player, const BxVideoCommand& command) {
         case kBxCommandPause:
             engine.wantsPlay = false;
             [engine.player pause];
+            dropAhead(player, [engine.item currentTime]);
             if (player->status.load() != kBxVideoPlayerEnded) {
                 setStatus(player, kBxVideoPlayerPaused);
             }
@@ -551,6 +613,53 @@ engineClose(BxVideoPlayer* player) {
 }
 
 static void
+queueFrame(BxVideoPlayer* player, CVPixelBufferRef buffer, CMTime shown) {
+    BxVideoEngine& engine = player->engine;
+    engine.lastQueued = shown;
+    engine.awaitsFrameUntil = 0;
+    player->framesCopied.fetch_add(1, std::memory_order_relaxed);
+    BxVideoFrame frame;
+    frame.buffer = buffer;
+    frame.itemTime = shown;
+    frame.time = std::min(bxFlicksFromTime(loopTime(player, shown)), std::max<int64_t>(0, player->durationFlicks - 1));
+    frame.index = player->asset->video.empty() ? -1 : bxMediaFrameIndexAt(player->asset->video.front(), frame.time);
+    frame.serial = engine.nextSerial++;
+    std::lock_guard<std::mutex> guard(player->frames);
+    player->queue.push_back(frame);
+    while (player->queue.size() > kBxQueueLimit) {
+        CVPixelBufferRelease(player->queue.front().buffer);
+        player->queue.pop_front();
+        player->framesSkipped.fetch_add(1, std::memory_order_relaxed);
+    }
+}
+
+static void
+pullSeekFrame(BxVideoPlayer* player) {
+    BxVideoEngine& engine = player->engine;
+    CMTime aim = engine.seekAim;
+    if (engine.seekExact || engine.seekLanded || engine.wantsPlay || !CMTIME_IS_NUMERIC(aim)) {
+        return;
+    }
+    if (![engine.output hasNewPixelBufferForItemTime:aim]) {
+        return;
+    }
+    CMTime shown = kCMTimeInvalid;
+    CVPixelBufferRef buffer = [engine.output copyPixelBufferForItemTime:aim itemTimeForDisplay:&shown];
+    if (!buffer) {
+        return;
+    }
+    CMTime slack = CMTimeAdd(seekTolerance(false), CMTimeMake(kBxSeekSlackNanos, kBxNanosPerSecond));
+    CMTime distance = CMTIME_IS_NUMERIC(shown) ? CMTimeAbsoluteValue(CMTimeSubtract(shown, aim)) : kCMTimePositiveInfinity;
+    if (CMTimeCompare(distance, slack) > 0 || CMTimeCompare(shown, engine.lastQueued) <= 0 || !CVPixelBufferGetIOSurface(buffer)) {
+        CVPixelBufferRelease(buffer);
+        return;
+    }
+    queueFrame(player, buffer, shown);
+    engine.seekLanded = true;
+    post(player, kBxVideoPlayerEventFrame);
+}
+
+static void
 pullFrames(BxVideoPlayer* player) {
     BxVideoEngine& engine = player->engine;
     uint64_t ticks = mach_absolute_time();
@@ -565,13 +674,18 @@ pullFrames(BxVideoPlayer* player) {
         player->anchorItem = now;
         player->anchorRate = rate;
         player->hasAnchor = CMTIME_IS_NUMERIC(now);
+        player->showsNewest = !engine.wantsPlay;
     }
     if (engine.clearsTarget) {
         engine.clearsTarget = false;
         player->seekTarget.store(-1);
         post(player, kBxVideoPlayerEventSeeked);
     }
-    if (!engine.output || engine.seekInFlight || !CMTIME_IS_NUMERIC(now)) {
+    if (engine.output && engine.seekInFlight) {
+        pullSeekFrame(player);
+        return;
+    }
+    if (!engine.output || !CMTIME_IS_NUMERIC(now)) {
         return;
     }
     if (rate != 0 && isQueued && machToNanos(ticks) - player->lastTake.load(std::memory_order_relaxed) > kBxConsumerPatienceNanos) {
@@ -593,24 +707,7 @@ pullFrames(BxVideoPlayer* player) {
         CVPixelBufferRelease(buffer);
         return;
     }
-    engine.lastQueued = shown;
-    engine.awaitsFrameUntil = 0;
-    player->framesCopied.fetch_add(1, std::memory_order_relaxed);
-    BxVideoFrame frame;
-    frame.buffer = buffer;
-    frame.itemTime = shown;
-    frame.time = std::min(bxFlicksFromTime(loopTime(player, shown)), std::max<int64_t>(0, player->durationFlicks - 1));
-    frame.index = player->asset->video.empty() ? -1 : bxMediaFrameIndexAt(player->asset->video.front(), frame.time);
-    frame.serial = engine.nextSerial++;
-    {
-        std::lock_guard<std::mutex> guard(player->frames);
-        player->queue.push_back(frame);
-        while (player->queue.size() > kBxQueueLimit) {
-            CVPixelBufferRelease(player->queue.front().buffer);
-            player->queue.pop_front();
-            player->framesSkipped.fetch_add(1, std::memory_order_relaxed);
-        }
-    }
+    queueFrame(player, buffer, shown);
     if (rate == 0) {
         post(player, kBxVideoPlayerEventFrame);
     }
@@ -628,7 +725,7 @@ wrapLoop(BxVideoPlayer* player) {
         return;
     }
     int64_t repeat = std::max<int64_t>(0, currentRepeat(player) - (engine.repeats - 2));
-    issueSeek(player, repeat, loopTime(player, now), true, false);
+    issueSeek(player, repeat, loopTime(player, now), true, false, true);
 }
 
 static void
@@ -674,6 +771,7 @@ engineStep(BxVideoPlayer* player, std::deque<BxVideoCommand>& commands, uint64_t
     }
     wrapLoop(player);
     pullFrames(player);
+    chase(player);
 }
 
 static int64_t
@@ -685,7 +783,7 @@ engineWait(BxVideoPlayer* player) {
     if (!engine.isReady) {
         return kBxLoadingWaitNanos;
     }
-    if (engine.wantsPlay || engine.seekInFlight || engine.awaitsFrameUntil > hostNanos()) {
+    if (engine.wantsPlay || engine.seekInFlight || engine.hasPendingSeek || engine.awaitsFrameUntil > hostNanos()) {
         return kBxPlayingWaitNanos;
     }
     return kBxIdleWaitNanos;
@@ -956,9 +1054,9 @@ brixVideoPlayerTakeFrame(void* ptr, int64_t targetNanos) {
         return player->current.serial;
     }
     CMTime wanted = extrapolate(player, targetNanos - offset + player->lagNanos + kBxDueToleranceNanos);
-    size_t due = 0;
-    bool found = false;
-    for (size_t index = 0; index < player->queue.size(); ++index) {
+    size_t due = player->queue.size() - 1;
+    bool found = player->showsNewest;
+    for (size_t index = 0; !player->showsNewest && index < player->queue.size(); ++index) {
         if (CMTimeCompare(player->queue[index].itemTime, wanted) > 0) {
             break;
         }
