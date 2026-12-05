@@ -236,6 +236,17 @@ brixMovieAppendCanvas(void* ptr, void* canvas) {
             movieDiscard(movie);
             return false;
         }
+        CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, movie->colorSpace, kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(
+            buffer,
+            kCVImageBufferColorPrimariesKey,
+            kCVImageBufferColorPrimaries_ITU_R_709_2,
+            kCVAttachmentMode_ShouldPropagate);
+        CVBufferSetAttachment(
+            buffer,
+            kCVImageBufferTransferFunctionKey,
+            kCVImageBufferTransferFunction_sRGB,
+            kCVAttachmentMode_ShouldPropagate);
 
         CVPixelBufferLockBaseAddress(buffer, 0);
         CGContextRef context = CGBitmapContextCreate(
