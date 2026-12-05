@@ -3,6 +3,7 @@
 (import ./chat-options)
 (import ./chat-tasks)
 (import ./chat-theme)
+(import ./chat-video)
 (import /ai)
 (import /data/json)
 (import /graphics/image)
@@ -80,7 +81,13 @@
           )
           (if (call chat-is-working call (. message #parts) (. message #finish-reason))
             (<> Label (• chat-waiting) (• h 22) (• mb 10)
-              (= text (if-expr (call ai-is-image-call call) "Generating image…" "Working…"))
+              (= text (call chat-working-text call))
+            )
+            (if (and (. options videos) (call ai-is-video-call call) (not (call chat-cards-claim-video-call (?. #scope #cards) call (?? (?. (?. #scope #cards) #revision) 0))))
+              (<> ChatVideoCallProgress
+                (= videos (!! (. options videos)))
+                (= call-id (. call call-id))
+              )
             )
           )
         )
@@ -99,6 +106,14 @@
                   (= thumbnails (. options caches thumbnails))
                 )
               )
+            )
+          )
+        )
+        (case (: clip AIVideoPart)
+          (if (not (call chat-cards-claim-video (?. #scope #cards) (. #message #parts) clip))
+            (<> ChatVideo (• mb 10)
+              (= video (. clip #video))
+              (= videos (. options videos))
             )
           )
         )
@@ -335,7 +350,20 @@
   (param finish-reason (? AIFinishReason))
   (and awaits-result (== finish-reason null) (== (call chat-tool-result parts call) null))
   (where
-    (lazy awaits-result (or (call ai-is-image-call call) (!= (call ai-call-reply call) null)))
+    (lazy awaits-result (or (call ai-is-image-call call) (call ai-is-video-call call) (!= (call ai-call-reply call) null)))
+  )
+)
+
+(fn-expr + chat-working-text String
+  (param call AIToolCallPart)
+  (case? (call ai-is-image-call call)
+    "Generating image…"
+  )
+  (case? (call ai-is-video-call call)
+    "Generating video…"
+  )
+  (default
+    "Working…"
   )
 )
 

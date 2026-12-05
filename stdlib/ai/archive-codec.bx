@@ -1,5 +1,6 @@
 (import ./chat)
 (import ./images)
+(import ./videos)
 (import ./media)
 (import ./model)
 (import /data/json)
@@ -166,6 +167,7 @@
 (fn-expr + part-row AIPartRow
   (param part AIMessagePart)
   (param images (? AIImageStore))
+  (param videos (? AIVideoStore))
   (match part
     (case (: written AITextPart)
       (call AIPartRow
@@ -217,7 +219,7 @@
       (call AIPartRow "audio" (. audio id) (:media (call to-json (call encode-audio (. audio audio)))))
     )
     (case (: video AIVideoPart)
-      (call AIPartRow "video" (. video id) (:media (call to-json (call encode-video (. video video)))))
+      (call AIPartRow "video" (. video id) (:media (call to-json (call encode-video (?? (call (?. videos referenced) (. video video)) (. video video))))))
     )
     (case (: call AIToolCallPart)
       (call AIPartRow "tool-call" (. call id) (. call call-id) (. call tool-name) (:flags (+ (call raw-flag (. call arguments) ai-part-raw-data) (call raw-flag (. call provider-signature) ai-part-raw-signature))) (:data (call json-column (. call arguments))) (:signature (call json-column (. call provider-signature))))
@@ -272,6 +274,7 @@
 (fn-expr + decode-part AIMessagePart (?! Error)
   (param row SQLiteRow)
   (param images (? AIImageStore))
+  (param videos (? AIVideoStore))
   (match (call (. row string) 1)
     (case "text"
       (call AITextPart id (call (. row string) 6) (call (. row optional-string) 3) (call decode-citations data))
@@ -299,7 +302,7 @@
       (call AIAudioPart id (call decode-audio media))
     )
     (case "video"
-      (call AIVideoPart id (call decode-video media))
+      (call AIVideoPart id (?? (call (?. videos located) (call decode-video media)) (call decode-video media)))
     )
     (case "tool-call"
       (call AIToolCallPart id (call (. row string) 3) (call (. row string) 4) (?? data (as null JSON)) signature)

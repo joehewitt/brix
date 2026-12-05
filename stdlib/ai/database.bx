@@ -1,6 +1,7 @@
 (import ./archive-codec)
 (import ./chat)
 (import ./images)
+(import ./videos)
 (import ./model)
 (import /data/json)
 (import /data/sqlite)
@@ -77,6 +78,7 @@
 (type + AIChatDatabase
   (prop + directory Path)
   (prop + images (? AIImageStore))
+  (prop + videos (? AIVideoStore))
   (event + changed AIChatSummary)
   (blank)
   (prop _ connection (? SQLite))
@@ -85,6 +87,7 @@
   (fn-do + This _
     (param directory _)
     (param images (? AIImageStore) (= null))
+    (param videos (? AIVideoStore) (= null))
   )
   (fn-expr + path _ :get
     (/ directory ai-database-name)
@@ -202,7 +205,7 @@
         (= ([] parts message-id) owned)
         (= grouped message-id)
       )
-      (+= owned (call decode-part row images))
+      (+= owned (call decode-part row images videos))
     )
     (let messages (call (of Map String AIChatMessage)))
     (let message-rows (use (call (. database prepare) "select id, role, created_at, model, finish_reason, elapsed, usage, error from messages where chat = ?")))
@@ -818,7 +821,7 @@
     (param message-id String)
     (param position Index)
     (param part AIMessagePart)
-    (let row (call part-row part images))
+    (let row (call part-row part images videos))
     (call (. put bind)
       (block
         (arg chat-id)
