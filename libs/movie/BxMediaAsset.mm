@@ -215,6 +215,64 @@ appendMappedTimes(CMTime time, NSArray<AVAssetTrackSegment*>* segments, std::vec
 }
 
 static void
+appendSampleTimes(CMSampleBufferRef sample, NSArray<AVAssetTrackSegment*>* segments, std::vector<CMTime>& out) {
+    CMItemCount samples = CMSampleBufferGetNumSamples(sample);
+    CMItemCount entries = 0;
+    CMSampleBufferGetSampleTimingInfoArray(sample, 0, nullptr, &entries);
+    if (samples <= 0 || entries <= 0) {
+        return;
+    }
+    std::vector<CMSampleTimingInfo> timing(static_cast<size_t>(entries));
+    if (CMSampleBufferGetSampleTimingInfoArray(sample, entries, timing.data(), &entries) != noErr) {
+        return;
+    }
+    if (entries == samples) {
+        for (const CMSampleTimingInfo& info : timing) {
+            if (CMTIME_IS_NUMERIC(info.presentationTimeStamp)) {
+                appendMappedTimes(info.presentationTimeStamp, segments, out);
+            }
+        }
+    } else if (entries == 1 && CMTIME_IS_NUMERIC(timing[0].presentationTimeStamp) && CMTIME_IS_NUMERIC(timing[0].duration)) {
+        for (CMItemCount index = 0; index < samples; ++index) {
+            appendMappedTimes(CMTimeAdd(timing[0].presentationTimeStamp, CMTimeMultiply(timing[0].duration, static_cast<int32_t>(index))), segments, out);
+        }
+    }
+}
+
+static void
+readSampleTimes(AVAssetTrack* track, BxMediaAsset* asset, std::vector<CMTime>& out) {
+    NSError* failure = nil;
+    AVAssetReader* reader = [[[AVAssetReader alloc] initWithAsset:asset->asset error:&failure] autorelease];
+    if (!reader) {
+        return;
+    }
+    AVAssetReaderTrackOutput* output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+    output.alwaysCopiesSampleData = NO;
+    if (![reader canAddOutput:output]) {
+        return;
+    }
+    [reader addOutput:output];
+    if (![reader startReading]) {
+        return;
+    }
+    NSArray<AVAssetTrackSegment*>* segments = track.segments;
+    std::vector<CMTime> times;
+    while (true) {
+        @autoreleasepool {
+            CMSampleBufferRef sample = [output copyNextSampleBuffer];
+            if (!sample) {
+                break;
+            }
+            appendSampleTimes(sample, segments, times);
+            CFRelease(sample);
+        }
+    }
+    if (reader.status == AVAssetReaderStatusCompleted) {
+        out.swap(times);
+    }
+}
+
+static void
 inspectFrameTimes(AVAssetTrack* track, BxMediaAsset* asset, BxMediaVideoTrack& out) {
     std::vector<CMTime> times;
     if (track.canProvideSampleCursors) {
@@ -226,10 +284,16 @@ inspectFrameTimes(AVAssetTrack* track, BxMediaAsset* asset, BxMediaVideoTrack& o
             } while ([cursor stepInDecodeOrderByCount:1] == 1);
         }
     }
+    if (times.empty()) {
+        readSampleTimes(track, asset, times);
+    }
     std::sort(times.begin(), times.end(), [](const CMTime& a, const CMTime& b) {
         return CMTimeCompare(a, b) < 0;
     });
     for (const CMTime& time : times) {
+        if (!CMTIME_IS_NUMERIC(time)) {
+            continue;
+        }
         int64_t flicks = bxFlicksFromTime(time);
         if (flicks < 0 || (asset->durationFlicks > 0 && flicks >= asset->durationFlicks)) {
             continue;
@@ -237,18 +301,6 @@ inspectFrameTimes(AVAssetTrack* track, BxMediaAsset* asset, BxMediaVideoTrack& o
         if (out.frameTimes.empty() || out.frameTimes.back() != flicks) {
             out.frameTimes.push_back(flicks);
         }
-    }
-    if (!out.frameTimes.empty() || out.rateNumerator <= 0) {
-        return;
-    }
-    __int128 per = static_cast<__int128>(out.rateDenominator) * kBxFlicksPerSecond;
-    for (int64_t index = 0;; ++index) {
-        __int128 scaled = static_cast<__int128>(index) * per;
-        __int128 whole = scaled / out.rateNumerator + (scaled % out.rateNumerator ? 1 : 0);
-        if (whole >= asset->durationFlicks) {
-            break;
-        }
-        out.frameTimes.push_back(static_cast<int64_t>(whole));
     }
 }
 
