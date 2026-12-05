@@ -1,0 +1,465 @@
+(import /ai/access)
+(import /ai/images)
+(import /ai/media)
+(import /ai/model)
+(import /ai/videos)
+(import /data/json)
+(import /stream/aggregate)
+(import /time/duration)
+(blank)
+(prop + ai-video-default _ (= "default"))
+(blank)
+(prop _ ai-video-key-patience Duration (= 10minutes))
+(prop _ ai-video-shapes _ (= (list ai-video-default "auto" "landscape" "portrait" "square")))
+
+(type + AIVideoToolkit
+  (implements AIToolkit)
+  (prop + filmer AIProvider)
+  (prop + videos AIVideoStore)
+  (prop + models (list AIVideoModel))
+  (prop + images (? AIImageStore))
+  (prop + defaults (? AIVideoDefaults) (= null))
+  (prop + access (? AIAccess) (= null))
+  (prop + has-objects _ (= false))
+  (prop + observer (? AIVideoObserver) (= null))
+  (fn-do + This _
+    (param filmer _)
+    (param videos _)
+    (param models _)
+    (param images (? AIImageStore) (= null))
+  )
+  (fn-do + tools (list AITool)
+    (return (call (of List AITool) (list (call ai-video-tool models has-objects))))
+  )
+  (fn-expr + context (? String)
+    (param request AIRequest)
+    (call note)
+  )
+  (fn-expr + prompt (list AIMessage)
+    (param messages (list AIMessage))
+    (case-each (in message messages)
+      (if-expr (call some (. message parts) (:where (is each AIVideoPart))) (call ai-unfilmed message) message)
+    )
+  )
+  (fn-do + run AIToolkitResult (?! Error)
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (throw (call AIError (. AIErrorKind invalid-request) (str "There is no tool named " (. call tool-name))) (if (!= (. call tool-name) ai-video-tool-name)))
+    (blank)
+    (let fields
+      (match (. call arguments)
+        (case (: fields (map String JSON))
+          fields
+        )
+        (throw (call AIError (. AIErrorKind invalid-request) (str ai-video-tool-name " arguments must be an object")))
+      )
+    )
+    (let chosen (call chosen-model ([] fields "model")))
+    (let asked (call film-request chosen fields))
+    (let video (call film request call asked))
+    (let output (call ai-video-output videos video chosen))
+    (let extra (call (?. observer video-made) request call video))
+    (if extra
+      (for (in (tuple key value) extra)
+        (= ([] output key) value)
+      )
+    )
+    (return (call AIToolkitResult output (:videos (call (of List AIVideo) (list video)))))
+  )
+  (fn-do + note (? String)
+    (let chosen defaults)
+    (return-if null (if (not chosen)))
+    (blank)
+    (let parts (call (of List String)))
+    (let model (call (. chosen default-model)))
+    (if model
+      (+= parts (str "model " model))
+    )
+    (let shape (call (. chosen default-shape)))
+    (if shape
+      (+= parts (str "shape " (call ai-video-shape-name shape)))
+    )
+    (let duration (call (. chosen default-duration)))
+    (if duration
+      (+= parts (str (as (/ duration 1s) Int) " seconds"))
+    )
+    (let audio (call (. chosen default-audio)))
+    (if (!= audio null)
+      (+= parts (if-expr audio "with sound" "without sound"))
+    )
+    (return-if null (if (not parts)))
+    (return
+      (paragraph
+        "<video-settings>"
+        (str "The user's settings for new videos: " (call (. ", " join) parts) ". Pass default for model and shape, and null for duration and audio, to follow them, and another value only when the user asks for something different.")
+        "</video-settings>"
+      )
+    )
+  )
+  (fn-do _ film AIVideo (?! Error)
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (param asked AIRequest)
+    (call ai-video-unlock access)
+    (let outcome (catch (call shoot request call asked)))
+    (if (= (| (: failure Error)) outcome)
+      (let needed access)
+      (if (and needed (call ai-video-is-rejected failure))
+        (call (. needed reject) (str (. needed name) " turned down the API key: " (. failure message)))
+        (call ai-video-unlock needed)
+        (return (call shoot request call asked))
+      )
+      (throw failure)
+    )
+    (return (as outcome AIVideo))
+  )
+  (fn-do _ shoot AIVideo (?! Error)
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (param asked AIRequest)
+    (let job (call (. videos start) filmer asked))
+    (call (?. observer video-started) request call job)
+    (return (call (. videos await) job))
+  )
+  (fn-do _ chosen-model AIVideoModel (?! AIError)
+    (param value (? JSON))
+    (throw (call AIError (. AIErrorKind invalid-request) "No video models are set up") (if (not models)))
+    (blank)
+    (let asked (call json-string value))
+    (let wanted (if-expr (and asked (!= asked ai-video-default)) asked (call (?. defaults default-model))))
+    (return-if ([] models 0) (if (not wanted)))
+    (blank)
+    (let found (call first (in each models (when (== (. each name) wanted)))))
+    (throw (call AIError (. AIErrorKind invalid-request) (str "There is no video model named " wanted ". The models are " (call (. ", " join) (in (. each name) models)))) (if (not found)))
+    (blank)
+    (return found)
+  )
+  (fn-do _ film-request AIRequest (?! AIError)
+    (param chosen AIVideoModel)
+    (param fields (map String JSON))
+    (let prompt (call json-string ([] fields "prompt")))
+    (throw (call AIError (. AIErrorKind invalid-request) (str ai-video-tool-name " needs a prompt")) (if (or (not prompt) (not (. (call (. prompt trim)) length)))))
+    (blank)
+    (let options (call AIVideoOptions))
+    (= (. options prompt) prompt)
+    (= (. options first-frame) (call frame ([] fields "first_frame")))
+    (= (. options last-frame) (call frame ([] fields "last_frame")))
+    (for (in value (?? (call json-array ([] fields "references")) (call (of List JSON))))
+      (let id (call json-string value))
+      (throw (call AIError (. AIErrorKind invalid-request) "Reference image IDs must be strings") (if (not id)))
+      (blank)
+      (+= (. options reference-frames) (call image id))
+    )
+    (let has-frames (or (. options first-frame) (. options reference-frames length)))
+    (= (. options aspect-ratio) (call ai-video-chosen-shape ([] fields "shape") has-frames defaults))
+    (= (. options duration) (?? (call ai-video-seconds ([] fields "duration")) (call (?. defaults default-duration))))
+    (= (. options audio) (?? (call json-bool ([] fields "audio")) (call (?. defaults default-audio))))
+    (let made (call AIRequest (. chosen model)))
+    (= (. made video-output) options)
+    (return made)
+  )
+  (fn-do _ frame (? AIImage) (?! AIError)
+    (param value (? JSON))
+    (let id (call json-string value))
+    (return-if null (if (or (not id) (not (. id length)))))
+    (return (call image id))
+  )
+  (fn-do _ image AIImage (?! AIError)
+    (param id String)
+    (let store images)
+    (throw (call AIError (. AIErrorKind invalid-request) "This chat keeps no images to make videos from") (if (not store)))
+    (blank)
+    (return (call (. store input) id))
+  )
+)
+
+(type + AIVideoDefaults (is Interface)
+  (fn-do + default-model (? String))
+  (fn-do + default-shape (? AIAspectRatio))
+  (fn-do + default-duration (? Duration))
+  (fn-do + default-audio (? Bool))
+)
+
+(type + AIVideoObserver (is Interface)
+  (fn-do + video-started _
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (param job AIVideoJob)
+  )
+  (fn-do + video-made (? (map String JSON))
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (param video AIVideo)
+  )
+)
+
+(fn-do + ai-video-unlock _ (?! AIError)
+  (param access (? AIAccess))
+  (let needed access)
+  (return-if (if (or (not needed) (. needed is-granted))))
+  (blank)
+  (if (not (call (. needed ask) (str "Making videos needs a " (. needed name) " API key.") ai-video-key-patience))
+    (throw
+      (call AIError
+        (block
+          (arg (. AIErrorKind cancellation))
+          (arg (str "No video was made, because the user did not provide a " (. needed name) " API key."))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + ai-video-tool AITool
+  (param models (list AIVideoModel))
+  (param has-objects _ (= false))
+  (let properties (call ai-video-properties models))
+  (let required (call ai-video-required))
+  (if has-objects
+    (= ([] properties "object")
+      (call (of Map String JSON)
+        (block
+          (:type (call (of List JSON) (in each (list "string" "null"))))
+          (:description
+            (paragraph
+              "The ID of an existing video in this chat to add a new revision to, or null to start a new video."
+            )
+          )
+        )
+      )
+    )
+    (= ([] properties "title")
+      (call (of Map String JSON)
+        (block
+          (:type (call (of List JSON) (in each (list "string" "null"))))
+          (:description
+            (paragraph
+              "Short two to five word title for a new video, or null to keep an existing video's title."
+            )
+          )
+        )
+      )
+    )
+    (+= required "object")
+    (+= required "title")
+  )
+  (let parameters
+    (call (of Map String JSON)
+      (block
+        (:type "object")
+        (:properties properties)
+        (:required required)
+        (entry "additionalProperties" false)
+      )
+    )
+  )
+  (return (call AITool ai-video-tool-name (call ai-video-tool-description) parameters))
+)
+
+(fn-expr + ai-video-shape-name String
+  (param shape AIAspectRatio)
+  (match shape
+    (case (. AIAspectRatio square)
+      "square"
+    )
+    (case (. AIAspectRatio landscape)
+      "landscape"
+    )
+    (case (. AIAspectRatio portrait)
+      "portrait"
+    )
+    (case (. AIAspectRatio automatic)
+      "auto"
+    )
+  )
+)
+
+(fn-do + ai-video-output (map String JSON)
+  (param videos AIVideoStore)
+  (param video AIVideo)
+  (param chosen AIVideoModel)
+  (let output (call (of Map String JSON)))
+  (= ([] output "video") (?? (call (. videos id) video) ""))
+  (= ([] output "model") (. chosen name))
+  (= ([] output "seconds") (/ (. video duration) 1s))
+  (if (and (. video width) (. video height))
+    (= ([] output "width") (as (. video width) Int))
+    (= ([] output "height") (as (. video height) Int))
+  )
+  (return output)
+)
+
+(fn-expr _ ai-unfilmed AIMessage
+  (param message AIMessage)
+  (call AIMessage (. message role) parts (. message name))
+  (where
+    (lazy parts (call (of List AIMessagePart) (in each (. message parts) (when (is-not each AIVideoPart)))))
+  )
+)
+
+(fn-expr _ ai-video-is-rejected Bool
+  (param failure Error)
+  (match failure
+    (case (: known AIError)
+      (== (. known kind) (. AIErrorKind authentication))
+    )
+    (default
+      false
+    )
+  )
+)
+
+(fn-expr _ ai-video-chosen-shape AIAspectRatio
+  (param value (? JSON))
+  (param has-frames Bool)
+  (param defaults (? AIVideoDefaults))
+  (case? (and named (!= named ai-video-default))
+    (call ai-video-shape named)
+  )
+  (case? has-frames
+    (. AIAspectRatio automatic)
+  )
+  (default
+    (?? (call (?. defaults default-shape)) (. AIAspectRatio automatic))
+  )
+  (where
+    (lazy named (call json-string value))
+  )
+)
+
+(fn-expr _ ai-video-shape AIAspectRatio
+  (param name String)
+  (match name
+    (case= "landscape"
+      (. AIAspectRatio landscape)
+    )
+    (case= "portrait"
+      (. AIAspectRatio portrait)
+    )
+    (case= "square"
+      (. AIAspectRatio square)
+    )
+    (default
+      (. AIAspectRatio automatic)
+    )
+  )
+)
+
+(fn-expr _ ai-video-seconds (? Duration)
+  (param value (? JSON))
+  (only-if (* seconds 1s) (if (and seconds (> seconds 0))))
+  (where
+    (lazy seconds (call json-number value))
+  )
+)
+
+(fn-expr _ ai-video-tool-description _
+  (paragraph
+    "Makes a video from a prompt and shows it to the user. You cannot see the video. Pass image IDs to start on a first frame, end on a last frame, or keep the people, things or look of reference images. A video takes minutes and costs money to make, so make one only when the user asks for a video. The user sees reply while they wait."
+  )
+)
+
+(fn-expr _ ai-video-properties (map String JSON)
+  (param models (list AIVideoModel))
+  (call (of Map String JSON)
+    (block
+      (:reply
+        (call (of Map String JSON)
+          (block
+            (:type "string")
+            (:description
+              (paragraph
+                "A short, natural sentence to the user about the video you are making, as a collaborator would say it. The user sees it while they wait."
+              )
+            )
+          )
+        )
+      )
+      (:prompt
+        (call (of Map String JSON)
+          (block
+            (:type "string")
+            (:description "What happens in the video: the subject, action, camera, setting, light and sound")
+          )
+        )
+      )
+      (entry "first_frame" (call ai-video-image-schema "The ID of an image the video starts on, or null"))
+      (entry "last_frame" (call ai-video-image-schema "The ID of an image the video ends on, or null. It needs a first_frame."))
+      (:references
+        (call (of Map String JSON)
+          (block
+            (:type "array")
+            (:items
+              (call (of Map String JSON)
+                (block
+                  (:type "string")
+                )
+              )
+            )
+            (:description "IDs of images whose people, things or look the video keeps, or an empty list. Not with first_frame.")
+          )
+        )
+      )
+      (:duration
+        (call (of Map String JSON)
+          (block
+            (:type (call (of List JSON) (in each (list "integer" "null"))))
+            (:description "How many seconds long, or null for the user's setting. Each model takes the length nearest to it that it can make.")
+          )
+        )
+      )
+      (:shape
+        (call (of Map String JSON)
+          (block
+            (:type "string")
+            (:enum (call (of List JSON) (in each ai-video-shapes)))
+            (:description
+              (paragraph
+                "The video's shape. default follows the user's setting, or the first frame when one is given; use another value only when the user asks for one. auto lets the video model decide."
+              )
+            )
+          )
+        )
+      )
+      (:audio
+        (call (of Map String JSON)
+          (block
+            (:type (call (of List JSON) (in each (list "boolean" "null"))))
+            (:description "Whether the video has sound and speech, or null for the user's setting")
+          )
+        )
+      )
+      (:model
+        (call (of Map String JSON)
+          (block
+            (:type "string")
+            (:enum (call (of List JSON) (in each (++ (list ai-video-default) (call (of List String) (in (. each name) models))))))
+            (:description (str "The video model. default follows the user's setting. " (call (. " " join) (in (str (. each name) ": " (. each title) ". " (. each description)) models))))
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-expr _ ai-video-image-schema JSON
+  (param description String)
+  (call (of Map String JSON)
+    (block
+      (:type (call (of List JSON) (in each (list "string" "null"))))
+      (:description description)
+    )
+  )
+)
+
+(fn-expr _ ai-video-required (list JSON)
+  (item "reply")
+  (item "prompt")
+  (item "first_frame")
+  (item "last_frame")
+  (item "references")
+  (item "duration")
+  (item "shape")
+  (item "audio")
+  (item "model")
+)

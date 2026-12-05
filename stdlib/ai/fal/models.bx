@@ -1,0 +1,526 @@
+(import ./client)
+(import ./files)
+(import /ai/media)
+(import /ai/model)
+(import /ai/videos)
+(import /data/json)
+(import /stream/aggregate)
+(import /time/duration)
+(blank)
+(prop + fal-video-models (list FalVideoModel)
+  (=
+    (call (of List FalVideoModel)
+      (block
+        (item
+          (call FalVideoModel
+            (block
+              (arg
+                (call AIModel
+                  (block
+                    (arg "kling-3-pro")
+                    (arg "Kling")
+                    (arg "Pro")
+                    (arg "3")
+                    (arg "Kling 3 Pro")
+                    (arg (list "fal-ai/kling-video/v3/pro/text-to-video" "fal-ai/kling-video/v3/pro/image-to-video"))
+                  )
+                )
+              )
+              (arg "Cinematic motion with strong physics and sound, 3 to 15 seconds. Takes a first frame and a last frame, but no references.")
+              (arg
+                (call FalVideoDialect
+                  (block
+                    (:durations (call (of List Int) (.. 3 15)))
+                    (:default-duration 5)
+                    (:ratios (list "16:9" "9:16" "1:1"))
+                    (:audio "generate_audio")
+                    (:negative-prompt "negative_prompt")
+                  )
+                )
+              )
+              (arg
+                (list
+                  (call FalVideoRoute (. FalVideoMode text) "fal-ai/kling-video/v3/pro/text-to-video" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode image) "fal-ai/kling-video/v3/pro/image-to-video" "start_image_url" "end_image_url")
+                )
+              )
+            )
+          )
+        )
+        (item
+          (call FalVideoModel
+            (block
+              (arg
+                (call AIModel
+                  (block
+                    (arg "seedance-2.5")
+                    (arg "Seedance")
+                    (arg "Seedance")
+                    (arg "2.5")
+                    (arg "Seedance 2.5")
+                    (arg (list "bytedance/seedance-2.5/text-to-video" "bytedance/seedance-2.5/image-to-video" "bytedance/seedance-2.5/reference-to-video"))
+                  )
+                )
+              )
+              (arg "Versatile and quick, with sound, 4 to 30 seconds and up to 4K. Takes a first and last frame, or reference images.")
+              (arg
+                (call FalVideoDialect
+                  (block
+                    (:durations (call (of List Int) (.. 4 30)))
+                    (:default-duration 5)
+                    (:ratios (list "21:9" "16:9" "4:3" "1:1" "3:4" "9:16"))
+                    (:resolutions (list "480p" "720p" "1080p" "4k"))
+                    (:default-resolution "720p")
+                    (:audio "generate_audio")
+                  )
+                )
+              )
+              (arg
+                (list
+                  (call FalVideoRoute (. FalVideoMode text) "bytedance/seedance-2.5/text-to-video" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode image) "bytedance/seedance-2.5/image-to-video" "image_url" "end_image_url" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode references) "bytedance/seedance-2.5/reference-to-video" (:references "image_urls") (:takes-ratio true))
+                )
+              )
+            )
+          )
+        )
+        (item
+          (call FalVideoModel
+            (block
+              (arg
+                (call AIModel
+                  (block
+                    (arg "wan-2.7")
+                    (arg "Wan")
+                    (arg "Wan")
+                    (arg "2.7")
+                    (arg "Wan 2.7")
+                    (arg (list "fal-ai/wan/v2.7/text-to-video" "fal-ai/wan/v2.7/image-to-video" "fal-ai/wan/v2.7/reference-to-video"))
+                  )
+                )
+              )
+              (arg "An open model, 2 to 15 seconds at 720p or 1080p, with no generated sound. Takes a first and last frame, or reference images.")
+              (arg
+                (call FalVideoDialect
+                  (block
+                    (:seconds-style (. FalSecondsStyle whole))
+                    (:durations (call (of List Int) (.. 2 15)))
+                    (:default-duration 5)
+                    (:ratios (list "16:9" "9:16" "1:1" "4:3" "3:4"))
+                    (:resolutions (list "720p" "1080p"))
+                    (:default-resolution "1080p")
+                    (:negative-prompt "negative_prompt")
+                    (:seed "seed")
+                  )
+                )
+              )
+              (arg
+                (list
+                  (call FalVideoRoute (. FalVideoMode text) "fal-ai/wan/v2.7/text-to-video" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode image) "fal-ai/wan/v2.7/image-to-video" "image_url" "end_image_url")
+                  (call FalVideoRoute (. FalVideoMode references) "fal-ai/wan/v2.7/reference-to-video" (:references "reference_image_urls") (:takes-ratio true))
+                )
+              )
+            )
+          )
+        )
+        (item
+          (call FalVideoModel
+            (block
+              (arg
+                (call AIModel
+                  (block
+                    (arg "veo-3.1")
+                    (arg "Veo")
+                    (arg "Veo")
+                    (arg "3.1")
+                    (arg "Veo 3.1")
+                    (arg (list "fal-ai/veo3.1" "fal-ai/veo3.1/image-to-video" "fal-ai/veo3.1/first-last-frame-to-video" "fal-ai/veo3.1/reference-to-video"))
+                  )
+                )
+              )
+              (arg "The most lifelike, with speech and sound, 4, 6 or 8 seconds, landscape or portrait only. Takes a first and last frame, or reference images.")
+              (arg
+                (call FalVideoDialect
+                  (block
+                    (:seconds-style (. FalSecondsStyle suffixed))
+                    (:durations (list 4 6 8))
+                    (:default-duration 8)
+                    (:ratios (list "16:9" "9:16"))
+                    (:resolutions (list "720p" "1080p" "4k"))
+                    (:default-resolution "720p")
+                    (:audio "generate_audio")
+                    (:negative-prompt "negative_prompt")
+                    (:seed "seed")
+                  )
+                )
+              )
+              (arg
+                (list
+                  (call FalVideoRoute (. FalVideoMode text) "fal-ai/veo3.1" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode image) "fal-ai/veo3.1/image-to-video" "image_url" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode frames) "fal-ai/veo3.1/first-last-frame-to-video" "first_frame_url" "last_frame_url" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode references) "fal-ai/veo3.1/reference-to-video" (:references "image_urls") (:takes-ratio true) (:omits (list "negative_prompt" "seed")))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(type + FalVideoMode (is Union)
+  (variant text)
+  (variant image)
+  (variant frames)
+  (variant references)
+)
+
+(type + FalSecondsStyle (is Union)
+  (variant whole)
+  (variant text)
+  (variant suffixed)
+)
+
+(type + FalVideoDialect (is Tuple)
+  (prop + seconds-style FalSecondsStyle (= (. FalSecondsStyle text)))
+  (prop + durations (list Int) (= (call (of List Int))))
+  (prop + default-duration (? Int) (= null))
+  (prop + ratios (list String) (= (call (of List String))))
+  (prop + resolutions (list String) (= (call (of List String))))
+  (prop + default-resolution (? String) (= null))
+  (prop + audio (? String) (= null))
+  (prop + negative-prompt (? String) (= null))
+  (prop + seed (? String) (= null))
+)
+
+(type + FalVideoRoute (is Tuple)
+  (prop + mode FalVideoMode)
+  (prop + endpoint String)
+  (prop + first-frame (? String) (= null))
+  (prop + last-frame (? String) (= null))
+  (prop + references (? String) (= null))
+  (prop + takes-ratio _ (= false))
+  (prop + omits (list String) (= (call (of List String))))
+)
+
+(type + FalVideoModel (is Tuple)
+  (prop + model AIModel)
+  (prop + description String)
+  (prop + dialect FalVideoDialect)
+  (prop + routes (list FalVideoRoute))
+)
+
+(type + FalVideoPlan (is Tuple)
+  (prop + endpoint String)
+  (prop + input (map String JSON))
+  (prop + usage AIVideoUsage)
+)
+
+(fn-expr + fal-video-choices (list AIVideoModel)
+  (param catalog (list FalVideoModel) (= fal-video-models))
+  (call (of List AIVideoModel) (in (call AIVideoModel (. each model family lowercased) (. each model id) (. each model title) (. each description)) catalog))
+)
+
+(fn-expr + fal-video-model (? FalVideoModel)
+  (param catalog (list FalVideoModel))
+  (param wanted String)
+  (call first (in each catalog (when (or (== (. each model id) wanted) (has (. each model aliases) wanted)))))
+)
+
+(fn-do + fal-video-plan FalVideoPlan (?! AIError)
+  (param catalog (list FalVideoModel))
+  (param request AIRequest)
+  (throw (call AIError (. AIErrorKind invalid-request) "AIRequest.model is required") (if (not (. request model length))))
+  (throw (call AIError (. AIErrorKind invalid-request) "fal videos do not make images") (if (. request image-output)))
+  (throw (call AIError (. AIErrorKind invalid-request) "fal videos do not make audio alone") (if (. request audio-output)))
+  (blank)
+  (let options (?? (. request video-output) (call AIVideoOptions)))
+  (let chosen (call fal-video-model catalog (. request model)))
+  (let title (?? (?. chosen model title) (. request model)))
+  (let dialect (?? (?. chosen dialect) (call FalVideoDialect)))
+  (let route (call fal-video-route chosen (. request model) options))
+  (let input (call (of Map String JSON)))
+  (let prompt (call fal-video-prompt request options))
+  (if (. prompt length)
+    (= ([] input "prompt") prompt)
+  )
+  (let first-frame (. options first-frame))
+  (let first-field (. route first-frame))
+  (if (and first-frame first-field)
+    (= ([] input first-field) (call fal-image-url first-frame))
+  )
+  (let last-frame (. options last-frame))
+  (let last-field (. route last-frame))
+  (if (and last-frame last-field)
+    (= ([] input last-field) (call fal-image-url last-frame))
+  )
+  (let references-field (. route references))
+  (if (and references-field (. options reference-frames length))
+    (let urls (call (of List JSON)))
+    (for (in image (. options reference-frames))
+      (+= urls (call fal-image-url image))
+    )
+    (= ([] input references-field) urls)
+  )
+  (let seconds (call fal-video-seconds dialect (. options duration)))
+  (if seconds
+    (= ([] input "duration") (call fal-seconds-json (. dialect seconds-style) seconds))
+  )
+  (let ratio (call fal-ratio-name (. options aspect-ratio)))
+  (if (and ratio (. route takes-ratio))
+    (throw (call AIError (. AIErrorKind invalid-request) (str title " can't make " (call fal-shape-name (. options aspect-ratio)) " videos; it takes " (call (. ", " join) (. dialect ratios)))) (if (has-not (. dialect ratios) ratio)))
+    (blank)
+    (= ([] input "aspect_ratio") ratio)
+  )
+  (let resolution (call fal-video-resolution (. dialect resolutions) options))
+  (if resolution
+    (= ([] input "resolution") resolution)
+  )
+  (let audio (. options audio))
+  (if (!= audio null)
+    (call fal-put input route (. dialect audio) audio)
+  )
+  (let negative (. options negative-prompt))
+  (if negative
+    (call fal-put input route (. dialect negative-prompt) negative)
+  )
+  (let seed (. options seed))
+  (if (!= seed null)
+    (call fal-put input route (. dialect seed) seed)
+  )
+  (let extra (. request provider-json))
+  (if extra
+    (let fields (call json-object extra))
+    (throw (call AIError (. AIErrorKind invalid-request) "AIRequest.provider-json must be a JSON object") (if (not fields)))
+    (blank)
+    (for (in (tuple key value) fields)
+      (= ([] input key) value)
+    )
+  )
+  (return (call FalVideoPlan (. route endpoint) input (call fal-planned-usage dialect (. route endpoint) input)))
+)
+
+(fn-do _ fal-video-route FalVideoRoute (?! AIError)
+  (param chosen (? FalVideoModel))
+  (param wanted String)
+  (param options AIVideoOptions)
+  (let has-first (!= (. options first-frame) null))
+  (let has-last (!= (. options last-frame) null))
+  (let has-references (> (. options reference-frames length) 0))
+  (throw (call AIError (. AIErrorKind invalid-request) "A video can't end on a given frame without starting on one") (if (and has-last (not has-first))))
+  (throw (call AIError (. AIErrorKind invalid-request) "A video takes frames or reference images, not both") (if (and has-references has-first)))
+  (blank)
+  (if (not chosen)
+    (let mode (if-expr has-references (. FalVideoMode references) (if-expr has-first (. FalVideoMode image) (. FalVideoMode text))))
+    (return (call FalVideoRoute mode wanted "image_url" "end_image_url" "image_urls"))
+  )
+  (let title (. chosen model title))
+  (let routes (. chosen routes))
+  (if has-references
+    (let found (call fal-route-for routes (. FalVideoMode references)))
+    (throw (call AIError (. AIErrorKind invalid-request) (str title " takes no reference images")) (if (not found)))
+    (blank)
+    (return found)
+  )
+  (let image (call fal-route-for routes (. FalVideoMode image)))
+  (if has-last
+    (let paired (call fal-route-for routes (. FalVideoMode frames)))
+    (return-if paired (if paired))
+    (return-if image (if (and image (. image last-frame))))
+    (throw (call AIError (. AIErrorKind invalid-request) (str title " can't end on a given frame")))
+  )
+  (if has-first
+    (throw (call AIError (. AIErrorKind invalid-request) (str title " can't start from a given frame")) (if (not image)))
+    (blank)
+    (return image)
+  )
+  (let text (call fal-route-for routes (. FalVideoMode text)))
+  (throw (call AIError (. AIErrorKind invalid-request) (str title " needs a frame to start from")) (if (not text)))
+  (blank)
+  (return text)
+)
+
+(fn-expr _ fal-route-for (? FalVideoRoute)
+  (param routes (list FalVideoRoute))
+  (param mode FalVideoMode)
+  (call first (in each routes (when (== (. each mode) mode))))
+)
+
+(fn-expr _ fal-video-prompt String
+  (param request AIRequest)
+  (param options AIVideoOptions)
+  (case? given
+    given
+  )
+  (case? turn
+    (call ai-parts-text (. turn parts))
+  )
+  (default
+    ""
+  )
+  (where
+    (lazy given (. options prompt))
+    (lazy turn (call last (in each (. request messages) (when (== (. each role) (. AIMessageRole user))))))
+  )
+)
+
+(fn-do _ fal-put _
+  (param input (map String JSON))
+  (param route FalVideoRoute)
+  (param field (? String))
+  (param value JSON)
+  (return-if (if (or (not field) (has (. route omits) field))))
+  (blank)
+  (= ([] input field) value)
+)
+
+(fn-do _ fal-video-seconds (? Int)
+  (param dialect FalVideoDialect)
+  (param duration (? Duration))
+  (let allowed (. dialect durations))
+  (return-if null (if (not (. allowed length))))
+  (return-if (. dialect default-duration) (if (not duration)))
+  (blank)
+  (let wanted (as (+ (/ duration 1s) 0.5) Int))
+  (let best ([] allowed 0))
+  (for (in each allowed)
+    (let gap (call fal-gap each wanted))
+    (let best-gap (call fal-gap best wanted))
+    (if (or (< gap best-gap) (and (== gap best-gap) (> each best)))
+      (= best each)
+    )
+  )
+  (return best)
+)
+
+(fn-expr _ fal-gap Int
+  (param a Int)
+  (param b Int)
+  (if-expr (> a b) (- a b) (- b a))
+)
+
+(fn-expr _ fal-seconds-json JSON
+  (param style FalSecondsStyle)
+  (param seconds Int)
+  (match style
+    (case (. FalSecondsStyle whole)
+      seconds
+    )
+    (case (. FalSecondsStyle text)
+      (str seconds)
+    )
+    (case (. FalSecondsStyle suffixed)
+      (str seconds "s")
+    )
+  )
+)
+
+(fn-expr _ fal-json-seconds (? Duration)
+  (param value (? JSON))
+  (only-if (* seconds 1s) (if (!= seconds null)))
+  (where
+    (lazy seconds (call fal-json-whole value))
+  )
+)
+
+(fn-expr _ fal-json-whole (? Int)
+  (param value (? JSON))
+  (match? value
+    (case (: whole Int)
+      whole
+    )
+    (case (: text String)
+      (match? text
+        (~ (seq (: number (of \num U32)) (? "s") (! .))
+          (as number Int)
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + fal-ratio-name (? String)
+  (param ratio AIAspectRatio)
+  (match? ratio
+    (case (. AIAspectRatio landscape)
+      "16:9"
+    )
+    (case (. AIAspectRatio portrait)
+      "9:16"
+    )
+    (case (. AIAspectRatio square)
+      "1:1"
+    )
+  )
+)
+
+(fn-expr _ fal-shape-name String
+  (param ratio AIAspectRatio)
+  (match ratio
+    (case (. AIAspectRatio landscape)
+      "landscape"
+    )
+    (case (. AIAspectRatio portrait)
+      "portrait"
+    )
+    (case (. AIAspectRatio square)
+      "square"
+    )
+    (case (. AIAspectRatio automatic)
+      "automatic"
+    )
+  )
+)
+
+(fn-do _ fal-video-resolution (? String)
+  (param resolutions (list String))
+  (param options AIVideoOptions)
+  (let width (. options width))
+  (let height (. options height))
+  (return-if null (if (or (not resolutions) (and (not width) (not height)))))
+  (blank)
+  (let short (as (if-expr (and width height) (if-expr (< width height) width height) (?? width height 0)) Int))
+  (for (in each resolutions)
+    (return-if each (if (>= (call fal-resolution-lines each) short)))
+  )
+  (return ([] resolutions (- (. resolutions length) 1)))
+)
+
+(fn-expr _ fal-resolution-lines Int
+  (param name String)
+  (match name
+    (~ (seq "4k" (! .))
+      2160
+    )
+    (~ (seq (: lines (of \num U32)) "p" (! .))
+      (as lines Int)
+    )
+    (default
+      0
+    )
+  )
+)
+
+(fn-do _ fal-planned-usage AIVideoUsage
+  (param dialect FalVideoDialect)
+  (param endpoint String)
+  (param input (map String JSON))
+  (let audio (. dialect audio))
+  (let sounds (only-if (call json-bool ([] input audio)) (if audio)))
+  (return
+    (call AIVideoUsage
+      (block
+        (:provider fal-provider-id)
+        (:model endpoint)
+        (:duration (call fal-json-seconds ([] input "duration")))
+        (:resolution (?? (call json-string ([] input "resolution")) (. dialect default-resolution)))
+        (:aspect-ratio (call json-string ([] input "aspect_ratio")))
+        (:has-audio (?? sounds (!= audio null)))
+      )
+    )
+  )
+)

@@ -859,6 +859,7 @@
   (prop + output JSON)
   (prop + images (list AIImage))
   (prop + shown (list AIImage))
+  (prop + videos (list AIVideo))
 )
 
 (type + AIToolkit (is Interface)
@@ -947,13 +948,22 @@
   (param result AIToolkitResult)
   (yield (call AIPartEndEvent (call AIToolResultPart (str (. call id) ":result") (. call call-id) (. result output) (:images (. result images)))))
   (blank)
-  (if (== (. result shown length) 1)
-    (yield (call AIPartEndEvent (call AIImagePart (str (. call id) ":image") ([] (. result shown) 0))))
-    (return)
+  (let shown (. result shown))
+  (for (in index (..< 0 (. shown length)))
+    (yield (call AIPartEndEvent (call AIImagePart (call ai-toolkit-part-id call "image" index (. shown length)) ([] shown index))))
   )
-  (for (in index (..< 0 (. result shown length)))
-    (yield (call AIPartEndEvent (call AIImagePart (str (. call id) ":image-" index) ([] (. result shown) index))))
+  (let videos (. result videos))
+  (for (in index (..< 0 (. videos length)))
+    (yield (call AIPartEndEvent (call AIVideoPart (call ai-toolkit-part-id call "video" index (. videos length)) ([] videos index))))
   )
+)
+
+(fn-expr _ ai-toolkit-part-id String
+  (param call AIToolCallPart)
+  (param kind String)
+  (param index Index)
+  (param count Size)
+  (if-expr (== count 1) (str (. call id) ":" kind) (str (. call id) ":" kind "-" index))
 )
 
 (fn-expr + ai-toolkit-failure AIToolResultPart
@@ -1098,8 +1108,10 @@
 
 (type + AIMediaProgressDelta
   (prop + progress Percent)
+  (prop + note (? String))
   (fn-do + This _
     (param progress _)
+    (param note (? String) (= null))
   )
 )
 
@@ -1293,6 +1305,7 @@
     )
     (case (tuple (: delta AIMediaProgressDelta) (: video AIVideoPart))
       (= (. video video progress) (. delta progress))
+      (=? (. video video note) (. delta note))
     )
     (default
       (throw (call AIError (. AIErrorKind invalid-response) "AI delta type did not match its part"))

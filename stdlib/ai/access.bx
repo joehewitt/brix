@@ -45,6 +45,15 @@
     (= ([] keys id) key)
     (call save)
   )
+  (fn-do + forget-key _ (?! Error)
+    (param id String)
+    (call load)
+    (return-if (if (and (not (has keys id)) (not (has approvals id)))))
+    (blank)
+    (-= ([] keys id))
+    (-= ([] approvals id))
+    (call save)
+  )
   (fn-do _ load _
     (return-if (if is-loaded))
     (blank)
@@ -211,6 +220,20 @@
   )
   (fn-do + decline _
     (call answer false)
+  )
+  (fn-do + reject _
+    (param message String)
+    (if (and found-key (== key found-key))
+      (= found-key null)
+    )
+    (let failure (catch (call (. store forget-key) id)))
+    (= is-granted false)
+    (if (is failure Error)
+      (= problem (str message " The key could not be forgotten: " (. (as failure Error) message)))
+      (else
+        (= problem message)
+      )
+    )
   )
   (fn-do _ answer _
     (param granted Bool)
