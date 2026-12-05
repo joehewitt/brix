@@ -1,0 +1,94 @@
+(import /ai)
+(import /ai/imaging)
+(import /data/json)
+(import /os/path)
+(import /test)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "Image Toolkit Scope"))
+  (call (. cases run) scope-tests)
+  (return cases)
+)
+
+(fn-do _ scope-tests TestCase
+  (param t TestCase)
+  (let folder (call temporary-directory "image-scope"))
+  (finally
+    (catch (call remove-tree folder))
+  )
+  (let images (call AIImageStore (/ folder "images")))
+  (let mine (call stored-id images))
+  (let foreign (call stored-id images))
+  (let painter (call CountingPainter))
+  (let kit (call AIImageToolkit painter images "fake-image-model"))
+  (= (. kit scope) (call TranscriptScope images))
+  (let shown (call (of List AIMessagePart) (list (call AIImagePart "shown" (call (. images input) mine)))))
+  (let request (call AIRequest "" (list (call AIMessage (. AIMessageRole user) shown))))
+  (blank)
+  (let seen (call (. kit run) request (call tool-call ai-view-tool-name "images" mine)))
+  (call (. t expect) "an image the transcript holds can be viewed" 1 (. seen images length))
+  (call (. t expect) "a missing image is refused" "There is no image with ID img-ff" (call refusal kit request (call tool-call ai-view-tool-name "images" "img-ff")))
+  (call (. t expect) "an image from outside the chat is refused like a missing one" (str "There is no image with ID " foreign) (call refusal kit request (call tool-call ai-view-tool-name "images" foreign)))
+  (call (. t expect) "generate_image refuses a foreign source" (str "There is no image with ID " foreign) (call refusal kit request (call tool-call ai-image-tool-name "images" foreign)))
+  (call (. t expect) "full_size_image refuses a foreign draft" (str "There is no image with ID " foreign) (call refusal kit request (call tool-call ai-full-size-tool-name "image" foreign)))
+  (call (. t expect) "nothing is painted for a refused call" 0 (. painter calls))
+  (return t)
+)
+
+(fn-do _ stored-id String (?! Error)
+  (param images AIImageStore)
+  (let saved (call (. images save) (call AIImage (call AIFile (call AIBytesSource ([] Byte 4)) ai-format-png) 1 1)))
+  (return (!! (call (. images id) saved)))
+)
+
+(fn-expr _ tool-call AIToolCallPart
+  (param tool String)
+  (param key String)
+  (param id String)
+  (call AIToolCallPart "call-1" "call-1" tool (as arguments JSON))
+  (where
+    (lazy arguments
+      (call (of Map String JSON)
+        (block
+          (:prompt "a cat")
+          (entry key (if-expr (== key "images") (as (call (of List JSON) (list (as id JSON))) JSON) (as id JSON)))
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ refusal String
+  (param kit AIImageToolkit)
+  (param request AIRequest)
+  (param call AIToolCallPart)
+  (let ran (catch (call (. kit run) request call)))
+  (return (if-expr (is ran AIError) (. (as ran AIError) service-message) ""))
+)
+
+(type _ TranscriptScope
+  (implements AIImageScope)
+  (prop + images AIImageStore)
+  (fn-do + This _
+    (param images _)
+  )
+  (fn-do + holds-image Bool
+    (param request AIRequest)
+    (param id String)
+    (return (call ai-transcript-holds-image (. request messages) images id))
+  )
+)
+
+(type _ CountingPainter (is AIProvider)
+  (prop + calls Size)
+  (fn-do + stream (stream AIEvent)
+    (param request AIRequest)
+    (+= calls 1)
+    (throw (call AIError (. AIErrorKind invalid-request) "This painter paints nothing"))
+  )
+)

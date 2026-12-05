@@ -14,11 +14,12 @@
 (blank)
 (prop _ ai-image-quick-limit Size (= 16))
 (prop _ ai-image-full-limit Size (= 4))
+(prop _ ai-image-view-limit Size (= 4))
 (prop _ ai-image-key-patience Duration (= 10minutes))
 (prop _ ai-stash-note _
   (=
     (paragraph
-      "You can't see attached images unless you call view_image with an ID. To build on one with generate_image, pass its ID in images; you don't need to view it first."
+      "You can't see attached images unless you call view_images with their IDs. To build on one with generate_image, pass its ID in images; you don't need to view it first."
     )
   )
 )
@@ -26,7 +27,7 @@
 (prop _ ai-image-backgrounds _ (= (list "auto" "transparent" "opaque")))
 (blank)
 (type-line _ AIEnlarged (is (tuple (: draft String) (: image AIImage) (: style (? AIImageStyle)))))
-(type-line _ AIDraftOrigin (is (tuple (: prompt String) (: direction (? String)) (: sources (list String)) (: ratio AIAspectRatio) (: backdrop (? AIImageBackground)) (: style (? AIImageStyle)))))
+(type-line + AIDraftOrigin (is (tuple (: prompt String) (: direction (? String)) (: sources (list String)) (: ratio AIAspectRatio) (: backdrop (? AIImageBackground)) (: style (? AIImageStyle)))))
 
 (type + AIImageToolkit
   (implements AIToolkit)
@@ -41,8 +42,8 @@
   (prop + defaults (? AIImageDefaults))
   (prop + access (? AIAccess))
   (prop + has-objects _ (= false))
-  (prop + observer (? AIImageObserver) (= null))
-  (prop + rules (? (fn-type (? AIImageRules) (param request AIRequest) (param call (? AIToolCallPart)))) (= null))
+  (prop + scope (? AIImageScope) (= null))
+  (prop + host (? AIImageHost) (= null))
   (fn-do + This _
     (param painter _)
     (param images _)
@@ -79,20 +80,11 @@
     (param request AIRequest)
     (param call AIToolCallPart)
     (if (== (. call tool-name) ai-view-tool-name)
-      (let id (call ai-argument (. call arguments) "image"))
-      (throw (call AIError (. AIErrorKind invalid-request) (str ai-view-tool-name " needs the ID of an image")) (if (not id)))
-      (blank)
-      (let shown
-        (call (of Map String JSON)
-          (block
-            (:image id)
-          )
-        )
-      )
-      (return (call AIToolkitResult shown (:images (call (of List AIImage) (list (call (. images input) id))))))
+      (return (call view request call))
     )
+    (let job (call open request call))
     (if (== (. call tool-name) ai-full-size-tool-name)
-      (let made (call enlarge request call))
+      (let made (call enlarge request call job))
       (let output
         (call (of Map String JSON)
           (block
@@ -105,30 +97,31 @@
       (if style
         (= ([] output "style") (call ai-style-json style))
       )
-      (let extra (call (?. observer image-enlarged) request call (. made draft) (. made image) style))
-      (if extra
-        (for (in (tuple key value) extra)
-          (= ([] output key) value)
-        )
-      )
+      (call ai-image-check-canceled)
+      (call ai-image-merge-output output (call (. job enlarged) (. made draft) (. made image) style))
       (return (call AIToolkitResult output (:shown (call (of List AIImage) (list (. made image))))))
     )
-    (let drawing (call draw request call))
+    (let drawing (call draw request call job))
     (let output (call ai-drawing-output drawing images))
-    (let extra (call (?. observer image-drawn) request call drawing))
-    (if extra
-      (for (in (tuple key value) extra)
-        (= ([] output key) value)
-      )
-    )
+    (call ai-image-check-canceled)
+    (call ai-image-merge-output output (call (. job drawn) drawing))
     (return (call AIToolkitResult output (:shown (. drawing images))))
+  )
+  (fn-do + input AIImage (?! AIError)
+    (param request AIRequest)
+    (param id String)
+    (let bound scope)
+    (throw (call AIError (. AIErrorKind invalid-request) (str "There is no image with ID " id)) (if (and bound (not (call (. bound holds-image) request id)))))
+    (blank)
+    (return (call (. images input) id))
   )
   (fn-do + note (? String)
     (param request (? AIRequest) (= null))
     (let chosen defaults)
     (return-if null (if (not chosen)))
     (blank)
-    (let active-rules (only-if (call rules request null) (if (and rules request))))
+    (let given host)
+    (let active-rules (only-if (call (. given rules) request) (if (and given request))))
     (let fixed-ratio (?? (?. active-rules aspect-ratio) (only-if aspect-ratio (if (!= aspect-ratio (. AIAspectRatio automatic))))))
     (let parts (call (of List String)))
     (let shape (call (. chosen default-shape)))
@@ -148,11 +141,51 @@
       )
     )
   )
+  (fn-do _ open AIImageJob (?! Error)
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (throw (call AIError (. AIErrorKind invalid-request) (str "There is no tool named " (. call tool-name))) (if (not (call ai-is-image-call call))))
+    (blank)
+    (let given host)
+    (return-if (call AIImageJob) (if (not given)))
+    (return (call (. given open) request call))
+  )
+  (fn-do _ view AIToolkitResult (?! Error)
+    (param request AIRequest)
+    (param call AIToolCallPart)
+    (let fields
+      (match? (. call arguments)
+        (case (map String JSON))
+      )
+    )
+    (let listed
+      (match? (?[] fields "images")
+        (case (list JSON))
+      )
+    )
+    (let ids (call (of List String)))
+    (for (in value (?? listed (call (of List JSON))))
+      (+= ids (call ai-image-id-text value))
+    )
+    (throw (call AIError (. AIErrorKind invalid-request) (str ai-view-tool-name " shows one to " ai-image-view-limit " images at a time")) (if (or (not ids) (> (. ids length) ai-image-view-limit))))
+    (blank)
+    (let pictures (call (of List AIImage)))
+    (for (in id ids)
+      (+= pictures (call input request id))
+    )
+    (let output
+      (call (of Map String JSON)
+        (block
+          (entry "images_in_order" (call (of List JSON) (in each ids)))
+        )
+      )
+    )
+    (return (call AIToolkitResult output pictures))
+  )
   (fn-do _ draw AIDrawing (?! Error)
     (param request AIRequest)
     (param call AIToolCallPart)
-    (throw (call AIError (. AIErrorKind invalid-request) (str "There is no tool named " (. call tool-name))) (if (!= (. call tool-name) ai-image-tool-name)))
-    (blank)
+    (param job AIImageJob)
     (call ai-image-unlock access)
     (let fields
       (match (. call arguments)
@@ -179,21 +212,14 @@
       )
     )
     (for (in value (?? listed (call (of List JSON))))
-      (let id
-        (match value
-          (case (: id String)
-            id
-          )
-          (throw (call AIError (. AIErrorKind invalid-request) "Image IDs must be strings"))
-        )
-      )
-      (+= sources (call (. images input) id))
+      (let id (call ai-image-id-text value))
+      (+= sources (call input request id))
       (+= ids id)
     )
     (let wants-quick (call ai-image-flag ([] fields "quick")))
     (let count (call ai-image-count ([] fields "count") wants-quick))
     (let directions (call ai-image-directions ([] fields "directions")))
-    (let active-rules (only-if (call rules request call) (if rules)))
+    (let active-rules (. job rules))
     (let fixed-ratio (?? (?. active-rules aspect-ratio) (only-if aspect-ratio (if (!= aspect-ratio (. AIAspectRatio automatic))))))
     (let fixed-bg (?? (?. active-rules background) background))
     (let active-brief (?? (?. active-rules brief) brief))
@@ -206,6 +232,8 @@
       (let sheet (call quick written sources count directions ratio backdrop level))
       (= (. sheet style) style)
       (= (. sheet sources) ids)
+      (= (. sheet directions) directions)
+      (= (. sheet backdrop) backdrop)
       (return sheet)
     )
     (blank)
@@ -224,8 +252,11 @@
       )
     )
     (let painted (call ai-paint-all painter requests))
+    (call ai-image-check-canceled)
     (let drawing (call AIDrawing (call (of List AIImage)) (call (of List String)) false ratio style))
     (= (. drawing sources) ids)
+    (= (. drawing directions) directions)
+    (= (. drawing backdrop) backdrop)
     (for (in result painted)
       (let image (. result image))
       (if image
@@ -241,19 +272,21 @@
   (fn-do _ enlarge AIEnlarged (?! Error)
     (param request AIRequest)
     (param call AIToolCallPart)
-    (call ai-image-unlock access)
+    (param job AIImageJob)
     (let draft (call ai-argument (. call arguments) "image"))
     (throw (call AIError (. AIErrorKind invalid-request) (str ai-full-size-tool-name " needs the ID of a draft")) (if (not draft)))
     (blank)
-    (let origin (call ai-draft-origin (. request messages) draft))
+    (let rough (call input request draft))
+    (let origin (?? (call (. job origin) draft) (call ai-draft-origin (. request messages) draft)))
     (throw (call AIError (. AIErrorKind invalid-request) (str draft " is not a quick draft")) (if (not origin)))
     (blank)
+    (call ai-image-unlock access)
     (let references (call (of List AIImage)))
-    (+= references (call (. images input) draft))
+    (+= references rough)
     (for (in id (. origin sources))
       (+= references (call (. images input) id))
     )
-    (let active-rules (only-if (call rules request call) (if rules)))
+    (let active-rules (. job rules))
     (let fixed-ratio (?? (?. active-rules aspect-ratio) (only-if aspect-ratio (if (!= aspect-ratio (. AIAspectRatio automatic))))))
     (let fixed-bg (?? (?. active-rules background) background))
     (let active-brief (?? (?. active-rules brief) brief))
@@ -278,6 +311,7 @@
         )
       )
     )
+    (call ai-image-check-canceled)
     (return (call AIEnlarged draft (call (. images save) made) (. origin style)))
   )
   (fn-do _ quick AIDrawing (?! Error)
@@ -305,6 +339,7 @@
       )
     )
     (let painted (use (call ai-decode-painted (call ai-paint painter request))))
+    (call ai-image-check-canceled)
     (let drawing
       (call AIDrawing
         (block
@@ -399,18 +434,41 @@
   (prop + brief (? String) (= null))
 )
 
-(type + AIImageObserver (is Interface)
-  (fn-do + image-drawn (? (map String JSON))
+(type + AIImageScope (is Interface)
+  (fn-do + holds-image Bool
     (param request AIRequest)
-    (param call AIToolCallPart)
-    (param drawing AIDrawing)
+    (param id String)
   )
-  (fn-do + image-enlarged (? (map String JSON))
+)
+
+(type + AIImageHost (is Interface)
+  (fn-do + rules (? AIImageRules)
+    (param request AIRequest)
+  )
+  (fn-do + open AIImageJob (?! Error)
     (param request AIRequest)
     (param call AIToolCallPart)
+  )
+)
+
+(type + AIImageJob
+  (prop + rules (? AIImageRules))
+  (fn-do + This _
+    (param rules (? AIImageRules) (= null))
+  )
+  (fn-do + origin (? AIDraftOrigin)
+    (param draft String)
+    (return null)
+  )
+  (fn-do + drawn (? (map String JSON)) (?! Error)
+    (param drawing AIDrawing)
+    (return null)
+  )
+  (fn-do + enlarged (? (map String JSON)) (?! Error)
     (param draft String)
     (param image AIImage)
     (param style (? AIImageStyle))
+    (return null)
   )
 )
 
@@ -421,6 +479,8 @@
   (prop + shape AIAspectRatio)
   (prop + style (? AIImageStyle))
   (prop + sources (list String) (= (call (of List String))))
+  (prop + directions (list String) (= (call (of List String))))
+  (prop + backdrop (? AIImageBackground) (= null))
   (fn-do + This _
     (param images _)
     (param failures _)
@@ -604,7 +664,7 @@
   (where
     (lazy description
       (paragraph
-        "Shows you an image by its ID, such as one the user attached or one generate_image made. You don't need to see an image to pass its ID to generate_image."
+        (str "Shows you up to " ai-image-view-limit " images in this chat by ID, in order, such as ones the user attached or ones generate_image made. You don't need to see an image to pass its ID to generate_image.")
       )
     )
     (lazy parameters
@@ -613,7 +673,7 @@
           (arg
             (call (of Map String JSON)
               (block
-                (:image (call schema-string "The ID of the image to look at"))
+                (:images (call schema-string-array "The IDs of the images to look at"))
               )
             )
           )
@@ -621,6 +681,24 @@
       )
     )
   )
+)
+
+(fn-do + ai-transcript-holds-image Bool
+  (param messages (list AIMessage))
+  (param images AIImageStore)
+  (param id String)
+  (for (in message messages)
+    (for (in part (. message parts))
+      (if (= (| (: attached AIImagePart)) part)
+        (return-if true (if (== (call (. images id) (. attached image)) id)))
+        (else-if (= (| (: result AIToolResultPart)) part)
+          (return-if true (if (call ai-output-has-image (. result output) id)))
+          (return-if true (if (call some (. result images) (:where (== (call (. images id) each) id)))))
+        )
+      )
+    )
+  )
+  (return false)
 )
 
 (fn-expr + ai-full-size-prompt _
@@ -990,6 +1068,42 @@
   (return output)
 )
 
+(fn-do _ ai-image-check-canceled _ (?! AIError)
+  (throw (call AIError (. AIErrorKind cancellation) "The image call was stopped, so nothing was kept") (if (. (call Task) is-canceled)))
+)
+
+(fn-do _ ai-image-merge-output _
+  (param output (map String JSON))
+  (param extra (? (map String JSON)))
+  (return-if (if (not extra)))
+  (blank)
+  (for (in (tuple key value) extra)
+    (= ([] output key) value)
+  )
+)
+
+(fn-expr _ ai-image-id-text String (?! AIError)
+  (param value JSON)
+  (match value
+    (case (: id String)
+      id
+    )
+    (throw (call AIError (. AIErrorKind invalid-request) "Image IDs must be strings"))
+  )
+)
+
+(fn-expr + ai-backdrop-name (? String)
+  (param backdrop (? AIImageBackground))
+  (match? backdrop
+    (case (. AIImageBackground transparent)
+      "transparent"
+    )
+    (case (. AIImageBackground opaque)
+      "opaque"
+    )
+  )
+)
+
 (fn-expr _ ai-style-json JSON
   (param style AIImageStyle)
   (call (of Map String JSON)
@@ -1081,7 +1195,7 @@
   (return directions)
 )
 
-(fn-expr _ ai-image-backdrop (? AIImageBackground)
+(fn-expr + ai-image-backdrop (? AIImageBackground)
   (param value (? JSON))
   (match? name
     (case= "transparent"
@@ -1102,7 +1216,7 @@
   )
 )
 
-(fn-expr _ ai-image-shape AIAspectRatio
+(fn-expr + ai-image-shape AIAspectRatio
   (param value (? JSON))
   (match name
     (case= "square"

@@ -1347,6 +1347,25 @@
   )
 )
 
+(fn-do + ai-request-permitted AIRequest
+  (param request AIRequest)
+  (param permission (? AIPermission))
+  (return-if request (if (== (. request choice permission) permission)))
+  (blank)
+  (let choice (. request choice))
+  (let made (call (. request with-messages) (. request messages)))
+  (= (. made choice) (call AIModelChoice (. choice model) (. choice effort) (. choice speed) permission))
+  (return made)
+)
+
+(fn-expr + ai-may-write Bool
+  (param request AIRequest)
+  (and (!= permission (. AIPermission read-only)) (!= permission (. AIPermission ask)))
+  (where
+    (lazy permission (. request choice permission))
+  )
+)
+
 (fn-expr + ai-permission-named (? AIPermission)
   (param name (? String))
   (call first (in each ai-permissions (when (== (call ai-permission-name each) name))))
