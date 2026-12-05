@@ -159,6 +159,9 @@ extern "C" void brixGuiWindowSetIgnoresPointer(void* window, bool ignoresPointer
 extern "C" bool brixGuiWindowRequestDrag(void* window, uint64_t token);
 extern "C" void brixGuiWindowPerformTitlebarDoubleClick(void* window);
 extern "C" void brixGuiWindowSetFullScreen(void* window, bool fullScreen);
+extern "C" bool brixGuiWindowCanFullScreen(void* window);
+extern "C" void brixGuiWindowSetContentAnimatesFullScreen(void* window, bool animates);
+extern "C" double brixGuiWindowGetFullScreenTransitionDuration(void* window);
 extern "C" void brixGuiWindowSetContentSize(void* window, double width, double height);
 extern "C" double brixGuiWindowGetPosition(void* window, uint32_t component);
 extern "C" void brixGuiWindowSetPosition(void* window, double x, double y);
@@ -422,6 +425,7 @@ extern "C" void brixGuiPopupSetConstrained(void* popup, bool constrained);
 extern "C" void brixGuiPopupCommitFrame(void* popup, void* canvas);
 extern "C" double brixGuiPopupGetScreenBound(void* popup, uint32_t component);
 extern "C" double brixGuiWindowGetScreenBound(void* window, uint32_t component);
+extern "C" double brixGuiWindowGetFullScreenBound(void* window, uint32_t component);
 extern "C" double brixGuiMouseScreenBound(uint32_t component);
 
 // **********************************************************************************************

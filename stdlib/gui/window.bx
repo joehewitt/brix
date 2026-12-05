@@ -84,6 +84,7 @@
   (prop + titlebar-visible _ (= true))
   (prop + stoplight-offset (? Point))
   (prop + is-full-screen _ (= false))
+  (prop + full-screen-animator (? WindowFullScreenAnimator))
   (prop + appearance _ (= gui-window-appearance))
   (prop + size _ (= (call Dimensions 640 480)))
   (prop + zoom F64 (= 1))
@@ -225,6 +226,7 @@
   (depends window-background-changed background)
   (depends window-chrome-changed kind has-shadow titlebar-visible stoplight-offset appearance allows-zoom)
   (depends window-title-changed title)
+  (depends full-screen-animator-changed full-screen-animator)
   (prop _ hover-tip _
     (machine
       (state hidden
@@ -616,6 +618,24 @@
       (lazy zoom effective-zoom)
     )
   )
+  (fn-expr + screen-frame _ :get
+    (case? native
+      (call Rect
+        (block
+          (arg (/ (call C:brixGuiWindowGetFullScreenBound native 0) zoom))
+          (arg (/ (call C:brixGuiWindowGetFullScreenBound (!! native) 1) zoom))
+          (arg (/ (call C:brixGuiWindowGetFullScreenBound (!! native) 2) zoom))
+          (arg (/ (call C:brixGuiWindowGetFullScreenBound (!! native) 3) zoom))
+        )
+      )
+    )
+    (default
+      bounds
+    )
+    (where
+      (lazy zoom effective-zoom)
+    )
+  )
   (fn-expr + display-scale F64 :get
     (if-expr native (call C:brixGuiWindowGetBackingScaleFactor native) 1)
   )
@@ -771,12 +791,26 @@
       (call C:brixGuiWindowShow native)
     )
   )
+  (fn-expr + can-full-screen Bool :get
+    (and native (not is-closed) (call C:brixGuiWindowCanFullScreen native))
+  )
   (fn-do + set-full-screen _
     (param wanted Bool)
     (let handle native)
     (return-if (if (or (not handle) is-closed)))
     (blank)
     (call C:brixGuiWindowSetFullScreen handle wanted)
+  )
+  (fn-do + begin-full-screen-transition _
+    (param is-entering Bool)
+    (let animator full-screen-animator)
+    (let handle native)
+    (return-if (if (or (not animator) (not handle))))
+    (blank)
+    (call (. animator animate-full-screen) is-entering (as (call C:brixGuiWindowGetFullScreenTransitionDuration handle) Seconds))
+  )
+  (fn-do + fail-full-screen-transition _
+    (call (?. full-screen-animator full-screen-failed))
   )
   (fn-do + request-close _
     (return-if true (if is-closed))
@@ -1813,12 +1847,13 @@
     (return-if (if (== (. popups length) 0)))
     (blank)
     (let boundary popup-boundary)
+    (let screen screen-frame)
     (for (in popup (call (of List Popup) popups))
       (if (. popup is-open)
         (if (and (not (. popup is-anchor-visible)) (. popup $anchor-hidden-dismiss))
           (call (. popup dismiss) (. DismissReason anchor-hidden))
           (else
-            (call place-popup popup boundary)
+            (call place-popup popup boundary screen)
           )
         )
       )
@@ -2492,6 +2527,11 @@
     (return-if (if (not native)))
     (blank)
     (call C:brixGuiWindowSetTitle native title)
+  )
+  (fn-do _ full-screen-animator-changed _
+    (return-if (if (not native)))
+    (blank)
+    (call C:brixGuiWindowSetContentAnimatesFullScreen native (!= full-screen-animator null))
   )
   (fn-do _ sync-native-chrome _
     (return-if (if (not native)))
@@ -3929,6 +3969,7 @@
   (fn-do _ place-popup _
     (param popup Popup)
     (param boundary Rect)
+    (param screen Rect)
     (let anchor (call (. popup anchor-rect) this))
     (let request
       (call PlacementRequest
@@ -3939,6 +3980,7 @@
           (arg bounds)
           (arg pointer-location)
           (arg (. popup placement-focus))
+          (arg screen)
         )
       )
     )
@@ -4097,6 +4139,14 @@
   )
 )
 
+(type + WindowFullScreenAnimator (is Interface)
+  (fn-do + animate-full-screen _
+    (param is-entering Bool)
+    (param duration Seconds)
+  )
+  (fn-do + full-screen-failed _)
+)
+
 (type + GUIFocusAdapter
   (prop + accepts _ (= true))
   (prop + requested-box (? Box))
@@ -4133,6 +4183,9 @@
   (variant zoom-in (= 12))
   (variant zoom-out (= 13))
   (variant actual-size (= 14))
+  (variant entering-full-screen (= 15))
+  (variant exiting-full-screen (= 16))
+  (variant full-screen-failed (= 17))
 )
 
 (type + NativeTextActionKind (is U32)
@@ -4417,6 +4470,15 @@
     )
     (case= (. NativeWindowEventKind exited-full-screen)
       (= (. window is-full-screen) false)
+    )
+    (case= (. NativeWindowEventKind entering-full-screen)
+      (call (. window begin-full-screen-transition) true)
+    )
+    (case= (. NativeWindowEventKind exiting-full-screen)
+      (call (. window begin-full-screen-transition) false)
+    )
+    (case= (. NativeWindowEventKind full-screen-failed)
+      (call (. window fail-full-screen-transition))
     )
     (case= (. NativeWindowEventKind zoom-in)
       (if (. window allows-zoom)

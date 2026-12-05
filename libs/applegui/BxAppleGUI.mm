@@ -838,6 +838,10 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, assign) BOOL allowsZoom;
 @property(nonatomic, assign) BOOL stoplightsSuspended;
 @property(nonatomic, assign) BOOL fullScreenTransitioning;
+@property(nonatomic, assign) BOOL fullScreenAnimated;
+@property(nonatomic, assign) BOOL contentAnimatesFullScreen;
+@property(nonatomic, assign) NSRect fullScreenRestoreFrame;
+@property(nonatomic, assign) NSTimeInterval fullScreenTransitionDuration;
 @property(nonatomic, assign) NSInteger wantedFullScreen;
 @property(nonatomic, assign) BOOL presentationPending;
 @property(nonatomic, assign) BOOL presentationHeldFrame;
@@ -897,6 +901,7 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, assign) BOOL quickLookControlling;
 
 - (NSWindow*)effectiveWindow;
+- (BOOL)pausesForFullScreen;
 - (void)requestRenderFrameWithCallback:(BxGuiActionCallback)callback
                                context:(void*)context
                              notBefore:(uint64_t)notBeforeNanoseconds;
@@ -3484,7 +3489,7 @@ guiPresentCanvas(
     void* root = nullptr;
 
     @synchronized(self) {
-        if (!self.renderScheduled || self.closed || self.fullScreenTransitioning ||
+        if (!self.renderScheduled || self.closed || [self pausesForFullScreen] ||
             self.frameUpdateOpen) {
             return;
         }
@@ -3674,9 +3679,11 @@ guiPresentCanvas(
     [self.stoplightView layoutSubtreeIfNeeded];
 }
 
-- (void)finishFullScreenTransition {
-    self.fullScreenTransitioning = NO;
-    [self applyWantedFullScreen];
+- (BOOL)pausesForFullScreen {
+    return self.fullScreenTransitioning && !self.fullScreenAnimated;
+}
+
+- (void)resumeFullScreenFrames {
     BOOL resume = NO;
     @synchronized(self) {
         resume = self.renderScheduled && !self.closed;
@@ -3684,6 +3691,13 @@ guiPresentCanvas(
     if (resume) {
         guiFrameSchedulerRequest(self);
     }
+}
+
+- (void)finishFullScreenTransition {
+    self.fullScreenTransitioning = NO;
+    self.fullScreenAnimated = NO;
+    [self applyWantedFullScreen];
+    [self resumeFullScreenFrames];
 }
 
 - (void)applyWantedFullScreen {
@@ -3698,6 +3712,69 @@ guiPresentCanvas(
     }
 }
 
+- (void)placeFrameKeepingChildren:(NSRect)frame {
+    NSWindow* window = self.window;
+    if (NSIsEmptyRect(frame) || NSEqualRects([window frame], frame)) {
+        return;
+    }
+    NSArray<NSWindow*>* children = [[window childWindows] copy];
+    std::vector<NSRect> childFrames;
+    childFrames.reserve(children.count);
+    for (NSWindow* child in children) {
+        childFrames.push_back([child frame]);
+    }
+    [window setFrame:frame display:YES];
+    for (NSUInteger index = 0; index < children.count; ++index) {
+        NSWindow* child = children[index];
+        if (!NSEqualRects([child frame], childFrames[index])) {
+            [child setFrame:childFrames[index] display:NO];
+        }
+    }
+}
+
+- (void)fillFullScreenFrame {
+    NSWindow* window = self.window;
+    NSScreen* screen = [window screen] ?: [NSScreen mainScreen];
+    if (!screen) {
+        return;
+    }
+    if (!(window.styleMask & NSWindowStyleMaskFullScreen)) {
+        window.styleMask |= NSWindowStyleMaskFullScreen;
+    }
+    [self placeFrameKeepingChildren:[screen frame]];
+}
+
+- (NSArray<NSWindow*>*)customWindowsToEnterFullScreenForWindow:(NSWindow*)window {
+    self.fullScreenAnimated = self.contentAnimatesFullScreen && !self.closed;
+    if (!self.fullScreenAnimated) {
+        return nil;
+    }
+    self.fullScreenRestoreFrame = [window frame];
+    return @[window];
+}
+
+- (NSArray<NSWindow*>*)customWindowsToExitFullScreenForWindow:(NSWindow*)window {
+    self.fullScreenAnimated = self.contentAnimatesFullScreen && !self.closed &&
+        !NSIsEmptyRect(self.fullScreenRestoreFrame);
+    return self.fullScreenAnimated ? @[window] : nil;
+}
+
+- (void)window:(NSWindow*)window startCustomAnimationToEnterFullScreenWithDuration:(NSTimeInterval)duration {
+    self.fullScreenTransitionDuration = duration;
+    [self dispatchWindowEventKind:15 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
+    [self resumeFullScreenFrames];
+}
+
+- (void)window:(NSWindow*)window startCustomAnimationToExitFullScreenWithDuration:(NSTimeInterval)duration {
+    self.fullScreenTransitionDuration = duration;
+    if (window.styleMask & NSWindowStyleMaskFullScreen) {
+        window.styleMask &= ~NSWindowStyleMaskFullScreen;
+    }
+    [self placeFrameKeepingChildren:self.fullScreenRestoreFrame];
+    [self dispatchWindowEventKind:16 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
+    [self resumeFullScreenFrames];
+}
+
 - (void)windowWillEnterFullScreen:(NSNotification*)notification {
     self.stoplightsSuspended = YES;
     [self restoreStoplights];
@@ -3705,6 +3782,9 @@ guiPresentCanvas(
 }
 
 - (void)windowDidEnterFullScreen:(NSNotification*)notification {
+    if (self.fullScreenAnimated) {
+        [self fillFullScreenFrame];
+    }
     [self dispatchWindowEventKind:10 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
     [self finishFullScreenTransition];
 }
@@ -3714,6 +3794,7 @@ guiPresentCanvas(
 }
 
 - (void)windowDidExitFullScreen:(NSNotification*)notification {
+    self.fullScreenRestoreFrame = NSZeroRect;
     self.stoplightsSuspended = NO;
     [self updateStoplights];
     [self dispatchWindowEventKind:11 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
@@ -3723,10 +3804,18 @@ guiPresentCanvas(
 - (void)windowDidFailToEnterFullScreen:(NSWindow*)window {
     self.stoplightsSuspended = NO;
     [self updateStoplights];
+    if (self.fullScreenAnimated) {
+        self.fullScreenRestoreFrame = NSZeroRect;
+        [self dispatchWindowEventKind:17 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
+    }
     [self finishFullScreenTransition];
 }
 
 - (void)windowDidFailToExitFullScreen:(NSWindow*)window {
+    if (self.fullScreenAnimated) {
+        [self fillFullScreenFrame];
+        [self dispatchWindowEventKind:17 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
+    }
     [self finishFullScreenTransition];
 }
 
@@ -4493,7 +4582,7 @@ guiPresentCanvas(
         self.lastFrameRefreshIntervalNanoseconds = timing.refreshIntervalNanoseconds;
         self.lastFrameEventTimeSeconds = timing.eventTimeSeconds;
 
-        if (self.fullScreenTransitioning && self.renderScheduled && !self.closed) {
+        if ([self pausesForFullScreen] && self.renderScheduled && !self.closed) {
             return;
         }
         if (self.presentationPending && self.renderScheduled && !self.closed) {
@@ -7253,6 +7342,34 @@ brixGuiWindowSetFullScreen(void* ptr, bool fullScreen) {
     [host applyWantedFullScreen];
 }
 
+extern "C" bool
+brixGuiWindowCanFullScreen(void* ptr) {
+    BxGuiWindowHost* host = getWindow(ptr);
+    if (!host || host.closed || host.embedded || host.panel || !host.window) {
+        return false;
+    }
+    NSWindowCollectionBehavior behavior = host.window.collectionBehavior;
+    if (behavior & (NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorFullScreenAuxiliary)) {
+        return false;
+    }
+    return (behavior & NSWindowCollectionBehaviorFullScreenPrimary) ||
+        (host.window.styleMask & NSWindowStyleMaskResizable);
+}
+
+extern "C" void
+brixGuiWindowSetContentAnimatesFullScreen(void* ptr, bool animates) {
+    BxGuiWindowHost* host = getWindow(ptr);
+    if (host) {
+        host.contentAnimatesFullScreen = animates;
+    }
+}
+
+extern "C" double
+brixGuiWindowGetFullScreenTransitionDuration(void* ptr) {
+    BxGuiWindowHost* host = getWindow(ptr);
+    return host ? host.fullScreenTransitionDuration : 0;
+}
+
 extern "C" void
 brixGuiWindowSetTitle(void* ptr, const char* title) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
@@ -8560,7 +8677,7 @@ brixGuiWindowSetPresentationPending(void* ptr, bool pending) {
         if (!pending && guiWindow.presentationHeldFrame) {
             guiWindow.presentationHeldFrame = NO;
             resume = guiWindow.renderScheduled && !guiWindow.closed &&
-                !guiWindow.fullScreenTransitioning;
+                ![guiWindow pausesForFullScreen];
         }
     }
     if (resume) {
@@ -9727,8 +9844,8 @@ brixGuiPopupGetScreenBound(void* ptr, uint32_t component) {
     }
 }
 
-extern "C" double
-brixGuiWindowGetScreenBound(void* ptr, uint32_t component) {
+static double
+guiWindowScreenBound(void* ptr, uint32_t component, BOOL visible) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
     if (!guiWindow || !guiWindow.contentView) {
         return 0;
@@ -9750,7 +9867,7 @@ brixGuiWindowGetScreenBound(void* ptr, uint32_t component) {
     if (!screen) {
         return 0;
     }
-    NSRect windowRect = [window convertRectFromScreen:[screen visibleFrame]];
+    NSRect windowRect = [window convertRectFromScreen:visible ? [screen visibleFrame] : [screen frame]];
     NSRect content = [guiWindow.contentView convertRect:windowRect fromView:nil];
     switch (component) {
         case 0: return content.origin.x;
@@ -9758,6 +9875,16 @@ brixGuiWindowGetScreenBound(void* ptr, uint32_t component) {
         case 2: return content.size.width;
         default: return content.size.height;
     }
+}
+
+extern "C" double
+brixGuiWindowGetScreenBound(void* ptr, uint32_t component) {
+    return guiWindowScreenBound(ptr, component, YES);
+}
+
+extern "C" double
+brixGuiWindowGetFullScreenBound(void* ptr, uint32_t component) {
+    return guiWindowScreenBound(ptr, component, NO);
 }
 
 extern "C" double

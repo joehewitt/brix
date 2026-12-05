@@ -1485,6 +1485,9 @@ extern "C" void brixGuiWindowSetAllowsZoom(void* window, bool allowsZoom) {}
 extern "C" bool brixGuiWindowRequestDrag(void* window, uint64_t token) { return false; }
 extern "C" void brixGuiWindowPerformTitlebarDoubleClick(void* window) {}
 extern "C" void brixGuiWindowSetFullScreen(void* window, bool fullScreen) {}
+extern "C" bool brixGuiWindowCanFullScreen(void* window) { return false; }
+extern "C" void brixGuiWindowSetContentAnimatesFullScreen(void* window, bool animates) {}
+extern "C" double brixGuiWindowGetFullScreenTransitionDuration(void* window) { return 0; }
 extern "C" void brixGuiWindowSetContentSize(void* window, double width, double height) {}
 extern "C" double brixGuiWindowGetPosition(void* window, uint32_t component) { return 0; }
 extern "C" void brixGuiWindowSetPosition(void* window, double x, double y) {}
@@ -1935,6 +1938,11 @@ brixGuiWindowGetScreenBound(void* ptr, uint32_t component) {
         case 3: return guiWindow->contentHeight;
         default: return 0;
     }
+}
+
+extern "C" double
+brixGuiWindowGetFullScreenBound(void* ptr, uint32_t component) {
+    return brixGuiWindowGetScreenBound(ptr, component);
 }
 
 // **********************************************************************************************
