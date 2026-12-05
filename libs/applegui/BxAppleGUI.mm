@@ -3744,19 +3744,35 @@ guiPresentCanvas(
     [self placeFrameKeepingChildren:[screen frame]];
 }
 
+- (NSArray<NSWindow*>*)fullScreenAnimationWindows:(NSWindow*)window {
+    NSMutableArray<NSWindow*>* windows = [NSMutableArray arrayWithObject:window];
+    for (BxGuiPopupHost* popup in self.popupHosts) {
+        NSWindow* panel = popup.panel;
+        if (popup.shown && [panel isVisible] && [panel parentWindow] == window) {
+            [windows addObject:panel];
+        }
+    }
+    return windows;
+}
+
 - (NSArray<NSWindow*>*)customWindowsToEnterFullScreenForWindow:(NSWindow*)window {
     self.fullScreenAnimated = self.contentAnimatesFullScreen && !self.closed;
     if (!self.fullScreenAnimated) {
         return nil;
     }
     self.fullScreenRestoreFrame = [window frame];
-    return @[window];
+    [self resumeFullScreenFrames];
+    return [self fullScreenAnimationWindows:window];
 }
 
 - (NSArray<NSWindow*>*)customWindowsToExitFullScreenForWindow:(NSWindow*)window {
     self.fullScreenAnimated = self.contentAnimatesFullScreen && !self.closed &&
         !NSIsEmptyRect(self.fullScreenRestoreFrame);
-    return self.fullScreenAnimated ? @[window] : nil;
+    if (!self.fullScreenAnimated) {
+        return nil;
+    }
+    [self resumeFullScreenFrames];
+    return [self fullScreenAnimationWindows:window];
 }
 
 - (void)window:(NSWindow*)window startCustomAnimationToEnterFullScreenWithDuration:(NSTimeInterval)duration {
