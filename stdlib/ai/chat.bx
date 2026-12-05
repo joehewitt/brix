@@ -166,7 +166,7 @@
       (if (and (== (. message role) (. AIMessageRole user)) (not (call chat-message-is-internal message)) (not has-sent))
         (= has-sent true)
         (= sent (call ai-later sent (call ai-chat-time (. message created-at))))
-        (else-if (and (== (. message role) (. AIMessageRole assistant)) is-finished (not has-replied))
+        (else-if (and (== (. message role) (. AIMessageRole assistant)) is-finished (not (call chat-message-is-silent message)) (not has-replied))
           (= has-replied true)
           (= replied (call ai-later replied (call chat-reply-time message)))
         )
@@ -179,7 +179,7 @@
 
 (fn-expr + chat-outcome (? AIChatOutcome)
   (param chat AIChat)
-  (case? (or (not messages) (not (. messages length)))
+  (case? (not last)
     null
   )
   (case? (or (!= (. last role) (. AIMessageRole assistant)) (== (. last finish-reason) null))
@@ -196,8 +196,21 @@
   )
   (where
     (lazy messages (?. (call chat-branch chat (. chat root-branch-id)) messages))
-    (lazy last ([] messages (- (. messages length) 1)))
+    (lazy last (only-if (call chat-last-visible messages) (if messages)))
   )
+)
+
+(fn-do + chat-last-visible (? AIChatMessage)
+  (param messages (list AIChatMessage))
+  (let index (. messages length))
+  (while (> index 0)
+    (-= index 1)
+    (let message ([] messages index))
+    (let is-internal (and (== (. message role) (. AIMessageRole user)) (call chat-message-is-internal message)))
+    (let is-silent (and (== (. message role) (. AIMessageRole assistant)) (call chat-message-is-silent message)))
+    (return-if message (if (and (not is-internal) (not is-silent))))
+  )
+  (return null)
 )
 
 (fn-expr + chat-marks-after AIChatMarks
@@ -649,6 +662,21 @@
   (call some (. message parts) (:where (call chat-part-is-internal each)))
 )
 
+(fn-expr + chat-message-has-steer Bool
+  (param message AIChatMessage)
+  (call some (. message parts) (:where (call chat-part-is-steer each)))
+)
+
+(fn-expr + chat-message-is-silent Bool
+  (param message AIChatMessage)
+  (and (call some (. message parts) (:where (call chat-part-is-silent each))) (not (call chat-message-has-steer message)))
+)
+
+(fn-expr + chat-message-has-notice Bool
+  (param message AIChatMessage)
+  (> (. (call ai-reply-chat-notices (. message parts)) length) 0)
+)
+
 (fn-expr + chat-transcript _ (?! AIError)
   (param chat AIChat)
   (param branch-id String)
@@ -733,11 +761,26 @@
   (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-internal-turn-part))
 )
 
+(fn-expr + chat-part-is-silent Bool
+  (param part AIMessagePart)
+  (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-silent-turn-part))
+)
+
+(fn-expr + chat-part-is-steer Bool
+  (param part AIMessagePart)
+  (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-steer-part))
+)
+
+(fn-expr + chat-part-is-notice Bool
+  (param part AIMessagePart)
+  (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-chat-notice-part))
+)
+
 (fn-expr _ chat-part-is-ui-only Bool
   (param part AIMessagePart)
   (match part
     (case (: extension AIExtensionPart)
-      (or (== (. extension part-type) ai-internal-turn-part) (== (. extension part-type) ai-turn-diff-part) (== (. extension part-type) ai-merge-diff-part))
+      (or (== (. extension part-type) ai-internal-turn-part) (== (. extension part-type) ai-silent-turn-part) (== (. extension part-type) ai-turn-diff-part) (== (. extension part-type) ai-merge-diff-part) (== (. extension part-type) ai-chat-notice-part))
     )
     (default
       false

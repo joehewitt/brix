@@ -1,6 +1,8 @@
 (import ./chat-branching)
+(import ./chat-options)
 (import /ai)
 (import /stream/aggregate)
+(import /time/timestamp)
 (import /ui/virtual)
 
 (type + ChatRow (is Tuple)
@@ -9,25 +11,41 @@
   (prop + fold (? AIChatBranch) (= null))
   (prop + is-last _ (= false))
   (prop + replies (list AIChatMessage) (= (call (of List AIChatMessage))))
+  (prop + previous-at (? Timestamp) (= null))
+  (prop + prompt-id (? String) (= null))
+)
+
+(type + ChatPinnedQuestion (is Tuple)
+  (prop + key String)
+  (prop + question AIQuestion)
 )
 
 (type + ChatMessageSource
   (implements VirtualSequenceDomain)
   (implements (of VirtualSource ChatRow))
   (prop + session AIChatSession)
-  (prop + has-folds _ (= false))
+  (prop + mode _ (= (. ChatMode coding)))
   (prop + revision _ (:= (call VirtualRevision)))
   (blank)
   (prop _ rows _ (= (call (of List ChatRow))))
   (prop _ built U64)
   (prop _ is-built _ (= false))
+  (prop _ stream-beat U64 (= 0))
   (fn-do + This _
     (param session _)
-    (param has-folds _ (= false))
+    (param mode _ (= (. ChatMode coding)))
     (= (. revision value) (+ (. session revision) (. session document revision)))
   )
-  (whenever-rule (+ (. session #revision) (. session document #revision))
-    (= (. revision value) (+ (. session revision) (. session document revision)))
+  (whenever-rule (+ (. session #revision) (. session document #revision) #stream-beat)
+    (= (. revision value) (+ (. session revision) (. session document revision) stream-beat))
+  )
+  (subscribe-for (on event (. session streamed))
+    (if (and (== mode (. ChatMode chat)) (is-not event AIPartDeltaEvent) (is-not event AIUsageEvent))
+      (let pending (. session reply))
+      (if (and pending (== (call message-address (. pending id)) null) (call chat-message-has-completed-bubble pending))
+        (+= stream-beat 1)
+      )
+    )
   )
   (fn-expr + row-count Size
     (. (call current-rows) length)
@@ -102,9 +120,9 @@
     (return (as (call hash-for (. ([] found address) key)) U64))
   )
   (fn-do _ current-rows (list ChatRow)
-    (let key (+ (. session revision) (. session document revision)))
+    (let key (+ (. session revision) (. session document revision) stream-beat))
     (if (or (not is-built) (!= key built))
-      (= rows (call chat-rows session has-folds))
+      (= rows (call chat-rows session mode))
       (if (> (. rows length) 0)
         (let last ([] rows (- (. rows length) 1)))
         (= ([] rows (- (. rows length) 1))
@@ -115,6 +133,8 @@
               (arg (. last fold))
               (arg true)
               (arg (. last replies))
+              (arg (. last previous-at))
+              (arg (. last prompt-id))
             )
           )
         )
@@ -128,7 +148,10 @@
 
 (fn-do + chat-rows (list ChatRow)
   (param session AIChatSession)
-  (param has-folds Bool)
+  (param mode ChatMode (= (. ChatMode coding)))
+  (let is-chat (== mode (. ChatMode chat)))
+  (let has-folds (not is-chat))
+  (let splits-replies is-chat)
   (let chat (. session chat))
   (let folds
     (scope (if-expr has-folds (call chat-folds child-branches) (call (of List AIChatBranch)))
@@ -146,12 +169,32 @@
       (call chat-add-fold rows fold)
     )
   )
+  (let last-at (? Timestamp) null)
+  (let last-was-internal false)
+  (let active-prompt (? String) null)
   (for (in message (. session messages))
-    (let is-internal (and (== (. message role) (. AIMessageRole user)) (call chat-message-is-internal message)))
-    (if (not is-internal)
+    (let is-user (== (. message role) (. AIMessageRole user)))
+    (let is-assistant (== (. message role) (. AIMessageRole assistant)))
+    (let is-internal (and is-user (call chat-message-is-internal message)))
+    (let is-silent (and is-assistant (call chat-message-is-silent message)))
+    (let has-notice (and is-assistant (call chat-message-has-notice message)))
+    (let has-completed-bubble (and is-assistant (call chat-message-has-completed-bubble message)))
+    (let hides-internal-reply
+      (and
+        is-chat
+        is-assistant
+        last-was-internal
+        (or
+          (and (== (. message finish-reason) null) (not has-notice) (not has-completed-bubble))
+          (and (!= (. message finish-reason) null) (== (. message error) null) (not (call chat-message-has-chat-content message)))
+        )
+      )
+    )
+    (if (and (not is-internal) (not is-silent) (not hides-internal-reply))
       (let merges
         (and
-          (== (. message role) (. AIMessageRole assistant))
+          (not splits-replies)
+          is-assistant
           (> (. rows length) 0)
           (== (. ([] rows (- (. rows length) 1)) fold) null)
           (== (. ([] rows (- (. rows length) 1)) message role) (. AIMessageRole assistant))
@@ -161,13 +204,27 @@
         (let previous ([] rows (- (. rows length) 1)))
         (let combined (++ (call (of List AIChatMessage) (. previous replies)) (list message)))
         (= ([] rows (- (. rows length) 1))
-          (call ChatRow (. previous key) (. previous message) (. previous fold) (. previous is-last) combined)
+          (call ChatRow (. previous key) (. previous message) (. previous fold) (. previous is-last) combined (. previous previous-at) (. previous prompt-id))
         )
         (else
-          (let replies (if-expr (== (. message role) (. AIMessageRole assistant)) (list message) (call (of List AIChatMessage))))
-          (+= rows (call ChatRow (. message id) message null false replies))
+          (let replies (if-expr is-assistant (list message) (call (of List AIChatMessage))))
+          (let row-prompt (only-if active-prompt (if is-assistant)))
+          (+= rows (call ChatRow (. message id) message null false replies last-at row-prompt))
         )
       )
+      (= last-at (. message created-at))
+      (if is-user
+        (= active-prompt (. message id))
+        (else-if is-assistant
+          (= active-prompt null)
+        )
+      )
+      (else-if is-internal
+        (= active-prompt null)
+      )
+    )
+    (if is-user
+      (= last-was-internal is-internal)
     )
     (for (in fold folds)
       (if (== (. fold fork-message-id) (. message id))
@@ -176,6 +233,33 @@
     )
   )
   (return rows)
+)
+
+(fn-do + chat-message-has-chat-content Bool
+  (param message AIChatMessage)
+  (return-if true (if (!= (call ai-reply-question (. message parts)) null)))
+  (for (in part (. message parts))
+    (match part
+      (case (: text AITextPart)
+        (return-if true (if (> (. (call (. (. text text) trim)) length) 0)))
+      )
+      (case (: refusal AIRefusalPart)
+        (return-if true (if (> (. (call (. (. refusal text) trim)) length) 0)))
+      )
+      (case (: _ AIImagePart)
+        (return true)
+      )
+      (case (: extension AIExtensionPart)
+        (return-if true (if (or (== (. extension part-type) ai-steer-part) (== (. extension part-type) ai-compaction-part))))
+        (if (== (. extension part-type) ai-chat-notice-part)
+          (let notice (call ai-chat-notice-from (. extension data)))
+          (return-if true (if (and notice (!= (. notice kind) "wake"))))
+        )
+      )
+      (default)
+    )
+  )
+  (return false)
 )
 
 (fn-expr + chat-row-latest AIChatMessage
@@ -200,6 +284,128 @@
 (fn-expr + chat-row-is-prompt Bool
   (param row ChatRow)
   (and (== (. row fold) null) (== (. row message role) (. AIMessageRole user)))
+)
+
+(fn-expr + chat-part-completes-bubble Bool
+  (param part AIMessagePart)
+  (match part
+    (case AIToolCallPart
+      true
+    )
+    (case AIToolResultPart
+      true
+    )
+    (case AIReasoningPart
+      true
+    )
+    (case AIWebSearchPart
+      true
+    )
+    (case AIImagePart
+      true
+    )
+    (case AIFilePart
+      true
+    )
+    (case AIAudioPart
+      true
+    )
+    (case AIVideoPart
+      true
+    )
+    (case (: extension AIExtensionPart)
+      (or
+        (and (== (. extension part-type) ai-steer-part) (== (. (call ai-steer-from (. extension data)) status) (. AISteerStatus read)))
+        (== (. extension part-type) ai-compaction-part)
+        (== (. extension part-type) ai-chat-notice-part)
+      )
+    )
+    (default
+      false
+    )
+  )
+)
+
+(fn-do + chat-message-last-bubble-boundary (? Index)
+  (param parts (list AIMessagePart))
+  (let last-boundary (? Index) null)
+  (for (in idx (..< 0 (. parts length)))
+    (if (call chat-part-completes-bubble ([] parts idx))
+      (= last-boundary idx)
+    )
+  )
+  (return last-boundary)
+)
+
+(fn-do + chat-message-has-completed-bubble Bool
+  (param message AIChatMessage)
+  (let parts (. message parts))
+  (let last-boundary (call chat-message-last-bubble-boundary parts))
+  (return-if false (if (== last-boundary null)))
+  (for (in idx (..< 0 last-boundary))
+    (match ([] parts idx)
+      (case (: text AITextPart)
+        (return-if true (if (> (. (call (. (. text text) trim)) length) 0)))
+      )
+      (case (: refusal AIRefusalPart)
+        (return-if true (if (> (. (call (. (. refusal text) trim)) length) 0)))
+      )
+      (default)
+    )
+  )
+  (return false)
+)
+
+(fn-do + chat-unanswered-question (? ChatPinnedQuestion)
+  (param messages (list AIChatMessage))
+  (let index (. messages length))
+  (while (> index 0)
+    (-= index 1)
+    (let message ([] messages index))
+    (if (== (. message role) (. AIMessageRole user))
+      (return-if null (if (not (call chat-message-is-internal message))))
+      (continue)
+    )
+    (if (!= (. message role) (. AIMessageRole assistant))
+      (continue)
+    )
+    (let parts (. message parts))
+    (let can-show (and (!= (. message finish-reason) null) (not (call chat-message-is-silent message))))
+    (let part-index (. parts length))
+    (while (> part-index 0)
+      (-= part-index 1)
+      (let part ([] parts part-index))
+      (return-if null (if (call chat-part-is-steer part)))
+      (if can-show
+        (if (= (| (: call AIToolCallPart)) part)
+          (let found (call ai-question call))
+          (if found
+            (return (call ChatPinnedQuestion (str (. message id) "/" (. call id)) found))
+          )
+        )
+      )
+    )
+  )
+  (return null)
+)
+
+(fn-expr + chat-question-scope-key String
+  (param session-id String)
+  (param branch-id String)
+  (param key String)
+  (str session-id ":" branch-id ":" key)
+)
+
+(fn-do + chat-visible-pinned-question (? ChatPinnedQuestion)
+  (param session-id String)
+  (param branch-id String)
+  (param messages (list AIChatMessage))
+  (param hidden (map String Bool))
+  (let found (call chat-unanswered-question messages))
+  (return-if null (if (not found)))
+  (let scoped (call chat-question-scope-key session-id branch-id (. found key)))
+  (return-if null (if (has hidden scoped)))
+  (return found)
 )
 
 (fn-do _ chat-add-fold _

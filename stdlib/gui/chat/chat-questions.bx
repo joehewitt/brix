@@ -2,6 +2,7 @@
 (import /ai)
 (import /graphics/text)
 (import /gui)
+(import /gui/icons/lucide/x)
 
 (style-extend GUIDefaultTheme
   (using GUIBoxCursor)
@@ -15,6 +16,17 @@
     (= font-size gui-body-font-size)
     (= font-weight (. FontWeight bold))
     (= line-spacing 3)
+  )
+  (blank)
+  (rule chat-question-dismiss (• text gui-muted-text-color) (• min-w 20) (• min-h 20)
+    (= corner-radius 5)
+    (blank)
+    (rule icon (• w 12) (• h 12))
+    (blank)
+    (when-style #is-hover-within
+      (• bg gui-hover-color)
+      (• text gui-text-color)
+    )
   )
   (blank)
   (rule chat-question-context (• text gui-muted-text-color)
@@ -54,13 +66,24 @@
 
 (type + ChatQuestionView (is Box)
   (prop + question AIQuestion)
+  (prop + can-dismiss _ (= false))
   (prop + recommended _ (= (only-if (. ([] (. #question choices) 0) label) (if (> (. #question choices length) 1)))))
   (event + answering String)
+  (event + dismissed Bool)
   (content
     (<> This (• chat-question) (• flex-col) (• px 14) (• pt 11) (• pb 8)
-      (<> Text (• chat-question-text)
-        (<> Span
-          (= text (. #question text))
+      (<> Box (• flex-row)
+        (<> Text (• chat-question-text) (• flex 1)
+          (<> Span
+            (= text (. #question text))
+          )
+        )
+        (if #can-dismiss
+          (<> IconButton (id: dismiss-button) (• chat-question-dismiss) (• icon-x) (• w 20) (• h 20) (• ml 8) (• shrink 0)
+            (= align-y (. Alignment start))
+            (= action (=> () :do (<- dismissed true)))
+            (<> Tooltip (text: "Dismiss"))
+          )
         )
       )
       (if (!= (. #question context) null)

@@ -1,3 +1,4 @@
+(import ./chat-options)
 (import /ai)
 (import /graphics/color)
 (import /graphics/text)
@@ -67,6 +68,9 @@
   (prop + message AIChatMessage)
   (prop + parts (? (list AIMessagePart)) (= null))
   (prop + is-user _ (= false))
+  (prop + mode _ (= (. ChatMode coding)))
+  (prop + is-chat _ (= (== #mode (. ChatMode chat))))
+  (prop + is-spaced-user _ (= (and #is-user (not #is-chat))))
   (prop + is-shown _ (= false))
   (prop + diff (? AITurnDiff) (= null))
   (prop + copy-text _ (= (call chat-copy-text (?? #parts (. #message #parts)))))
@@ -76,8 +80,13 @@
   (prop _ clock _ (= (call Timer 30s)))
   (blank)
   (rule This
-    (when-style #is-user
+    (when-style #is-spaced-user
       (• mb 12)
+    )
+    (blank)
+    (when-style #is-chat
+      (• h 16)
+      (• mb 2)
     )
   )
   (content
@@ -204,6 +213,28 @@
     (lazy seconds (as (- (. current since-epoch) (. sent since-epoch)) I64))
     (lazy days (as (- (/ (. current since-epoch) 86400) (/ (. sent since-epoch) 86400)) I64))
     (lazy date (str (call chat-capitalized (. sent month short-name)) " " (+ (. sent day number) 1)))
+  )
+)
+
+(fn-expr + chat-bubble-stamp (? String)
+  (param previous (? Timestamp))
+  (param current Timestamp)
+  (case? (or (not previous) (not prev-time) (not curr-time))
+    null
+  )
+  (case? (< (- (. curr-time since-epoch) (. prev-time since-epoch)) 300)
+    null
+  )
+  (default
+    (str hour12 ":" (if-expr (< minute 10) (str "0" minute) (str minute)) " " (if-expr (< hour 12) "AM" "PM"))
+  )
+  (where
+    (lazy zone (. (call now) zone))
+    (lazy prev-time (only-if (call parse-iso8601 previous zone) (if previous)))
+    (lazy curr-time (call parse-iso8601 current zone))
+    (lazy hour (as (. curr-time hour) I64))
+    (lazy minute (as (. curr-time minute) I64))
+    (lazy hour12 (if-expr (== (% hour 12) 0) 12 (% hour 12)))
   )
 )
 

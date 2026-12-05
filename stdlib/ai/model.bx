@@ -7,8 +7,10 @@
 (prop + ai-compaction-part _ (= "compaction"))
 (prop + ai-steer-part _ (= "steer"))
 (prop + ai-internal-turn-part _ (= "internal-turn"))
+(prop + ai-silent-turn-part _ (= "silent-turn"))
 (prop + ai-turn-diff-part _ (= "turn-diff"))
 (prop + ai-merge-diff-part _ (= "merge-diff"))
+(prop + ai-chat-notice-part _ (= "chat-notice"))
 
 (type + AISteerStatus (is Union)
   (variant queued)
@@ -244,6 +246,68 @@
       (arg (str "Merged: " (. diff title)))
     )
   )
+)
+
+(type + AIChatNotice (is Tuple)
+  (prop + text String)
+  (prop + target (? String) (= null))
+  (prop + kind (? String) (= null))
+)
+
+(fn-expr + ai-chat-notice-json JSON
+  (param notice AIChatNotice)
+  (call (of Map String JSON)
+    (block
+      (entry "text" (. notice text))
+      (entry? "target" (only-if target (if (and target (> (. target length) 0)))))
+      (entry? "kind" (only-if kind (if (and kind (> (. kind length) 0)))))
+    )
+  )
+  (where
+    (lazy target (. notice target))
+    (lazy kind (. notice kind))
+  )
+)
+
+(fn-do + ai-chat-notice-from (? AIChatNotice)
+  (param data JSON)
+  (let fields (catch? (call (. (call JSONReader "chat-notice" data) object))))
+  (return-if null (if (not fields)))
+  (let text (catch? (call (. ([] fields "text") string))))
+  (return-if null (if (or (not text) (== (. (call (. text trim)) length) 0))))
+  (let target (catch? (call (. ([] fields "target") string))))
+  (let kind (catch? (call (. ([] fields "kind") string))))
+  (return
+    (call AIChatNotice
+      (block
+        (arg text)
+        (arg (only-if target (if (and target (> (. target length) 0)))))
+        (arg (only-if kind (if (and kind (> (. kind length) 0)))))
+      )
+    )
+  )
+)
+
+(fn-expr + ai-chat-notice-part-of AIExtensionPart
+  (param id String)
+  (param notice AIChatNotice)
+  (call AIExtensionPart id "" ai-chat-notice-part (call ai-chat-notice-json notice))
+)
+
+(fn-do + ai-reply-chat-notices (list AIChatNotice)
+  (param parts (list AIMessagePart))
+  (let found (call (of List AIChatNotice)))
+  (for (in part parts)
+    (if (= (| (: extension AIExtensionPart)) part)
+      (if (== (. extension part-type) ai-chat-notice-part)
+        (let notice (call ai-chat-notice-from (. extension data)))
+        (if notice
+          (+= found notice)
+        )
+      )
+    )
+  )
+  (return found)
 )
 
 (type + AIMessageRole (is Union)

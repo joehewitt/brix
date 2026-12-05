@@ -243,11 +243,14 @@ and `/gui/chat` each gather a larger component. Icons from the Lucide set are ea
 own, such as `/gui/icons/lucide/star`, and so are the icons of AI providers, such as
 `/gui/icons/ai/claude`.
 
-A `/gui/chat` workspace can also float over an app's own canvas. Set its `mode` to
-`(. ChatMode canvas)`{.brix} and put the canvas behind it: the transcript gives way to bubbles above
+A `/gui/chat` workspace supports three presentation modes through `ChatMode`: `coding` (the default
+document transcript with tool groups and prompt folds), `chat` (conversational speech bubbles with
+typing indicators and buffered replies), and `floating`. Set its `mode` to
+`(. ChatMode floating)`{.brix} and put a canvas behind it: the transcript gives way to bubbles above
 the composer, and clicks elsewhere reach the canvas. `ChatBubbles` shows the same bubbles over any
 `ChatComposer`. An app that gives the workspace `ChatCards` can put its own cards in replies, where
-an agent places one with a fenced `card` block that holds the card's ID.
+an agent places one with a fenced `card` block that holds the card's ID. `ChatWorkspace` also offers
+an `aside` slot beside the transcript that clears the composer dock and hides in `floating` mode.
 
 `ChatServiceIcon` shows the icon of a chat service's `brand`, which it looks up in
 `chat-brand-icons`. An app adds an entry there to give a service of its own an icon.

@@ -3,6 +3,8 @@
 (import /graphics/shader-fills)
 (import /graphics/text)
 (import /gui)
+(import /math/motion)
+(import /time/duration)
 (import /units)
 
 (prop _ chat-pulse-size Length (= 8))
@@ -71,7 +73,7 @@
   (rule chat-dock-backdrop (• absolute))
   (blank)
   (rule chat-pane
-    (when-style #is-canvas
+    (when-style #is-floating
       (rule chat-composer-field
         (= shadow gui-lifted-shadow)
       )
@@ -164,6 +166,88 @@
     (= corner-radius 16)
     (= border-color gui-field-color)
     (= border-width 1)
+  )
+  (blank)
+  (rule chat-user-bubble (• bg gui-accent-color) (• text gui-accent-text-color) (• max-w 520)
+    (= corner-radius 18)
+    (= border-color gui-accent-color)
+  )
+  (blank)
+  (rule chat-user-message
+    (when-style #is-chat
+      (rule markdown-run
+        (when-style #is-code
+          (= background-color (call RGBA "#ffffff26"))
+          (• text gui-accent-text-color)
+        )
+      )
+      (blank)
+      (rule markdown-link
+        (when-style #is-link
+          (• text gui-accent-text-color)
+          (= text-decoration (. TextDecorationLine underline))
+        )
+      )
+    )
+  )
+  (blank)
+  (rule chat-reply-bubble (• bg gui-field-color) (• max-w 540)
+    (= (. motion size) gui-motion-smooth)
+    (= (. motion opacity) (call cubic-bezier 180ms 0.33 1 0.68 1))
+    (= corner-radius 18)
+    (= border-color gui-border-color)
+    (= border-width 1)
+    (blank)
+    (when-style #is-entering
+      (= opacity 0%%)
+    )
+    (blank)
+    (rule markdown-run
+      (when-style #is-code
+        (• bg gui-well-color)
+      )
+    )
+    (blank)
+    (rule chat-refusal (• mb 0))
+  )
+  (blank)
+  (rule chat-reply-bubble-content
+    (= (. motion opacity) (call cubic-bezier 180ms 0.33 1 0.68 1))
+    (blank)
+    (when-style #is-entering
+      (= opacity 0%%)
+    )
+  )
+  (blank)
+  (rule chat-bubble-stamp (• text gui-muted-text-color) (• mt 8) (• mb 10)
+    (= font-size gui-footnote-font-size)
+    (= align-x (. Alignment center))
+  )
+  (blank)
+  (rule chat-notice (• text gui-muted-text-color) (• px 8) (• py 2) (• max-w 540)
+    (= corner-radius 6)
+    (= align-x (. Alignment center))
+  )
+  (blank)
+  (rule chat-notice-clickable
+    (= cursor (. CursorStyle pointing-hand))
+    (blank)
+    (when-style #is-hover-within
+      (• bg gui-hover-color)
+      (• text gui-text-color)
+    )
+    (blank)
+    (when-style #is-press-within
+      (• bg gui-pressed-color)
+      (• text gui-strong-text-color)
+    )
+  )
+  (blank)
+  (rule chat-notice-text
+    (= font-size gui-callout-font-size)
+    (= text-alignment (. TextAlignment center))
+    (= text-wrap (. TextWrap word))
+    (= text-wrap-sizing (. TextWrapSizing tight))
   )
   (blank)
   (rule chat-prompt
