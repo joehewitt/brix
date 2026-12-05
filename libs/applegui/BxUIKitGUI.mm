@@ -1945,6 +1945,11 @@ brixGuiWindowGetFullScreenBound(void* ptr, uint32_t component) {
     return brixGuiWindowGetScreenBound(ptr, component);
 }
 
+extern "C" double
+brixGuiWindowGetSafeScreenBound(void* ptr, uint32_t component) {
+    return brixGuiWindowGetScreenBound(ptr, component);
+}
+
 // **********************************************************************************************
 
 extern "C" uint64_t brixGuiClipboardChangeCount(const char* name) { return 0; }

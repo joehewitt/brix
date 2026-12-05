@@ -426,6 +426,7 @@ extern "C" void brixGuiPopupCommitFrame(void* popup, void* canvas);
 extern "C" double brixGuiPopupGetScreenBound(void* popup, uint32_t component);
 extern "C" double brixGuiWindowGetScreenBound(void* window, uint32_t component);
 extern "C" double brixGuiWindowGetFullScreenBound(void* window, uint32_t component);
+extern "C" double brixGuiWindowGetSafeScreenBound(void* window, uint32_t component);
 extern "C" double brixGuiMouseScreenBound(uint32_t component);
 
 // **********************************************************************************************

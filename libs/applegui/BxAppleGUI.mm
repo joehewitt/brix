@@ -2335,6 +2335,19 @@ guiResponderEditsTextInput(NSResponder* responder) {
     return guiIsTextControl([static_cast<NSTextView*>(responder) delegate]);
 }
 
+static NSRect
+guiSafeScreenFrame(NSScreen* screen) {
+    NSRect frame = [screen frame];
+    if (@available(macOS 12.0, *)) {
+        NSEdgeInsets insets = [screen safeAreaInsets];
+        frame.origin.x += insets.left;
+        frame.origin.y += insets.bottom;
+        frame.size.width -= insets.left + insets.right;
+        frame.size.height -= insets.top + insets.bottom;
+    }
+    return frame;
+}
+
 @implementation BxGuiCanvasView
 
 - (BOOL)yieldsFocusToTextInput {
@@ -3741,7 +3754,7 @@ guiPresentCanvas(
     if (!(window.styleMask & NSWindowStyleMaskFullScreen)) {
         window.styleMask |= NSWindowStyleMaskFullScreen;
     }
-    [self placeFrameKeepingChildren:[screen frame]];
+    [self placeFrameKeepingChildren:guiSafeScreenFrame(screen)];
 }
 
 - (NSArray<NSWindow*>*)fullScreenAnimationWindows:(NSWindow*)window {
@@ -9860,8 +9873,14 @@ brixGuiPopupGetScreenBound(void* ptr, uint32_t component) {
     }
 }
 
+enum class BxGuiScreenArea {
+    visible,
+    whole,
+    safe,
+};
+
 static double
-guiWindowScreenBound(void* ptr, uint32_t component, BOOL visible) {
+guiWindowScreenBound(void* ptr, uint32_t component, BxGuiScreenArea area) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
     if (!guiWindow || !guiWindow.contentView) {
         return 0;
@@ -9883,7 +9902,10 @@ guiWindowScreenBound(void* ptr, uint32_t component, BOOL visible) {
     if (!screen) {
         return 0;
     }
-    NSRect windowRect = [window convertRectFromScreen:visible ? [screen visibleFrame] : [screen frame]];
+    NSRect screenRect = area == BxGuiScreenArea::visible ? [screen visibleFrame]
+        : area == BxGuiScreenArea::safe ? guiSafeScreenFrame(screen)
+        : [screen frame];
+    NSRect windowRect = [window convertRectFromScreen:screenRect];
     NSRect content = [guiWindow.contentView convertRect:windowRect fromView:nil];
     switch (component) {
         case 0: return content.origin.x;
@@ -9895,12 +9917,17 @@ guiWindowScreenBound(void* ptr, uint32_t component, BOOL visible) {
 
 extern "C" double
 brixGuiWindowGetScreenBound(void* ptr, uint32_t component) {
-    return guiWindowScreenBound(ptr, component, YES);
+    return guiWindowScreenBound(ptr, component, BxGuiScreenArea::visible);
 }
 
 extern "C" double
 brixGuiWindowGetFullScreenBound(void* ptr, uint32_t component) {
-    return guiWindowScreenBound(ptr, component, NO);
+    return guiWindowScreenBound(ptr, component, BxGuiScreenArea::whole);
+}
+
+extern "C" double
+brixGuiWindowGetSafeScreenBound(void* ptr, uint32_t component) {
+    return guiWindowScreenBound(ptr, component, BxGuiScreenArea::safe);
 }
 
 extern "C" double
