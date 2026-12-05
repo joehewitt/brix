@@ -16,12 +16,12 @@
     (param host String)
     (param path String)
     (lazy has-slashes true)
-    (lazy port (call port-for-scheme scheme))
+    (lazy port (as (call port-for-scheme scheme) URLPort))
     (lazy paths (call (. path split) "/"))
   )
   (fn-expr + This _ (over: Char)
     (~ (seq (: sc \scheme) ":" (: hs \slashes) (: au (? \auth)) (: ho URLHost) (: pa \path) (: se (? \search)) (: ha (? \hash)))
-      (call This sc hs au (. ho address) (as port URLPort) pa se ha
+      (call This (. sc lowercased) hs au (. ho address) (as port URLPort) pa se ha
         (block
           (lazy port
             (block
@@ -126,7 +126,10 @@
     )
   )
   (fn-expr + is-secure Bool
-    (or (== scheme "https") (== scheme "wss"))
+    (or (== lowered "https") (== lowered "wss"))
+    (where
+      (lazy lowered (. scheme lowercased))
+    )
   )
   (fn-expr + (infix this / (param new-path String)) _
     (call URL scheme has-slashes auth host port (+ paths new-path) search hash)
@@ -243,7 +246,7 @@
 
 (fn-expr + port-for-scheme _
   (param scheme String)
-  (match scheme
+  (match (. scheme lowercased)
     (case "http"
       80
     )
