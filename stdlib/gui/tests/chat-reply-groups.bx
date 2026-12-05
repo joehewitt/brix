@@ -1,0 +1,80 @@
+(import /ai)
+(import /data/json)
+(import /gui/chat/chat-options)
+(import /gui/chat/chat-reply)
+(import /test)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-expr + tests TestRender
+  (header (call test "Chat Reply Tool Groups"))
+  (tuple "work:m/r1 [r1], work:m/r2 [r2 c1 c2], work:m/r3 [r3 c3], m/done" (call grouped (call titled-parts)))
+  (tuple "work:m/t1 [t1 c1 t2 c2], m/done" (call grouped (call untitled-parts)))
+  (tuple "work:m/c0 [c0], work:m/r1 [r1 c1], m/done" (call grouped (call late-titled-parts)))
+)
+
+(fn-expr _ titled-parts (list AIMessagePart)
+  (item (call AIReasoningPart "r1" "**Planning**" (:is-titled true)))
+  (item (call AIReasoningPart "r2" "**Inspecting the store**\n\nRead it first." (:is-titled true)))
+  (spread (call used "c1"))
+  (spread (call used "c2"))
+  (item (call AIReasoningPart "r3" "**Editing**" (:is-titled true)))
+  (spread (call used "c3"))
+  (item (call AITextPart "done" "Done"))
+  (pipe |> List)
+)
+
+(fn-expr _ untitled-parts (list AIMessagePart)
+  (item (call AIReasoningPart "t1" "Looking around"))
+  (spread (call used "c1"))
+  (item (call AIReasoningPart "t2" "Now the store"))
+  (spread (call used "c2"))
+  (item (call AITextPart "done" "Done"))
+  (pipe |> List)
+)
+
+(fn-expr _ late-titled-parts (list AIMessagePart)
+  (spread (call used "c0"))
+  (item (call AIReasoningPart "r1" "**Checking**" (:is-titled true)))
+  (spread (call used "c1"))
+  (item (call AITextPart "done" "Done"))
+  (pipe |> List)
+)
+
+(fn-do _ used (list AIMessagePart)
+  (param id String)
+  (let parts (call (of List AIMessagePart)))
+  (+= parts (call AIToolCallPart id id "commandExecution" (call (of Map String JSON) (entry "command" "ls"))))
+  (+= parts (call AIToolResultPart (str id ":result") id (as "ok" JSON)))
+  (return parts)
+)
+
+(fn-expr _ grouped String
+  (param parts (list AIMessagePart))
+  (call (. ", " join) (in (call segment-line each) segments))
+  (where
+    (lazy reply (call AIChatMessage "m" (. AIMessageRole assistant) parts "2026-08-21T00:00:00Z" null null (. AIFinishReason stop)))
+    (lazy segments (call chat-reply-segments 0 false (list reply) (call AIProvider) (call ChatOptions)))
+  )
+)
+
+(fn-expr _ segment-line String
+  (param segment ChatSegment)
+  (case? (== steps null)
+    (. segment key)
+  )
+  (default
+    (str (. segment key) " [" (call (. " " join) (in (call step-id each) steps)) "]")
+  )
+  (where
+    (lazy steps (. segment steps))
+  )
+)
+
+(fn-expr _ step-id String
+  (param step ChatWorkStep)
+  ([] (. step key) (... 2))
+)

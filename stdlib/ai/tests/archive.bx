@@ -25,6 +25,7 @@
   (= cases (call (. cases then) "AI Chat Archive Absorbed Marks" absorbed-mark-tests))
   (= cases (call (. cases then) "AI Chat Ids" chat-id-tests))
   (= cases (call (. cases then) "AI Chat Archive Steer Reads" steer-read-tests))
+  (= cases (call (. cases then) "AI Chat Archive Titled Reasoning" titled-reasoning-tests))
   (= cases (call (. cases then) "AI Chat Archive Trash" trash-tests))
   (= cases (call (. cases then) "AI Chat Archive Delete" delete-tests))
   (return cases)
@@ -392,6 +393,32 @@
     )
   )
   (return t)
+)
+
+(fn-do + titled-reasoning-tests TestCase
+  (param t TestCase)
+  (let directory (call fresh-archive-directory "titled-reasoning"))
+  (finally
+    (inline (call clean-archive-directory directory))
+  )
+  (let store (call AIChatStore (list (call echo-service (call AIProvider))) (call AIChatDatabase directory)))
+  (let session (. store active))
+  (call (. session begin-turn) "Look")
+  (call (. session apply-event) (call AIPartEndEvent (call AIReasoningPart "heading" "**Looking**" (:is-titled true))))
+  (call (. session apply-event) (call AIPartEndEvent (call AIReasoningPart "thought" "Plain thought")))
+  (call (. session apply-event) (call AIDoneEvent (. AIFinishReason stop) (call AIUsage)))
+  (call (. session finish-reply))
+  (blank)
+  (let reopened (call AIChatStore (list (call echo-service (call AIProvider))) (call AIChatDatabase directory)))
+  (let restored (!! (call session-by-id reopened (. session chat id))))
+  (call (. reopened select) restored)
+  (call (. t expect) "a reopened reply keeps which reasoning is titled" "heading: true, thought: false" (call titled-flags (. ([] (. restored messages) 1) parts)))
+  (return t)
+)
+
+(fn-expr _ titled-flags String
+  (param parts (list AIMessagePart))
+  (call (. ", " join) (in (str (. each id) ": " (. (as each AIReasoningPart) is-titled)) parts (when (is each AIReasoningPart))))
 )
 
 (fn-do + absorbed-mark-tests TestCase

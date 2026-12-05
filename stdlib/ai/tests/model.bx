@@ -19,7 +19,26 @@
   (= cases (call (. cases then) "AI Merge Diff" ai-merge-diff-tests))
   (= cases (call (. cases then) "AI Toolkit Request Fields" ai-toolkit-request-tests))
   (= cases (call (. cases then) "AI Tool Loop Shown Images" ai-shown-image-tests))
+  (= cases (call (. cases then) "AI Reasoning Titles" ai-reasoning-title-tests))
   (return cases)
+)
+
+(fn-do + ai-reasoning-title-tests TestCase
+  (param t TestCase)
+  (call (. t expect) "a bold first line is the title and the rest is the body" "Checking the store | Read it first." (call reasoning-title "**Checking the store**\n\nRead it first."))
+  (call (. t expect) "a heading still arriving is titled by what has arrived" "Checking the | " (call reasoning-title "**Checking the"))
+  (call (. t expect) "text after the heading on its line begins the body" "Plan | then act\nnext" (call reasoning-title "**Plan** then act\nnext"))
+  (call (. t expect) "a plain first line is the title" "Look around | more" (call reasoning-title "Look around\nmore"))
+  (call (. t expect) "bold marks alone leave no title" " | " (call reasoning-title "**"))
+  (return t)
+)
+
+(fn-expr _ reasoning-title String
+  (param text String)
+  (str (. titled title) " | " (. titled body))
+  (where
+    (lazy titled (call ai-reasoning-title text))
+  )
 )
 
 (fn-do + ai-toolkit-request-tests TestCase

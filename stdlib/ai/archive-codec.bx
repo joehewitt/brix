@@ -12,6 +12,7 @@
 (prop _ ai-part-raw-data _ (= 2))
 (prop _ ai-part-raw-signature _ (= 4))
 (prop _ ai-part-same-text _ (= 8))
+(prop _ ai-part-titled _ (= 16))
 
 (type + AIPartRow (is Tuple)
   (prop + kind String)
@@ -177,7 +178,16 @@
       )
     )
     (case (: thought AIReasoningPart)
-      (call AIPartRow "reasoning" (. thought id) (. thought source-id) (:flags (+ (call mark (. thought is-update)) (call raw-flag (. thought provider-signature) ai-part-raw-signature))) (:text (. thought text)) (:signature (call json-column (. thought provider-signature))))
+      (call AIPartRow
+        (block
+          (arg "reasoning")
+          (arg (. thought id))
+          (arg (. thought source-id))
+          (:flags (+ (call mark (. thought is-update)) (call raw-flag (. thought provider-signature) ai-part-raw-signature) (if-expr (. thought is-titled) ai-part-titled 0)))
+          (:text (. thought text))
+          (:signature (call json-column (. thought provider-signature)))
+        )
+      )
     )
     (case (: search AIWebSearchPart)
       (call AIPartRow
@@ -266,7 +276,7 @@
       (call AITextPart id (call (. row string) 6) (call (. row optional-string) 3) (call decode-citations data))
     )
     (case "reasoning"
-      (call AIReasoningPart id (call (. row string) 6) (call (. row optional-string) 3) signature is-marked)
+      (call AIReasoningPart id (call (. row string) 6) (call (. row optional-string) 3) signature is-marked (!= (/and/ flags ai-part-titled) 0))
     )
     (case "web-search"
       (call AIWebSearchPart

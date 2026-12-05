@@ -1,4 +1,5 @@
 (import ./model)
+(import ./tool-schema)
 (import /data/json)
 (blank)
 (prop + ai-question-tool-name _ (= "ask_next_step"))
@@ -132,17 +133,15 @@
   (call AITool ai-question-tool-name (call ai-question-description) parameters)
   (where
     (lazy parameters
-      (call (of Map String JSON)
+      (call schema-object
         (block
-          (:type "object")
-          (:properties
+          (arg
             (call (of Map String JSON)
               (block
                 (:question
-                  (call (of Map String JSON)
+                  (call schema-string
                     (block
-                      (:type "string")
-                      (:description
+                      (arg
                         (paragraph
                           "The one decision, in at most 100 characters: never two decisions joined by “and”, and no reason, recommendation, or list of the choices"
                         )
@@ -151,10 +150,9 @@
                   )
                 )
                 (:context
-                  (call (of Map String JSON)
+                  (call schema-string
                     (block
-                      (:type "string")
-                      (:description
+                      (arg
                         (paragraph
                           "One or two sentences the person needs in order to decide, or an empty string when the question stands on its own"
                         )
@@ -163,23 +161,20 @@
                   )
                 )
                 (:choices
-                  (call (of Map String JSON)
+                  (call schema-array
                     (block
-                      (:type "array")
-                      (:description
+                      (arg (call ai-question-choice-schema))
+                      (arg
                         (paragraph
                           "One to three answers, your recommendation first. Add another only when it is a realistic alternative the person might pick instead, not a menu of everything you mentioned."
                         )
                       )
-                      (:items (call ai-question-choice-schema))
                     )
                   )
                 )
               )
             )
           )
-          (:required (call ai-question-required))
-          (entry "additionalProperties" false)
         )
       )
     )
@@ -187,17 +182,15 @@
 )
 
 (fn-expr _ ai-question-choice-schema JSON
-  (call (of Map String JSON)
+  (call schema-object
     (block
-      (:type "object")
-      (:properties
+      (arg
         (call (of Map String JSON)
           (block
             (:label
-              (call (of Map String JSON)
+              (call schema-string
                 (block
-                  (:type "string")
-                  (:description
+                  (arg
                     (paragraph
                       "The answer in the person's own words, one to three words, such as “Yes, fix it” or “Not now”. Choosing it sends these words to you as their reply."
                     )
@@ -205,32 +198,12 @@
                 )
               )
             )
-            (:detail
-              (call (of Map String JSON)
-                (block
-                  (:type "string")
-                  (:description "What choosing it leads to, in one short line, or an empty string")
-                )
-              )
-            )
+            (:detail (call schema-string "What choosing it leads to, in one short line, or an empty string"))
           )
         )
       )
-      (:required (call ai-question-choice-required))
-      (entry "additionalProperties" false)
     )
   )
-)
-
-(fn-expr _ ai-question-required (list JSON)
-  (item "question")
-  (item "context")
-  (item "choices")
-)
-
-(fn-expr _ ai-question-choice-required (list JSON)
-  (item "label")
-  (item "detail")
 )
 
 (fn-expr _ ai-question-description _

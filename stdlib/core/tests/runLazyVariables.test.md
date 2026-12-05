@@ -3159,3 +3159,59 @@ Exception: Property "request" is read from Layout?, which may be null; unwrap it
         (lazy request (. found request))
                       ^^^^^^^^^^^^^^^^^
 ```
+
+### A lazy local declared in a loop of a yielding function resets its flag each turn
+
+```brix
+(prop _ count Int (= 0))
+
+(fn-do _ make-item String
+  (param x String)
+  (+= count 1)
+  (return (str "v" count ":" x))
+)
+
+(fn-expr _ with-scope (list String)
+  (param items (list String))
+  (case-each (in piece items (when (> (. piece length) 0)))
+    (scope (if-expr (call (. whole ends-with) "\n") whole (str whole "\n"))
+      (lazy whole (call make-item piece))
+    )
+  )
+)
+
+(fn-do _ yield-loop (stream String)
+  (param items (list String))
+  (for (in item items)
+    (if (== item "twice")
+      (yield label)
+    )
+    (yield label)
+    (lazy label (call make-item item))
+  )
+)
+
+(main
+  (for (in s (call with-scope (list "a" "" "b\n" "c")))
+    (print (call (. s trim)))
+  )
+  (print (str "count1=" count))
+  (for (in s (call yield-loop (list "twice" "once" "twice")))
+    (print s)
+  )
+  (print (str "count2=" count))
+)
+```
+
+```output
+v1:a
+v2:b
+v3:c
+count1=3
+v4:twice
+v4:twice
+v5:once
+v6:twice
+v6:twice
+count2=6
+```

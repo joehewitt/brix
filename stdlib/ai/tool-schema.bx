@@ -1,0 +1,91 @@
+(import /data/json)
+
+(fn-expr + schema-object JSON
+  (param properties (map String JSON))
+  (param required (? (list String)) (= null))
+  (param additional-properties (? Bool) (= false))
+  (call (of Map String JSON)
+    (block
+      (:type "object")
+      (:properties properties)
+      (:required (if-expr (!= required null) (call (of List JSON) (in (as each JSON) required)) (call (of List JSON) (in (as each JSON) (. properties keys)))))
+      (entry? "additionalProperties" additional-properties)
+    )
+  )
+)
+
+(fn-expr + schema-type JSON
+  (param kind String)
+  (param nullable Bool (= false))
+  (if-expr nullable (as (call (of List JSON) (in (as each JSON) (list kind "null"))) JSON) (as kind JSON))
+)
+
+(fn-expr + schema-field JSON
+  (param kind String)
+  (param description (? String) (= null))
+  (param nullable Bool (= false))
+  (call (of Map String JSON)
+    (block
+      (:type (call schema-type kind nullable))
+      (entry? "description" description)
+    )
+  )
+)
+
+(fn-expr + schema-string JSON
+  (param description (? String) (= null))
+  (param nullable Bool (= false))
+  (call schema-field "string" description nullable)
+)
+
+(fn-expr + schema-int JSON
+  (param description (? String) (= null))
+  (param nullable Bool (= false))
+  (call schema-field "integer" description nullable)
+)
+
+(fn-expr + schema-number JSON
+  (param description (? String) (= null))
+  (param nullable Bool (= false))
+  (call schema-field "number" description nullable)
+)
+
+(fn-expr + schema-bool JSON
+  (param description (? String) (= null))
+  (param nullable Bool (= false))
+  (call schema-field "boolean" description nullable)
+)
+
+(fn-expr + schema-enum JSON
+  (param values (list String))
+  (param description (? String) (= null))
+  (param nullable Bool (= false))
+  (call (of Map String JSON)
+    (block
+      (:type (call schema-type "string" nullable))
+      (:enum (if-expr nullable (++ choices (list (as null JSON))) choices))
+      (entry? "description" description)
+    )
+  )
+  (where
+    (lazy choices (call (of List JSON) (in (as each JSON) values)))
+  )
+)
+
+(fn-expr + schema-array JSON
+  (param items JSON)
+  (param description (? String) (= null))
+  (call (of Map String JSON)
+    (block
+      (:type "array")
+      (entry? "description" description)
+      (:items items)
+    )
+  )
+)
+
+(fn-expr + schema-string-array JSON
+  (param description (? String) (= null))
+  (param item-description (? String) (= null))
+  (call schema-array (call schema-string item-description) description)
+)

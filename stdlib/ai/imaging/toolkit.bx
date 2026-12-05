@@ -3,6 +3,7 @@
 (import /ai/images)
 (import /ai/media)
 (import /ai/model)
+(import /ai/tool-schema)
 (import /data/json)
 (import /math)
 (import /stream/aggregate)
@@ -490,17 +491,14 @@
   (param has-styles _ (= false))
   (param has-objects _ (= false))
   (let properties (call ai-image-properties))
-  (let required (call ai-image-required))
   (if levels
     (= ([] properties "quality") (call ai-image-quality-schema levels))
-    (+= required "quality")
   )
   (if has-styles
     (= ([] properties "style")
-      (call (of Map String JSON)
+      (call schema-string
         (block
-          (:type "string")
-          (:description
+          (arg
             (paragraph
               (str "The look of these images, which the app adds to prompt and remembers with them. " ai-image-default " follows the app: the style the user attached to their message, or else the style of the images you change. " ai-image-unstyled " draws them with no style. Otherwise pass the ID of a saved style, or a short name for a look the user asks for that isn't saved, described in style_description.")
             )
@@ -509,84 +507,65 @@
       )
     )
     (= ([] properties "style_description")
-      (call (of Map String JSON)
+      (call schema-string
         (block
-          (:type (call (of List JSON) (in each (list "string" "null"))))
-          (:description
+          (arg
             (paragraph
               "When style names a look that isn't saved, the look alone in one to three sentences: medium, technique, palette, lighting, texture, line, and mood. Otherwise null."
             )
           )
+          (arg true)
         )
       )
     )
-    (+= required "style")
-    (+= required "style_description")
   )
   (if has-objects
     (= ([] properties "object")
-      (call (of Map String JSON)
+      (call schema-string
         (block
-          (:type (call (of List JSON) (in each (list "string" "null"))))
-          (:description
+          (arg
             (paragraph
               "The ID of an existing image in this chat to add a new revision to, or null to start a new image."
             )
           )
+          (arg true)
         )
       )
     )
     (= ([] properties "title")
-      (call (of Map String JSON)
+      (call schema-string
         (block
-          (:type (call (of List JSON) (in each (list "string" "null"))))
-          (:description
+          (arg
             (paragraph
               "Short two to five word title for a new image, or null to keep an existing image's title."
             )
           )
+          (arg true)
         )
       )
     )
-    (+= required "object")
-    (+= required "title")
   )
-  (let parameters
-    (call (of Map String JSON)
-      (block
-        (:type "object")
-        (:properties properties)
-        (:required required)
-        (entry "additionalProperties" false)
-      )
-    )
-  )
-  (return (call AITool ai-image-tool-name (call ai-image-tool-description) parameters))
+  (return (call AITool ai-image-tool-name (call ai-image-tool-description) (call schema-object properties)))
 )
 
 (fn-expr + ai-image-quality-schema JSON
   (param levels (list AIImageLevel))
-  (call (of Map String JSON)
+  (call schema-enum
     (block
-      (:type "string")
-      (:enum names)
-      (:description
+      (arg (++ (list ai-image-default) (call (of List String) (in (. each name) levels))))
+      (arg
         (paragraph
           "How much care, time, and cost go into the images, from the cheapest to the best. default follows the user's setting; use another value only when the user asks for a different quality."
         )
       )
     )
   )
-  (where
-    (lazy names (call (of List JSON) (in each (++ (list ai-image-default) (call (of List String) (in (. each name) levels))))))
-  )
 )
 
 (fn-expr + ai-reply-schema JSON
-  (call (of Map String JSON)
+  (call schema-string
     (block
-      (:type "string")
-      (:description
+      (arg
         (paragraph
           "A short, natural sentence to the user about what you are making, as a collaborator would say it. The user sees it while they wait."
         )
@@ -604,26 +583,16 @@
       )
     )
     (lazy parameters
-      (call (of Map String JSON)
+      (call schema-object
         (block
-          (:type "object")
-          (:properties
+          (arg
             (call (of Map String JSON)
               (block
                 (:reply (call ai-reply-schema))
-                (:image
-                  (call (of Map String JSON)
-                    (block
-                      (:type "string")
-                      (:description "The ID of the quick draft to make full size")
-                    )
-                  )
-                )
+                (:image (call schema-string "The ID of the quick draft to make full size"))
               )
             )
           )
-          (:required (call (of List JSON) (in each (list ai-reply-argument "image"))))
-          (entry "additionalProperties" false)
         )
       )
     )
@@ -639,25 +608,15 @@
       )
     )
     (lazy parameters
-      (call (of Map String JSON)
+      (call schema-object
         (block
-          (:type "object")
-          (:properties
+          (arg
             (call (of Map String JSON)
               (block
-                (:image
-                  (call (of Map String JSON)
-                    (block
-                      (:type "string")
-                      (:description "The ID of the image to look at")
-                    )
-                  )
-                )
+                (:image (call schema-string "The ID of the image to look at"))
               )
             )
           )
-          (:required (call (of List JSON) (list (as "image" JSON))))
-          (entry "additionalProperties" false)
         )
       )
     )
@@ -855,34 +814,12 @@
   (call (of Map String JSON)
     (block
       (:reply (call ai-reply-schema))
-      (:prompt
-        (call (of Map String JSON)
-          (block
-            (:type "string")
-            (:description "What the image should show, or how to change the given images")
-          )
-        )
-      )
-      (:images
-        (call (of Map String JSON)
-          (block
-            (:type "array")
-            (:items
-              (call (of Map String JSON)
-                (block
-                  (:type "string")
-                )
-              )
-            )
-            (:description "IDs of earlier or attached images to edit or draw from, or an empty list")
-          )
-        )
-      )
+      (:prompt (call schema-string "What the image should show, or how to change the given images"))
+      (:images (call schema-string-array "IDs of earlier or attached images to edit or draw from, or an empty list"))
       (:count
-        (call (of Map String JSON)
+        (call schema-int
           (block
-            (:type "integer")
-            (:description
+            (arg
               (paragraph
                 (str "How many variations to make, or 1 for a single image. Up to " ai-image-quick-limit " when quick, else up to " ai-image-full-limit ".")
               )
@@ -891,10 +828,9 @@
         )
       )
       (:quick
-        (call (of Map String JSON)
+        (call schema-bool
           (block
-            (:type "boolean")
-            (:description
+            (arg
               (paragraph
                 "Draw every variation as a small draft on one sheet in a single request: much cheaper and faster, at lower resolution. The user can ask for any draft at full size later. Use it for many variations or rough options to choose from; leave it false for a few finished images."
               )
@@ -903,17 +839,9 @@
         )
       )
       (:directions
-        (call (of Map String JSON)
+        (call schema-string-array
           (block
-            (:type "array")
-            (:items
-              (call (of Map String JSON)
-                (block
-                  (:type "string")
-                )
-              )
-            )
-            (:description
+            (arg
               (paragraph
                 "One short note per variation on how it differs, such as “at dusk” or “seen from above”, or an empty list to let them vary freely"
               )
@@ -922,11 +850,10 @@
         )
       )
       (:shape
-        (call (of Map String JSON)
+        (call schema-enum
           (block
-            (:type "string")
-            (:enum (call (of List JSON) (in each ai-image-shapes)))
-            (:description
+            (arg ai-image-shapes)
+            (arg
               (paragraph
                 "The image's shape. default follows the user's setting for new images and keeps the shape of images you change; use another value only when the user asks for one. auto lets the image model decide."
               )
@@ -935,11 +862,10 @@
         )
       )
       (:background
-        (call (of Map String JSON)
+        (call schema-enum
           (block
-            (:type "string")
-            (:enum (call (of List JSON) (in each ai-image-backgrounds)))
-            (:description
+            (arg ai-image-backgrounds)
+            (arg
               (paragraph
                 "transparent for artwork meant to sit on other things, such as logos, icons, stickers, and cutouts, and when changing a transparent image; opaque for a full scene; auto lets the image model decide. Only transparent makes a real transparent background; asking for one in prompt alone gets a painted checkerboard."
               )
@@ -949,17 +875,6 @@
       )
     )
   )
-)
-
-(fn-expr _ ai-image-required (list JSON)
-  (item ai-reply-argument)
-  (item "prompt")
-  (item "images")
-  (item "count")
-  (item "quick")
-  (item "directions")
-  (item "shape")
-  (item "background")
 )
 
 (fn-do _ ai-draft-index (? Index)

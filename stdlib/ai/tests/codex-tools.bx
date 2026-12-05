@@ -1,0 +1,107 @@
+(import /ai)
+(import /ai/codex/tools)
+(import /ai/codex/wire)
+(import /data/json)
+(import /test)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-expr + tests TestRender
+  (header (call test "Codex Command Unwrapping"))
+  (tuple "ls -la" (call title "/bin/zsh -lc 'ls -la'"))
+  (tuple "rg -n 'foo' src" (call title "/bin/zsh -lc \"rg -n 'foo' src\""))
+  (tuple "echo \"\$HOME\" \\n" (call title "/bin/zsh -lc \"echo \\\"\\\$HOME\\\" \\\\n\""))
+  (tuple "echo 'a'!" (call title "/bin/zsh -lc \"echo 'a'\"'!'"))
+  (tuple "pwd" (call title "/bin/bash -c pwd"))
+  (tuple "cd brix …" (call title "/bin/zsh -lc 'cd brix\nls'"))
+  (tuple "git status" (call title "git status"))
+  (tuple "bash -c echo hi" (call title "bash -c echo hi"))
+  (tuple "/bin/zsh -lc 'unfinished" (call title "/bin/zsh -lc 'unfinished"))
+  (tuple "rg 'x'" (call input "/bin/zsh -lc \"rg 'x'\""))
+  (blank)
+  (header (call test "Codex Command Action Titles"))
+  (tuple "Read tools.bx" (call title "/bin/zsh -lc \"sed -n '1,80p' tools.bx\"" (list (call read "tools.bx"))))
+  (tuple "Read a.bx, b.bx" (call title "/bin/zsh -lc 'cat a.bx b.bx'" (list (call read "a.bx") (call read "b.bx"))))
+  (tuple "Search for “foo” in src" (call title "/bin/zsh -lc 'rg foo src'" (list (call search "foo" "src"))))
+  (tuple "Search for “foo”" (call title "/bin/zsh -lc 'rg foo .'" (list (call search "foo" "."))))
+  (tuple "List src" (call title "/bin/zsh -lc 'ls src'" (list (call listing "src"))))
+  (tuple "List files" (call title "/bin/zsh -lc 'rg --files'" (list (call listing null))))
+  (tuple "List src, read a.bx" (call title "/bin/zsh -lc 'ls src && cat a.bx'" (list (call listing "src") (call read "a.bx"))))
+  (tuple "make test" (call title "/bin/zsh -lc 'make test'" (list (call unknown))))
+  (tuple "cat a.bx && make" (call title "/bin/zsh -lc 'cat a.bx && make'" (list (call read "a.bx") (call unknown))))
+)
+
+(fn-expr _ title String
+  (param command String)
+  (param actions (list JSON) (= (call (of List JSON))))
+  (?? (call codex-tool-title (call command-call command actions)) "")
+)
+
+(fn-expr _ input String
+  (param command String)
+  (?? (call codex-tool-input (call command-call command (call (of List JSON)))) "")
+)
+
+(fn-expr _ command-call AIToolCallPart
+  (param command String)
+  (param actions (list JSON))
+  (call AIToolCallPart "call" "call" codex-command-tool arguments)
+  (where
+    (lazy arguments
+      (call (of Map String JSON)
+        (block
+          (:command command)
+          (:actions actions)
+        )
+      )
+    )
+  )
+)
+
+(fn-expr _ read JSON
+  (param name String)
+  (call (of Map String JSON)
+    (block
+      (:type "read")
+      (:command (str "cat " name))
+      (:name name)
+      (:path (str "/work/" name))
+    )
+  )
+)
+
+(fn-expr _ search JSON
+  (param query String)
+  (param path String)
+  (call (of Map String JSON)
+    (block
+      (:type "search")
+      (:command (str "rg " query))
+      (:query query)
+      (:path path)
+    )
+  )
+)
+
+(fn-expr _ listing JSON
+  (param path (? String))
+  (call (of Map String JSON)
+    (block
+      (:type "listFiles")
+      (:command "ls")
+      (:path? path)
+    )
+  )
+)
+
+(fn-expr _ unknown JSON
+  (call (of Map String JSON)
+    (block
+      (:type "unknown")
+      (:command "make")
+    )
+  )
+)

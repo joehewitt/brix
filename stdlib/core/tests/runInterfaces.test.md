@@ -8661,3 +8661,113 @@ default
 child
 stored
 ```
+
+### An interface method with an optional tuple parameter defaulting to null receives explicit, omitted, present, and absent values.
+
+```brix
+(main
+  (let host Host (call Impl))
+  (call (. host edit-file) "a.bx" (call Jump 1))
+  (call (. host edit-file) "b.bx")
+  (let present (? Jump) (call Jump 2))
+  (let absent (? Jump) null)
+  (call (. host edit-file) "c.bx" present)
+  (call (. host edit-file) "d.bx" absent)
+)
+
+(type + Jump (is Tuple)
+  (prop + line Size)
+)
+
+(type + Host (is Interface)
+  (fn-do + edit-file _
+    (param path String)
+    (param jump (? Jump) (= null))
+  )
+)
+
+(type + Impl
+  (implements Host)
+  (fn-do + edit-file _
+    (param path String)
+    (param jump (? Jump) (= null))
+    (if jump
+      (print (str path ":" (. jump line)))
+      (else
+        (print (str path ":none"))
+      )
+    )
+  )
+)
+```
+
+```output
+a.bx:1
+b.bx:none
+c.bx:2
+d.bx:none
+```
+
+### An interface method with non-literal and computed defaults reaches and evaluates them when omitted or given an absent optional.
+
+```brix
+(main
+  (let host Host (call Impl))
+  (let present (? Jump) (call Jump 2))
+  (let absent (? Jump) null)
+  (call (. host jump-or-default))
+  (call (. host jump-or-default) present)
+  (call (. host jump-or-default) absent)
+  (call (. host with-defaults))
+)
+
+(type + Jump (is Tuple)
+  (prop + line Size)
+)
+
+(type + Mode (is String)
+  (variant slow (= "slow"))
+  (variant fast (= "fast"))
+)
+
+(fn-expr _ default-jump Jump
+  (call Jump 99)
+)
+
+(type + Host (is Interface)
+  (fn-do + jump-or-default _
+    (param jump (? Jump) (= (call Jump 9)))
+  )
+  (fn-do + with-defaults _
+    (param jump Jump (= (call default-jump)))
+    (param delta Int (= -1))
+    (param mode Mode (= (. Mode fast)))
+  )
+)
+
+(type + Impl
+  (implements Host)
+  (fn-do + jump-or-default _
+    (param jump (? Jump))
+    (if jump
+      (print (str "jump:" (. jump line)))
+      (else
+        (print "jump:none")
+      )
+    )
+  )
+  (fn-do + with-defaults _
+    (param jump Jump)
+    (param delta Int)
+    (param mode Mode)
+    (print (str (. jump line) ":" delta ":" (if-expr (== mode (. Mode fast)) "fast" "slow")))
+  )
+)
+```
+
+```output
+jump:9
+jump:2
+jump:9
+99:-1:fast
+```

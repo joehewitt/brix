@@ -13,6 +13,7 @@
   (call (. cases run) resume-tests)
   (= cases (call (. cases then) "Codex Wire Replay Input" replay-input-tests))
   (= cases (call (. cases then) "Codex Wire Marks" mark-tests))
+  (= cases (call (. cases then) "Codex Wire Reasoning" reasoning-tests))
   (return cases)
 )
 
@@ -72,6 +73,101 @@
   (let part (call codex-mark-part (call CodexMark (call CodexPoint "thread-1" "turn-1") null "1234") "gpt"))
   (call (. t expect) "a mark keeps its basis" "1234" (?? (?. (call codex-part-mark part) basis) ""))
   (return t)
+)
+
+(fn-do _ reasoning-tests TestCase (?! AIError)
+  (param t TestCase)
+  (let decoder (call CodexDecoder))
+  (let reply (call AIReply))
+  (call apply-all reply (call (. decoder open) "thread-1" "gpt"))
+  (call apply-all reply (call (. decoder decode) "item/started" (call item-params (call reasoning-item "rs" (call (of List JSON)) (call (of List JSON))))))
+  (call apply-all reply (call (. decoder decode) "item/reasoning/summaryTextDelta" (call summary-delta "rs" 0 "**Planning the fix")))
+  (call (. t expect) "a heading that is still arriving titles its part" "rs: Planning the fix |  (titled)" (call reasoning-summary reply))
+  (blank)
+  (call apply-all reply (call (. decoder decode) "item/reasoning/summaryTextDelta" (call summary-delta "rs" 0 "**\n\nRead the tests first.")))
+  (call apply-all reply (call (. decoder decode) "item/reasoning/summaryTextDelta" (call summary-delta "rs" 1 "**Inspecting the store**")))
+  (call (. t expect)
+    (block
+      (arg "each summary section streams into a titled part of its own")
+      (arg "rs: Planning the fix | Read the tests first. (titled), rs:1: Inspecting the store |  (titled)")
+      (arg (call reasoning-summary reply))
+    )
+  )
+  (blank)
+  (let summary (list (as "**Planning the fix**\n\nRead the tests first." JSON) (as "**Inspecting the store**" JSON)))
+  (call apply-all reply (call (. decoder decode) "item/completed" (call item-params (call reasoning-item "rs" summary (call (of List JSON))))))
+  (call (. t expect)
+    (block
+      (arg "a completed reasoning keeps one titled part for each section")
+      (arg "rs: Planning the fix | Read the tests first. (titled), rs:1: Inspecting the store |  (titled)")
+      (arg (call reasoning-summary reply))
+    )
+  )
+  (blank)
+  (let raw (call AIReply))
+  (call apply-all raw (call (. decoder decode) "item/started" (call item-params (call reasoning-item "rc" (call (of List JSON)) (call (of List JSON))))))
+  (call apply-all raw (call (. decoder decode) "item/completed" (call item-params (call reasoning-item "rc" (call (of List JSON)) (list (as "Raw thinking" JSON))))))
+  (call (. t expect) "reasoning without a summary is not titled" "rc: Raw thinking | " (call reasoning-summary raw))
+  (return t)
+)
+
+(fn-do _ apply-all _ (?! AIError)
+  (param reply AIReply)
+  (param events (stream AIEvent))
+  (for (in event events)
+    (call (. reply apply) event)
+  )
+)
+
+(fn-expr _ item-params JSON
+  (param item JSON)
+  (call (of Map String JSON)
+    (block
+      (:threadId "thread-1")
+      (:item item)
+    )
+  )
+)
+
+(fn-expr _ reasoning-item JSON
+  (param id String)
+  (param summary (list JSON))
+  (param content (list JSON))
+  (call (of Map String JSON)
+    (block
+      (:type "reasoning")
+      (:id id)
+      (:summary summary)
+      (:content content)
+    )
+  )
+)
+
+(fn-expr _ summary-delta JSON
+  (param id String)
+  (param section Size)
+  (param text String)
+  (call (of Map String JSON)
+    (block
+      (:threadId "thread-1")
+      (:itemId id)
+      (:summaryIndex section)
+      (:delta text)
+    )
+  )
+)
+
+(fn-expr _ reasoning-summary String
+  (param reply AIReply)
+  (call (. ", " join) (in (call reasoning-line (as each AIReasoningPart)) (. reply parts) (when (is each AIReasoningPart))))
+)
+
+(fn-expr _ reasoning-line String
+  (param part AIReasoningPart)
+  (str (. part id) ": " (. titled title) " | " (. titled body) (if-expr (. part is-titled) " (titled)" ""))
+  (where
+    (lazy titled (call ai-reasoning-title (. part text)))
+  )
 )
 
 (fn-expr _ linear (list AIMessage)
