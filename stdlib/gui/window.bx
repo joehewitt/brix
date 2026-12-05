@@ -199,6 +199,7 @@
   (prop _ selected-metal _ (= false))
   (prop _ metal-renderer (? MetalOffscreenRenderer))
   (prop _ metal-surface-reset _ (= false))
+  (prop _ fenced-closes (list WindowFencedClose))
   (prop _ native-artifacts (list Pointer))
   (prop _ native-artifact-registry-changed _ (= false))
   (prop _ native-sync-pass U64)
@@ -574,6 +575,16 @@
   (fn-do + request-clock-frame _
     (param not-before Nanoseconds (= 0ns))
     (call request-render-frame not-before)
+  )
+  (fn-do + close-after-committed-frames _
+    (param item Closable)
+    (let after last-metal-frame-id)
+    (if (or (not metal-renderer) (<= after completed-metal-frame-id))
+      (catch? (call (. item close)))
+      (return)
+    )
+    (+= fenced-closes (call WindowFencedClose item after))
+    (call request-fence-frame)
   )
   (fn-expr + vector-geometry-table _ :get
     (?? (?. app vector-geometry-table) fallback-vector-geometry-table)
@@ -1904,6 +1915,7 @@
       (call C:brixGuiWindowAbortFrame native)
     )
     (= is-rendering false)
+    (call release-fenced-closes)
     (if (or is-render-invalid needs-layout (not (. scroll-resampler is-idle)))
       (call request-render-frame)
       (else-if (. window-clock is-running)
@@ -1916,6 +1928,32 @@
         (call request-raster-settle-frame)
       )
     )
+    (call request-fence-frame)
+  )
+  (fn-do _ release-fenced-closes _
+    (let completed completed-metal-frame-id)
+    (let index Size 0)
+    (while (< index (. fenced-closes length))
+      (let entry ([] fenced-closes index))
+      (if (<= (. entry after) completed)
+        (call (. fenced-closes remove) index)
+        (catch? (call (. entry item close)))
+        (else
+          (+= index 1)
+        )
+      )
+    )
+  )
+  (fn-do _ close-fenced _
+    (for (in entry fenced-closes)
+      (catch? (call (. entry item close)))
+    )
+    (call (. fenced-closes clear))
+  )
+  (fn-do _ request-fence-frame _
+    (return-if (if (or is-rendering (== (. fenced-closes length) 0))))
+    (blank)
+    (call request-render-frame (+ last-frame-target-time last-frame-refresh-interval))
   )
   (fn-do _ request-raster-settle-frame _
     (let scene retained-scene)
@@ -2122,6 +2160,7 @@
       (call (. (!! metal-renderer) close))
       (= metal-renderer null)
     )
+    (call close-fenced)
     (if retained-surface
       (call (. retained-surface close))
       (= retained-surface null)
@@ -4096,6 +4135,15 @@
 )
 
 (type + GuiWindowTextActionCallback (is (c-fn-type Void (param window-pointer Pointer) (param action-kind U32) (param text-pointer (of CPointer Char8)) (param start U32) (param length U32) (param keyed Bool))))
+
+(type _ WindowFencedClose
+  (prop + item Closable)
+  (prop + after I64)
+  (fn-do + This _
+    (param item _)
+    (param after _)
+  )
+)
 
 (type + WindowFrame
   (implements (of Usable Void))
