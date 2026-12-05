@@ -207,7 +207,8 @@
   (prop + waiting (? ChatWaiting) (= null))
   (prop + has-waiting _ (= (!= #waiting null)))
   (prop + is-connected _ (= (?? (?. (. #session document #service access) #is-granted) true)))
-  (prop + is-asking _ (= (and (. #session #is-busy) (?? (?. (. #session document #service tool-access) #is-asking) false))))
+  (prop + asking (? AIAccess) (= (only-if (. #session document #service #asking) (if (. #session #is-busy)))))
+  (prop + is-asking _ (= (!= #asking null)))
   (prop + context (? (fn-type Box)) (= null))
   (prop + can-send-empty _ (= false))
   (prop + prepare-send (? (fn-type ChatPreparedDraft (param draft ChatDraft) (?! Error))) (= null))
@@ -298,7 +299,7 @@
             )
             (if #is-asking
               (<> ChatAccessRequest (• mt 8) (• mb 20)
-                (= access (!! (. #session document #service tool-access)))
+                (= access (!! #asking))
               )
             )
             (<> ChatComposer (id: composer)
