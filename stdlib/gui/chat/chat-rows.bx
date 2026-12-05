@@ -178,6 +178,8 @@
     (let is-internal (and is-user (call chat-message-is-internal message)))
     (let is-silent (and is-assistant (call chat-message-is-silent message)))
     (let has-notice (and is-assistant (call chat-message-has-notice message)))
+    (let has-card (and is-assistant (call chat-message-has-card message)))
+    (let hides-silent (and is-silent (not has-card)))
     (let has-completed-bubble (and is-assistant (call chat-message-has-completed-bubble message)))
     (let hides-internal-reply
       (and
@@ -185,12 +187,12 @@
         is-assistant
         last-was-internal
         (or
-          (and (== (. message finish-reason) null) (not has-notice) (not has-completed-bubble))
+          (and (== (. message finish-reason) null) (not has-notice) (not has-card) (not has-completed-bubble))
           (and (!= (. message finish-reason) null) (== (. message error) null) (not (call chat-message-has-chat-content message)))
         )
       )
     )
-    (if (and (not is-internal) (not is-silent) (not hides-internal-reply))
+    (if (and (not is-internal) (not hides-silent) (not hides-internal-reply))
       (let merges
         (and
           (not splits-replies)
@@ -254,6 +256,9 @@
         (if (== (. extension part-type) ai-chat-notice-part)
           (let notice (call ai-chat-notice-from (. extension data)))
           (return-if true (if (and notice (!= (. notice kind) "wake"))))
+          (else-if (== (. extension part-type) ai-chat-card-part)
+            (return-if true (if (!= (call ai-chat-card-from (. extension data)) null)))
+          )
         )
       )
       (default)
@@ -267,16 +272,32 @@
   (if-expr (> (. row replies length) 0) ([] (. row replies) (- (. row replies length) 1)) (. row message))
 )
 
+(fn-do + chat-reply-visible-parts (list AIMessagePart)
+  (param reply AIChatMessage)
+  (if (and (== (. reply role) (. AIMessageRole assistant)) (call chat-message-is-silent reply))
+    (let visible (call (of List AIMessagePart)))
+    (for (in part (. reply parts))
+      (if (= (| (: extension AIExtensionPart)) part)
+        (if (and (== (. extension part-type) ai-chat-card-part) (!= (call ai-chat-card-from (. extension data)) null))
+          (+= visible part)
+        )
+      )
+    )
+    (return visible)
+  )
+  (return (. reply parts))
+)
+
 (fn-do + chat-row-parts (list AIMessagePart)
   (param row ChatRow)
   (param latest-parts (list AIMessagePart))
   (let ignored latest-parts)
   (if (== (. row replies length) 0)
-    (return (. row message parts))
+    (return (call chat-reply-visible-parts (. row message)))
   )
   (let all (call (of List AIMessagePart)))
   (for (in reply (. row replies))
-    (++= all (. reply parts))
+    (++= all (call chat-reply-visible-parts reply))
   )
   (return all)
 )
@@ -318,6 +339,7 @@
         (and (== (. extension part-type) ai-steer-part) (== (. (call ai-steer-from (. extension data)) status) (. AISteerStatus read)))
         (== (. extension part-type) ai-compaction-part)
         (== (. extension part-type) ai-chat-notice-part)
+        (== (. extension part-type) ai-chat-card-part)
       )
     )
     (default

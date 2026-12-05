@@ -679,6 +679,11 @@
   (> (. (call ai-reply-chat-notices (. message parts)) length) 0)
 )
 
+(fn-expr + chat-message-has-card Bool
+  (param message AIChatMessage)
+  (> (. (call ai-reply-chat-cards (. message parts)) length) 0)
+)
+
 (fn-expr + chat-transcript _ (?! AIError)
   (param chat AIChat)
   (param branch-id String)
@@ -778,11 +783,16 @@
   (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-chat-notice-part))
 )
 
-(fn-expr _ chat-part-is-ui-only Bool
+(fn-expr + chat-part-is-card Bool
+  (param part AIMessagePart)
+  (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-chat-card-part))
+)
+
+(fn-expr + chat-part-is-ui-only Bool
   (param part AIMessagePart)
   (match part
     (case (: extension AIExtensionPart)
-      (or (== (. extension part-type) ai-internal-turn-part) (== (. extension part-type) ai-silent-turn-part) (== (. extension part-type) ai-turn-diff-part) (== (. extension part-type) ai-merge-diff-part) (== (. extension part-type) ai-chat-notice-part))
+      (or (== (. extension part-type) ai-internal-turn-part) (== (. extension part-type) ai-silent-turn-part) (== (. extension part-type) ai-turn-diff-part) (== (. extension part-type) ai-merge-diff-part) (== (. extension part-type) ai-chat-notice-part) (== (. extension part-type) ai-chat-card-part))
     )
     (default
       false

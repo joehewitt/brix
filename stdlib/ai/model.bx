@@ -11,6 +11,7 @@
 (prop + ai-turn-diff-part _ (= "turn-diff"))
 (prop + ai-merge-diff-part _ (= "merge-diff"))
 (prop + ai-chat-notice-part _ (= "chat-notice"))
+(prop + ai-chat-card-part _ (= "chat-card"))
 
 (type + AISteerStatus (is Union)
   (variant queued)
@@ -303,6 +304,46 @@
         (let notice (call ai-chat-notice-from (. extension data)))
         (if notice
           (+= found notice)
+        )
+      )
+    )
+  )
+  (return found)
+)
+
+(fn-expr + ai-chat-card-json JSON
+  (param card String)
+  (call (of Map String JSON)
+    (block
+      (entry "card" card)
+    )
+  )
+)
+
+(fn-do + ai-chat-card-from (? String)
+  (param data JSON)
+  (let fields (catch? (call (. (call JSONReader "chat-card" data) object))))
+  (return-if null (if (not fields)))
+  (let card (catch? (call (. ([] fields "card") string))))
+  (return-if null (if (or (not card) (== (. (call (. card trim)) length) 0))))
+  (return card)
+)
+
+(fn-expr + ai-chat-card-part-of AIExtensionPart
+  (param id String)
+  (param card String)
+  (call AIExtensionPart id "" ai-chat-card-part (call ai-chat-card-json card))
+)
+
+(fn-do + ai-reply-chat-cards (list String)
+  (param parts (list AIMessagePart))
+  (let found (call (of List String)))
+  (for (in part parts)
+    (if (= (| (: extension AIExtensionPart)) part)
+      (if (== (. extension part-type) ai-chat-card-part)
+        (let card (call ai-chat-card-from (. extension data)))
+        (if card
+          (+= found card)
         )
       )
     )

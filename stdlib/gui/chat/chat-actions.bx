@@ -73,7 +73,7 @@
   (prop + is-spaced-user _ (= (and #is-user (not #is-chat))))
   (prop + is-shown _ (= false))
   (prop + diff (? AITurnDiff) (= null))
-  (prop + copy-text _ (= (call chat-copy-text (?? #parts (. #message #parts)))))
+  (prop + copy-text _ (= (call chat-copy-text (?? #parts (call chat-message-copy-parts #message)) #mode)))
   (prop + is-stopped _ (= (== (. #message #finish-reason) (. AIFinishReason cancellation))))
   (event + diff-chosen AITurnDiff)
   (blank)
@@ -130,8 +130,15 @@
   )
 )
 
+(fn-expr _ chat-message-copy-parts (list AIMessagePart)
+  (param message AIChatMessage)
+  (if-expr (and (== (. message role) (. AIMessageRole assistant)) (call chat-message-is-silent message)) (call (of List AIMessagePart)) (. message parts))
+)
+
 (fn-do + chat-copy-text String
   (param parts (list AIMessagePart))
+  (param mode ChatMode (= (. ChatMode coding)))
+  (let is-chat (== mode (. ChatMode chat)))
   (let texts (call (of List String)))
   (for (in part parts)
     (let said (call chat-said-text part))
@@ -141,7 +148,7 @@
         (+= texts trimmed)
       )
       (else-if (= (| (: reasoning AIReasoningPart)) part)
-        (if (. reasoning is-update)
+        (if (and (not is-chat) (. reasoning is-update))
           (let trimmed (call (. reasoning text trim)))
           (if (> (. trimmed length) 0)
             (+= texts trimmed)
