@@ -182,9 +182,11 @@
     ; read: each part that reads past the end of its buffer asks it for more and goes on with what
     ; it gives. The stream then commits where the pattern ended, or where it started, and how far it
     ; read. A match whose last arm can fail is optional, and holds nothing where no arm passed. One
-    ; whose last arm raises panics. The match `if` or `while` tests a pattern with gives what its
-    ; arm gives, and false where no arm passed. Each name the pattern captures has its place while
-    ; the arms are emitted. A helper the type pass planned is kept for the values it makes. A match
+    ; whose last arm raises panics. Its arms give what it holds, converted as the type pass recorded,
+    ; which may not be what a lone arm gives; a match returned as an optional holds what its arms
+    ; give even where its last arm always passes. The match `if` or `while` tests a pattern with
+    ; gives what its arm gives, and false where no arm passed. Each name the pattern captures has its
+    ; place while the arms are emitted. A helper the type pass planned is kept for the values it makes. A match
     ; on a String or an array makes its stream inside an allocation scope of the task's parse
     ; region, and gives the region back to where it stood once the match ends.
     (let nothing (call make-operand .operand-void 0))
@@ -202,7 +204,7 @@
     (lazy mistyped (and (not is-statement) (!= (call (. facts node-type) (. unit reading) id) type)))
     (let always (call stream-always-passes pattern))
     (let opens (== (call (. facts plan-of) (. unit reading) matched) .plan-open))
-    (let result (call (. facts node-type) (. unit reading) pattern))
+    (let result (if-expr (or is-statement opens always) (call (. facts node-type) (. unit reading) pattern) (call (. types optional-inner) type)))
     (if (== result no-type)
       (call refuse .refused-expression matched)
       (return (call Typed nothing no-type))
@@ -258,7 +260,7 @@
     (let given (call attempt-arms matched pattern result run (!= made no-fact) commits failed false))
     (if is-statement
       (call jump done)
-      (else-if (or always opens)
+      (else-if (or opens (== type result))
         (call arrive matched (. given operand) done slot)
       )
       (else

@@ -14439,6 +14439,70 @@ unknown
 other
 ```
 
+### The lone arm of a returned match gives what the function's optional holds, converted from what the arm gives.
+
+```brix
+(main
+  (print (call scaled "12"))
+  (print (call scaled "x"))
+  (print (call widened "12"))
+)
+
+(fn-expr _ scaled (? Foo)
+  (param text String)
+  (match? text
+    (~ (seq (: number (of \num U32)) (! .))
+      (* number 1bar)
+    )
+  )
+)
+
+(fn-expr _ widened (? I64)
+  (param text String)
+  (match? text
+    (~ (seq (: number (of \num U32)) (! .))
+      number
+    )
+  )
+)
+
+(blank)
+(type-line + Foo (alias foo) (is F64))
+(type-line + Bar (alias bar) (is 1000foo))
+```
+
+```output
+12000
+unknown
+12
+```
+
+### A returned match whose last arm always passes gives the function's optional the value its arms give.
+
+```brix
+(main
+  (print (call number-or-seven "12"))
+  (print (call number-or-seven "x"))
+)
+
+(fn-expr _ number-or-seven (? I64)
+  (param text String)
+  (match text
+    (~ (seq (: number (of \num U32)) (! .))
+      number
+    )
+    (default
+      (inline 7)
+    )
+  )
+)
+```
+
+```output
+12
+7
+```
+
 ### Arms that state no type give their text, also where an arm ends in an optional call of such a rule.
 
 ```brix
