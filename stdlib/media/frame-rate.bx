@@ -1,0 +1,52 @@
+(import /time/flicks)
+(blank)
+(prop _ flicks-per-second I64 (= 705600000))
+
+(type + FrameRate (is Tuple)
+  (prop + numerator I64)
+  (prop + denominator I64)
+  (fn-expr + time-of Flicks
+    (param index I64)
+    (as (+ (* (/ index numerator) per) (call flicks-ceiling-div scaled numerator)) Flicks)
+    (where
+      (lazy per (* denominator flicks-per-second))
+      (lazy scaled (* (% index numerator) per))
+    )
+  )
+  (fn-expr + index-at I64
+    (param time Flicks)
+    (+ (* whole numerator) (call flicks-floor-div (* (- ticks (* whole per)) numerator) per))
+    (where
+      (lazy ticks (as time I64))
+      (lazy per (* denominator flicks-per-second))
+      (lazy whole (call flicks-floor-div ticks per))
+    )
+  )
+  (fn-expr + frame-duration Flicks :get
+    (call time-of 1)
+  )
+  (fn-expr + per-second F64 :get
+    (/ (as numerator F64) (as denominator F64))
+  )
+  (fn-to-expr + String
+    (if-expr (== denominator 1) (str numerator) (str numerator "/" denominator))
+  )
+)
+
+(fn-expr _ flicks-floor-div I64
+  (param value I64)
+  (param divisor I64)
+  (if-expr (and (!= (% value divisor) 0) (!= (< value 0) (< divisor 0))) (- quotient 1) quotient)
+  (where
+    (lazy quotient (/ value divisor))
+  )
+)
+
+(fn-expr _ flicks-ceiling-div I64
+  (param value I64)
+  (param divisor I64)
+  (if-expr (and (!= (% value divisor) 0) (== (< value 0) (< divisor 0))) (+ quotient 1) quotient)
+  (where
+    (lazy quotient (/ value divisor))
+  )
+)

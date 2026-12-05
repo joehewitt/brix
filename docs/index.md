@@ -120,7 +120,7 @@ does.
 | `math`, `units` | Math functions, easing, and distance units |
 | `regex` | Regular expressions |
 | `crypto` | Digests, ChaCha20-Poly1305, SRP and random bytes |
-| `media` | Audio output, mixing, synthesis and WAV files |
+| `media` | Audio output, mixing, synthesis, WAV files, and reading and playing video |
 | `git` | Reading and changing Git repositories |
 | `script` | An embeddable expression language: parsing, evaluating, solving and rewriting |
 | `code` | Code documents: text, syntax, folding and search |
