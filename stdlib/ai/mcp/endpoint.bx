@@ -20,6 +20,8 @@
 (prop _ mcp-meta-version _ (= "io.modelcontextprotocol/protocolVersion"))
 (prop _ mcp-meta-capabilities _ (= "io.modelcontextprotocol/clientCapabilities"))
 
+(type + MCPToolsFilter (is (fn-type (list MCPTool) (param headers (list HTTPHeader)))))
+
 (type + MCPService
   (fn-do + call-tool MCPToolResult (?! Error)
     (param call MCPToolCall)
@@ -38,6 +40,7 @@
   (prop + instructions (? String))
   (prop + service _ (= (call MCPService)))
   (prop + tools (list MCPTool))
+  (prop + tools-for (? MCPToolsFilter) (= null))
   (prop + allowed-origins (list String))
   (prop + cache-ttl Milliseconds (= 0ms))
   (prop + results (? MCPResultLog))
@@ -280,7 +283,7 @@
           (call discover-result)
         )
         (case "tools/list"
-          (call tools-list-result)
+          (call tools-list-result headers)
         )
         (case "tools/call"
           (call tools-call-result rpc headers updates)
@@ -344,17 +347,18 @@
       )
     )
   )
-  (fn-expr _ tools-list-result (map String JSON)
-    (call cacheable fields)
-    (where
-      (lazy fields
-        (call (of Map String JSON)
-          (block
-            (:tools (in (. each json) tools))
-          )
+  (fn-do _ tools-list-result (map String JSON)
+    (param headers (list HTTPHeader))
+    (let filter tools-for)
+    (let listed (if-expr filter (call filter headers) tools))
+    (let fields
+      (call (of Map String JSON)
+        (block
+          (:tools (in (. each json) listed))
         )
       )
     )
+    (return (call cacheable fields (if-expr filter "private" "public")))
   )
   (fn-do _ tools-call-result (map String JSON) (?! JSONRPCError)
     (param rpc JSONRPCRequest)
@@ -405,10 +409,11 @@
   )
   (fn-do _ cacheable (map String JSON)
     (param fields (map String JSON))
+    (param scope String (= "public"))
     (return-if fields (if (not stamps-results)))
     (blank)
     (= ([] fields "ttlMs") (as cache-ttl Int))
-    (= ([] fields "cacheScope") "public")
+    (= ([] fields "cacheScope") scope)
     (return (call complete fields))
   )
   (fn-do _ complete (map String JSON)
