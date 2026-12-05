@@ -457,6 +457,28 @@
   (let named (catch (call (. document choose-persona) (?. persona name) (?. persona id))))
 )
 
+(fn-do + chat-start-settle _
+  (param start ChatStart)
+  (param personas ChatPersonas)
+  (param document AIChatDocument)
+  (param services (list AIChatService))
+  (param setup ChatSetup)
+  (let based (call (. personas named) (. start based-on)))
+  (let fallback (. document service))
+  (let wanted (call chat-setup-resolved setup (call chat-setup-service setup services fallback)))
+  (let matches (if-expr based (== (call chat-setup-resolved (. based setup) (call chat-setup-service (. based setup) services fallback)) wanted) false))
+  (let kept (if-expr based setup (call chat-setup-instructed setup "")))
+  (= (. start pick) (call ChatPick (only-if (. start based-on) (if matches)) kept))
+  (call chat-start-apply document services kept (call (. personas named) (. start pick persona)))
+)
+
+(fn-do + chat-choice-setup ChatSetup
+  (param service AIChatService)
+  (param choice AIModelChoice)
+  (let setup (call ChatSetup (. service id) (. choice model) (. choice effort) chat-default-canvas "" (. choice speed) (. choice permission)))
+  (return (call chat-setup-resolved setup service))
+)
+
 (fn-do + resolve-chat-escalation ChatEscalationChoice (?! Error)
   (param personas ChatPersonas)
   (param explicit (? String))

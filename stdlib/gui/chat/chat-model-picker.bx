@@ -16,14 +16,6 @@
 
 (style-extend GUIDefaultTheme
   (using GUIMetrics)
-  (rule chat-picker-panel (• bg gui-panel-color)
-    (= corner-radius 12)
-    (= border-color gui-border-color)
-    (= border-width 1)
-    (= overflow-x (. ScrollOverflow clip))
-    (= overflow-y (. ScrollOverflow clip))
-  )
-  (blank)
   (rule chat-picker-popover (• bg gui-panel-color) (• p 0) (• w 600)
     (= shape null)
     (= corner-radius 14)
@@ -127,6 +119,12 @@
     (blank)
     (when-style #is-on
       (• bg gui-pressed-color)
+    )
+    (blank)
+    (when-style (not #is-enabled)
+      (• bg transparent)
+      (= opacity 1%%)
+      (= cursor (. CursorStyle arrow))
     )
     (blank)
     (rule button-content
@@ -329,11 +327,15 @@
   (prop + setup ChatSetup)
   (prop + services (list AIChatService))
   (prop + service _ (= (call chat-setup-service #setup #services ([] #services 0))))
+  (prop + opens-above _ (= false))
+  (prop + is-locked _ (= false))
+  (prop + locked-tip _ (= "A chat keeps the model it began with"))
   (event + changed ChatSetup)
   (content
     (<> This (• flex-row) (• items-center) (• shrink 1) (• min-w 0)
       (<> Button (id: chip) (• chat-model-chip)
         (= is-on (. picker #is-open))
+        (= is-enabled (not #is-locked))
         (= action (=> () :do (call toggle)))
         (<> Box (slot: leading) (• flex-row) (• items-center) (• flex 1) (• min-w 0)
           (<> ChatServiceIcon (• chat-model-chip-icon)
@@ -348,8 +350,14 @@
             )
           )
         )
+        (if #is-locked
+          (<> Tooltip
+            (= text (str (call chat-picker-full-name #setup #service) ". " #locked-tip "."))
+          )
+        )
       )
-      (<> Popover (id: picker) (• chat-picker-popover) (• below-end 6)
+      (<> Popover (id: picker) (• chat-picker-popover)
+        (= placement (call AnchoredPlacement (if-expr #opens-above (. Side top) (. Side bottom)) (. AnchorPoint end) 6))
         (<> ChatModelPicker
           (= setup #setup)
           (= services #services)
@@ -361,6 +369,8 @@
     )
   )
   (fn-do _ toggle _
+    (return-if (if is-locked))
+    (blank)
     (if (. picker is-open)
       (call (. picker dismiss))
       (else

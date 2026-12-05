@@ -288,7 +288,6 @@
   (prop + services (list AIChatService))
   (prop + canvases (list ChatCanvasChoice) (= (call (of List ChatCanvasChoice))))
   (prop + saved _ (= (. #personas #personas)))
-  (prop + has-personas _ (= (> (. #saved length) 0)))
   (prop + is-editing _ (= (. #start #is-editing)))
   (prop + has-canvases _ (= (> (. #canvases length) 1)))
   (prop + based _ (= (call chat-persona-in #saved (. #start #based-on))))
@@ -329,15 +328,6 @@
         )
         (else
           (<> Box (• chat-starter-personas) (• flex-col) (• flex 1) (• justify-center)
-            (if (not #has-personas)
-              (<> ChatModelPicker (• chat-picker-panel) (• mb 12)
-                (= setup #setup)
-                (= services #services)
-                (for (on setup changed)
-                  (call settle setup)
-                )
-              )
-            )
             (<> ChatPersonaList
               (= personas #saved)
               (= services services)
@@ -437,11 +427,7 @@
   )
   (fn-do _ settle _
     (param setup ChatSetup)
-    (let persona (call (. personas named) (. start based-on)))
-    (let matches (if-expr persona (== (call resolved (. persona setup)) (call resolved setup)) false))
-    (let kept (if-expr persona setup (call chat-setup-instructed setup "")))
-    (= (. start pick) (call ChatPick (only-if (. start based-on) (if matches)) kept))
-    (call apply)
+    (call chat-start-settle start personas document services setup)
   )
   (fn-do _ choose-canvas _
     (param canvas String)
