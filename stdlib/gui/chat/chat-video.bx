@@ -72,7 +72,7 @@
       (if (!= #job null)
         (<> ChatVideoProgress (• mb 10)
           (= progress (?. #job #progress))
-          (= note (?. #job #note))
+          (= note (?? (?. (?. #job #problem) message) (?. #job #note)))
         )
       )
     )
@@ -150,6 +150,7 @@
   (fn-do + unmounted _
     (= is-mounted false)
     (call release)
+    (call drop-poster)
     (call (. super unmounted))
   )
   (fn-do + play _
@@ -167,7 +168,7 @@
     (blank)
     (call invalidate-layout)
     (call release)
-    (= poster null)
+    (call drop-poster)
     (= source null)
     (call open-video)
   )
@@ -182,7 +183,7 @@
     )
     (let held source)
     (if (and held (!= (str held) (str found)))
-      (= poster null)
+      (call drop-poster)
     )
     (= source found)
     (+= serial 1)
@@ -216,7 +217,9 @@
     (let picture (catch? (call (. loaded image-at) 0flicks chat-video-poster-pixels)))
     (if (and (== wanted serial) (not poster))
       (= poster picture)
+      (return)
     )
+    (call (?. picture release))
   )
   (fn-do _ release _
     (+= serial 1)
@@ -227,6 +230,11 @@
     (let loaded asset)
     (= asset null)
     (call (?. loaded close))
+  )
+  (fn-do _ drop-poster _
+    (let held poster)
+    (= poster null)
+    (call (?. held release))
   )
 )
 (fn-expr + chat-video-is-generating Bool

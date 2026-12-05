@@ -119,6 +119,7 @@
   (prop + problem (? String))
   (prop + is-asking _ (= false))
   (prop + asking (? String))
+  (prop + generation U64)
   (event + keyed String)
   (blank)
   (prop _ store AIAccessStore)
@@ -170,6 +171,7 @@
       (else
         (= problem null)
         (= is-granted true)
+        (+= generation 1)
         (if (= (| (: given String)) key)
           (<- keyed given)
         )
@@ -188,6 +190,7 @@
       (else
         (= problem null)
         (= is-granted true)
+        (+= generation 1)
         (<- keyed key)
         (call answer true)
       )
@@ -223,6 +226,10 @@
   )
   (fn-do + reject _
     (param message String)
+    (param used U64)
+    (return-if (if (!= used generation)))
+    (blank)
+    (+= generation 1)
     (if (and found-key (== key found-key))
       (= found-key null)
     )

@@ -100,7 +100,7 @@
                   )
                 )
               )
-              (arg "An open model, 2 to 15 seconds at 720p or 1080p, with no generated sound. Takes a first and last frame, or reference images.")
+              (arg "An open model, 2 to 15 seconds at 720p or 1080p, with no generated sound. Takes a first and last frame, or reference images for 2 to 10 seconds.")
               (arg
                 (call FalVideoDialect
                   (block
@@ -119,7 +119,7 @@
                 (list
                   (call FalVideoRoute (. FalVideoMode text) "fal-ai/wan/v2.7/text-to-video" (:takes-ratio true))
                   (call FalVideoRoute (. FalVideoMode image) "fal-ai/wan/v2.7/image-to-video" "image_url" "end_image_url")
-                  (call FalVideoRoute (. FalVideoMode references) "fal-ai/wan/v2.7/reference-to-video" (:references "reference_image_urls") (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode references) "fal-ai/wan/v2.7/reference-to-video" (:references "reference_image_urls") (:takes-ratio true) (:durations (call (of List Int) (.. 2 10))))
                 )
               )
             )
@@ -205,6 +205,7 @@
   (prop + references (? String) (= null))
   (prop + takes-ratio _ (= false))
   (prop + omits (list String) (= (call (of List String))))
+  (prop + durations (list Int) (= (call (of List Int))))
 )
 
 (type + FalVideoModel (is Tuple)
@@ -266,7 +267,7 @@
     )
     (= ([] input references-field) urls)
   )
-  (let seconds (call fal-video-seconds dialect (. options duration)))
+  (let seconds (call fal-video-seconds dialect route (. options duration)))
   (if seconds
     (= ([] input "duration") (call fal-seconds-json (. dialect seconds-style) seconds))
   )
@@ -380,12 +381,17 @@
 
 (fn-do _ fal-video-seconds (? Int)
   (param dialect FalVideoDialect)
+  (param route FalVideoRoute)
   (param duration (? Duration))
-  (let allowed (. dialect durations))
+  (let allowed (if-expr (. route durations length) (. route durations) (. dialect durations)))
   (return-if null (if (not (. allowed length))))
-  (return-if (. dialect default-duration) (if (not duration)))
   (blank)
-  (let wanted (as (+ (/ duration 1s) 0.5) Int))
+  (let wanted (? Int) (. dialect default-duration))
+  (if duration
+    (= wanted (as (+ (/ duration 1s) 0.5) Int))
+  )
+  (return-if null (if (not wanted)))
+  (blank)
   (let best ([] allowed 0))
   (for (in each allowed)
     (let gap (call fal-gap each wanted))

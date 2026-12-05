@@ -46,8 +46,8 @@
     (param endpoint String)
     (param input JSON)
     (let response (call send (. HTTPMethod post) (/ base-url endpoint) (call to-json input)))
-    (let ticket (call fal-ticket-of endpoint (call fal-reply-object response)))
-    (throw (call AIError (. AIErrorKind invalid-response) "fal's queue took the request without giving its ID") (if (not ticket)))
+    (let ticket (call fal-ticket-of endpoint (call fal-reply-object response) base-url))
+    (throw (call AIError (. AIErrorKind invalid-response) "fal's queue took the request without giving its ID and addresses on its own queue") (if (not ticket)))
     (blank)
     (return ticket)
   )
@@ -65,8 +65,8 @@
     (param ticket FalTicket)
     (let response (call send (. HTTPMethod put) (call fal-url (. ticket cancel-url)) ""))
     (let status (as (. response status) Int))
-    (return-if true (if (or (== status 200) (== status 202))))
-    (return-if false (if (== status 400)))
+    (return-if true (if (== status 200)))
+    (return-if false (if (or (== status 202) (== status 400))))
     (blank)
     (throw (call fal-response-error response))
   )
@@ -91,6 +91,7 @@
     (param method HTTPMethod)
     (param url URL)
     (param body HTTPBody (= null))
+    (throw (call AIError (. AIErrorKind invalid-request) (str "fal's key is only sent to " base-url ", not to " url)) (if (not (call http-is-same-origin url base-url))))
     (throw (call AIError (. AIErrorKind unknown) (str "fal could not be reached: " transport-error) (:is-retryable true)) (on-error (: transport-error Error)))
     (blank)
     (return (call http-fetch (call HTTPRequest method url (call fal-headers api-key) body)))
@@ -114,6 +115,7 @@
 
 (fn-do + fal-ticket-from (? FalTicket)
   (param value (? JSON))
+  (param base URL)
   (let fields (call json-object value))
   (return-if null (if (not fields)))
   (blank)
@@ -123,7 +125,18 @@
   (let response-url (call json-string ([] fields "responseUrl")))
   (let cancel-url (call json-string ([] fields "cancelUrl")))
   (return-if null (if (or (not endpoint) (not request-id) (not status-url) (not response-url) (not cancel-url))))
+  (return-if null (if (not (call fal-are-queue-urls (list status-url response-url cancel-url) base))))
   (return (call FalTicket endpoint request-id status-url response-url cancel-url))
+)
+
+(fn-do + fal-are-queue-urls Bool
+  (param texts (list String))
+  (param base URL)
+  (for (in text texts)
+    (let address (catch? (call URL text)))
+    (return-if false (if (or (not address) (not (call http-is-same-origin address base)))))
+  )
+  (return true)
 )
 
 (fn-do + fal-response-error AIError
@@ -218,21 +231,22 @@
   (return root)
 )
 
-(fn-expr _ fal-ticket-of (? FalTicket)
+(fn-do _ fal-ticket-of (? FalTicket)
   (param endpoint String)
   (param root (map String JSON))
-  (case? (or (not request-id) (not status-url) (not response-url) (not cancel-url))
-    null
+  (param base URL)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:endpoint endpoint)
+        (entry? "requestId" ([] root "request_id"))
+        (entry? "statusUrl" ([] root "status_url"))
+        (entry? "responseUrl" ([] root "response_url"))
+        (entry? "cancelUrl" ([] root "cancel_url"))
+      )
+    )
   )
-  (default
-    (call FalTicket endpoint request-id status-url response-url cancel-url)
-  )
-  (where
-    (lazy request-id (call json-string ([] root "request_id")))
-    (lazy status-url (call json-string ([] root "status_url")))
-    (lazy response-url (call json-string ([] root "response_url")))
-    (lazy cancel-url (call json-string ([] root "cancel_url")))
-  )
+  (return (call fal-ticket-from fields base))
 )
 
 (fn-do _ fal-status-of FalStatus (?! AIError)

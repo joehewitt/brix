@@ -15,6 +15,7 @@
 (prop _ http-transfer-size Size (= 4096))
 (prop _ http-line-limit Size (= 4096))
 (prop _ http-redirect-limit Size (= 8))
+(prop _ http-credential-headers _ (= (list "authorization" "cookie" "proxy-authorization")))
 
 (type + HTTPMethod (is Union)
   (variant get)
@@ -547,15 +548,33 @@
   (param path Path)
   (param headers (list HTTPHeader) (= (call (of List HTTPHeader))))
   (let target url)
+  (let sent headers)
   (for (in _ (..< 0 http-redirect-limit))
-    (let response (call http-send (call HTTPRequest (. HTTPMethod get) target headers)))
+    (let response (call http-send (call HTTPRequest (. HTTPMethod get) target sent)))
     (let next (call http-redirect-target target response))
     (return-if (call http-save-response response path) (if (not next)))
     (blank)
     (call (. response close))
+    (let is-credentialed (call some sent (:where (call http-is-credential (. each name)))))
+    (throw (call IOError (str "Refused a redirect from " target " to " next " that would send credentials without HTTPS")) (if (and is-credentialed (call (. target is-secure)) (not (call (. next is-secure))))))
+    (blank)
+    (if (and is-credentialed (not (call http-is-same-origin target next)))
+      (= sent (call (of List HTTPHeader) (in each sent (when (not (call http-is-credential (. each name)))))))
+    )
     (= target next)
   )
   (throw (call IOError (str "Too many redirects downloading " url)))
+)
+
+(fn-expr + http-is-same-origin Bool
+  (param first URL)
+  (param second URL)
+  (and (== (. first scheme lowercased) (. second scheme lowercased)) (== (. first host lowercased) (. second host lowercased)) (== (. first port) (. second port)))
+)
+
+(fn-expr + http-is-credential Bool
+  (param name String)
+  (has http-credential-headers (. name lowercased))
 )
 
 (fn-expr + http-get HTTPResponse (?! Error)
