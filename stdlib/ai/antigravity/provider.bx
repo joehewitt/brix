@@ -345,6 +345,7 @@
     )
   )
   (fn-do + halt _
+    (call (?. host cancel-runs))
     (= is-hushed true)
     (+= settle-gen 1)
     (+= steer-gen 1)
@@ -403,8 +404,9 @@
     (param next AntigravityTurn)
     (let asked (!! (. next request)))
     (= chat-id (. asked chat-id))
-    (if host
-      (= (. host active-request) asked)
+    (let hosting host)
+    (if hosting
+      (= (. hosting active-request) (call ai-request-permitted asked (?? (. asked choice permission) (call (. provider default-permission)))))
     )
     (call open-session asked
       (block
@@ -684,6 +686,7 @@
     (call antigravity-rpc-error method error)
   )
   (fn-do + interrupt _
+    (call (?. host cancel-runs))
     (let session (. decoder session))
     (= is-interrupting true)
     (return-if (if (not session)))
@@ -692,8 +695,10 @@
   )
   (fn-do + exited _
     (param failure AIError)
-    (if host
-      (call (. host close))
+    (let hosting host)
+    (if hosting
+      (call (. hosting cancel-runs))
+      (call (. hosting close))
     )
     (= active-prompt-id null)
     (= active-prompt-wait null)
@@ -902,6 +907,7 @@
     (call mark-steers-read target (. AntigravitySteerWait settling))
   )
   (fn-do + ended _
+    (call (?. host cancel-runs))
     (= active-prompt-id null)
     (= active-prompt-wait null)
     (call (. pending-steers clear))

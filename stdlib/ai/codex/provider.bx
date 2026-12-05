@@ -148,8 +148,9 @@
     )
     (let key (str (call to-json (as settings JSON)) "\n" (call (. "\n" join) (call codex-mcp-arguments servers))))
     (let turning (call codex-turn-settings (?? (. choice effort) effort) reasoning-summary (. request response-schema) (. choice speed)))
+    (let asked (call ai-request-permitted request (if-expr no-tools (. AIPermission read-only) (?? permission (call default-permission)))))
     (let live (call reusable plan key))
-    (return-if (call (. live ask) input turning request) (if live))
+    (return-if (call (. live ask) input turning asked) (if live))
     (blank)
     (let base (only-if (call variables) (if variables)))
     (let program (?? executable (call cli-executable (list "codex") base)))
@@ -171,7 +172,7 @@
       )
     )
     (call (. links add) link)
-    (return (call (. link ask) input turning request))
+    (return (call (. link ask) input turning asked))
   )
   (fn-do _ reusable (? CodexLink)
     (param plan CodexResume)
@@ -189,6 +190,7 @@
   (prop _ decoder _ (:= (call CodexDecoder)))
   (prop _ checked-effort (? String))
   (prop _ checked-speed (? AISpeed))
+  (prop _ hosted _ (= (call (of List Task))))
   (fn-do + This _
     (param owner Codex)
     (param child Process)
@@ -231,6 +233,7 @@
     )
   )
   (fn-do + halt _
+    (call drop-hosted)
     (for (in waiting queued)
       (call (. waiting settle) null)
     )
@@ -250,6 +253,7 @@
     )
   )
   (fn-do + interrupt _
+    (call drop-hosted)
     (let thread (. decoder thread))
     (let id (. decoder turn))
     (if (or (not thread) (not id))
@@ -259,13 +263,22 @@
     (call send (str (call JSONRPCRequest (call request-id) "turn/interrupt" (call codex-interrupt-params thread id))))
   )
   (fn-do + ended _
+    (call drop-hosted)
     (call (. decoder end-turn))
+  )
+  (fn-do + exited _
+    (param failure AIError)
+    (call drop-hosted)
+    (call (. super exited) failure)
   )
   (fn-do + reply _
     (param asked JSONRPCRequest)
     (if (== (. asked method) "item/tool/call")
-      (do-new
-        (call serve asked)
+      (let owner turn)
+      (+= hosted
+        (do-new
+          (call serve asked owner)
+        )
       )
       (return)
     )
@@ -384,8 +397,15 @@
       )
     )
   )
+  (fn-do _ drop-hosted _
+    (for (in task hosted)
+      (call (. task cancel-later))
+    )
+    (call (. hosted clear))
+  )
   (fn-do _ serve _
     (param asked JSONRPCRequest)
+    (param owner (? CodexTurn))
     (let params (call json-object (. asked params)))
     (let id (?? (call json-string (?[] params "callId")) ""))
     (let call
@@ -398,7 +418,9 @@
         )
       )
     )
-    (let reply (catch (call run-tool call)))
+    (let reply (catch (call run-tool call owner)))
+    (return-if (if (and owner (not (call is-current owner)))))
+    (blank)
     (if (= (| (: failure Error)) reply)
       (call (. decoder host)
         (block
@@ -417,11 +439,13 @@
   )
   (fn-do _ run-tool JSON (?! Error)
     (param call AIToolCallPart)
+    (param owner (? CodexTurn))
     (let kit (call ai-toolkit-for (. provider toolkits) (. call tool-name)))
-    (let current turn)
-    (throw (call AIError (. AIErrorKind invalid-request) (str "Brix has no tool named " (. call tool-name))) (if (or (not kit) (not current))))
+    (throw (call AIError (. AIErrorKind invalid-request) (str "Brix has no tool named " (. call tool-name))) (if (or (not kit) (not owner))))
     (blank)
-    (let result (call (. kit run) (!! (. current request)) call))
+    (let result (call (. kit run) (!! (. owner request)) call))
+    (throw (call AIError (. AIErrorKind cancellation) "The tool call's turn ended") (if (not (call is-current owner))))
+    (blank)
     (let content (call codex-tool-content result))
     (let events (call (of List AIPartEndEvent)))
     (for (in event (call ai-toolkit-parts call result))

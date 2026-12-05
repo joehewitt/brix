@@ -182,7 +182,7 @@
   )
   (fn-do _ hosted-stream (stream AIEvent)
     (param request AIRequest)
-    (let turn (call begin-turn (call ai-toolkit-request toolkits request) request))
+    (let turn (call begin-turn (call ai-toolkit-request toolkits request) (call ai-request-permitted request (?? (. request choice permission) (call default-permission)))))
     (use turn)
     (let calls (call (of Map String AIToolCallPart)))
     (for (in event (. turn events))
@@ -342,6 +342,8 @@
   (prop _ is-owed _ (= false))
   (prop _ awaited Size)
   (prop _ chosen-model (? String))
+  (prop _ serving _ (= (call (of List Task))))
+  (prop _ stops Size)
   (fn-do + This _
     (param owner ClaudeCode)
     (param child Process)
@@ -426,6 +428,7 @@
     (return (call claude-task-output-text (?. answer response)))
   )
   (fn-do + halt _
+    (call drop-serving)
     (= is-hushed true)
     (= is-owed false)
     (= steers (call (of Map String String)))
@@ -444,6 +447,7 @@
   (fn-do + interrupt _
     (return-if (if is-interrupting))
     (blank)
+    (call drop-serving)
     (= is-interrupting true)
     (call send (call claude-interrupt-line (call request-id)))
   )
@@ -453,6 +457,7 @@
   )
   (fn-do + exited _
     (param failure AIError)
+    (call drop-serving)
     (for (in (tuple id _) tasks)
       (call (. provider tool-tasks settle) id (. AIToolTaskStatus stopped))
     )
@@ -469,8 +474,12 @@
     )
     (let hosted (call claude-mcp-message line))
     (if hosted
-      (do-new
-        (inline (call serve hosted))
+      (let round stops)
+      (= serving (call List (?> serving (not (. each is-finished)))))
+      (+= serving
+        (do-new
+          (call serve hosted round)
+        )
       )
       (return)
     )
@@ -532,9 +541,19 @@
     (call (. stopped settle) failure)
     (call (. process terminate))
   )
+  (fn-do _ drop-serving _
+    (+= stops 1)
+    (for (in task serving)
+      (call (. task cancel-later))
+    )
+    (call (. serving clear))
+  )
   (fn-do _ serve _
     (param hosted ClaudeMCPMessage)
+    (param round Size)
     (let reply (?? (call (?. host answer) (. hosted message) (?? (?. turn request) (call AIRequest ""))) (call claude-mcp-refusal hosted)))
+    (return-if (if (!= round stops)))
+    (blank)
     (call send (call claude-mcp-reply-line (. hosted request-id) reply))
   )
   (fn-do _ deliver _ (?! AIError)

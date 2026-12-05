@@ -20,6 +20,8 @@
   (prop _ outcomes (list AntigravityHostedOutcome))
   (prop _ tool-names (list String))
   (prop _ calls Size)
+  (prop _ running (list Task))
+  (prop _ stops Size)
   (fn-do + This _
     (param toolkits _)
     (= port 0)
@@ -39,6 +41,13 @@
   )
   (fn-expr + server CLIMCPServer :get
     (call CLIMCPServer antigravity-tool-server (str "http://127.0.0.1:" port "/mcp") tool-names)
+  )
+  (fn-do + cancel-runs _
+    (+= stops 1)
+    (for (in task running)
+      (call (. task cancel-later))
+    )
+    (call (. running clear))
   )
   (fn-do + take (? AntigravityHostedOutcome)
     (param tool String)
@@ -61,7 +70,15 @@
     (+= calls 1)
     (let id (str antigravity-tool-server "-" calls))
     (let part (call AIToolCallPart id id name (as (. called arguments fields) JSON)))
+    (let round stops)
+    (let me (call Task))
+    (+= running me)
+    (finally
+      (= running (call List (?> running (!= (. each id) (. me id)))))
+    )
     (let ran (catch (call (. kit run) request part)))
+    (throw (call Error "The turn this tool call belonged to was stopped") (if (!= round stops)))
+    (blank)
     (if (= (| (: failure Error)) ran)
       (+= outcomes (call AntigravityHostedOutcome name null (. failure message)))
       (return (call MCPToolResult (. failure message) true))
