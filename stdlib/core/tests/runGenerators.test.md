@@ -1242,6 +1242,128 @@ rex 0
 rex 1
 ```
 
+### A generator an interface requires with no body, run for an object through a value of the interface.
+
+```brix
+(main
+  (let dog Pet (call Dog))
+  (for (in line (call (. dog lines) 2))
+    (print line)
+  )
+)
+
+(type + Pet (is Interface)
+  (fn-do + lines (stream String)
+    (param n Int)
+  )
+)
+
+(type + Dog
+  (implements Pet)
+  (fn-do + lines (stream String)
+    (param n Int)
+    (for (in i (..< 0 n))
+      (yield (str "line " i))
+    )
+  )
+)
+```
+
+```output
+line 0
+line 1
+```
+
+### A stream an interface requires with no body, answered by a list and by a generator a base class declares, each read through the interface, and the list still read as a list on its own class.
+
+```brix
+(main
+  (let pets (list Pet) (list (call Cat) (call Puppy)))
+  (for (in pet pets)
+    (for (in line (call (. pet lines) 2))
+      (print line)
+    )
+  )
+  (print (. (call (. (call Cat) lines) 2) length))
+)
+
+(type + Pet (is Interface)
+  (fn-do + lines (stream String)
+    (param n Int)
+  )
+)
+
+(type + Cat
+  (implements Pet)
+  (fn-expr + lines (stream String)
+    (param n Int)
+    (list "cat" "cat")
+  )
+)
+
+(type + Animal
+  (fn-do + lines (stream String)
+    (param n Int)
+    (yield "animal")
+  )
+)
+
+(type + Puppy (is Animal)
+  (implements Pet)
+)
+```
+
+```output
+cat
+cat
+animal
+2
+```
+
+### A stream an interface requires with no body that states errors, answered by a generator that raises one: a loop through the interface leaves by the error.
+
+```brix
+(main
+  (print (is (catch (call drain (call Dog))) Problem))
+)
+
+(type + Problem (is Error))
+
+(fn-do + drain (list String) (?! Problem)
+  (param pet Pet)
+  (let values (list String) (call (of List String)))
+  (for (in line (call (. pet lines) 3))
+    (print line)
+    (+= values line)
+  )
+  (return values)
+)
+
+(type + Pet (is Interface)
+  (fn-do + lines (stream String) (?! Problem)
+    (param n Int)
+  )
+)
+
+(type + Dog
+  (implements Pet)
+  (fn-do + lines (stream String) (?! Problem)
+    (param n Int)
+    (for (in i (..< 0 n))
+      (if (== i 1)
+        (throw (call Problem "one"))
+      )
+      (yield (str "dog " i))
+    )
+  )
+)
+```
+
+```output
+dog 0
+true
+```
+
 ### A panic in a generator an interface declares.
 
 ```brix crash

@@ -7,8 +7,10 @@
 (import ./type-store)
 (import ./types)
 (import ./typing-scratch)
+(import /core/arena)
 (import /lang/ast/ast)
 (import /lang/ast/ast-nodes)
+(import /lang/ast/ast-queries)
 (import /lang/ast/decl)
 (import /lang/ast/module)
 (import /lang/ast/program)
@@ -106,7 +108,7 @@
       (call inherit-errors types instances instance self (. declaration kind))
     )
   )
-  (let stated (call stated-return types (. row module) (. row decl) declaration (. row self-type) (. signature returns)))
+  (let stated (call stated-return types (. row module) (. row decl) declaration (. row self-type) (. signature returns) (. signature errors)))
   (if (!= stated no-type)
     (if (or (== stated invalid-type) (. ([] (. types completions) stated) has-variables))
       (return false)
@@ -168,13 +170,16 @@
   (param declaration CheckedDecl)
   (param self TypeId)
   (param returns TypeId)
+  (param errors (of ImmutableArray TypeId ArenaBacking))
   ; The return type a declaration states, given the one its signature evaluates to. A constructor
   ; that returns no value states its own class, but one that is a rule states nothing, and gives
   ; what its arms give; an operator that answers yes or no states Bool whether or not it says so.
   ; A function with statements that states a value or an error, as a parameter bound to what a
   ; function that raises answers, states the value: each return raises the error in its place. A
   ; method a class below declares again that states a stream states the iterable of its items, the
-  ; case of the stream a generator gives, which each of them answers.
+  ; case of the stream a generator gives, which each of them answers. A method an interface
+  ; requires with no body that states a stream states what a generator of its items that raises
+  ; the `errors` it states answers: the iterable of them, or that generator where it states some.
   (let tree (. ([] (. types program modules) module) tree))
   (let constructs
     (scope (and plain-constructor (== (call rule-match (. types program) module decl) 0))
@@ -195,13 +200,32 @@
       )
     )
   )
-  (if (and (call states-stream types stated) (call redeclared-below types module decl self))
-    (return (call iterable-over types stated))
+  (return (call stream-answer types module decl (. declaration body) self stated errors))
+)
+
+(fn-do + stream-answer TypeId
+  (param types Types)
+  (param module ModuleId)
+  (param decl DeclId)
+  (param body SyntaxId)
+  (param self TypeId)
+  (param stated TypeId)
+  (param errors (of ImmutableArray TypeId ArenaBacking))
+  (let name (call method-name types module decl))
+  (if (or (not name) (not (call states-stream types stated)) (== self no-type) (== self invalid-type))
+    (return stated)
+  )
+  (if (and (== (call (. types intrinsic-of) self) .interface) bodiless)
+    (return (call generator-answer types stated errors))
+  )
+  (lazy bodiless (or (== body 0) (call (. ([] (. types program modules) module) tree is-empty-block) body)))
+  (if (call (. types declared-below) self name)
+    (return (call generator-answer types stated (. types scratch no-types)))
   )
   (return stated)
 )
 
-(fn-expr _ states-stream Bool
+(fn-expr + states-stream Bool
   (param types Types)
   (param stated TypeId)
   (and (!= stated no-type) (!= stated invalid-type) (== (. ref module) (. stream module)) (== (. ref decl) (. stream decl)))
@@ -211,28 +235,25 @@
   )
 )
 
-(fn-do _ redeclared-below Bool
+(fn-do _ method-name (? Atom)
   (param types Types)
   (param module ModuleId)
   (param decl DeclId)
-  (param self TypeId)
-  (if (or (== self no-type) (== self invalid-type))
-    (return false)
-  )
   (match? ([] (. ([] (. types program modules) module) decls) decl)
     (case (call .decl-function fn)
       (let method (or (== (. fn kind) .function-decl) (== (. fn kind) .getter-decl)))
-      (if (and method (. fn name) (not (. fn is-static)) (!= (. fn owner) 0))
-        (return (call (. types declared-below) self (. fn name)))
+      (if (and method (not (. fn is-static)) (!= (. fn owner) 0))
+        (return (. fn name))
       )
     )
   )
-  (return false)
+  (return null)
 )
 
-(fn-do _ iterable-over TypeId
+(fn-do _ generator-answer TypeId
   (param types Types)
   (param stream TypeId)
+  (param errors (of ImmutableArray TypeId ArenaBacking))
   (let item
     (match ([] (. types rows) stream)
       (case (call .type-class row)
@@ -243,9 +264,17 @@
       )
     )
   )
-  (let iterable (. types iterable-decl))
   (let mark (. types scratch types mark))
   (call (. types scratch types push) item)
+  (if (!= (. errors length) 0)
+    (let errors-mark (. types scratch types mark))
+    (for (in error errors)
+      (call (. types scratch types push) error)
+    )
+    (let generator (. types generator-decl))
+    (return (call (. types intern-raising-class) (. generator module) (. generator decl) mark errors-mark))
+  )
+  (let iterable (. types iterable-decl))
   (return (call (. types class-with-args) (. iterable module) (. iterable decl) mark))
 )
 
