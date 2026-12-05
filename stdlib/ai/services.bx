@@ -14,7 +14,6 @@
 (import /os/path)
 (import /stream/aggregate)
 (blank)
-(prop + ai-default-image-model _ (= "gpt-image-2.5-flare"))
 (prop + ai-models (list AIModel) (= (++ claude-models openai-models antigravity-models)))
 (prop _ ai-naming-effort _ (= "low"))
 (prop _ ai-codex-reviewer _ (= "auto_review"))
@@ -104,8 +103,9 @@
   )
 )
 
-(fn-expr + ai-image-model String
-  (?? (call env "OPENAI_IMAGE_MODEL") ai-default-image-model)
+(fn-expr + ai-image-services (list AIImageService)
+  (param accounts AIChatAccounts)
+  (list (call AIImageService "openai" "OpenAI" (. accounts painter) openai-image-models "openai" (. accounts openai)))
 )
 
 (fn-expr + ai-model (? AIModel)
@@ -139,11 +139,7 @@
   (param accounts AIChatAccounts)
   (param setup AIChatSetup)
   (let images (. setup images))
-  (let drawing (?? (. setup drawing) (only-if (call AIImageToolkit (. accounts painter) images (call ai-image-model)) (if images))))
-  (return-if null (if (not drawing)))
-  (blank)
-  (= (. drawing access) (. accounts openai))
-  (return drawing)
+  (return (?? (. setup drawing) (only-if (call AIImageToolkit (call ai-image-services accounts) images) (if images))))
 )
 
 (fn-do _ ai-chat-service AIChatService

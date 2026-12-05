@@ -1,3 +1,4 @@
+(import ./catalog)
 (import ./sheets)
 (import /ai/access)
 (import /ai/images)
@@ -31,31 +32,25 @@
 
 (type + AIImageToolkit
   (implements AIToolkit)
-  (prop + painter AIProvider)
+  (prop + services (list AIImageService))
   (prop + images AIImageStore)
-  (prop + image-model String)
   (prop + aspect-ratio AIAspectRatio)
-  (prop + quality AIQuality)
   (prop + background (? AIImageBackground))
   (prop + brief (? String))
-  (prop + levels (list AIImageLevel))
   (prop + defaults (? AIImageDefaults))
-  (prop + access (? AIAccess))
   (prop + has-objects _ (= false))
   (prop + scope (? AIImageScope) (= null))
   (prop + host (? AIImageHost) (= null))
   (fn-do + This _
-    (param painter _)
+    (param services _)
     (param images _)
-    (param image-model _)
     (param aspect-ratio _ (= (. AIAspectRatio automatic)))
-    (param quality _ (= (. AIQuality automatic)))
     (param background (? AIImageBackground) (= null))
     (param brief (? String) (= null))
   )
   (fn-do + tools (list AITool)
     (let listed (call (of List AITool)))
-    (+= listed (call ai-image-tool levels (!= defaults null) has-objects))
+    (+= listed (call ai-image-tool (call ai-image-tier-ids services) (!= defaults null) has-objects))
     (+= listed (call ai-full-size-tool))
     (+= listed (call ai-view-tool))
     (return listed)
@@ -123,14 +118,18 @@
     (let given host)
     (let active-rules (only-if (call (. given rules) request) (if (and given request))))
     (let fixed-ratio (?? (?. active-rules aspect-ratio) (only-if aspect-ratio (if (!= aspect-ratio (. AIAspectRatio automatic))))))
+    (let pick (call ai-image-pick services (?? (call (. chosen default-choice)) (call AIImageChoice))))
     (let parts (call (of List String)))
+    (if pick
+      (+= parts (str "model " (. pick service title) " " (. pick model name)))
+    )
     (let shape (call (. chosen default-shape)))
     (if (and shape (== fixed-ratio null))
       (+= parts (str "shape " (call ai-shape-name shape)))
     )
-    (let level (call (. chosen default-level)))
-    (if (and level levels)
-      (+= parts (str "quality " level))
+    (let tier (?. pick tier))
+    (if tier
+      (+= parts (str "quality " (. tier id)))
     )
     (return-if null (if (not parts)))
     (return
@@ -186,7 +185,6 @@
     (param request AIRequest)
     (param call AIToolCallPart)
     (param job AIImageJob)
-    (call ai-image-unlock access)
     (let fields
       (match (. call arguments)
         (case (: fields (map String JSON))
@@ -203,6 +201,7 @@
         (throw (call AIError (. AIErrorKind invalid-request) (str ai-image-tool-name " needs a prompt")))
       )
     )
+    (let pick (call painting ([] fields "quality")))
     (blank)
     (let sources (call (of List AIImage)))
     (let ids (call (of List String)))
@@ -225,11 +224,10 @@
     (let active-brief (?? (?. active-rules brief) brief))
     (let ratio (?? fixed-ratio (call ai-chosen-shape ([] fields "shape") (> (. sources length) 0) defaults)))
     (let backdrop (?? fixed-bg (call ai-image-backdrop ([] fields "background"))))
-    (let level (call ai-image-level levels ([] fields "quality") defaults))
     (let style (call chosen-style request fields ids))
     (let written (call ai-written-prompt prompt style active-brief))
     (if (and wants-quick (> count 1))
-      (let sheet (call quick written sources count directions ratio backdrop level))
+      (let sheet (call quick written sources count directions ratio backdrop pick))
       (= (. sheet style) style)
       (= (. sheet sources) ids)
       (= (. sheet directions) directions)
@@ -246,12 +244,12 @@
             (arg sources)
             (arg ratio)
             (arg backdrop)
-            (arg level)
+            (arg pick)
           )
         )
       )
     )
-    (let painted (call ai-paint-all painter requests))
+    (let painted (call ai-paint-all (. pick service provider) requests))
     (call ai-image-check-canceled)
     (let drawing (call AIDrawing (call (of List AIImage)) (call (of List String)) false ratio style))
     (= (. drawing sources) ids)
@@ -280,7 +278,7 @@
     (let origin (?? (call (. job origin) draft) (call ai-draft-origin (. request messages) draft)))
     (throw (call AIError (. AIErrorKind invalid-request) (str draft " is not a quick draft")) (if (not origin)))
     (blank)
-    (call ai-image-unlock access)
+    (let pick (call painting null))
     (let references (call (of List AIImage)))
     (+= references rough)
     (for (in id (. origin sources))
@@ -292,11 +290,10 @@
     (let active-brief (?? (?. active-rules brief) brief))
     (let written (call ai-written-prompt (. origin prompt) (. origin style) active-brief))
     (let ratio (?? fixed-ratio (. origin ratio)))
-    (let level (call ai-image-level levels null defaults))
     (let made
       (call ai-paint
         (block
-          (arg painter)
+          (arg (. pick service provider))
           (arg
             (call paint-request
               (block
@@ -304,7 +301,7 @@
                 (arg references)
                 (arg ratio)
                 (arg (?? fixed-bg (. origin backdrop)))
-                (arg level)
+                (arg pick)
               )
             )
           )
@@ -321,7 +318,7 @@
     (param directions (list String))
     (param ratio AIAspectRatio)
     (param backdrop (? AIImageBackground))
-    (param level (? AIImageLevel))
+    (param pick AIImagePick)
     (let is-clear (== backdrop (. AIImageBackground transparent)))
     (let sheet (call ai-sheet count (call ai-shape-aspect ratio)))
     (let references (call (of List AIImage)))
@@ -334,11 +331,11 @@
           (arg references)
           (arg (. sheet aspect-ratio))
           (arg (if-expr is-clear (. AIImageBackground transparent) (. AIImageBackground opaque)))
-          (arg level)
+          (arg pick)
         )
       )
     )
-    (let painted (use (call ai-decode-painted (call ai-paint painter request))))
+    (let painted (use (call ai-decode-painted (call ai-paint (. pick service provider) request))))
     (call ai-image-check-canceled)
     (let drawing
       (call AIDrawing
@@ -360,16 +357,26 @@
     (param references (list AIImage))
     (param ratio AIAspectRatio)
     (param backdrop (? AIImageBackground))
-    (param level (? AIImageLevel))
+    (param pick AIImagePick)
     (let options (call AIImageOptions))
     (= (. options prompt) prompt)
     (= (. options aspect-ratio) ratio)
-    (= (. options quality) (?? (?. level quality) quality))
+    (= (. options quality) (. pick quality))
     (= (. options background) backdrop)
     (++= (. options reference-images) references)
-    (let request (call AIRequest (?? (?. level model) image-model)))
+    (let request (call AIRequest (. pick model id)))
     (= (. request image-output) options)
     (return request)
+  )
+  (fn-do _ painting AIImagePick (?! AIError)
+    (param asked (? JSON))
+    (let named (call ai-image-text asked))
+    (let wanted (only-if named (if (and (. named length) (!= named ai-image-default)))))
+    (let pick (call ai-image-pick services (?? (call (?. defaults default-choice)) (call AIImageChoice)) wanted))
+    (throw (call AIError (. AIErrorKind invalid-request) "There is no image model to draw with") (if (not pick)))
+    (blank)
+    (call ai-image-unlock (. pick service access))
+    (return pick)
   )
   (fn-do _ chosen-style (? AIImageStyle) (?! AIError)
     (param request AIRequest)
@@ -404,12 +411,6 @@
   )
 )
 
-(type + AIImageLevel (is Tuple)
-  (prop + name String)
-  (prop + model String)
-  (prop + quality AIQuality)
-)
-
 (type + AIImageStyle (is Tuple)
   (prop + name String)
   (prop + prompt String)
@@ -418,7 +419,7 @@
 
 (type + AIImageDefaults (is Interface)
   (fn-do + default-shape (? AIAspectRatio))
-  (fn-do + default-level (? String))
+  (fn-do + default-choice (? AIImageChoice))
   (fn-do + default-style (? AIImageStyle)
     (param request AIRequest)
     (param sources (list String))
@@ -507,27 +508,6 @@
   )
 )
 
-(fn-expr + ai-image-level (? AIImageLevel)
-  (param levels (list AIImageLevel))
-  (param value (? JSON))
-  (param defaults (? AIImageDefaults))
-  (case? (not levels)
-    null
-  )
-  (default
-    (?? (call ai-named-level levels asked) (call ai-named-level levels (call (?. defaults default-level))) ([] levels 0))
-  )
-  (where
-    (lazy asked
-      (match? value
-        (case (: text String)
-          text
-        )
-      )
-    )
-  )
-)
-
 (fn-expr + ai-shape-name String
   (param shape AIAspectRatio)
   (match shape
@@ -547,12 +527,12 @@
 )
 
 (fn-do + ai-image-tool AITool
-  (param levels (list AIImageLevel) (= (call (of List AIImageLevel))))
+  (param tiers (list String) (= (call (of List String))))
   (param has-styles _ (= false))
   (param has-objects _ (= false))
   (let properties (call ai-image-properties))
-  (if levels
-    (= ([] properties "quality") (call ai-image-quality-schema levels))
+  (if tiers
+    (= ([] properties "quality") (call ai-image-quality-schema tiers))
   )
   (if has-styles
     (= ([] properties "style")
@@ -609,10 +589,10 @@
 )
 
 (fn-expr + ai-image-quality-schema JSON
-  (param levels (list AIImageLevel))
+  (param tiers (list String))
   (call schema-enum
     (block
-      (arg (++ (list ai-image-default) (call (of List String) (in (. each name) levels))))
+      (arg (++ (list ai-image-default) tiers))
       (arg
         (paragraph
           "How much care, time, and cost go into the images, from the cheapest to the best. default follows the user's setting; use another value only when the user asks for a different quality."
@@ -845,17 +825,6 @@
     (lazy styled (if-expr style (str "\n\nStyle: " (. style prompt)) ""))
     (lazy briefed (if-expr brief (str "\n\n" brief) ""))
   )
-)
-
-(fn-do _ ai-named-level (? AIImageLevel)
-  (param levels (list AIImageLevel))
-  (param name (? String))
-  (return-if null (if (not name)))
-  (blank)
-  (for (in level levels)
-    (return-if level (if (== (. level name) name)))
-  )
-  (return null)
 )
 
 (fn-expr _ ai-chosen-shape AIAspectRatio
