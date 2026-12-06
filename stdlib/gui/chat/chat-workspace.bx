@@ -413,6 +413,9 @@
     )
     (call (. branching memory keep-draft) (. session branch-id) draft)
   )
+  (subscribe-for (on mark (. composer mark-changed))
+    (call (. branching memory keep-composer) (. session branch-id) mark)
+  )
   (subscribe-for (on prompt (. composer branch))
     (call (. branching side-chat) session (. prompt text) (. prompt images))
   )
@@ -451,7 +454,12 @@
   )
   (fn-do + mounted _
     (call (. super mounted))
-    (call (. composer restore) (call (. branching memory draft-for) (. session branch-id)))
+    (let branch-id (. session branch-id))
+    (call (. composer restore) (call (. branching memory draft-for) branch-id) (call (. branching memory composer-for) branch-id))
+  )
+  (fn-do + unmounted _
+    (call (. branching memory keep-composer) (. session branch-id) (call (. composer capture-mark)))
+    (call (. super unmounted))
   )
   (fn-do + attach-image _
     (param image AIImage)

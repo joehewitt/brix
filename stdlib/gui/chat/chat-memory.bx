@@ -7,6 +7,12 @@
   (prop + is-at-end Bool)
 )
 
+(type + ChatComposerMark (is Tuple)
+  (prop + selection-start Size)
+  (prop + selection-end Size)
+  (prop + scroll-y (? Length) (= null))
+)
+
 (type + ChatDraft (is Tuple)
   (prop + text String)
   (prop + images (list AIImage))
@@ -47,6 +53,7 @@
   (prop _ works _ (= (call (of Map String ChatWorkState))))
   (prop _ scrolls _ (= (call (of Map String ChatScrollMark))))
   (prop _ drafts _ (= (call (of Map String ChatDraft))))
+  (prop _ composers _ (= (call (of Map String ChatComposerMark))))
   (fn-do + prompt-for ChatPromptState
     (param id String)
     (let found ([] prompts id))
@@ -87,11 +94,28 @@
     (param branch-id String)
     (?? ([] drafts branch-id) (call ChatDraft ""))
   )
+  (fn-expr + composer-for (? ChatComposerMark)
+    (param branch-id String)
+    ([] composers branch-id)
+  )
+  (fn-do + keep-composer _
+    (param branch-id String)
+    (param mark (? ChatComposerMark))
+    (if mark
+      (= ([] composers branch-id) mark)
+      (else
+        (-= ([] composers branch-id))
+      )
+    )
+  )
   (fn-do + keep-draft _
     (param branch-id String)
     (param draft ChatDraft)
     (return-if (if (== (call draft-for branch-id) draft)))
     (blank)
+    (if (== (. draft text length) 0)
+      (-= ([] composers branch-id))
+    )
     (if (or (> (. draft text length) 0) (> (. draft images length) 0))
       (= ([] drafts branch-id) draft)
       (else
@@ -103,6 +127,7 @@
   (fn-do + forget _
     (param branch-id String)
     (-= ([] scrolls branch-id))
+    (-= ([] composers branch-id))
     (call keep-draft branch-id (call ChatDraft ""))
   )
 )

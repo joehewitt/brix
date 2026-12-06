@@ -2040,7 +2040,15 @@ extern "C" double brixGuiTextInputGetFittingHeight(void* input) { return 0; }
 extern "C" double brixGuiTextInputGetFittingHeightForWidth(void* input, double width) { return 0; }
 extern "C" void brixGuiTextInputSetWraps(void* input, bool wraps) {}
 extern "C" void brixGuiTextInputSetAcceptsNewlines(void* input, bool acceptsNewlines) {}
+extern "C" void brixGuiTextInputSetSelectsAllOnFocus(void* input, bool selectsAll) {}
 extern "C" void brixGuiTextInputSetSelection(void* input, const char* before, const char* selected) {}
+extern "C" bool brixGuiTextInputHasSelection(void* input) { return false; }
+extern "C" uint32_t brixGuiTextInputGetSelectionStart(void* input) { return 0; }
+extern "C" uint32_t brixGuiTextInputGetSelectionEnd(void* input) { return 0; }
+extern "C" bool brixGuiTextInputHasScrollY(void* input) { return false; }
+extern "C" double brixGuiTextInputGetScrollY(void* input) { return 0; }
+extern "C" void brixGuiTextInputSetScrollY(void* input, double y) {}
+extern "C" void brixGuiTextInputClearScrollY(void* input) {}
 extern "C" void brixGuiTextInputSetPassedKeys(void* input, uint32_t keys) {}
 extern "C" void brixGuiTextInputSetLineMetrics(void* input, double lineHeight, double lineSpacing) {}
 extern "C" void brixGuiTextInputSetTextInsets(void* input, double top, double bottom) {}

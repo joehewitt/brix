@@ -58,6 +58,7 @@ extern "C" int NSExtensionMain(int argc, const char** argv);
 @property(nonatomic, weak) BxGuiWindowHost* guiWindow;
 @property(nonatomic, strong) NSTextView* guiFieldEditor;
 @property(nonatomic, assign) BOOL inSendEvent;
+@property(nonatomic, strong) NSEvent* currentSendEvent;
 
 @end
 
@@ -1172,6 +1173,16 @@ guiReceiveMoveNotification(BxGuiWindowHost* guiWindow) {
 @property(nonatomic, assign) BxGuiTextInputEventCallback callback;
 @property(nonatomic, assign) BOOL hasPendingSelection;
 @property(nonatomic, assign) NSRange pendingSelection;
+@property(nonatomic, assign) BOOL selectsAllOnFocus;
+@property(nonatomic, assign) BOOL hasLastSelection;
+@property(nonatomic, assign) NSRange lastSelection;
+@property(nonatomic, assign) BOOL hasPendingScroll;
+@property(nonatomic, assign) double pendingScrollY;
+@property(nonatomic, assign) BOOL hasLastScrollY;
+@property(nonatomic, assign) double lastScrollY;
+@property(nonatomic, assign) BOOL isRequestingProgrammaticFocus;
+@property(nonatomic, assign) BOOL appliedFocusSelection;
+@property(nonatomic, assign) BOOL inFocusSelect;
 @property(nonatomic, assign) uint32_t passedKeys;
 @property(nonatomic, assign) uint32_t maxLength;
 @property(nonatomic, assign) BOOL acceptsNewlines;
@@ -1190,7 +1201,12 @@ guiReceiveMoveNotification(BxGuiWindowHost* guiWindow) {
 @property(nonatomic, assign) BOOL cursorHidden;
 
 - (void)textSubmitted:(id)sender;
+- (void)captureEditorState;
+- (BOOL)resolveFocusSelection:(NSRange*)outRange;
 - (void)applyPendingSelection;
+- (void)applyFocusSelection;
+- (void)applyScrollOffset:(double)scrollY;
+- (void)applyFocusScroll;
 - (void)applyLineMetrics;
 - (void)applyCellLineMetrics;
 - (void)applyTextArea;
@@ -1248,6 +1264,7 @@ typedef NSTextField<BxGuiTextControl> BxGuiTextControlField;
 @property(nonatomic, strong) NSTextView* guiFieldEditor;
 @property(nonatomic, assign) BOOL isUnconstrained;
 @property(nonatomic, assign) BOOL inSendEvent;
+@property(nonatomic, strong) NSEvent* currentSendEvent;
 
 @end
 
@@ -2665,9 +2682,12 @@ guiFullScreenFrame(NSScreen* screen) {
         [self.guiWindow handleKeyReleaseEvent:event];
     }
     BOOL previousInSendEvent = self.inSendEvent;
+    NSEvent* previousSendEvent = self.currentSendEvent;
     self.inSendEvent = YES;
+    self.currentSendEvent = event;
     [super sendEvent:event];
     self.inSendEvent = previousInSendEvent;
+    self.currentSendEvent = previousSendEvent;
 }
 
 - (void)selectKeyViewFollowingView:(NSView*)view {
@@ -4723,7 +4743,7 @@ guiPresentCanvas(
     NSString* text = editor && (eventKind == 5 || eventKind == 6) ? [editor string] : [self.control stringValue];
     NSRange selection = editor
         ? [editor selectedRange]
-        : NSMakeRange([text length], 0);
+        : (self.hasLastSelection ? self.lastSelection : NSMakeRange([text length], 0));
     uint64_t modifiers = eventKind == 2 || eventKind == 6
         ? guiModifierBits([[NSApp currentEvent] modifierFlags])
         : 0;
@@ -4734,11 +4754,27 @@ guiPresentCanvas(
         self.callback, self.context, eventKind, text, selection, modifiers);
 }
 
+- (void)captureEditorState {
+    NSText* editor = [self.control currentEditor];
+    if (!editor) {
+        return;
+    }
+    self.lastSelection = [editor selectedRange];
+    self.hasLastSelection = YES;
+    NSView* holder = [editor superview];
+    if ([holder isKindOfClass:[NSClipView class]] && [holder superview] == self.control) {
+        NSClipView* clip = static_cast<NSClipView*>(holder);
+        self.lastScrollY = MAX(0.0, [clip bounds].origin.y + [clip contentInsets].top);
+        self.hasLastScrollY = YES;
+    }
+}
+
 - (void)controlTextDidBeginEditing:(NSNotification*)notification {
     [self sendEventKind:3];
 }
 
 - (void)controlTextDidChange:(NSNotification*)notification {
+    [self captureEditorState];
     [self sendEventKind:0];
 }
 
@@ -4746,6 +4782,10 @@ guiPresentCanvas(
     id editor = [[notification userInfo] objectForKey:@"NSFieldEditor"];
     if ([editor isKindOfClass:[NSTextView class]]) {
         NSTextView* view = static_cast<NSTextView*>(editor);
+        if (!self.hasLastSelection) {
+            self.lastSelection = [view selectedRange];
+            self.hasLastSelection = YES;
+        }
         if (self.lineHeight > 0 || self.lineSpacing > 0) {
             [view setDefaultParagraphStyle:nil];
         }
@@ -4914,6 +4954,30 @@ guiPresentCanvas(
     [self sendEventKind:2];
 }
 
+- (BOOL)resolveFocusSelection:(NSRange*)outRange {
+    if (!self.control) {
+        return NO;
+    }
+    NSUInteger textLength = [[self.control stringValue] length];
+    if (self.hasPendingSelection) {
+        NSUInteger start = MIN(self.pendingSelection.location, textLength);
+        NSUInteger end = MIN(self.pendingSelection.location + self.pendingSelection.length, textLength);
+        *outRange = NSMakeRange(start, end - start);
+        return YES;
+    }
+    if (!self.selectsAllOnFocus) {
+        if (self.hasLastSelection) {
+            NSUInteger start = MIN(self.lastSelection.location, textLength);
+            NSUInteger end = MIN(self.lastSelection.location + self.lastSelection.length, textLength);
+            *outRange = NSMakeRange(start, end - start);
+        } else {
+            *outRange = NSMakeRange(textLength, 0);
+        }
+        return YES;
+    }
+    return NO;
+}
+
 - (void)applyPendingSelection {
     if (!self.hasPendingSelection) {
         return;
@@ -4926,17 +4990,132 @@ guiPresentCanvas(
     NSRange range = self.pendingSelection;
     NSUInteger start = MIN(range.location, length);
     NSUInteger end = MIN(range.location + range.length, length);
-    [editor setSelectedRange:NSMakeRange(start, end - start)];
+    NSRange clamped = NSMakeRange(start, end - start);
     self.hasPendingSelection = NO;
+    self.lastSelection = clamped;
+    self.hasLastSelection = YES;
+    [editor setSelectedRange:clamped];
+}
+
+- (void)applyFocusSelection {
+    NSText* editor = [self.control currentEditor];
+    if (!editor) {
+        return;
+    }
+    NSRange range;
+    if (![self resolveFocusSelection:&range]) {
+        return;
+    }
+    NSUInteger length = [[editor string] length];
+    NSUInteger start = MIN(range.location, length);
+    NSUInteger end = MIN(range.location + range.length, length);
+    NSRange clamped = NSMakeRange(start, end - start);
+    self.hasPendingSelection = NO;
+    self.lastSelection = clamped;
+    self.hasLastSelection = YES;
+    [editor setSelectedRange:clamped];
+    [self sendEventKind:5];
+}
+
+- (void)applyScrollOffset:(double)scrollY {
+    NSTextField* control = self.control;
+    NSText* editor = [control currentEditor];
+    NSView* holder = [editor superview];
+    if (![[control cell] wraps] || ![holder isKindOfClass:[NSClipView class]] || [holder superview] != control) {
+        return;
+    }
+    if ([editor isKindOfClass:[NSTextView class]]) {
+        NSTextView* view = static_cast<NSTextView*>(editor);
+        if ([view layoutManager] && [view textContainer]) {
+            [[view layoutManager] ensureLayoutForTextContainer:[view textContainer]];
+        }
+    }
+    NSClipView* clip = static_cast<NSClipView*>(holder);
+    NSRect visible = [clip bounds];
+    visible.origin.y = scrollY - [clip contentInsets].top;
+    NSPoint constrained = [clip constrainBoundsRect:visible].origin;
+    [clip setBoundsOrigin:constrained];
+    self.lastScrollY = MAX(0.0, constrained.y + [clip contentInsets].top);
+    self.hasLastScrollY = YES;
+}
+
+- (void)applyFocusScroll {
+    if (self.hasPendingScroll) {
+        double target = self.pendingScrollY;
+        self.hasPendingScroll = NO;
+        [self applyScrollOffset:target];
+    } else if (!self.selectsAllOnFocus && self.hasLastScrollY) {
+        [self applyScrollOffset:self.lastScrollY];
+    } else if (!self.selectsAllOnFocus) {
+        NSText* editor = [self.control currentEditor];
+        if (editor) {
+            if ([editor isKindOfClass:[NSTextView class]]) {
+                NSTextView* view = static_cast<NSTextView*>(editor);
+                if ([view layoutManager] && [view textContainer]) {
+                    [[view layoutManager] ensureLayoutForTextContainer:[view textContainer]];
+                }
+            }
+            [editor scrollRangeToVisible:[editor selectedRange]];
+        }
+    }
 }
 
 @end
 
+static NSEvent*
+guiCurrentWindowEvent(NSWindow* window) {
+    if ([window isKindOfClass:[BxGuiEventWindow class]]) {
+        return static_cast<BxGuiEventWindow*>(window).currentSendEvent;
+    }
+    if ([window isKindOfClass:[BxGuiPopupPanel class]]) {
+        return static_cast<BxGuiPopupPanel*>(window).currentSendEvent;
+    }
+    return [NSApp currentEvent];
+}
+
+static BOOL
+guiIsDirectMouseFocus(BxGuiTextControlField* control) {
+    BxGuiTextInputHost* host = control.inputHost;
+    if (!host || host.isRequestingProgrammaticFocus) {
+        return NO;
+    }
+    NSWindow* window = [control window];
+    NSEvent* event = guiCurrentWindowEvent(window);
+    if (!event || ([event window] && [event window] != window)) {
+        return NO;
+    }
+    NSEventType type = [event type];
+    if (type != NSEventTypeLeftMouseDown &&
+        type != NSEventTypeRightMouseDown &&
+        type != NSEventTypeOtherMouseDown) {
+        return NO;
+    }
+    NSView* parent = [control superview];
+    if (!parent) {
+        return NO;
+    }
+    NSPoint point = [parent convertPoint:[event locationInWindow] fromView:nil];
+    return guiTextControlContains(control, point) ? YES : NO;
+}
+
 static void
 guiTextControlBecameFirstResponder(BxGuiTextControlField* control, BOOL accepted) {
-    if (accepted) {
-        [control.inputHost applyPendingSelection];
+    BxGuiTextInputHost* host = control.inputHost;
+    if (!accepted || !host) {
+        return;
     }
+    if (host.appliedFocusSelection) {
+        host.appliedFocusSelection = NO;
+        return;
+    }
+    if (guiIsDirectMouseFocus(control)) {
+        host.hasPendingSelection = NO;
+        host.hasPendingScroll = NO;
+        host.hasLastScrollY = NO;
+        return;
+    }
+    [host applyFocusSelection];
+    [host applyFocusScroll];
 }
 
 static bool
@@ -4966,6 +5145,7 @@ guiTextControlScrollEditor(BxGuiTextControlField* control, NSEvent* event) {
     CGFloat delta = [event hasPreciseScrollingDeltas] ? [event scrollingDeltaY] : [event scrollingDeltaY] * 10.0;
     CGFloat y = MIN(limit, MAX(0.0, visible.origin.y - delta));
     [clip scrollToPoint:NSMakePoint(visible.origin.x, y)];
+    [control.inputHost captureEditorState];
     return true;
 }
 
@@ -5049,9 +5229,43 @@ guiTextControlTypingAttributes(
                delegate:(id)delegate
                   start:(NSInteger)start
                  length:(NSInteger)length {
+    BxGuiTextInputHost* host = guiIsTextControl(view) ? static_cast<id<BxGuiTextControl>>(view).inputHost : nil;
+    BOOL directMouse = host && guiIsDirectMouseFocus(static_cast<BxGuiTextControlField*>(view));
+    BOOL appliedCustom = NO;
+    if (host) {
+        host.inFocusSelect = YES;
+        if (directMouse) {
+            if (!host.selectsAllOnFocus || host.hasPendingSelection) {
+                start = 0;
+                length = 0;
+            }
+            host.hasPendingSelection = NO;
+            host.hasPendingScroll = NO;
+            host.hasLastScrollY = NO;
+            host.appliedFocusSelection = YES;
+        } else {
+            NSRange chosen;
+            if ([host resolveFocusSelection:&chosen]) {
+                start = static_cast<NSInteger>(chosen.location);
+                length = static_cast<NSInteger>(chosen.length);
+                host.hasPendingSelection = NO;
+                host.lastSelection = chosen;
+                host.hasLastSelection = YES;
+                host.appliedFocusSelection = YES;
+                appliedCustom = YES;
+            }
+        }
+    }
     [super selectWithFrame:frame inView:view editor:editor delegate:delegate start:start length:length];
-    if (guiIsTextControl(view)) {
-        [static_cast<id<BxGuiTextControl>>(view).inputHost applyEditorLayout];
+    if (host) {
+        [host applyEditorLayout];
+        if (!directMouse) {
+            [host applyFocusScroll];
+        }
+        host.inFocusSelect = NO;
+        if (appliedCustom) {
+            [host sendEventKind:5];
+        }
     }
 }
 
@@ -5145,6 +5359,7 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 }
 
 - (BOOL)becomeFirstResponder {
+    self.inputHost.appliedFocusSelection = NO;
     BOOL accepted = [super becomeFirstResponder];
     guiTextControlBecameFirstResponder(self, accepted);
     return accepted;
@@ -5157,11 +5372,18 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 }
 
 - (void)mouseDown:(NSEvent*)event {
+    self.inputHost.hasPendingSelection = NO;
+    self.inputHost.hasPendingScroll = NO;
     [self.inputHost sendEventKind:4];
     [super mouseDown:event];
+    [self.inputHost captureEditorState];
+    if ([self currentEditor]) {
+        [self.inputHost sendEventKind:5];
+    }
 }
 
 - (void)textDidEndEditing:(NSNotification*)notification {
+    [self.inputHost captureEditorState];
     [super textDidEndEditing:notification];
     [self.inputHost applyCellLineMetrics];
 }
@@ -5173,6 +5395,10 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 }
 
 - (void)textViewDidChangeSelection:(NSNotification*)notification {
+    if (self.inputHost.inFocusSelect || [self currentEditor] != [notification object]) {
+        return;
+    }
+    [self.inputHost captureEditorState];
     [self.inputHost sendEventKind:5];
 }
 
@@ -5208,6 +5434,7 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 }
 
 - (BOOL)becomeFirstResponder {
+    self.inputHost.appliedFocusSelection = NO;
     BOOL accepted = [super becomeFirstResponder];
     guiTextControlBecameFirstResponder(self, accepted);
     return accepted;
@@ -5220,11 +5447,18 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 }
 
 - (void)mouseDown:(NSEvent*)event {
+    self.inputHost.hasPendingSelection = NO;
+    self.inputHost.hasPendingScroll = NO;
     [self.inputHost sendEventKind:4];
     [super mouseDown:event];
+    [self.inputHost captureEditorState];
+    if ([self currentEditor]) {
+        [self.inputHost sendEventKind:5];
+    }
 }
 
 - (void)textDidEndEditing:(NSNotification*)notification {
+    [self.inputHost captureEditorState];
     [super textDidEndEditing:notification];
     [self.inputHost applyCellLineMetrics];
 }
@@ -5236,6 +5470,10 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 }
 
 - (void)textViewDidChangeSelection:(NSNotification*)notification {
+    if (self.inputHost.inFocusSelect || [self currentEditor] != [notification object]) {
+        return;
+    }
+    [self.inputHost captureEditorState];
     [self.inputHost sendEventKind:5];
 }
 
@@ -5543,9 +5781,12 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
         [owner handleKeyReleaseEvent:event];
     }
     BOOL previousInSendEvent = self.inSendEvent;
+    NSEvent* previousSendEvent = self.currentSendEvent;
     self.inSendEvent = YES;
+    self.currentSendEvent = event;
     [super sendEvent:event];
     self.inSendEvent = previousInSendEvent;
+    self.currentSendEvent = previousSendEvent;
 }
 
 - (void)selectKeyViewFollowingView:(NSView*)view {
@@ -7905,7 +8146,20 @@ guiResponderWithin(NSView* subtree, NSRange* selection) {
 static void
 guiRestoreResponder(NSView* subtree, NSResponder* responder, NSRange selection) {
     NSWindow* window = [subtree window];
-    if (!responder || !window || ![window makeFirstResponder:responder]) {
+    if (!responder || !window) {
+        return;
+    }
+    BxGuiTextInputHost* textHost = guiIsTextControl(responder)
+        ? static_cast<id<BxGuiTextControl>>(responder).inputHost
+        : nil;
+    if (textHost) {
+        textHost.isRequestingProgrammaticFocus = YES;
+    }
+    BOOL focused = [window makeFirstResponder:responder];
+    if (textHost) {
+        textHost.isRequestingProgrammaticFocus = NO;
+    }
+    if (!focused) {
         return;
     }
     if (selection.location == NSNotFound || ![responder isKindOfClass:[NSControl class]]) {
@@ -7958,7 +8212,17 @@ brixGuiWindowRequestPeerFocus(void* ptr, void* peer) {
         [guiWindow.window isKeyWindow]) {
         [controlWindow makeKeyWindow];
     }
-    return [controlWindow makeFirstResponder:static_cast<NSResponder*>(control)];
+    BxGuiTextInputHost* textHost = [host isKindOfClass:[BxGuiTextInputHost class]]
+        ? static_cast<BxGuiTextInputHost*>(host)
+        : nil;
+    if (textHost) {
+        textHost.isRequestingProgrammaticFocus = YES;
+    }
+    BOOL focused = [controlWindow makeFirstResponder:static_cast<NSResponder*>(control)];
+    if (textHost) {
+        textHost.isRequestingProgrammaticFocus = NO;
+    }
+    return focused;
 }
 
 extern "C" bool
@@ -11010,6 +11274,7 @@ brixGuiTextInputCreate(
     NSRect frame = rectFromTopLeft(guiWindow.contentView, x, y, width, height);
     BxGuiTextInputHost* input = [[BxGuiTextInputHost alloc] init];
     input.guiWindow = guiWindow;
+    input.selectsAllOnFocus = YES;
     BxGuiTextControlField* control = guiMakeTextControl(input, frame, false);
     [control setStringValue:stringFromUTF8(text)];
     [control setPlaceholderString:stringFromUTF8(placeholder)];
@@ -11069,10 +11334,31 @@ brixGuiTextInputSetFrame(
 extern "C" void
 brixGuiTextInputSetText(void* ptr, const char* text) {
     BxGuiTextInputHost* input = getTextInput(ptr);
-    if (input && input.control) {
-        [input.control setStringValue:stringFromUTF8(text)];
-        [input applyCellLineMetrics];
+    if (!input || !input.control) {
+        return;
     }
+    NSString* value = stringFromUTF8(text);
+    NSText* editor = [input.control currentEditor];
+    if (editor) {
+        if ([[editor string] isEqualToString:value]) {
+            return;
+        }
+        NSRange selection = [editor selectedRange];
+        [editor setString:value];
+        [input applyLineMetrics];
+        NSUInteger length = [value length];
+        NSUInteger start = MIN(selection.location, length);
+        NSRange clamped = NSMakeRange(start, MIN(selection.length, length - start));
+        [editor setSelectedRange:clamped];
+        input.lastSelection = clamped;
+        input.hasLastSelection = YES;
+        return;
+    }
+    if ([[input.control stringValue] isEqualToString:value]) {
+        return;
+    }
+    [input.control setStringValue:value];
+    [input applyCellLineMetrics];
 }
 
 extern "C" const char*
@@ -11289,6 +11575,9 @@ extern "C" void
 brixGuiTextInputSetVisible(void* ptr, bool visible) {
     BxGuiTextInputHost* input = getTextInput(ptr);
     if (input && input.control) {
+        if (!visible) {
+            [input captureEditorState];
+        }
         [input.control setHidden:!visible];
     }
 }
@@ -11358,6 +11647,7 @@ brixGuiTextInputSetContainer(void* ptr, void* boxHostPtr) {
     if (!parent || [input.control superview] == parent) {
         return;
     }
+    [input captureEditorState];
     NSRange selection;
     NSResponder* responder = guiResponderWithin(input.control, &selection);
     [input.control removeFromSuperview];
@@ -11427,17 +11717,139 @@ brixGuiTextInputSetAcceptsNewlines(void* ptr, bool acceptsNewlines) {
 }
 
 extern "C" void
+brixGuiTextInputSetSelectsAllOnFocus(void* ptr, bool selectsAll) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input) {
+        return;
+    }
+    input.selectsAllOnFocus = selectsAll ? YES : NO;
+}
+
+extern "C" void
 brixGuiTextInputSetSelection(void* ptr, const char* before, const char* selected) {
     BxGuiTextInputHost* input = getTextInput(ptr);
     if (!input || !input.control) {
         return;
     }
-    input.pendingSelection = NSMakeRange(
+    NSRange range = NSMakeRange(
         [stringFromUTF8(before) length],
         [stringFromUTF8(selected) length]
     );
+    input.pendingSelection = range;
     input.hasPendingSelection = YES;
+    input.lastSelection = range;
+    input.hasLastSelection = YES;
     [input applyPendingSelection];
+}
+
+static NSRange
+guiTextInputCurrentRange(BxGuiTextInputHost* input, NSString** outText) {
+    NSText* editor = [input.control currentEditor];
+    NSString* text = editor ? [editor string] : [input.control stringValue];
+    if (outText) {
+        *outText = text ?: @"";
+    }
+    if (editor) {
+        return [editor selectedRange];
+    }
+    if (input.hasPendingSelection) {
+        return input.pendingSelection;
+    }
+    if (input.hasLastSelection) {
+        return input.lastSelection;
+    }
+    return NSMakeRange([text length], 0);
+}
+
+extern "C" bool
+brixGuiTextInputHasSelection(void* ptr) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control) {
+        return false;
+    }
+    return [input.control currentEditor] != nil || input.hasPendingSelection || input.hasLastSelection;
+}
+
+extern "C" uint32_t
+brixGuiTextInputGetSelectionStart(void* ptr) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control) {
+        return 0;
+    }
+    [input captureEditorState];
+    NSString* text = nil;
+    NSRange range = guiTextInputCurrentRange(input, &text);
+    return guiCodepointCount(text, range.location);
+}
+
+extern "C" uint32_t
+brixGuiTextInputGetSelectionEnd(void* ptr) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control) {
+        return 0;
+    }
+    [input captureEditorState];
+    NSString* text = nil;
+    NSRange range = guiTextInputCurrentRange(input, &text);
+    return guiCodepointCount(text, range.location + range.length);
+}
+
+extern "C" bool
+brixGuiTextInputHasScrollY(void* ptr) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control) {
+        return false;
+    }
+    [input captureEditorState];
+    return input.hasPendingScroll || input.hasLastScrollY;
+}
+
+extern "C" double
+brixGuiTextInputGetScrollY(void* ptr) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control) {
+        return 0.0;
+    }
+    [input captureEditorState];
+    if ([input.control currentEditor] && input.hasLastScrollY) {
+        return input.lastScrollY;
+    }
+    if (input.hasPendingScroll) {
+        return input.pendingScrollY;
+    }
+    if (input.hasLastScrollY) {
+        return input.lastScrollY;
+    }
+    return 0.0;
+}
+
+extern "C" void
+brixGuiTextInputSetScrollY(void* ptr, double y) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control) {
+        return;
+    }
+    double value = std::isfinite(y) ? std::max(0.0, y) : 0.0;
+    input.pendingScrollY = value;
+    input.hasPendingScroll = YES;
+    input.lastScrollY = value;
+    input.hasLastScrollY = YES;
+    if ([input.control currentEditor]) {
+        input.hasPendingScroll = NO;
+        [input applyScrollOffset:value];
+    }
+}
+
+extern "C" void
+brixGuiTextInputClearScrollY(void* ptr) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input) {
+        return;
+    }
+    input.pendingScrollY = 0.0;
+    input.hasPendingScroll = NO;
+    input.lastScrollY = 0.0;
+    input.hasLastScrollY = NO;
 }
 
 extern "C" void
@@ -11512,11 +11924,17 @@ brixGuiTextInputReplaceText(void* ptr, const char* text) {
         return;
     }
     NSString* value = stringFromUTF8(text);
+    NSRange end = NSMakeRange([value length], 0);
+    input.hasPendingSelection = NO;
+    input.lastSelection = end;
+    input.hasLastSelection = YES;
+    input.hasPendingScroll = NO;
+    input.hasLastScrollY = NO;
     NSText* editor = [input.control currentEditor];
     if (editor) {
         [editor setString:value];
         [input applyLineMetrics];
-        [editor setSelectedRange:NSMakeRange([value length], 0)];
+        [editor setSelectedRange:end];
     } else {
         [input.control setStringValue:value];
         [input applyCellLineMetrics];
@@ -11532,8 +11950,18 @@ brixGuiTextInputSyncText(void* ptr, const char* text) {
     NSString* value = stringFromUTF8(text);
     NSText* editor = [input.control currentEditor];
     if (!editor) {
+        if ([[input.control stringValue] isEqualToString:value]) {
+            return;
+        }
         [input.control setStringValue:value];
         [input applyCellLineMetrics];
+        input.hasPendingSelection = NO;
+        input.hasLastSelection = NO;
+        input.hasPendingScroll = NO;
+        input.hasLastScrollY = NO;
+        return;
+    }
+    if ([[editor string] isEqualToString:value]) {
         return;
     }
     NSRange selection = [editor selectedRange];
@@ -11542,7 +11970,13 @@ brixGuiTextInputSyncText(void* ptr, const char* text) {
     [input applyLineMetrics];
     NSUInteger length = [value length];
     NSUInteger start = MIN(selection.location, length);
-    [editor setSelectedRange:NSMakeRange(start, MIN(selection.length, length - start))];
+    NSRange clamped = NSMakeRange(start, MIN(selection.length, length - start));
+    [editor setSelectedRange:clamped];
+    input.hasPendingSelection = NO;
+    input.lastSelection = clamped;
+    input.hasLastSelection = YES;
+    input.hasPendingScroll = NO;
+    input.hasLastScrollY = NO;
 }
 
 extern "C" bool
@@ -11575,8 +12009,18 @@ brixGuiTextInputMoveCaretToEnd(void* ptr) {
     }
     NSText* editor = [input.control currentEditor];
     if (editor) {
-        [editor setSelectedRange:NSMakeRange([[editor string] length], 0)];
+        NSRange end = NSMakeRange([[editor string] length], 0);
+        input.hasPendingSelection = NO;
+        input.lastSelection = end;
+        input.hasLastSelection = YES;
+        [editor setSelectedRange:end];
+        return;
     }
+    NSRange end = NSMakeRange([[input.control stringValue] length], 0);
+    input.pendingSelection = end;
+    input.hasPendingSelection = YES;
+    input.lastSelection = end;
+    input.hasLastSelection = YES;
 }
 
 static CGFloat
