@@ -118,6 +118,10 @@
       (= (. message finish-reason) (. AIFinishReason cancellation))
     )
   )
+  (let sender (call (. row optional-string) 8))
+  (if sender
+    (= (. message sender) (call decode-sender (call parse-saved-json sender "A saved message sender")))
+  )
   (return message)
 )
 
@@ -681,6 +685,18 @@
   (where
     (lazy fields (call saved-object "A saved video" value))
   )
+)
+
+(fn-expr + encode-sender JSON
+  (param sender AIMessageSender)
+  (call ai-message-sender-json sender)
+)
+
+(fn-do + decode-sender AIMessageSender (?! Error)
+  (param value JSON)
+  (let sender (call ai-message-sender-from value))
+  (throw (call Error "A saved message sender is not valid") (if (not sender)))
+  (return sender)
 )
 
 (fn-do + encode-usage _

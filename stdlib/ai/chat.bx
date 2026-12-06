@@ -21,6 +21,7 @@
   (prop + finish-reason (? AIFinishReason))
   (prop + error (? AIError))
   (prop + elapsed (? Duration))
+  (prop + sender (? AIMessageSender) (= null))
   (fn-do + This _
     (param id _)
     (param role _)
@@ -29,6 +30,7 @@
     (param model (? String) (= null))
     (param usage (? AIUsage) (= null))
     (param finish-reason (? AIFinishReason) (= null))
+    (param sender (? AIMessageSender) (= null))
   )
   (fn-do + This _
     (param id _)
@@ -36,6 +38,7 @@
     (param text String)
     (param created-at _)
     (param images (list AIImage) (= (call (of List AIImage))))
+    (param sender (? AIMessageSender) (= null))
     (lazy parts (call ai-prompt-parts id text images))
   )
   (fn-expr + joins-request _ :get
@@ -165,9 +168,14 @@
     (while (and (> index 0) (not (and has-sent has-replied)))
       (-= index 1)
       (let message ([] (. branch messages) index))
-      (if (and (== (. message role) (. AIMessageRole user)) (not (call chat-message-is-internal message)) (not has-sent))
+      (let is-visible-user (and (== (. message role) (. AIMessageRole user)) (not (call chat-message-is-internal message))))
+      (if (and is-visible-user (== (. message sender) null) (not has-sent))
         (= has-sent true)
         (= sent (call ai-later sent (call ai-chat-time (. message created-at))))
+        (else-if (and is-visible-user (!= (. message sender) null) (not has-replied))
+          (= has-replied true)
+          (= replied (call ai-later replied (call ai-chat-time (. message created-at))))
+        )
         (else-if (and (== (. message role) (. AIMessageRole assistant)) is-finished (not (call chat-message-is-silent message)) (not has-replied))
           (= has-replied true)
           (= replied (call ai-later replied (call chat-reply-time message)))
@@ -390,6 +398,7 @@
         (arg (. message model))
         (arg (. message usage))
         (arg (. message finish-reason))
+        (arg (. message sender))
       )
     )
   )
@@ -669,6 +678,11 @@
   (call some (. message parts) (:where (call chat-part-is-steer each)))
 )
 
+(fn-expr + chat-message-has-human-steer Bool
+  (param message AIChatMessage)
+  (call some (. message parts) (:where (call chat-part-is-human-steer each)))
+)
+
 (fn-expr + chat-message-is-silent Bool
   (param message AIChatMessage)
   (and (call some (. message parts) (:where (call chat-part-is-silent each))) (not (call chat-message-has-steer message)))
@@ -693,10 +707,133 @@
   )
 )
 
-(fn-expr + chat-request-messages (list AIMessage) (?! AIError)
+(fn-expr + chat-sender-label String
+  (param sender AIMessageSender)
+  (if-expr (and role (> (. role length) 0) (!= (. (. sender name) lowercased) (. role lowercased)))
+    (str (. sender name) " (" role ")")
+    (. sender name)
+  )
+  (where
+    (lazy role (. sender role))
+  )
+)
+
+(fn-expr + chat-sender-text String
+  (param text String)
+  (param sender (? AIMessageSender))
+  (if-expr sender (call chat-envelope-text text (call chat-sender-label sender)) text)
+)
+
+(fn-do + chat-request-messages (list AIMessage) (?! AIError)
   (param chat AIChat)
   (param branch-id String)
-  (in (call AIMessage (. each role) (call chat-request-parts (. each parts))) (call chat-transcript chat branch-id) (when (and (. each joins-request) (> (. (call chat-request-parts (. each parts)) length) 0))))
+  (let result (call (of List AIMessage)))
+  (let last-sender (? AIMessageSender) null)
+  (for (in message (call chat-transcript chat branch-id))
+    (if (not (. message joins-request))
+      (continue)
+    )
+    (let parts (call chat-request-parts (. message parts)))
+    (if (== (. parts length) 0)
+      (continue)
+    )
+    (if (== (. message role) (. AIMessageRole user))
+      (let sender (. message sender))
+      (let has-prev (and (> (. result length) 0) (== (. ([] result (- (. result length) 1)) role) (. AIMessageRole user))))
+      (let attributed
+        (if-expr sender
+          (call chat-attributed-parts (. message id) parts (call chat-sender-label sender))
+          (if-expr (and has-prev (!= last-sender null))
+            (call chat-attributed-parts (. message id) parts "User")
+            parts
+          )
+        )
+      )
+      (if has-prev
+        (let prev ([] result (- (. result length) 1)))
+        (= ([] result (- (. result length) 1)) (call AIMessage (. AIMessageRole user) (call merge-request-parts (. prev parts) attributed)))
+        (else
+          (+= result (call AIMessage (. AIMessageRole user) attributed))
+        )
+      )
+      (= last-sender sender)
+      (else
+        (+= result (call AIMessage (. message role) parts))
+        (= last-sender null)
+      )
+    )
+  )
+  (return result)
+)
+
+(fn-expr _ chat-envelope-text String
+  (param text String)
+  (param label String)
+  (if-expr (> (. text length) 0) (str "[From " label "]: " text) (str "[From " label "]"))
+)
+
+(fn-do _ chat-attributed-parts (list AIMessagePart)
+  (param message-id String)
+  (param parts (list AIMessagePart))
+  (param label String)
+  (let result (call (of List AIMessagePart)))
+  (let wrapped false)
+  (for (in part parts)
+    (if (not wrapped)
+      (if (= (| (: written AITextPart)) part)
+        (+= result (call AITextPart (. written id) (call chat-envelope-text (. written text) label) (. written source-id) (. written citations)))
+        (= wrapped true)
+        (else
+          (+= result part)
+        )
+      )
+      (else
+        (+= result part)
+      )
+    )
+  )
+  (if (not wrapped)
+    (call (. result insert) (call AITextPart (str message-id ":sender") (call chat-envelope-text "" label)) 0)
+  )
+  (return result)
+)
+
+(fn-do _ merge-request-parts (list AIMessagePart)
+  (param first (list AIMessagePart))
+  (param second (list AIMessagePart))
+  (let merged (call (of List AIMessagePart) first))
+  (return-if merged (if (== (. second length) 0)))
+  (if (> (. merged length) 0)
+    (let prev-end ([] merged (- (. merged length) 1)))
+    (let second-start ([] second 0))
+    (if (= (| (: left AITextPart)) prev-end)
+      (if (= (| (: right AITextPart)) second-start)
+        (if (and (== (. left citations length) 0) (== (. right citations length) 0))
+          (= ([] merged (- (. merged length) 1)) (call AITextPart (. left id) (str (. left text) "\n\n" (. right text)) (. left source-id)))
+          (for (in index (..< 1 (. second length)))
+            (+= merged ([] second index))
+          )
+          (return merged)
+        )
+      )
+    )
+  )
+  (let separated (not (call some first (:where (is each AITextPart)))))
+  (for (in part second)
+    (if (not separated)
+      (if (= (| (: written AITextPart)) part)
+        (+= merged (call AITextPart (. written id) (str "\n\n" (. written text)) (. written source-id) (. written citations)))
+        (= separated true)
+        (else
+          (+= merged part)
+        )
+      )
+      (else
+        (+= merged part)
+      )
+    )
+  )
+  (return merged)
 )
 
 (fn-expr + chat-request-parts (list AIMessagePart)
@@ -776,6 +913,18 @@
 (fn-expr + chat-part-is-steer Bool
   (param part AIMessagePart)
   (and (is part AIExtensionPart) (== (. (as part AIExtensionPart) part-type) ai-steer-part))
+)
+
+(fn-expr + chat-part-is-human-steer Bool
+  (param part AIMessagePart)
+  (match part
+    (case (: extension AIExtensionPart)
+      (and (== (. extension part-type) ai-steer-part) (== (. (call ai-steer-from (. extension data)) sender) null))
+    )
+    (default
+      false
+    )
+  )
 )
 
 (fn-expr + chat-part-is-notice Bool

@@ -13,6 +13,55 @@
 (prop + ai-chat-notice-part _ (= "chat-notice"))
 (prop + ai-chat-card-part _ (= "chat-card"))
 
+(type + AIMessageSender (is Tuple)
+  (prop + id String)
+  (prop + name String)
+  (prop + role (? String) (= null))
+  (prop + persona-id (? String) (= null))
+  (prop + target (? String) (= null))
+)
+
+(fn-expr + ai-message-sender-json JSON
+  (param sender AIMessageSender)
+  (call (of Map String JSON)
+    (block
+      (entry "id" (. sender id))
+      (entry "name" (. sender name))
+      (entry? "role" (only-if role (if (and role (> (. role length) 0)))))
+      (entry? "personaId" (only-if persona-id (if (and persona-id (> (. persona-id length) 0)))))
+      (entry? "target" (only-if target (if (and target (> (. target length) 0)))))
+    )
+  )
+  (where
+    (lazy role (. sender role))
+    (lazy persona-id (. sender persona-id))
+    (lazy target (. sender target))
+  )
+)
+
+(fn-do + ai-message-sender-from (? AIMessageSender)
+  (param data (? JSON))
+  (let fields (call json-object data))
+  (return-if null (if (not fields)))
+  (let id (call json-string ([] fields "id")))
+  (let name (call json-string ([] fields "name")))
+  (return-if null (if (or (not id) (not name) (== (. (call (. name trim)) length) 0))))
+  (let role (call json-string ([] fields "role")))
+  (let persona-id (call json-string ([] fields "personaId")))
+  (let target (call json-string ([] fields "target")))
+  (return
+    (call AIMessageSender
+      (block
+        (arg id)
+        (arg name)
+        (arg (only-if role (if (and role (> (. role length) 0)))))
+        (arg (only-if persona-id (if (and persona-id (> (. persona-id length) 0)))))
+        (arg (only-if target (if (and target (> (. target length) 0)))))
+      )
+    )
+  )
+)
+
 (type + AISteerStatus (is Union)
   (variant queued)
   (variant read)
@@ -21,6 +70,7 @@
 (type + AISteer (is Tuple)
   (prop + text String)
   (prop + status AISteerStatus (= (. AISteerStatus read)))
+  (prop + sender (? AIMessageSender) (= null))
 )
 
 (fn-expr + ai-steer-json JSON
@@ -29,7 +79,11 @@
     (block
       (:text (. steer text))
       (:status (if-expr (== (. steer status) (. AISteerStatus queued)) "queued" "read"))
+      (entry? "sender" (only-if (call ai-message-sender-json sender) (if sender)))
     )
+  )
+  (where
+    (lazy sender (. steer sender))
   )
 )
 
@@ -60,7 +114,8 @@
           )
         )
       )
-      (return (call AISteer text status))
+      (let sender (call ai-message-sender-from ([] fields "sender")))
+      (return (call AISteer text status sender))
     )
     (default
       (return (call AISteer "" (. AISteerStatus read)))
@@ -1217,7 +1272,7 @@
     (if (= (| (: extension AIExtensionPart)) existing)
       (if (== (. extension part-type) ai-steer-part)
         (let steer (call ai-steer-from (. extension data)))
-        (let updated (call ai-steer-part-of (. extension id) (call AISteer (. steer text) (. AISteerStatus read))))
+        (let updated (call ai-steer-part-of (. extension id) (call AISteer (. steer text) (. AISteerStatus read) (. steer sender))))
         (call (. parts remove) index)
         (+= parts updated)
       )

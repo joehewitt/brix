@@ -9,7 +9,7 @@
 (import /os/path)
 (import /time/duration)
 (blank)
-(prop _ ai-database-version _ (= 9))
+(prop _ ai-database-version _ (= 10))
 (prop _ ai-database-name _ (= "chats.db"))
 (prop _ ai-snippet-open _ (= "\x01"))
 (prop _ ai-snippet-close _ (= "\x02"))
@@ -35,7 +35,7 @@
 (prop _ ai-database-put-message _
   (=
     (paragraph
-      "insert or replace into messages (chat, id, role, created_at, model, finish_reason, elapsed, usage, error) values (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      "insert or replace into messages (chat, id, role, created_at, model, finish_reason, elapsed, usage, error, sender) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
   )
 )
@@ -208,7 +208,7 @@
       (+= owned (call decode-part row images videos))
     )
     (let messages (call (of Map String AIChatMessage)))
-    (let message-rows (use (call (. database prepare) "select id, role, created_at, model, finish_reason, elapsed, usage, error from messages where chat = ?")))
+    (let message-rows (use (call (. database prepare) "select id, role, created_at, model, finish_reason, elapsed, usage, error, sender from messages where chat = ?")))
     (call (. message-rows bind) id)
     (while (call (. message-rows step))
       (let message (call decode-message (. message-rows row) parts))
@@ -468,6 +468,9 @@
     )
     (let shared (call absorbed-chat-columns database))
     (let columns (call (. ", " join) shared))
+    (let branch-columns (call (. ", " join) (call absorbed-table-columns database "branches")))
+    (let message-columns (call (. ", " join) (call absorbed-table-columns database "messages")))
+    (let part-columns (call (. ", " join) (call absorbed-table-columns database "parts")))
     (let offset (?? (call (. database query-first) "select coalesce(max(listed), 0) from main.chats" (=> (row) (call (. row int) 0))) 0))
     (let ids (call (of List String)))
     (call (. database transaction) (:is-immediate true)
@@ -498,7 +501,7 @@
               (block
                 (arg
                   (paragraph
-                    "insert into main.branches (chat, id, position, parent, fork, title, forks, is_collapsed, prefix, messages) select chat, id, position, parent, fork, title, forks, is_collapsed, prefix, messages from source.branches where chat in (select id from temp.absorbed)"
+                    (str "insert into main.branches (" branch-columns ") select " branch-columns " from source.branches where chat in (select id from temp.absorbed)")
                   )
                 )
               )
@@ -507,7 +510,7 @@
               (block
                 (arg
                   (paragraph
-                    "insert into main.messages (chat, id, role, created_at, model, finish_reason, elapsed, usage, error) select chat, id, role, created_at, model, finish_reason, elapsed, usage, error from source.messages where chat in (select id from temp.absorbed)"
+                    (str "insert into main.messages (" message-columns ") select " message-columns " from source.messages where chat in (select id from temp.absorbed)")
                   )
                 )
               )
@@ -516,7 +519,7 @@
               (block
                 (arg
                   (paragraph
-                    "insert into main.parts (chat, message, position, kind, id, ref, name, flags, text, data, media, signature) select chat, message, position, kind, id, ref, name, flags, text, data, media, signature from source.parts where chat in (select id from temp.absorbed)"
+                    (str "insert into main.parts (" part-columns ") select " part-columns " from source.parts where chat in (select id from temp.absorbed)")
                   )
                 )
               )
@@ -799,6 +802,7 @@
     (let elapsed (. message elapsed))
     (let usage (. message usage))
     (let error (. message error))
+    (let sender (. message sender))
     (call (. put bind)
       (block
         (arg chat-id)
@@ -810,6 +814,7 @@
         (arg (only-if (/ elapsed 1s) (if (!= elapsed null))))
         (arg (only-if (call to-json (call encode-usage usage)) (if usage)))
         (arg (only-if (call to-json (call encode-error error)) (if error)))
+        (arg (only-if (call to-json (call encode-sender sender)) (if sender)))
       )
     )
     (call (. put step))
@@ -874,6 +879,9 @@
   (if (and (> version 0) (< version 9))
     (call (. database execute-script) (call ai-database-add-persona-id))
   )
+  (if (and (> version 0) (< version 10))
+    (call (. database execute-script) (call ai-database-add-message-sender))
+  )
   (call (. database execute-script) "pragma synchronous = normal")
   (return (or (== version 1) (== version 2)))
 )
@@ -881,15 +889,28 @@
 (fn-do _ absorbed-chat-columns (list String) (?! Error)
   (param database SQLite)
   (let found (call (of List String)))
+  (for (in name (call absorbed-table-columns database "chats"))
+    (if (and (!= name "id") (!= name "listed") (!= name "project") (!= name "key"))
+      (+= found name)
+    )
+  )
+  (return found)
+)
+
+(fn-do _ absorbed-table-columns (list String) (?! Error)
+  (param database SQLite)
+  (param table String)
+  (let found (call (of List String)))
   (let rows
     (use
       (call (. database prepare)
         (paragraph
-          "select name from pragma_table_info('chats', 'source') where name in (select name from pragma_table_info('chats', 'main')) and name not in ('id', 'listed', 'project', 'key')"
+          "select name from pragma_table_info(?1, 'source') where name in (select name from pragma_table_info(?1, 'main'))"
         )
       )
     )
   )
+  (call (. rows bind) table)
   (while (call (. rows step))
     (+= found (call (. rows row string) 0))
   )
@@ -1222,6 +1243,7 @@
     "    elapsed real,"
     "    usage text,"
     "    error text,"
+    "    sender text,"
     "    primary key (chat, id)"
     ") strict, without rowid;"
     "create table if not exists parts ("
@@ -1240,7 +1262,7 @@
     "    unique (chat, message, position)"
     ") strict;"
     (str (call ai-database-indexes))
-    "pragma user_version = 9;"
+    "pragma user_version = 10;"
     "commit;"
   )
 )
@@ -1326,6 +1348,15 @@
     "begin immediate;"
     "alter table chats add column persona_id text;"
     "pragma user_version = 9;"
+    "commit;"
+  )
+)
+
+(fn-expr _ ai-database-add-message-sender _
+  (paragraph
+    "begin immediate;"
+    "alter table messages add column sender text;"
+    "pragma user_version = 10;"
     "commit;"
   )
 )
