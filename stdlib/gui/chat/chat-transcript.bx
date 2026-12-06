@@ -64,6 +64,7 @@
   (prop + options _ (= (call ChatOptions)))
   (prop + mode _ (= (. ChatMode coding)))
   (prop + gutter VirtualCoord (= 0vcoord))
+  (prop + holds-gutter _ (= true))
   (prop + top-inset Length (= 0))
   (prop + bottom-inset Length (= 0))
   (prop + starter (? (fn-type Box)) (= null))
@@ -212,7 +213,9 @@
   (whenever-rule #gutter
     (if (= (| (: layout VerticalMeasuredLayout)) (. rows virtual-layout))
       (let trailing (+ chat-row-trailing gutter))
-      (call (. rows hold-end) (- trailing (. layout trailing)))
+      (if holds-gutter
+        (call (. rows hold-end) (- trailing (. layout trailing)))
+      )
       (= (. layout trailing) trailing)
     )
   )
@@ -480,6 +483,7 @@
     (call (. super unmounted))
   )
   (fn-do _ keep-scroll _
+    (return-if (if (. rows content-bounds is-empty)))
     (if (. rows follows-end)
       (call (. branching memory keep-scroll) (. session branch-id) (call ChatScrollMark "" 0 true))
       (return)
@@ -487,8 +491,8 @@
     (let count (call (. source row-count)))
     (return-if (if (== count 0)))
     (blank)
-    (let top I64)
-    (let top-offset Length 0)
+    (let top I64 0)
+    (let top-offset Length (?? (call (. rows address-offset) 0) 0))
     (for (in address (..< 0 count))
       (let offset (call (. rows address-offset) address))
       (if (and (!= offset null) (<= offset 0))
