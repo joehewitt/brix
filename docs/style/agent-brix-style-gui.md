@@ -425,9 +425,9 @@ in a flex row it shrinks before the boxes beside it, and in a column it keeps it
 edited.
 
 A label's `shorthand` is the text it shows when its row has no room for its own, and the row gives
-it that before it shortens the labels beside it. An empty shorthand drops the label, margins and
-all, so a name before a title goes before the title ends in "…". Do not measure widths in code to
-choose what a row shows.
+it that before it shortens the labels beside it. An empty shorthand drops the label with its margins
+and the gap beside it, so a name before a title goes before the title ends in "…". Do not measure
+widths in code to choose what a row shows.
 
 Chips, tags and buttons that should wrap go in a `flow-row`, which lays them at their own widths
 and starts a new line when the next one does not fit, with `gap` between them and between lines.
