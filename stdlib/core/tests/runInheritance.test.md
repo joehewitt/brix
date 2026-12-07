@@ -1155,6 +1155,71 @@ grand 30 20 3
 3
 ```
 
+### A closure a base's constructor makes reads the object and the constructor's arguments, whether the constructor is called or run through `super(…)`.
+
+```brix
+(main
+  (let c (call Child 1))
+  (call (!! (. c action)))
+)
+
+(type + Base
+  (prop + action (? (fn-type Void)))
+  (fn-do + This _
+    (param n Int)
+    (= action (=> () :do (call ping n)))
+  )
+  (fn-do + ping _
+    (param n Int)
+    (print (str "ping " n))
+  )
+)
+
+(type + Child (is Base)
+  (fn-do + This _
+    (param n Int)
+    (call super (+ n 1))
+  )
+)
+```
+
+```output
+ping 2
+```
+
+```brix
+(main
+  (let b (call Base 1))
+  (call (!! (. b action)))
+  (let c (call Child 1))
+  (call (!! (. c action)))
+)
+
+(type + Base
+  (prop + action (? (fn-type Void)))
+  (fn-do + This _
+    (param n Int)
+    (= action (=> () :do (call ping n)))
+  )
+  (fn-do + ping _
+    (param n Int)
+    (print (str "ping " n))
+  )
+)
+
+(type + Child (is Base)
+  (fn-do + This _
+    (param n Int)
+    (call super (+ n 1))
+  )
+)
+```
+
+```output
+ping 1
+ping 2
+```
+
 ### A getter reads the one it replaces through `super`.
 
 ```brix

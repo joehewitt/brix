@@ -415,6 +415,7 @@
   (variant reason-markup-slot (= 27))
   (variant reason-own-receiver (= 28))
   (variant reason-event-node (= 29))
+  (variant reason-markup-named (= 30))
 )
 
 (type + ConversionRaise (is U8)
@@ -915,6 +916,7 @@
   (variant plan-built-feeds (= 115))
   (variant plan-stream-guard (= 116))
   (variant plan-list-member (= 117))
+  (variant plan-module-dir (= 118))
 )
 
 (type + TableOp (is U32)
@@ -994,7 +996,7 @@
     (lazy relates (or (== plan .plan-relation) (== plan .plan-relation-cast)))
     (lazy sides (or (== plan .plan-side-payload) (== plan .plan-publish-side-payload)))
     (lazy objects (or built (== plan .plan-builder-reserve) (== plan .plan-invoke-lowered) witnesses))
-    (lazy built (or (== plan .plan-object-from-pointer) (== plan .plan-builder-append)))
+    (lazy built (or (== plan .plan-object-from-pointer) (== plan .plan-builder-append) (== plan .plan-module-dir)))
     (lazy witnesses (or (== plan .plan-witness-pointer) (== plan .plan-interface-from-pointer)))
     (lazy code (as plan U8))
     (lazy first (as (. OperatorPlan plan-count-leading-zeros) U8))
@@ -1008,7 +1010,7 @@
   ; Whether a plan is that of a call the compiler answers with no call of its own: a count of
   ; leading zeros, a float operation of the math module, or a pointer read as an object or an
   ; interface, or the witnesses of an interface read.
-  (or (and (>= code first) (<= code last)) (== plan .plan-object-from-pointer) witnesses)
+  (or (and (>= code first) (<= code last)) (== plan .plan-object-from-pointer) (== plan .plan-module-dir) witnesses)
   (where
     (lazy witnesses (or (== plan .plan-witness-pointer) (== plan .plan-interface-from-pointer)))
     (lazy code (as plan U8))
@@ -1489,6 +1491,12 @@
   (prop + ensure InstanceId (= no-instance))
   (prop + mount InstanceId (= no-instance))
   (prop + owns Bool)
+)
+
+(type + ElementName (is Struct)
+  (prop + instance InstanceId)
+  (prop + site SyntaxId)
+  (prop + setter InstanceId (= no-instance))
 )
 
 (type + SlotOutlet (is Struct)
@@ -2801,6 +2809,8 @@
   (prop + event-uses (of List EventUse ArenaBacking))
   (prop + markup-reads (of List MarkupRead ArenaBacking))
   (prop + element-roots (of List ElementRoot ArenaBacking))
+  (prop + element-names (of List ElementName ArenaBacking))
+  (prop _ element-name-rows (of Map Size U32 ArenaBacking))
   (prop + slot-outlets (of List SlotOutlet ArenaBacking))
   (prop + slot-choices (of List SlotChoice ArenaBacking))
   (prop + branch-regions (of List BranchRegion ArenaBacking))
@@ -3025,6 +3035,8 @@
     (lazy event-uses (call (of List EventUse) arena))
     (lazy markup-reads (call (of List MarkupRead) arena))
     (lazy element-roots (call (of List ElementRoot) arena))
+    (lazy element-names (call (of List ElementName) arena))
+    (lazy element-name-rows (call (of Map Size U32) arena))
     (lazy slot-outlets (call (of List SlotOutlet) arena))
     (lazy slot-choices (call (of List SlotChoice) arena))
     (lazy branch-regions (call (of List BranchRegion) arena))
@@ -4541,6 +4553,25 @@
     )
     (return null)
   )
+  (fn-do + note-element-name _
+    (param named ElementName)
+    (let key (/or/ (/lshift/ (as (. named instance) Size) 32) (as (. named site) Size)))
+    (let found ([] element-name-rows key))
+    (if found
+      (= ([] element-names found) named)
+      (return)
+    )
+    (= ([] element-name-rows key) (as (. element-names length) U32))
+    (+= element-names named)
+  )
+  (fn-expr + element-name-of (? ElementName)
+    (param instance InstanceId)
+    (param site SyntaxId)
+    (only-if ([] element-names found) (if (and (!= (. element-names length) 0) found)))
+    (where
+      (lazy found ([] element-name-rows (/or/ (/lshift/ (as instance Size) 32) (as site Size))))
+    )
+  )
   (fn-do + slot-outlet-of (? SlotOutlet)
     (param instance InstanceId)
     (param site SyntaxId)
@@ -5936,10 +5967,13 @@
     (let row ([] (. instances rows) from))
     (if (!= (. row node-start) (. U32 max))
       (for (in offset (..< 0 (. row subtree count)))
+        (let intrinsic (call is-intrinsic-plan (. ([] node-plans (+ (. row node-start) offset)) plan)))
         (let cursor ([] node-calls (+ (. row node-start) offset)))
         (while (!= cursor no-fact)
           (let fact (as ([] calls cursor) CallFact))
-          (call replay-call fact into)
+          (if (or (not intrinsic) (== (. fact form) .call-view-range))
+            (call replay-call fact into)
+          )
           (= cursor (. fact next))
         )
       )
@@ -7120,6 +7154,11 @@
         (= (. ([] element-roots position) instance) dead)
       )
     )
+    (for (in position (..< 0 (. element-names length)))
+      (if (call held-by retired (. ([] element-names position) instance))
+        (= (. ([] element-names position) instance) dead)
+      )
+    )
     (for (in position (..< 0 (. slot-outlets length)))
       (if (call held-by retired (. ([] slot-outlets position) instance))
         (= (. ([] slot-outlets position) instance) dead)
@@ -7348,6 +7387,7 @@
     (call purge-placed local-rule-rows retired 32)
     (call purge-placed content-link-rows retired 32)
     (call purge-placed named-store-rows retired 32)
+    (call purge-placed element-name-rows retired 32)
     (call purge-placed raised-rows retired 32)
     (call purge-placed raised-tails retired 32)
     (call purge-placed raised-blocks retired 32)
@@ -8068,7 +8108,7 @@
         (lazy change-test-count (. change-tests length))
       )
     )
-    (+= markup (+ (. element-roots length) (. named-stores length) (. slot-outlets length) (. raised-elements length)))
+    (+= markup (+ (. element-roots length) (. element-names length) (. named-stores length) (. slot-outlets length) (. raised-elements length)))
     (+= markup (. slot-choices length))
     (+= markup
       (scope (+ (. loop-regions length) (. branch-regions length) trigger-count (. deferred-values length))
@@ -8153,7 +8193,7 @@
     (return (+ (as (+ plans styles markup events) I64) (as lookups I64)))
   )
   (fn-do + retirable-weight I64
-    (let markup (+ (. collection-reads length) (. event-uses length) (. markup-reads length) (. element-roots length)))
+    (let markup (+ (. collection-reads length) (. event-uses length) (. markup-reads length) (. element-roots length) (. element-names length)))
     (+= markup (+ (. slot-outlets length) (. branch-regions length) (. loop-regions length) (. row-item-reads length)))
     (+= markup (. slot-choices length))
     (+= markup (+ (. region-roots length) (. query-registrations length) (. markup-triggers length)))
@@ -10198,6 +10238,23 @@
         )
       )
     )
+    (for (in row (. peer element-names))
+      (if (call (. ids owns) (. row instance))
+        (call note-element-name
+          (block
+            (arg
+              (call ElementName
+                (block
+                  (arg (call (. ids instance) (. row instance)))
+                  (arg (. row site))
+                  (arg (call (. ids instance) (. row setter)))
+                )
+              )
+            )
+          )
+        )
+      )
+    )
     (for (in row (. peer named-stores))
       (if (call (. ids owns) (. row instance))
         (call note-named-store
@@ -10613,7 +10670,7 @@
   (case? (or (== reason .reason-argument) (== reason .reason-print) (== reason .reason-operand))
     true
   )
-  (case? (or (== reason .reason-markup-host) (== reason .reason-markup-slot) (== reason .reason-markup-arm))
+  (case? (or (== reason .reason-markup-host) (== reason .reason-markup-slot) (== reason .reason-markup-arm) (== reason .reason-markup-named))
     true
   )
   (case? (or (== reason .reason-explicit) (== reason .reason-return) (== reason .reason-join))

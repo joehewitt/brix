@@ -1723,3 +1723,95 @@ tick 0 0 0
 value 0 4 0
 weight 8 8 0
 ```
+
+### Property info reports whether a stored property is public
+
+```brix
+(main
+  (for (in property (. Sample properties))
+    (print (str (. property name) " " (. property is-public)))
+  )
+)
+
+(type + Sample
+  (prop + visible F64 (= 1))
+  (prop _ hidden F64 (= 2))
+)
+```
+
+```output
+visible true
+hidden false
+```
+
+### Property info matches checker visibility for inherited properties across modules
+
+```brix
+(import ./derived)
+
+(main
+  (let item (call Derived))
+  (print (str (. item kept-public) " " (. item widened)))
+  (for (in property (. Derived properties))
+    (print (str (. property name) " " (. property is-public)))
+  )
+)
+```
+
+```brix file=base.bx
+(type + Base
+  (prop + kept-public F64 (= 1))
+  (prop _ kept-private F64 (= 2))
+  (prop + narrowed F64 (= 3))
+  (prop _ widened F64 (= 4))
+)
+```
+
+```brix file=derived.bx
+(import ./base)
+
+(type + Derived (is Base)
+  (prop _ narrowed _ (= 30))
+  (prop + widened _ (= 40))
+)
+```
+
+```output
+1 40
+kept-public true
+kept-private false
+narrowed false
+widened true
+```
+
+### Restating an inherited property as private hides it across modules
+
+```brix compile-error
+(import ./derived)
+
+(main
+  (let item (call Derived))
+  (print (. item narrowed))
+)
+```
+
+```brix file=base.bx
+(type + Base
+  (prop + narrowed F64 (= 3))
+)
+```
+
+```brix file=derived.bx
+(import ./base)
+
+(type + Derived (is Base)
+  (prop _ narrowed _ (= 30))
+)
+```
+
+```output
+Exception: Property "narrowed" is private
+<no file:6>
+      (print (. item narrowed))
+             ^^^^^^^^^^^^^^^^^
+```

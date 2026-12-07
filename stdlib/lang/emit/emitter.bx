@@ -10839,7 +10839,8 @@
     (param body SyntaxId)
     ; A constructor as `super(…)` runs it: on the object being made, which it takes before its
     ; arguments, and it returns nothing.
-    ; 1. The arguments go into their cells.
+    ; 1. Its environment is made, where nested functions capture what it declares, the arguments go
+    ;    into their cells, and the object is shared with the nested functions that read it.
     ; 2. The properties the arguments fill are stored again, and so is each whose value reads
     ;    one that is. Every other property keeps what the constructor that called stored.
     ; 3. The body runs.
@@ -10859,7 +10860,9 @@
     )
     (= returns-type (. types void-type))
     (= (. ir returns) void-layout)
+    (call open-environment declared)
     (call bind-arguments declared)
+    (call share-self declared)
     (call restore-properties type declared)
     (if (!= body 0)
       (call emit-block body)

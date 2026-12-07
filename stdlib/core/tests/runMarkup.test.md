@@ -4807,3 +4807,114 @@ Exception: A slot outlet cannot bind with "<->", since what fills the slot is ma
 ```output
 10 3
 ```
+
+### A class that implements `MarkupNamed` receives its markup `id` as text when made, across plain classes, `MarkupNode` trees, subclasses, loops, custom setters, and explicit overrides.
+
+```brix
+(main
+  (<> Plain (id: solo))
+  (<> Plain (id: unnamed-check)
+    (= markup-id "explicit")
+  )
+  (let raw (call Plain))
+  (<> Root (id: movie)
+    (<> Item (id: first))
+    (<> Item)
+    (<> SubItem (id: derived))
+    (<> Logged (id: watched))
+    (for (in n (list 1 2))
+      (<> Item (id: repeated))
+    )
+  )
+  (print (. solo markup-id))
+  (print (. unnamed-check markup-id))
+  (print (str "[" (. raw markup-id) "]"))
+  (print (. movie markup-id))
+  (let parts (list String))
+  (for (in child (. movie children))
+    (if (= (| (: named MarkupNamed)) child)
+      (+= parts (str "[" (. named markup-id) "]"))
+    )
+  )
+  (print (call (. " " join) parts))
+  (print (. watched log))
+)
+
+(type + Plain
+  (implements MarkupNamed)
+  (prop + markup-id String (= ""))
+)
+
+(type + Item (is MarkupNode)
+  (implements MarkupNamed)
+  (prop + markup-id String (= ""))
+)
+
+(type + SubItem (is Item))
+
+(type + Logged (is MarkupNode)
+  (implements MarkupNamed)
+  (prop + stored String (= ""))
+  (prop + log String (= ""))
+  (fn-expr + markup-id String :get
+    stored
+  )
+  (fn-do + markup-id _ :set
+    (param id String)
+    (= stored id)
+    (= log (str "named:" id))
+  )
+)
+
+(type + Root (is MarkupRoot)
+  (implements MarkupNamed)
+  (prop + markup-id String (= ""))
+)
+```
+
+```output
+solo
+explicit
+[]
+movie
+[first] [] [derived] [watched] [repeated] [repeated]
+named:watched
+```
+
+### A `MarkupNamed` element inside a component's `content` receives its `id` and is readable through its interface.
+
+```brix
+(main
+  (<> Panel (id: main-panel))
+  (print (. main-panel markup-id))
+  (print (. main-panel summary))
+)
+
+(type + Tag (is MarkupNode)
+  (implements MarkupNamed)
+  (prop + markup-id String (= ""))
+)
+
+(type + Panel (is MarkupRoot)
+  (implements MarkupNamed)
+  (prop + markup-id String (= ""))
+  (content
+    (<> Tag (id: header))
+    (<> Tag (id: footer))
+  )
+  (fn-do + summary String :get
+    (let ids (list String))
+    (for (in child children)
+      (if (= (| (: named MarkupNamed)) child)
+        (+= ids (. named markup-id))
+      )
+    )
+    (return (call (. "," join) ids))
+  )
+)
+```
+
+```output
+main-panel
+header,footer
+```

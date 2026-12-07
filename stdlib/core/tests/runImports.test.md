@@ -1651,3 +1651,65 @@ Exception: Module "./lib/tool" is private to lib/, so only modules there can imp
     (import ./lib/tool)
     ^^^^^^^^^^^^^^^^^^^
 ```
+
+### `module-dir` expands at each call site to the folder of the module that contains that call
+
+```brix
+(import ./sub/a)
+(import ./other/b)
+(import /os/path)
+(blank)
+
+(main
+  (let here (call module-dir))
+  (let sub-dir (call a-dir))
+  (let other-dir (call b-dir))
+  (let joined (/ (call module-dir) "media"))
+  (print (call (. (str here) starts-with) "/"))
+  (print (== (str (/ here "sub")) (str sub-dir)))
+  (print (== (str (/ here "other")) (str other-dir)))
+  (print (== (str (/ here "media")) (str joined)))
+  (print (== (str sub-dir) (str other-dir)))
+  (let box (call SubBox))
+  (print (== (str (. box folder)) (str sub-dir)))
+  (print (== (str (call (call a-dir-closure))) (str sub-dir)))
+  (print (== (str a-top) (str sub-dir)))
+)
+```
+
+```brix file=sub/a.bx
+(import /os/path)
+
+(prop + a-top Path (= (call module-dir)))
+
+(fn-expr + a-dir Path
+  (call module-dir)
+)
+
+(fn-expr + a-dir-closure (fn-type Path)
+  (=> () (call module-dir))
+)
+
+(type + SubBox
+  (prop + folder Path (= (call module-dir)))
+)
+```
+
+```brix file=other/b.bx
+(import /os/path)
+
+(fn-expr + b-dir Path
+  (call module-dir)
+)
+```
+
+```output
+true
+true
+true
+true
+false
+true
+true
+true
+```
