@@ -38,6 +38,7 @@
   (prop _ is-listing _ (= false))
   (prop _ is-stale _ (= false))
   (prop _ schedule-relist _ (:= (call throttled file-name-relist-delay (. this relist))))
+  (prop _ relist-task (? Task) (= null))
   (prop _ is-closed _ (= false))
   (fn-do + This _
     (param location Path)
@@ -50,8 +51,10 @@
     (blank)
     (= is-started true)
     (= watch (catch? (call listen)))
-    (do-new
-      (inline (call relist))
+    (= relist-task
+      (do-new
+        (inline (call relist))
+      )
     )
   )
   (fn-do + search (list FileNameMatch)
@@ -59,12 +62,9 @@
     (param scope String (= ""))
     (param limit _ (= file-name-match-limit))
     (call await-listing)
+    (return-if (call (of List FileNameMatch)) (if is-closed))
     (let snapshot entries)
-    (let done (call (of Semaphore (list FileNameMatch))))
-    (do-new-thread @detached
-      (call (. done post) (call file-name-ranked snapshot query scope limit))
-    )
-    (return (?? (call (. done await)) (call (of List FileNameMatch))))
+    (return (?? (call file-name-run-on-thread (=> () (call file-name-ranked snapshot query scope limit))) (call (of List FileNameMatch))))
   )
   (fn-do + await-listing _
     (call start)
@@ -81,6 +81,11 @@
   )
   (fn-do + close _
     (= is-closed true)
+    (let task relist-task)
+    (= relist-task null)
+    (if (and task (not (. task is-finished)))
+      (call (. task cancel-later))
+    )
     (call (. listed done))
     (let stream watch)
     (= watch null)
@@ -114,18 +119,23 @@
     )
   )
   (fn-do _ relist _
+    (return-if (if is-closed))
     (= is-stale true)
     (return-if (if is-listing))
     (blank)
     (= is-listing true)
+    (let current (call Task))
+    (= relist-task current)
+    (finally
+      (= is-listing false)
+      (if (and relist-task (== (. relist-task id) (. current id)))
+        (= relist-task null)
+      )
+    )
     (while (and is-stale (not is-closed))
       (= is-stale false)
       (let location root)
-      (let done (call (of Semaphore FileNameListing)))
-      (do-new-thread @detached
-        (call (. done post) (call file-name-listing location))
-      )
-      (let found (call (. done await)))
+      (let found (call file-name-run-on-thread (=> () (call file-name-listing location))))
       (if (and found (not is-closed))
         (= entries (. found entries))
         (= known (. found known))
@@ -136,8 +146,28 @@
         (call (. listed done))
       )
     )
-    (= is-listing false)
   )
+)
+
+(type _ (of FileNameThreadResult T)
+  (prop + value (? T) (= null))
+)
+
+(fn-do _ (of file-name-run-on-thread T) (? T)
+  (param work (fn-type T))
+  (let result (call (of FileNameThreadResult T)))
+  (let task
+    (do-new-thread
+      (= (. result value) (call work))
+    )
+  )
+  (finally
+    (if (not (. task is-finished))
+      (call (. task cancel-later))
+    )
+  )
+  (call (. task wait))
+  (return (. result value))
 )
 
 (type _ FileNameListing
