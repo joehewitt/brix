@@ -64,7 +64,9 @@
   )
 )
 
-(type + ChatMessageActions (is Box)
+(type + ChatHoverZone (is Box))
+
+(type + ChatMessageActions (is ChatHoverZone)
   (prop + message AIChatMessage)
   (prop + parts (? (list AIMessagePart)) (= null))
   (prop + is-user _ (= false))
@@ -81,6 +83,7 @@
   (prop + diff (? AITurnDiff) (= null))
   (prop + copy-text _ (= (call chat-copy-text (?? #parts (call chat-message-copy-parts #message)) #mode)))
   (prop + is-stopped _ (= (== (. #message #finish-reason) (. AIFinishReason cancellation))))
+  (prop + is-pinned _ (= (and #is-stopped (not #is-chat))))
   (event + diff-chosen AITurnDiff)
   (blank)
   (prop _ clock _ (= (call Timer 30s)))
@@ -101,12 +104,13 @@
     (when-style #is-chat
       (• h 16)
       (• px 14)
-      (• mt 6)
+      (• mt 0)
+      (• pt 6)
       (• mb 10)
     )
     (blank)
     (when-style #is-chat-guest
-      (• mt 4)
+      (• pt 4)
       (• mb 4)
     )
     (blank)
@@ -119,7 +123,7 @@
       (if #is-own
         (<> Box (• flex 1))
       )
-      (if (or #is-shown #is-stopped)
+      (if (or #is-shown #is-pinned)
         (if #is-own
           (<> Label (• chat-message-time) (• mr 4)
             (= text (call chat-capitalized (call chat-relative-time (. #message created-at) (call now))))

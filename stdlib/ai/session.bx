@@ -984,7 +984,7 @@
     (let pending reply)
     (return-if (if (or (not pending) (not assembled))))
     (blank)
-    (if (call event-is-steer event)
+    (if (call event-lands-steer event)
       (call strip-silent-parts pending)
     )
     (call (. assembled apply) event)
@@ -1122,13 +1122,33 @@
     (blank)
     (let attributed (call chat-sender-text prompt sender))
     (let text (if-expr context (str context "\n\n" attributed) attributed))
+    (let history (call List (call flat-map (*> messages (. each parts)))))
     (+= steered 1)
     (let part-id (str ai-steer-part ":" steered))
-    (call (. service provider steer) (call List (call flat-map (*> messages (. each parts)))) text part-id)
-    (let status (if-expr (call (. assembled has-read-steer) part-id) (. AISteerStatus read) (. AISteerStatus queued)))
-    (let part (call ai-steer-part-of part-id (call AISteer prompt status sender)))
-    (call apply-event (call AIPartBeginEvent part))
-    (call apply-event (call AIPartEndEvent part))
+    (call apply-event (call AIPartBeginEvent (call ai-steer-part-of part-id (call AISteer prompt (. AISteerStatus sending) sender))))
+    (call (. service provider steer) history text part-id
+      (block
+        (on-error (: failure AIError)
+          (call withdraw-steer part-id)
+          (throw failure)
+        )
+      )
+    )
+    (return-if (if (call (. assembled has-read-steer) part-id)))
+    (blank)
+    (call apply-event (call AIPartEndEvent (call ai-steer-part-of part-id (call AISteer prompt (. AISteerStatus delivered) sender))))
+  )
+  (fn-do _ withdraw-steer _
+    (param id String)
+    (let pending reply)
+    (return-if (if (not pending)))
+    (blank)
+    (catch (call apply-event (call AISteerFailedEvent id)))
+    (+= revision 1)
+    (+= (. document revision) 1)
+    (if (call is-worth-keeping pending)
+      (call (. document progress) pending null true)
+    )
   )
   (fn-do _ open-reply _
     (param bumps-turn _ (= true))
@@ -1264,7 +1284,7 @@
     (let index (call ai-part-index (. pending parts) id))
     (return-if (if (== index null)))
     (blank)
-    (call (. document progress) pending index (is event AISteerReadEvent))
+    (call (. document progress) pending index)
   )
   (fn-do _ strip-silent-parts _
     (param message AIChatMessage)
@@ -1495,14 +1515,14 @@
   )
 )
 
-(fn-expr _ event-is-steer Bool
+(fn-expr _ event-lands-steer Bool
   (param event AIEvent)
   (match event
-    (case (: begin AIPartBeginEvent)
-      (call chat-part-is-steer (. begin part))
-    )
     (case (: end AIPartEndEvent)
       (call chat-part-is-steer (. end part))
+    )
+    (case AISteerReadEvent
+      true
     )
     (default
       false

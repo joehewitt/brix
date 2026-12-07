@@ -162,7 +162,7 @@
     (param details Bool)
     (param done Bool)
     (let waiting (and (not next-text) (not done)))
-    (let answered (and next-text (!= steer-status (. AISteerStatus queued))))
+    (let answered (and next-text (or (== steer-status null) (== steer-status (. AISteerStatus read)))))
     (if (!= shown-text next-text)
       (= shown-text next-text)
     )
@@ -420,7 +420,7 @@
   (let is-text-last false)
   (let steer (? String) null)
   (let steer-status (? AISteerStatus) null)
-  (let queued-steer (? AISteer) null)
+  (let unread-steer (? AISteer) null)
   (for (in part (. message parts))
     (let said (call chat-said-text part))
     (if (is part AIImagePart)
@@ -453,8 +453,8 @@
       (else-if (= (| (: extension AIExtensionPart)) part)
         (if (== (. extension part-type) ai-steer-part)
           (let parsed (call ai-steer-from (. extension data)))
-          (if (== (. parsed status) (. AISteerStatus queued))
-            (= queued-steer parsed)
+          (if (!= (. parsed status) (. AISteerStatus read))
+            (= unread-steer parsed)
             (else
               (= steer (. parsed text))
               (= steer-status (. AISteerStatus read))
@@ -467,9 +467,9 @@
       )
     )
   )
-  (if queued-steer
-    (= steer (. queued-steer text))
-    (= steer-status (. AISteerStatus queued))
+  (if unread-steer
+    (= steer (. unread-steer text))
+    (= steer-status (. unread-steer status))
   )
   (let done (!= (. message finish-reason) null))
   (return

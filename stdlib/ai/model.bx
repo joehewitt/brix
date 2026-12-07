@@ -63,7 +63,8 @@
 )
 
 (type + AISteerStatus (is Union)
-  (variant queued)
+  (variant sending)
+  (variant delivered)
   (variant read)
 )
 
@@ -78,7 +79,7 @@
   (call (of Map String JSON)
     (block
       (:text (. steer text))
-      (:status (if-expr (== (. steer status) (. AISteerStatus queued)) "queued" "read"))
+      (:status (call ai-steer-status-name (. steer status)))
       (entry? "sender" (only-if (call ai-message-sender-json sender) (if sender)))
     )
   )
@@ -106,8 +107,11 @@
       )
       (let status
         (match ([] fields "status")
-          (case= "queued"
-            (. AISteerStatus queued)
+          (case= "sending"
+            (. AISteerStatus sending)
+          )
+          (case= "delivered"
+            (. AISteerStatus delivered)
           )
           (default
             (. AISteerStatus read)
@@ -119,6 +123,21 @@
     )
     (default
       (return (call AISteer "" (. AISteerStatus read)))
+    )
+  )
+)
+
+(fn-expr _ ai-steer-status-name String
+  (param status AISteerStatus)
+  (match status
+    (case= (. AISteerStatus sending)
+      "sending"
+    )
+    (case= (. AISteerStatus delivered)
+      "delivered"
+    )
+    (default
+      "read"
     )
   )
 )
@@ -1236,6 +1255,14 @@
   )
 )
 
+(type + AISteerFailedEvent (is AIEvent)
+  (prop + steer-id String)
+  (fn-do + This _
+    (param steer-id _)
+    (call super)
+  )
+)
+
 (type + AIDoneEvent (is AIEvent)
   (prop + finish-reason AIFinishReason)
   (prop + usage (? AIUsage))
@@ -1283,6 +1310,12 @@
       (case (: read AISteerReadEvent)
         (call mark-steer-read (. read steer-id))
       )
+      (case (: failed AISteerFailedEvent)
+        (let index (call ai-part-index parts (. failed steer-id)))
+        (if index
+          (call (. parts remove) index)
+        )
+      )
       (case (: done AIDoneEvent)
         (if (. done usage)
           (= usage (call merge-ai-usage usage (. done usage)))
@@ -1302,9 +1335,7 @@
     (if (= (| (: extension AIExtensionPart)) existing)
       (if (== (. extension part-type) ai-steer-part)
         (let steer (call ai-steer-from (. extension data)))
-        (let updated (call ai-steer-part-of (. extension id) (call AISteer (. steer text) (. AISteerStatus read) (. steer sender))))
-        (call (. parts remove) index)
-        (+= parts updated)
+        (= ([] parts index) (call ai-steer-part-of (. extension id) (call AISteer (. steer text) (. AISteerStatus read) (. steer sender))))
       )
     )
   )

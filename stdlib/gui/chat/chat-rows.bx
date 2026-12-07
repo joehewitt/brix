@@ -1,3 +1,4 @@
+(import ./chat-actions)
 (import ./chat-branching)
 (import ./chat-options)
 (import /ai)
@@ -44,7 +45,7 @@
   (subscribe-for (on event (. session streamed))
     (if (and (== mode (. ChatMode chat)) (is-not event AIPartDeltaEvent) (is-not event AIUsageEvent))
       (let pending (. session reply))
-      (if (and pending (== (call message-address (. pending id)) null) (call chat-message-has-completed-bubble pending))
+      (if (and pending (== (call message-address (. pending id)) null) (or (call chat-message-has-completed-bubble pending) (call chat-message-has-steer pending)))
         (+= stream-beat 1)
       )
     )
@@ -185,13 +186,14 @@
     (let has-card (and is-assistant (call chat-message-has-card message)))
     (let hides-silent (and is-silent (not has-card)))
     (let has-completed-bubble (and is-assistant (call chat-message-has-completed-bubble message)))
+    (let has-steer (and is-assistant (call chat-message-has-steer message)))
     (let hides-internal-reply
       (and
         is-chat
         is-assistant
         last-was-internal
         (or
-          (and (== (. message finish-reason) null) (not has-notice) (not has-card) (not has-completed-bubble))
+          (and (== (. message finish-reason) null) (not has-notice) (not has-card) (not has-completed-bubble) (not has-steer))
           (and (!= (. message finish-reason) null) (== (. message error) null) (not (call chat-message-has-chat-content message)))
         )
       )
@@ -215,7 +217,7 @@
         (else
           (let replies (if-expr is-assistant (list message) (call (of List AIChatMessage))))
           (let row-prompt (only-if active-prompt (if is-assistant)))
-          (let continues (call chat-row-continues-sender rows message))
+          (let continues (call chat-row-continues-sender rows message (and is-chat (!= (call chat-bubble-stamp last-at (. message created-at)) null))))
           (if continues
             (call chat-row-mark-followed rows)
           )
@@ -281,7 +283,8 @@
 (fn-expr _ chat-row-continues-sender Bool
   (param rows (list ChatRow))
   (param message AIChatMessage)
-  (and (!= sender null) (> (. rows length) 0) (== (. previous fold) null) (== (?. (. previous message sender) id) (. sender id)))
+  (param is-stamped Bool)
+  (and (not is-stamped) (!= sender null) (> (. rows length) 0) (== (. previous fold) null) (== (?. (. previous message sender) id) (. sender id)))
   (where
     (lazy sender (. message sender))
     (lazy previous ([] rows (- (. rows length) 1)))
@@ -378,7 +381,6 @@
     )
     (case (: extension AIExtensionPart)
       (or
-        (and (== (. extension part-type) ai-steer-part) (== (. (call ai-steer-from (. extension data)) status) (. AISteerStatus read)))
         (== (. extension part-type) ai-compaction-part)
         (== (. extension part-type) ai-chat-notice-part)
         (== (. extension part-type) ai-chat-card-part)
