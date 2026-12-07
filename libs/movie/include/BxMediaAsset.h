@@ -7,6 +7,21 @@
 #include <BxGC/BxGCAnnotations.h>
 
 extern "C" void* brixMediaAssetLoad(const char* path);
+extern "C" void* brixMediaAssetCreateSequence(
+    void* const* assets,
+    const int64_t* starts,
+    const int64_t* durations,
+    int32_t count,
+    void* const* audioAssets,
+    const int64_t* audioTimelineStarts,
+    const int64_t* audioSourceStarts,
+    const int64_t* audioDurations,
+    const double* audioGainDb,
+    const int64_t* audioFadeIns,
+    const int64_t* audioFadeOuts,
+    int32_t audioCount,
+    int64_t minDuration
+);
 extern "C" void brixMediaAssetRetain(void* asset);
 extern "C" void brixMediaAssetRelease(void* asset);
 extern "C" const char* brixMediaAssetGetError(void* asset);
@@ -36,5 +51,14 @@ extern "C" BRIX_WITHOUT_GC double brixMediaAssetAudioSampleRate(void* asset, int
 extern "C" BRIX_WITHOUT_GC int32_t brixMediaAssetAudioChannels(void* asset, int32_t track);
 
 extern "C" void* brixMediaAssetCopyImage(void* asset, int64_t time, int32_t maxPixelSize, bool exact);
+extern "C" int64_t brixMediaAssetReadAudioPCM(
+    void* asset,
+    int64_t startFlicks,
+    int64_t durationFlicks,
+    double sampleRate,
+    int32_t channels,
+    float* outSamples,
+    int64_t maxFrames
+);
 
 #endif

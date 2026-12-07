@@ -1,5 +1,6 @@
 (import ./box)
 (import ./events)
+(import ./frame-clock)
 (import ./window)
 (import /graphics/canvas)
 (import /graphics/point)
@@ -26,6 +27,7 @@
   (variant key (= 7))
   (variant text (= 8))
   (variant focus (= 9))
+  (variant presented (= 10))
   (variant app (= 64))
 )
 
@@ -90,6 +92,12 @@
   (prop + scale F64)
 )
 
+(type + SurfacePresentReport (is Tuple)
+  (prop + frame U64)
+  (prop + presented I64)
+  (prop + refresh I64)
+)
+
 (type + SurfaceSender
   (implements Closable)
   (prop + channel MessageChannel)
@@ -98,6 +106,7 @@
   (prop + wanted (? SurfaceSizeRequest))
   (prop + frames-sent Size)
   (prop + frames-skipped Size)
+  (prop + last-frame U64)
   (prop _ surfaces (list SharedSurface))
   (prop _ held (list Bool))
   (prop _ drawing (? Index))
@@ -158,6 +167,7 @@
         )
       )
     )
+    (= last-frame next-frame)
     (+= next-frame 1)
     (+= frames-sent 1)
     (call (. channel send-record) (. SurfaceMessageKind frame) report)
@@ -223,6 +233,27 @@
   (prop + after I64)
 )
 
+(type _ SurfacePresentedWait (is Tuple)
+  (prop + frame U64)
+  (prop + host-frame I64)
+)
+
+(type _ SurfaceRetireWatcher
+  (implements FrameAnimation)
+  (prop + view SurfaceView)
+  (fn-do + This _
+    (param view _)
+  )
+  (fn-do + advance Bool
+    (param tick FrameTick)
+    (let ignored tick)
+    (return (call (. view poll-retired)))
+  )
+  (fn-do + finish _
+    (= (. view is-watching-retire) false)
+  )
+)
+
 (type + SurfaceView (is Box)
   (rule This
     (= focus-mode (. FocusMode input))
@@ -241,6 +272,9 @@
   (prop _ sets (list SurfaceSet))
   (prop _ pending (? SurfaceFrameReport))
   (prop _ retired (list SurfaceRetiree))
+  (prop _ presented-waits (list SurfacePresentedWait))
+  (prop _ retire-watcher _ (:= (call SurfaceRetireWatcher this)))
+  (prop _ is-watching-retire _ (= false))
   (prop _ requested (? SurfaceSizeRequest))
   (prop _ awaits-first _ (= false))
   (blank)
@@ -269,6 +303,12 @@
     (= channel null)
     (= pending null)
     (call (. retired clear))
+    (call (. presented-waits clear))
+    (call stop-retire-watch)
+  )
+  (fn-do + unmounted _
+    (call stop-retire-watch)
+    (call (. super unmounted))
   )
   (fn-expr + newest (? SurfaceFrameReport) :get
     (?? pending shown)
@@ -303,6 +343,7 @@
       )
       (case= .starved
         (call release-retired)
+        (call watch-retired)
         (return true)
       )
       (default
@@ -359,6 +400,7 @@
     )
     (= pending null)
     (call (. retired clear))
+    (call (. presented-waits clear))
     (if current
       (= shown (call SurfaceFrameReport (. current frame) 0 (. current slot) (. current finished) (. current rendered)))
     )
@@ -419,6 +461,7 @@
     (param report SurfaceFrameReport)
     (+= frames-received 1)
     (call release-retired)
+    (call report-presented)
     (if (not (call canvas-for (. report generation) (. report slot)))
       (call release (. report generation) (. report slot))
       (return)
@@ -429,7 +472,25 @@
       (+= frames-unseen 1)
     )
     (= pending report)
+    (call watch-retired)
     (call invalidate-paint)
+  )
+  (fn-do _ poll-retired Bool
+    (call release-retired)
+    (call report-presented)
+    (return (or (> (. retired length) 0) (> (. presented-waits length) 0)))
+  )
+  (fn-do _ watch-retired _
+    (return-if (if (or is-watching-retire (and (== (. retired length) 0) (== (. presented-waits length) 0)))))
+    (let clock frame-clock)
+    (return-if (if (not clock)))
+    (= is-watching-retire true)
+    (call (. clock start) this retire-watcher)
+  )
+  (fn-do _ stop-retire-watch _
+    (return-if (if (not is-watching-retire)))
+    (= is-watching-retire false)
+    (call (?. frame-clock cancel) retire-watcher)
   )
   (fn-do _ release _
     (param generation U32)
@@ -453,6 +514,30 @@
       )
     )
     (call prune-sets)
+  )
+  (fn-do _ report-presented _
+    (let host window)
+    (let open channel)
+    (return-if (if (or (not host) (not open) (== (. presented-waits length) 0))))
+    (blank)
+    (let hw (as host Window))
+    (let refresh (as (. hw last-frame-refresh-interval) I64))
+    (let latest (. hw last-metal-frame-id))
+    (let index Size 0)
+    (while (< index (. presented-waits length))
+      (let entry ([] presented-waits index))
+      (let shown-ns (call (. hw metal-frame-presented-time-nanoseconds) (. entry host-frame)))
+      (if (> shown-ns 0)
+        (call (. open send-record) (. SurfaceMessageKind presented) (call SurfacePresentReport (. entry frame) shown-ns refresh))
+        (call (. presented-waits remove) index)
+        (else-if (> (- latest (. entry host-frame)) 16)
+          (call (. presented-waits remove) index)
+        )
+        (else
+          (+= index 1)
+        )
+      )
+    )
   )
   (fn-do _ prune-sets _
     (return-if (if (< (. sets length) 2)))
@@ -489,6 +574,10 @@
     (= shown next)
     (= shown-at (call monotonic-time-nanoseconds))
     (+= frames-shown 1)
+    (+= presented-waits (call SurfacePresentedWait (. next frame) (+ last-frame-id 1)))
+    (while (> (. presented-waits length) 16)
+      (call (. presented-waits remove) 0)
+    )
     (call (?. (call canvas-for (. next generation) (. next slot)) surface-changed))
     (if awaits-first
       (= awaits-first false)
@@ -662,6 +751,8 @@
     (param canvas Canvas)
     (call advance)
     (call release-retired)
+    (call report-presented)
+    (call watch-retired)
     (let current shown)
     (return-if (if (not current)))
     (blank)
@@ -671,6 +762,7 @@
     (call (. canvas draw-image) image content-bounds false sampling)
   )
   (fn-do + close _
+    (call stop-retire-watch)
     (for (in set sets)
       (call (. set close))
     )

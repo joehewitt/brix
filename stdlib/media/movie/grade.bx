@@ -1,0 +1,235 @@
+(import ./model)
+(import /data/json)
+(import /graphics/shader)
+(import /graphics/shader-declarations)
+(import /math)
+(blank)
+
+(type + MovieGrade (is Tuple)
+  (prop + exposure Float (= 0.0))
+  (prop + contrast Float (= 0.0))
+  (prop + saturation Float (= 0.0))
+  (prop + temperature Float (= 0.0))
+  (prop + film-look String (= ""))
+  (fn-expr + is-identity Bool :get
+    (and
+      (< (call abs exposure) 0.0001)
+      (< (call abs contrast) 0.0001)
+      (< (call abs saturation) 0.0001)
+      (< (call abs temperature) 0.0001)
+      (== (. film-look length) 0)
+    )
+  )
+)
+
+(fn-expr + movie-grade-equal Bool
+  (param a MovieGrade)
+  (param b MovieGrade)
+  (and
+    (< (call abs (- (. a exposure) (. b exposure))) 0.0001)
+    (< (call abs (- (. a contrast) (. b contrast))) 0.0001)
+    (< (call abs (- (. a saturation) (. b saturation))) 0.0001)
+    (< (call abs (- (. a temperature) (. b temperature))) 0.0001)
+    (== (. a film-look) (. b film-look))
+  )
+)
+
+(fn-expr + movie-grade-from-movie MovieGrade
+  (param movie Movie)
+  (call MovieGrade (. movie $exposure) (. movie $contrast) (. movie $saturation) (. movie $temperature) (. movie $film-look))
+)
+
+(fn-expr + movie-grade-from-element MovieGrade
+  (param el MovieElement)
+  (call MovieGrade (. el $exposure) (. el $contrast) (. el $saturation) (. el $temperature) (. el $film-look))
+)
+
+(type + MovieGradeShader (is LayerShader)
+  (prop + exposure F64 (= 0.0))
+  (prop + contrast F64 (= 0.0))
+  (prop + saturation F64 (= 0.0))
+  (prop + temperature F64 (= 0.0))
+  (prop + lift-r F64 (= 0.0))
+  (prop + lift-g F64 (= 0.0))
+  (prop + lift-b F64 (= 0.0))
+  (prop + gain-r F64 (= 1.0))
+  (prop + gain-g F64 (= 1.0))
+  (prop + gain-b F64 (= 1.0))
+  (prop + toe F64 (= 0.0))
+  (fn-do + This _
+    (param exposure F64 (= 0.0))
+    (param contrast F64 (= 0.0))
+    (param saturation F64 (= 0.0))
+    (param temperature F64 (= 0.0))
+    (param lift-r F64 (= 0.0))
+    (param lift-g F64 (= 0.0))
+    (param lift-b F64 (= 0.0))
+    (param gain-r F64 (= 1.0))
+    (param gain-g F64 (= 1.0))
+    (param gain-b F64 (= 1.0))
+    (param toe F64 (= 0.0))
+  )
+  (fn-expr + metal _
+    (paragraph
+      "float4 filter(float2 position, ShaderLayer layer, MovieGradeShaderArgs args) {"
+      "    float4 color = layer.sample(position);"
+      "    float3 rgb = max(color.rgb, float3(0.0));"
+      "    float expMul = pow(2.0, clamp(args.exposure, -6.0, 6.0));"
+      "    rgb *= expMul;"
+      "    float temp = clamp(args.temperature / 2000.0, -1.0, 1.0);"
+      "    float3 wb = float3(1.0 + temp * 0.28, 1.0 + temp * 0.04, 1.0 - temp * 0.30);"
+      "    rgb *= max(wb, float3(0.05));"
+      "    rgb = max(rgb * float3(args.gain_r, args.gain_g, args.gain_b) + float3(args.lift_r, args.lift_g, args.lift_b), float3(0.0));"
+      "    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));"
+      "    float sat = max(0.0, 1.0 + args.saturation);"
+      "    rgb = max(mix(float3(luma), rgb, sat), float3(0.0));"
+      "    if (abs(args.contrast) > 0.0001 || args.toe > 0.0001) {"
+      "        float3 g = pow(rgb, float3(1.0 / 2.2));"
+      "        float con = max(0.0, 1.0 + args.contrast);"
+      "        g = clamp((g - 0.5) * con + 0.5, 0.0, 1.0);"
+      "        if (args.toe > 0.0001) {"
+      "            float3 curve = g * g * (3.0 - 2.0 * g);"
+      "            g = mix(g, curve, clamp(args.toe, 0.0, 1.0));"
+      "        }"
+      "        rgb = pow(clamp(g, 0.0, 1.0), float3(2.2));"
+      "    }"
+      "    return float4(clamp(rgb, 0.0, 1.0), color.a);"
+      "}"
+    )
+  )
+)
+
+(fn-do + movie-grade-shader MovieGradeShader
+  (param grade MovieGrade)
+  (let exp (as (. grade exposure) F64))
+  (let con (as (. grade contrast) F64))
+  (let sat (as (. grade saturation) F64))
+  (let temp (as (. grade temperature) F64))
+  (let lift-r 0.0)
+  (let lift-g 0.0)
+  (let lift-b 0.0)
+  (let gain-r 1.0)
+  (let gain-g 1.0)
+  (let gain-b 1.0)
+  (let toe 0.0)
+  (let look (. (call (. (. grade film-look) trim)) lowercased))
+  (match look
+    (case= "warm-print"
+      (+= temp 180.0)
+      (+= con 0.08)
+      (+= sat 0.06)
+      (= lift-r 0.015)
+      (= lift-g 0.008)
+      (= lift-b -0.006)
+      (= gain-r 1.04)
+      (= gain-g 1.01)
+      (= gain-b 0.94)
+      (= toe 0.22)
+    )
+    (case= "kodak"
+      (+= temp 180.0)
+      (+= con 0.08)
+      (+= sat 0.06)
+      (= lift-r 0.015)
+      (= lift-g 0.008)
+      (= lift-b -0.006)
+      (= gain-r 1.04)
+      (= gain-g 1.01)
+      (= gain-b 0.94)
+      (= toe 0.22)
+    )
+    (case= "cool-print"
+      (-= temp 180.0)
+      (+= con 0.06)
+      (= lift-r -0.008)
+      (= lift-g 0.004)
+      (= lift-b 0.02)
+      (= gain-r 0.96)
+      (= gain-g 1.01)
+      (= gain-b 1.05)
+      (= toe 0.18)
+    )
+    (case= "noir"
+      (= sat -1.0)
+      (+= con 0.25)
+      (= toe 0.35)
+    )
+    (case= "bleach-bypass"
+      (-= sat 0.45)
+      (+= con 0.28)
+      (= toe 0.30)
+    )
+    (case= "sepia"
+      (= sat -0.82)
+      (+= temp 550.0)
+      (= lift-r 0.03)
+      (= lift-g 0.015)
+      (= lift-b -0.01)
+      (= gain-r 1.08)
+      (= gain-g 0.99)
+      (= gain-b 0.82)
+      (= toe 0.20)
+    )
+    (case= "teal-orange"
+      (+= con 0.12)
+      (+= sat 0.10)
+      (= lift-r -0.02)
+      (= lift-g 0.015)
+      (= lift-b 0.03)
+      (= gain-r 1.06)
+      (= gain-g 1.00)
+      (= gain-b 0.91)
+      (= toe 0.24)
+    )
+    (default)
+  )
+  (return (call MovieGradeShader exp con sat temp lift-r lift-g lift-b gain-r gain-g gain-b toe))
+)
+
+(fn-do + movie-grade-shader-filter (? ShaderFilter)
+  (param grade MovieGrade)
+  (return-if null (if (. grade is-identity)))
+  (let shader (call movie-grade-shader grade))
+  (return (as shader ShaderFilter))
+)
+
+(fn-do + movie-grade-box-filters (list ShaderFilter)
+  (param grade MovieGrade)
+  (let out (call (of List ShaderFilter)))
+  (let f (call movie-grade-shader-filter grade))
+  (if f
+    (+= out f)
+  )
+  (return out)
+)
+
+(fn-do + movie-grade-to-json (map String JSON)
+  (param grade MovieGrade)
+  (return
+    (call (of Map String JSON)
+      (block
+        (:exposure (. grade exposure))
+        (:contrast (. grade contrast))
+        (:saturation (. grade saturation))
+        (:temperature (. grade temperature))
+        (entry "filmLook" (. grade film-look))
+      )
+    )
+  )
+)
+
+(fn-do + parse-movie-grade MovieGrade
+  (param val (? JSON))
+  (let obj (call json-object val))
+  (return-if (call MovieGrade) (if (not obj)))
+  (let exp (as (?? (call json-number ([] obj "exposure")) 0.0) Float))
+  (let con (as (?? (call json-number ([] obj "contrast")) 0.0) Float))
+  (let sat (as (?? (call json-number ([] obj "saturation")) 0.0) Float))
+  (let temp (as (?? (call json-number ([] obj "temperature")) 0.0) Float))
+  (let look (?? (call json-string ([] obj "filmLook")) (call json-string ([] obj "film-look")) ""))
+  (return (call MovieGrade exp con sat temp look))
+)
+
+(fn-expr + movie-grade-look-names (list String)
+  (list "" "warm-print" "cool-print" "kodak" "noir" "bleach-bypass" "sepia" "teal-orange")
+)

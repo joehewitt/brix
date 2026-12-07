@@ -153,6 +153,7 @@ struct BxVideoPlayer {
     std::atomic<int64_t> presentLag{kBxDefaultLagNanos};
     std::atomic<int64_t> syncOffset{0};
     std::atomic<int64_t> lastTake{0};
+    std::atomic<bool> loops{false};
     std::string error;
     int eventRead = -1;
     int eventWrite = -1;
@@ -281,6 +282,12 @@ loopTime(BxVideoPlayer* player, CMTime time) {
     }
     if (CMTimeCompare(time, kCMTimeZero) < 0) {
         return kCMTimeZero;
+    }
+    if (!player->loops.load(std::memory_order_acquire)) {
+        if (CMTimeCompare(time, span) > 0) {
+            return span;
+        }
+        return time;
     }
     int64_t repeat = static_cast<int64_t>(std::floor(CMTimeGetSeconds(time) / length));
     CMTime rest = CMTimeSubtract(time, CMTimeMultiply(span, static_cast<int32_t>(repeat)));
@@ -413,7 +420,7 @@ chase(BxVideoPlayer* player) {
         return;
     }
     if (engine.seekInFlight) {
-        if (engine.seekLanded || (engine.seekExact && !engine.pendingExact)) {
+        if (engine.seekLanded || (engine.seekExact != engine.pendingExact)) {
             issuePending(player, true);
         } else if (engine.seekPatient && hostNanos() - engine.seekStarted > kBxSeekStallNanos) {
             issuePending(player, false);
@@ -487,6 +494,7 @@ apply(BxVideoPlayer* player, const BxVideoCommand& command) {
             break;
         case kBxCommandLoops:
             engine.loops = command.flag;
+            player->loops.store(command.flag, std::memory_order_release);
             setEndTime(player);
             break;
         case kBxCommandVolume:
@@ -523,24 +531,34 @@ engineOpen(BxVideoPlayer* player) {
         fail(player, nil, asset->error.empty() ? "The media has no duration" : asset->error.c_str());
         return;
     }
-    engine.repeats = std::max<int64_t>(2, std::min<int64_t>(kBxRepeatLimit, static_cast<int64_t>(std::ceil(kBxLoopSpanSeconds / length))));
-    AVMutableComposition* composition = [AVMutableComposition composition];
-    CMTimeRange range = CMTimeRangeMake(kCMTimeZero, player->duration);
-    for (int64_t index = 0; index < engine.repeats; ++index) {
-        if (isClosing(player)) {
-            return;
+    AVAsset* sourceAsset = asset->asset;
+    if (engine.loops || asset->sources.empty()) {
+        engine.repeats = std::max<int64_t>(2, std::min<int64_t>(kBxRepeatLimit, static_cast<int64_t>(std::ceil(kBxLoopSpanSeconds / length))));
+        AVMutableComposition* composition = [AVMutableComposition composition];
+        CMTimeRange range = CMTimeRangeMake(kCMTimeZero, player->duration);
+        for (int64_t index = 0; index < engine.repeats; ++index) {
+            if (isClosing(player)) {
+                return;
+            }
+            NSError* failure = nil;
+            CMTime at = CMTimeMultiply(player->duration, static_cast<int32_t>(index));
+            if (![composition insertTimeRange:range ofAsset:asset->asset atTime:at error:&failure]) {
+                fail(player, failure, "The media could not be prepared for playback");
+                return;
+            }
         }
-        NSError* failure = nil;
-        CMTime at = CMTimeMultiply(player->duration, static_cast<int32_t>(index));
-        if (![composition insertTimeRange:range ofAsset:asset->asset atTime:at error:&failure]) {
-            fail(player, failure, "The media could not be prepared for playback");
-            return;
-        }
+        sourceAsset = composition;
+    } else {
+        engine.repeats = 1;
     }
     if (isClosing(player)) {
         return;
     }
-    engine.item = [[AVPlayerItem alloc] initWithAsset:composition];
+    engine.item = [[AVPlayerItem alloc] initWithAsset:sourceAsset];
+    AVAudioMix* audioMix = bxMediaAssetCreateAudioMix(sourceAsset, asset->audioTrackEnvelopes, engine.repeats, bxFlicksFromTime(player->duration));
+    if (audioMix) {
+        engine.item.audioMix = audioMix;
+    }
     engine.item.audioTimePitchAlgorithm = AVAudioTimePitchAlgorithmSpectral;
     engine.item.forwardPlaybackEndTime = engine.loops ? kCMTimeInvalid : player->duration;
     if (!asset->video.empty()) {
@@ -667,9 +685,11 @@ pullFrames(BxVideoPlayer* player) {
     CMTimebaseRef timebase = [engine.item timebase];
     double rate = timebase ? CMTimebaseGetRate(timebase) : 0;
     bool isQueued = false;
+    int64_t lag = kBxDefaultLagNanos;
     {
         std::lock_guard<std::mutex> guard(player->frames);
         isQueued = !player->queue.empty();
+        lag = player->lagNanos;
         player->anchorHost = machToNanos(ticks);
         player->anchorItem = now;
         player->anchorRate = rate;
@@ -693,7 +713,8 @@ pullFrames(BxVideoPlayer* player) {
     }
     CMTime wanted = now;
     if (rate != 0) {
-        wanted = [engine.output itemTimeForMachAbsoluteTime:static_cast<int64_t>(ticks + nanosToMach(kBxAheadNanos))];
+        int64_t ahead = std::max<int64_t>(kBxAheadNanos, std::min<int64_t>(kBxLagLimitNanos, lag) + 20000000);
+        wanted = [engine.output itemTimeForMachAbsoluteTime:static_cast<int64_t>(ticks + nanosToMach(ahead))];
     }
     if (![engine.output hasNewPixelBufferForItemTime:wanted]) {
         return;
@@ -886,6 +907,7 @@ brixVideoPlayerCreate(void* assetPtr, int64_t start, bool loops, double rate, do
     player->duration = asset->duration;
     player->durationFlicks = asset->durationFlicks;
     player->start = std::max<int64_t>(0, std::min(start, std::max<int64_t>(0, asset->durationFlicks - 1)));
+    player->loops.store(loops, std::memory_order_release);
     player->engine.loops = loops;
     player->engine.rate = clampRate(rate);
     player->engine.volume = std::min(1.0, std::max(0.0, volume));

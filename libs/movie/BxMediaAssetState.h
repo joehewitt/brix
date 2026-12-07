@@ -33,19 +33,35 @@ struct BxMediaAudioTrack {
     int32_t channels = 0;
 };
 
+struct BxMediaAudioEnvelope {
+    int64_t atFlicks = 0;
+    int64_t durationFlicks = 0;
+    double gain = 1.0;
+    int64_t fadeInFlicks = 0;
+    int64_t fadeOutFlicks = 0;
+};
+
 struct BxMediaAsset {
     std::atomic<int32_t> references{1};
-    AVURLAsset* asset = nil;
+    AVAsset* asset = nil;
+    std::vector<BxMediaAsset*> sources;
     CMTime duration = kCMTimeInvalid;
     int64_t durationFlicks = 0;
     std::vector<BxMediaVideoTrack> video;
     std::vector<BxMediaAudioTrack> audio;
+    std::vector<BxMediaAudioEnvelope> audioTrackEnvelopes;
     std::string error;
 };
 
 int64_t bxFlicksFromTime(CMTime time);
 CMTime bxTimeFromFlicks(int64_t flicks);
 int64_t bxMediaFrameIndexAt(const BxMediaVideoTrack& track, int64_t flicks);
+AVAudioMix* bxMediaAssetCreateAudioMix(
+    AVAsset* asset,
+    const std::vector<BxMediaAudioEnvelope>& envelopes,
+    int64_t repeatCount = 1,
+    int64_t cycleFlicks = 0
+);
 void bxMediaAssetRetain(BxMediaAsset* asset);
 void bxMediaAssetRelease(BxMediaAsset* asset);
 

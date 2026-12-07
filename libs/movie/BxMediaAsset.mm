@@ -3,12 +3,15 @@
 #include "BxGraphics/BxGraphics.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
 #import <CoreMedia/CoreMedia.h>
+#import <MediaToolbox/MediaToolbox.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -63,6 +66,9 @@ bxMediaAssetRelease(BxMediaAsset* asset) {
     }
     @autoreleasepool {
         [asset->asset release];
+    }
+    for (BxMediaAsset* source : asset->sources) {
+        bxMediaAssetRelease(source);
     }
     delete asset;
 }
@@ -438,6 +444,435 @@ brixMediaAssetLoad(const char* path) {
     return asset;
 }
 
+struct BxGainTapContext {
+    float gain = 1.0f;
+    bool isFloat = true;
+};
+
+static void
+bxGainTapInit(MTAudioProcessingTapRef tap, void* clientInfo, void** tapStorageOut) {
+    *tapStorageOut = clientInfo;
+}
+
+static void
+bxGainTapFinalize(MTAudioProcessingTapRef tap) {
+    BxGainTapContext* ctx = static_cast<BxGainTapContext*>(MTAudioProcessingTapGetStorage(tap));
+    delete ctx;
+}
+
+static void
+bxGainTapPrepare(
+    MTAudioProcessingTapRef tap,
+    CMItemCount maxFrames,
+    const AudioStreamBasicDescription* processingFormat
+) {
+    BxGainTapContext* ctx = static_cast<BxGainTapContext*>(MTAudioProcessingTapGetStorage(tap));
+    if (ctx && processingFormat) {
+        ctx->isFloat = (processingFormat->mFormatFlags & kAudioFormatFlagIsFloat) != 0 &&
+                       processingFormat->mBitsPerChannel == 32;
+    }
+}
+
+static void
+bxGainTapUnprepare(MTAudioProcessingTapRef tap) {
+}
+
+static void
+bxGainTapProcess(
+    MTAudioProcessingTapRef tap,
+    CMItemCount numberFrames,
+    MTAudioProcessingTapFlags flags,
+    AudioBufferList* bufferListInOut,
+    CMItemCount* numberFramesOut,
+    MTAudioProcessingTapFlags* flagsOut
+) {
+    OSStatus status = MTAudioProcessingTapGetSourceAudio(tap, numberFrames, bufferListInOut, flagsOut, nullptr, numberFramesOut);
+    if (status != noErr) {
+        return;
+    }
+    BxGainTapContext* ctx = static_cast<BxGainTapContext*>(MTAudioProcessingTapGetStorage(tap));
+    if (!ctx || !ctx->isFloat) {
+        return;
+    }
+    float gain = ctx->gain;
+    for (UInt32 b = 0; b < bufferListInOut->mNumberBuffers; ++b) {
+        AudioBuffer& buf = bufferListInOut->mBuffers[b];
+        if (!buf.mData || buf.mDataByteSize == 0) {
+            continue;
+        }
+        float* data = static_cast<float*>(buf.mData);
+        size_t sampleCount = buf.mDataByteSize / sizeof(float);
+        for (size_t i = 0; i < sampleCount; ++i) {
+            float v = data[i] * gain;
+            float mag = std::fabs(v);
+            if (mag > 0.95f) {
+                float excess = (mag - 0.95f) / 0.05f;
+                float limited = 0.95f + 0.05f * (excess / (1.0f + excess));
+                v = (v < 0.0f) ? -limited : limited;
+            }
+            data[i] = v;
+        }
+    }
+}
+
+static void
+applyTrackEnvelope(
+    AVMutableAudioMixInputParameters* params,
+    const BxMediaAudioEnvelope& env,
+    float rampPeak,
+    int64_t repeatCount,
+    int64_t cycleFlicks
+) {
+    int64_t cycles = std::max<int64_t>(1, repeatCount);
+    int64_t dur = std::max<int64_t>(0, env.durationFlicks);
+    int64_t fadeIn = std::max<int64_t>(0, std::min(env.fadeInFlicks, dur));
+    int64_t fadeOut = std::max<int64_t>(0, std::min(env.fadeOutFlicks, dur));
+    for (int64_t c = 0; c < cycles; ++c) {
+        int64_t base = c * cycleFlicks + env.atFlicks;
+        int64_t end = base + dur;
+        if (fadeIn > 0 && fadeOut > 0 && fadeIn + fadeOut > dur && dur > 0) {
+            int64_t mid = (dur * fadeIn) / (fadeIn + fadeOut);
+            mid = std::max<int64_t>(1, std::min(dur - 1, mid));
+            double inFrac = static_cast<double>(mid) / static_cast<double>(fadeIn);
+            double outFrac = static_cast<double>(dur - mid) / static_cast<double>(fadeOut);
+            float midPeak = static_cast<float>(rampPeak * inFrac * outFrac);
+            [params setVolumeRampFromStartVolume:0.0f
+                                     toEndVolume:midPeak
+                                       timeRange:CMTimeRangeMake(bxTimeFromFlicks(base), bxTimeFromFlicks(mid))];
+            [params setVolumeRampFromStartVolume:midPeak
+                                     toEndVolume:0.0f
+                                       timeRange:CMTimeRangeMake(bxTimeFromFlicks(base + mid), bxTimeFromFlicks(dur - mid))];
+            continue;
+        }
+        if (fadeIn > 0) {
+            [params setVolumeRampFromStartVolume:0.0f
+                                     toEndVolume:rampPeak
+                                       timeRange:CMTimeRangeMake(bxTimeFromFlicks(base), bxTimeFromFlicks(fadeIn))];
+        } else {
+            [params setVolume:rampPeak atTime:bxTimeFromFlicks(base)];
+        }
+        if (fadeOut > 0) {
+            int64_t fadeOutStart = end - fadeOut;
+            [params setVolumeRampFromStartVolume:rampPeak
+                                     toEndVolume:0.0f
+                                       timeRange:CMTimeRangeMake(bxTimeFromFlicks(fadeOutStart), bxTimeFromFlicks(fadeOut))];
+        }
+    }
+}
+
+AVAudioMix*
+bxMediaAssetCreateAudioMix(
+    AVAsset* asset,
+    const std::vector<BxMediaAudioEnvelope>& envelopes,
+    int64_t repeatCount,
+    int64_t cycleFlicks
+) {
+    if (!asset || envelopes.empty()) {
+        return nil;
+    }
+    bool needsMix = false;
+    for (const BxMediaAudioEnvelope& env : envelopes) {
+        if (std::fabs(env.gain - 1.0) > 1e-4 || env.fadeInFlicks > 0 || env.fadeOutFlicks > 0) {
+            needsMix = true;
+            break;
+        }
+    }
+    if (!needsMix) {
+        return nil;
+    }
+    NSArray<AVAssetTrack*>* audioTracks = [asset tracksWithMediaType:AVMediaTypeAudio];
+    if ([audioTracks count] == 0) {
+        return nil;
+    }
+    NSMutableArray<AVAudioMixInputParameters*>* allParams = [NSMutableArray array];
+    NSUInteger limit = std::min<NSUInteger>([audioTracks count], envelopes.size());
+    for (NSUInteger i = 0; i < limit; ++i) {
+        const BxMediaAudioEnvelope& env = envelopes[i];
+        double gain = std::max(0.0, env.gain);
+        AVAssetTrack* track = [audioTracks objectAtIndex:i];
+        AVMutableAudioMixInputParameters* params = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:track];
+        bool hasFades = env.fadeInFlicks > 0 || env.fadeOutFlicks > 0;
+        if (gain <= 1.001) {
+            float peak = static_cast<float>(std::min(1.0, gain));
+            if (hasFades) {
+                applyTrackEnvelope(params, env, peak, repeatCount, cycleFlicks);
+            } else {
+                [params setVolume:peak atTime:kCMTimeZero];
+            }
+        } else {
+            if (hasFades) {
+                applyTrackEnvelope(params, env, 1.0f, repeatCount, cycleFlicks);
+            } else {
+                [params setVolume:1.0f atTime:kCMTimeZero];
+            }
+            BxGainTapContext* ctx = new BxGainTapContext();
+            ctx->gain = static_cast<float>(gain);
+            MTAudioProcessingTapCallbacks callbacks{};
+            callbacks.version = kMTAudioProcessingTapCallbacksVersion_0;
+            callbacks.clientInfo = ctx;
+            callbacks.init = bxGainTapInit;
+            callbacks.finalize = bxGainTapFinalize;
+            callbacks.prepare = bxGainTapPrepare;
+            callbacks.unprepare = bxGainTapUnprepare;
+            callbacks.process = bxGainTapProcess;
+            MTAudioProcessingTapRef tap = nullptr;
+            if (MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tap) == noErr && tap) {
+                params.audioTapProcessor = tap;
+                CFRelease(tap);
+            } else {
+                delete ctx;
+            }
+        }
+        [allParams addObject:params];
+    }
+    AVMutableAudioMix* mix = [AVMutableAudioMix audioMix];
+    mix.inputParameters = allParams;
+    return mix;
+}
+
+static void
+buildSequenceAsset(
+    BxMediaAsset* out,
+    void* const* assets,
+    const int64_t* starts,
+    const int64_t* durations,
+    int32_t count,
+    void* const* audioAssets,
+    const int64_t* audioTimelineStarts,
+    const int64_t* audioSourceStarts,
+    const int64_t* audioDurations,
+    const double* audioGainDb,
+    const int64_t* audioFadeIns,
+    const int64_t* audioFadeOuts,
+    int32_t audioCount,
+    int64_t minDuration
+) {
+    if (count < 0 || audioCount < 0 || (count == 0 && audioCount == 0)) {
+        out->error = "A media sequence needs at least one clip";
+        return;
+    }
+    if (count > 0 && (!assets || !starts || !durations)) {
+        out->error = "A media sequence clip list is incomplete";
+        return;
+    }
+    if (audioCount > 0 && (!audioAssets || !audioTimelineStarts || !audioSourceStarts || !audioDurations || !audioGainDb)) {
+        out->error = "A media sequence audio clip list is incomplete";
+        return;
+    }
+    bool anyVideo = false;
+    for (int32_t i = 0; i < count; ++i) {
+        if (durations[i] <= 0) {
+            out->error = "A sequence clip needs a positive duration";
+            return;
+        }
+        if (!assets[i]) {
+            continue;
+        }
+        BxMediaAsset* src = getAsset(assets[i]);
+        if (!src || !src->asset || !src->error.empty()) {
+            out->error = "A sequence clip references an invalid or closed asset";
+            return;
+        }
+        if (starts[i] < 0) {
+            out->error = "A sequence clip needs a non-negative start and positive duration";
+            return;
+        }
+        if (starts[i] + durations[i] > src->durationFlicks) {
+            out->error = "A sequence clip range extends past the end of its asset";
+            return;
+        }
+        if (!src->video.empty()) {
+            anyVideo = true;
+        }
+    }
+    bool anyAudio = false;
+    for (int32_t j = 0; j < audioCount; ++j) {
+        if (audioDurations[j] <= 0 || audioTimelineStarts[j] < 0 || audioSourceStarts[j] < 0) {
+            out->error = "An audio sequence clip needs valid start and positive duration";
+            return;
+        }
+        if (!audioAssets[j]) {
+            continue;
+        }
+        BxMediaAsset* src = getAsset(audioAssets[j]);
+        if (!src || !src->asset || !src->error.empty()) {
+            out->error = "An audio sequence clip references an invalid or closed asset";
+            return;
+        }
+        if (!src->audio.empty()) {
+            anyAudio = true;
+        }
+    }
+    if (!anyVideo && !anyAudio) {
+        out->error = "The sequence holds no audio or video";
+        return;
+    }
+
+    AVMutableComposition* composition = [[AVMutableComposition alloc] init];
+    AVMutableCompositionTrack* videoTrack = anyVideo
+        ? [composition addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid]
+        : nil;
+
+    BxMediaVideoTrack mergedVideo;
+    bool hasVideoMeta = false;
+    CMTime cursor = kCMTimeZero;
+    int64_t cursorFlicks = 0;
+
+    for (int32_t i = 0; i < count; ++i) {
+        int64_t durFlicks = durations[i];
+        CMTime dur = bxTimeFromFlicks(durFlicks);
+        if (!assets[i]) {
+            if (videoTrack) {
+                [videoTrack insertEmptyTimeRange:CMTimeRangeMake(cursor, dur)];
+            }
+            cursor = CMTimeAdd(cursor, dur);
+            cursorFlicks += durFlicks;
+            continue;
+        }
+        BxMediaAsset* src = getAsset(assets[i]);
+        int64_t startFlicks = starts[i];
+        int64_t endFlicks = startFlicks + durFlicks;
+        CMTime start = bxTimeFromFlicks(startFlicks);
+        CMTimeRange range = CMTimeRangeMake(start, dur);
+
+        if (videoTrack) {
+            AVAssetTrack* srcVideo = [[src->asset tracksWithMediaType:AVMediaTypeVideo] firstObject];
+            if (srcVideo) {
+                NSError* failure = nil;
+                if (![videoTrack insertTimeRange:range ofTrack:srcVideo atTime:cursor error:&failure]) {
+                    const char* text = [[failure localizedDescription] UTF8String];
+                    out->error = text ? text : "Unable to add video clip to sequence";
+                    [composition release];
+                    return;
+                }
+                if (!hasVideoMeta && !src->video.empty()) {
+                    mergedVideo = src->video.front();
+                    mergedVideo.frameTimes.clear();
+                    hasVideoMeta = true;
+                }
+                if (!src->video.empty()) {
+                    const std::vector<int64_t>& srcFrames = src->video.front().frameTimes;
+                    auto it = std::lower_bound(srcFrames.begin(), srcFrames.end(), startFlicks);
+                    for (; it != srcFrames.end() && *it < endFlicks; ++it) {
+                        int64_t mapped = cursorFlicks + (*it - startFlicks);
+                        if (mergedVideo.frameTimes.empty() || mergedVideo.frameTimes.back() != mapped) {
+                            mergedVideo.frameTimes.push_back(mapped);
+                        }
+                    }
+                }
+            } else {
+                [videoTrack insertEmptyTimeRange:CMTimeRangeMake(cursor, dur)];
+            }
+        }
+
+        bxMediaAssetRetain(src);
+        out->sources.push_back(src);
+        cursor = CMTimeAdd(cursor, dur);
+        cursorFlicks += durFlicks;
+    }
+
+    int64_t maxEndFlicks = cursorFlicks;
+    std::vector<BxMediaAudioTrack> audioMeta;
+    for (int32_t j = 0; j < audioCount; ++j) {
+        if (!audioAssets[j]) {
+            continue;
+        }
+        BxMediaAsset* src = getAsset(audioAssets[j]);
+        AVAssetTrack* srcAudio = [[src->asset tracksWithMediaType:AVMediaTypeAudio] firstObject];
+        if (!srcAudio) {
+            continue;
+        }
+        CMTime srcStart = bxTimeFromFlicks(audioSourceStarts[j]);
+        CMTime wantedDur = bxTimeFromFlicks(audioDurations[j]);
+        CMTimeRange trackRange = srcAudio.timeRange;
+        CMTime trackEnd = CMTimeAdd(trackRange.start, trackRange.duration);
+        CMTime aDur = wantedDur;
+        if (CMTimeCompare(CMTimeAdd(srcStart, aDur), trackEnd) > 0) {
+            aDur = CMTimeSubtract(trackEnd, srcStart);
+        }
+        if (CMTimeCompare(aDur, kCMTimeZero) <= 0) {
+            continue;
+        }
+        AVMutableCompositionTrack* soundTrack = [composition addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+        CMTime atTime = bxTimeFromFlicks(audioTimelineStarts[j]);
+        NSError* failure = nil;
+        if (![soundTrack insertTimeRange:CMTimeRangeMake(srcStart, aDur) ofTrack:srcAudio atTime:atTime error:&failure]) {
+            const char* text = [[failure localizedDescription] UTF8String];
+            out->error = text ? text : "Unable to add sound clip to sequence";
+            [composition release];
+            return;
+        }
+        int64_t actualDurFlicks = bxFlicksFromTime(aDur);
+        BxMediaAudioEnvelope env;
+        env.atFlicks = audioTimelineStarts[j];
+        env.durationFlicks = actualDurFlicks;
+        env.gain = std::pow(10.0, audioGainDb[j] / 20.0);
+        env.fadeInFlicks = audioFadeIns ? std::max<int64_t>(0, audioFadeIns[j]) : 0;
+        env.fadeOutFlicks = audioFadeOuts ? std::max<int64_t>(0, audioFadeOuts[j]) : 0;
+        out->audioTrackEnvelopes.push_back(env);
+        bxMediaAssetRetain(src);
+        out->sources.push_back(src);
+        int64_t clipEndFlicks = audioTimelineStarts[j] + actualDurFlicks;
+        if (clipEndFlicks > maxEndFlicks) {
+            maxEndFlicks = clipEndFlicks;
+        }
+        if (!src->audio.empty()) {
+            audioMeta.push_back(src->audio.front());
+        }
+    }
+
+    if (minDuration > maxEndFlicks) {
+        maxEndFlicks = minDuration;
+    }
+
+    out->asset = composition;
+    out->durationFlicks = maxEndFlicks;
+    out->duration = bxTimeFromFlicks(maxEndFlicks);
+    if (hasVideoMeta) {
+        out->video.push_back(std::move(mergedVideo));
+    }
+    for (BxMediaAudioTrack& tr : audioMeta) {
+        out->audio.push_back(std::move(tr));
+    }
+}
+
+extern "C" void*
+brixMediaAssetCreateSequence(
+    void* const* assets,
+    const int64_t* starts,
+    const int64_t* durations,
+    int32_t count,
+    void* const* audioAssets,
+    const int64_t* audioTimelineStarts,
+    const int64_t* audioSourceStarts,
+    const int64_t* audioDurations,
+    const double* audioGainDb,
+    const int64_t* audioFadeIns,
+    const int64_t* audioFadeOuts,
+    int32_t audioCount,
+    int64_t minDuration
+) {
+    BxMediaAsset* asset = new BxMediaAsset();
+    @autoreleasepool {
+        buildSequenceAsset(
+            asset,
+            assets,
+            starts,
+            durations,
+            count,
+            audioAssets,
+            audioTimelineStarts,
+            audioSourceStarts,
+            audioDurations,
+            audioGainDb,
+            audioFadeIns,
+            audioFadeOuts,
+            audioCount,
+            minDuration);
+    }
+    return asset;
+}
+
 extern "C" void
 brixMediaAssetRetain(void* ptr) {
     bxMediaAssetRetain(getAsset(ptr));
@@ -627,4 +1062,104 @@ brixMediaAssetCopyImage(void* ptr, int64_t time, int32_t maxPixelSize, bool exac
         }
     }
     return canvas;
+}
+
+extern "C" int64_t
+brixMediaAssetReadAudioPCM(
+    void* ptr,
+    int64_t startFlicks,
+    int64_t durationFlicks,
+    double sampleRate,
+    int32_t channels,
+    float* outSamples,
+    int64_t maxFrames
+) {
+    BxMediaAsset* asset = getAsset(ptr);
+    if (!asset || !asset->asset || !asset->error.empty() || asset->audio.empty()) {
+        return 0;
+    }
+    if (!outSamples || maxFrames <= 0 || sampleRate < 8000.0 || channels < 1 || channels > 8) {
+        return -1;
+    }
+    int64_t writtenFrames = 0;
+    @autoreleasepool {
+        NSArray<AVAssetTrack*>* tracks = [asset->asset tracksWithMediaType:AVMediaTypeAudio];
+        if ([tracks count] == 0) {
+            return 0;
+        }
+        NSError* failure = nil;
+        AVAssetReader* reader = [[[AVAssetReader alloc] initWithAsset:asset->asset error:&failure] autorelease];
+        if (!reader) {
+            return -1;
+        }
+        if (startFlicks > 0 || durationFlicks > 0) {
+            CMTime start = bxTimeFromFlicks(std::max<int64_t>(0, startFlicks));
+            CMTime dur = durationFlicks > 0 ? bxTimeFromFlicks(durationFlicks) : kCMTimePositiveInfinity;
+            reader.timeRange = CMTimeRangeMake(start, dur);
+        }
+        NSDictionary* settings = @{
+            AVFormatIDKey: @(kAudioFormatLinearPCM),
+            AVSampleRateKey: @(sampleRate),
+            AVNumberOfChannelsKey: @(channels),
+            AVLinearPCMBitDepthKey: @32,
+            AVLinearPCMIsFloatKey: @YES,
+            AVLinearPCMIsBigEndianKey: @NO,
+            AVLinearPCMIsNonInterleaved: @NO,
+        };
+        AVAssetReaderAudioMixOutput* output = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:tracks audioSettings:settings];
+        output.alwaysCopiesSampleData = NO;
+        AVAudioMix* mix = bxMediaAssetCreateAudioMix(asset->asset, asset->audioTrackEnvelopes);
+        if (mix) {
+            output.audioMix = mix;
+        }
+        if (![reader canAddOutput:output]) {
+            return -1;
+        }
+        [reader addOutput:output];
+        if (![reader startReading]) {
+            return -1;
+        }
+        size_t bytesPerFrame = static_cast<size_t>(channels) * sizeof(float);
+        while (writtenFrames < maxFrames) {
+            @autoreleasepool {
+                CMSampleBufferRef sample = [output copyNextSampleBuffer];
+                if (!sample) {
+                    break;
+                }
+                CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
+                if (block) {
+                    size_t totalLength = 0;
+                    char* dataPtr = nullptr;
+                    if (CMBlockBufferGetDataPointer(block, 0, nullptr, &totalLength, &dataPtr) == kCMBlockBufferNoErr && dataPtr && totalLength >= bytesPerFrame) {
+                        int64_t framesInBlock = static_cast<int64_t>(totalLength / bytesPerFrame);
+                        int64_t takeFrames = std::min(framesInBlock, maxFrames - writtenFrames);
+                        std::memcpy(
+                            outSamples + static_cast<size_t>(writtenFrames) * static_cast<size_t>(channels),
+                            dataPtr,
+                            static_cast<size_t>(takeFrames) * bytesPerFrame);
+                        writtenFrames += takeFrames;
+                    } else if (CMBlockBufferIsRangeContiguous(block, 0, 0) == false) {
+                        size_t len = CMBlockBufferGetDataLength(block);
+                        int64_t framesInBlock = static_cast<int64_t>(len / bytesPerFrame);
+                        int64_t takeFrames = std::min(framesInBlock, maxFrames - writtenFrames);
+                        if (takeFrames > 0) {
+                            CMBlockBufferCopyDataBytes(
+                                block,
+                                0,
+                                static_cast<size_t>(takeFrames) * bytesPerFrame,
+                                outSamples + static_cast<size_t>(writtenFrames) * static_cast<size_t>(channels));
+                            writtenFrames += takeFrames;
+                        }
+                    }
+                }
+                CFRelease(sample);
+            }
+        }
+        if (reader.status == AVAssetReaderStatusReading) {
+            [reader cancelReading];
+        } else if (reader.status == AVAssetReaderStatusFailed) {
+            return -1;
+        }
+    }
+    return writtenFrames;
 }

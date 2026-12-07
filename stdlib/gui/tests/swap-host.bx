@@ -1,0 +1,413 @@
+(import /core/markup)
+(import /graphics/canvas)
+(import /graphics/color)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /gui/build-watch)
+(import /gui/process-view)
+(import /gui/surface-view)
+(import /gui/swap-host)
+(import /gui/window)
+(import /lang/build-service)
+(import /os/file)
+(import /os/message-channel)
+(import /os/path)
+(import /string.h)
+(import /test)
+(import /time/duration)
+(import /time/timer)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "SwapHost Lifecycle"))
+  (call (. cases run) swap-host-lifecycle-tests)
+  (= cases (call (. cases then) "BuildWatch and SwapHost Live Swap" build-watch-live-swap-tests))
+  (= cases (call (. cases then) "SurfaceWindow Recovers From Starvation Under GPU Lag" surface-starvation-recovery-tests))
+  (return cases)
+)
+
+(type _ FakeSwapWindow (is Window)
+  (fn-do + ensure-native _)
+  (fn-expr + render _
+    true
+  )
+  (fn-do + schedule-render _)
+)
+
+(type _ FakeProcessView (is ProcessView)
+  (prop + sent-texts (list String))
+  (prop + was-closed Bool (= false))
+  (fn-do + mounted _)
+  (fn-do + send-app-text _
+    (param text String)
+    (+= sent-texts text)
+  )
+  (fn-do + emit-app _
+    (param text String)
+    (let bytes ([] Byte (. text size)))
+    (if (> (. text size) 0)
+      (call C:memcpy (as (. bytes data) Pointer) (as text Pointer) (. text size))
+    )
+    (<- app-message (call Message (. SurfaceMessageKind app) bytes))
+  )
+  (fn-do + emit-first-frame _
+    (<- first-frame (call SurfaceFrameReport 1 1 0 0 0))
+  )
+  (fn-do + emit-fail _
+    (param reason String)
+    (<- failed (call Error reason))
+  )
+  (fn-do + emit-exit _
+    (param code Int)
+    (<- exited code)
+  )
+  (fn-do + close _
+    (= was-closed true)
+    (call (. super close))
+  )
+)
+
+(fn-do _ swap-host-lifecycle-tests TestCase
+  (param t TestCase)
+  (let win (call FakeSwapWindow))
+  (= (. win size) (call Dimensions 640 360))
+  (let host (call SwapHost))
+  (call markup-append win host)
+  (call (. win open))
+  (call (. host arrange-bounds) (call Rect 0 0 640 360))
+  (let settled (call (of List SwapSettled)))
+  (let failures (call (of List SwapFailure)))
+  (let received (call (of List SwapAppMessage)))
+  (for (on item (. host swapped))
+    (+= settled item)
+  )
+  (for (on err (. host swap-failed))
+    (+= failures err)
+  )
+  (for (on msg (. host app-message))
+    (+= received msg)
+  )
+  (let v1 (call FakeProcessView))
+  (= (. v1 path) "/fake/v1")
+  (let g1 (call (. host swap-view) v1))
+  (call (. t expect) "first swap assigns generation 1" 1u64 g1)
+  (call (. t expect) "before first frame has-active is false" false (. host has-active))
+  (call (. t expect) "before first frame is-swapping is true" true (. host is-swapping))
+  (call (. v1 emit-app) "hello-1")
+  (call (. t expect) "staging message arrives" 1 (. received length))
+  (call (. t expect) "staging message flagged as staging" true (. ([] received 0) is-staging))
+  (call (. t expect) "send-to reaches staging" true (call (. host send-to) g1 "seek-0"))
+  (call (. t expect) "v1 received seek-0" (list "seek-0") (. v1 sent-texts))
+  (call (. v1 emit-first-frame))
+  (call (. t expect) "after first frame has-active is true" true (. host has-active))
+  (call (. t expect) "after first frame is-swapping is false" false (. host is-swapping))
+  (call (. t expect) "active generation is g1" g1 (. host active-generation))
+  (call (. t expect) "swapped event emitted once" 1 (. settled length))
+  (let v2 (call FakeProcessView))
+  (= (. v2 path) "/fake/v2")
+  (let g2 (call (. host swap-view) v2))
+  (call (. t expect) "second swap keeps v1 active during warmup" g1 (. host active-generation))
+  (call (. t expect) "second swap stages g2" g2 (. host staging-generation))
+  (call (. host send-app-text) "to-active")
+  (call (. host send-to) g2 "to-staging")
+  (call (. t expect) "send-app-text routes to active v1" (list "seek-0" "to-active") (. v1 sent-texts))
+  (call (. t expect) "send-to routes to staging v2" (list "to-staging") (. v2 sent-texts))
+  (call (. v2 emit-app) "hello-2")
+  (call (. t expect) "v2 staging message flagged staging" true (. ([] received 1) is-staging))
+  (call (. v1 emit-app) "tick-1")
+  (call (. t expect) "v1 active message not flagged staging" false (. ([] received 2) is-staging))
+  (call (. v2 emit-first-frame))
+  (call (. (as 10ms Nanoseconds) wait))
+  (call (. t expect) "active generation switches to g2" g2 (. host active-generation))
+  (call (. t expect) "swap count reaches 2" 2 (. host swap-count))
+  (call (. t expect) "replaced generation recorded" g1 (. ([] settled 1) replaced-generation))
+  (call (. t expect) "retired v1 is closed" true (. v1 was-closed))
+  (let v3 (call FakeProcessView))
+  (= (. v3 path) "/fake/v3")
+  (let g3 (call (. host swap-view) v3))
+  (call (. v3 emit-exit) 1)
+  (call (. t expect) "failed staging emits swap-failed" 1 (. failures length))
+  (call (. t expect) "failed staging preserves active" true (. ([] failures 0) kept-active))
+  (call (. t expect) "active generation stays g2 after exit failure" g2 (. host active-generation))
+  (call (. t expect) "not swapping after exit failure" false (. host is-swapping))
+  (let v4 (call FakeProcessView))
+  (= (. v4 path) "/fake/v4")
+  (let g4 (call (. host swap-view) v4))
+  (call (. v4 emit-fail) "launch failed")
+  (call (. t expect) "launch error emits swap-failed" 2 (. failures length))
+  (call (. t expect) "launch error preserves active" true (. ([] failures 1) kept-active))
+  (call (. t expect) "active generation still g2" g2 (. host active-generation))
+  (call (. host close))
+  (call (. win close))
+  (return t)
+)
+
+(fn-do _ find-test-checkout (? Path)
+  (let cwd (. (call Path "." 0) resolved))
+  (let direct (call find-brix-checkout cwd))
+  (return-if direct (if direct))
+  (return (call find-brix-checkout (/ cwd "brix")))
+)
+
+(fn-do _ write-probe-program _ (?! Error)
+  (param path Path)
+  (param tag String)
+  (param color String)
+  (let src
+    (str
+      "(import /graphics/color)\n"
+      "(import /gui/box)\n"
+      "(import /gui/shorthands)\n"
+      "(import /gui/surface-view)\n"
+      "(import /gui/surface-window)\n"
+      "(import /core/markup)\n"
+      "(type + ProbeWindow (is SurfaceWindow)\n"
+      "  (prop _ sent Bool (= false))\n"
+      "  (fn-do + This _\n"
+      "    (call super)\n"
+      "    (<> Box (id: bg) (• flex 1) (• bg (call RGBA \"" color "\")))\n"
+      "    (call markup-append this bg)\n"
+      "  )\n"
+      "  (fn-do + open _\n"
+      "    (call (. super open))\n"
+      "    (let ch channel)\n"
+      "    (if (and (not sent) ch)\n"
+      "      (= sent true)\n"
+      "      (call (. ch send-text) (. SurfaceMessageKind app) \"" tag "\")\n"
+      "    )\n"
+      "  )\n"
+      ")\n"
+      "(main\n"
+      "  (let win (call ProbeWindow))\n"
+      "  (catch (call (. win run)))\n"
+      ")\n"
+    )
+  )
+  (call write-file-atomically path src)
+)
+
+(fn-do _ pump-host-until-swap Bool
+  (param host SwapHost)
+  (param target-swaps Size)
+  (param timeout-ms U64)
+  (let deadline (+ (call monotonic-time-nanoseconds) (* timeout-ms 1000000u64)))
+  (let canvas (use (call RasterCanvas (call Dimensions 320 180) 1.0 (call RGBA "#000000"))))
+  (while (< (call monotonic-time-nanoseconds) deadline)
+    (let stg (. host staging-view))
+    (if stg
+      (call (. stg arrange-bounds) (call Rect 0 0 320 180))
+      (call (. stg request-size))
+      (call (. stg paint-self) canvas)
+    )
+    (let act (. host active-view))
+    (if act
+      (call (. act paint-self) canvas)
+    )
+    (return-if true (if (>= (. host swap-count) target-swaps)))
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (return (>= (. host swap-count) target-swaps))
+)
+
+(fn-do _ build-watch-live-swap-tests TestCase
+  (param t TestCase)
+  (let checkout (call find-test-checkout))
+  (call (. t check) "found compiler checkout" (!= checkout null))
+  (return-if t (if (not checkout)))
+  (let root (call temporary-directory "swap-watch-test"))
+  (finally
+    (catch (call remove-tree root))
+  )
+  (let program-path (/ root "probe.bx"))
+  (call write-probe-program program-path "v1" "#cc2222")
+  (let command (call checkout-service-command checkout (list (/ checkout "stdlib") root)))
+  (let staging-dir (/ root "staged"))
+  (let watch (call BuildWatch program-path command null (str root) staging-dir))
+  (let win (call FakeSwapWindow))
+  (= (. win size) (call Dimensions 320 180))
+  (let host (call SwapHost))
+  (call markup-append win host)
+  (call (. win open))
+  (call (. host arrange-bounds) (call Rect 0 0 320 180))
+  (finally
+    (call (. host close))
+    (call (. win close))
+    (call (. watch close))
+  )
+  (let builds (call (of List BuildWatchResult)))
+  (let tags (call (of List String)))
+  (for (on res (. watch built))
+    (+= builds res)
+    (if (and (. res succeeded) (> (. res executable length) 0))
+      (let ignored (call (. host swap) (call SwapProcessSpec (. res executable))))
+    )
+  )
+  (for (on msg (. host app-message))
+    (+= tags (call (. (. msg message) text)))
+  )
+  (call (. watch start))
+  (call (. t check) "initial build produced a result" (> (. builds length) 0))
+  (if (> (. builds length) 0)
+    (call (. t expect) "initial build succeeded without error" "" (if-expr (. ([] builds 0) succeeded) "" (. ([] builds 0) output)))
+  )
+  (let swapped1 (call pump-host-until-swap host 1 20000))
+  (call (. t expect) "initial build settles first swap" true swapped1)
+  (call (. t check) "received v1 tag from hosted child" (has tags "v1"))
+  (let first-path (. host active-path))
+  (call (. t check) "first executable staged inside staging dir" (call (. first-path starts-with) (str staging-dir)))
+  (let edit-started (call monotonic-time-nanoseconds))
+  (call write-probe-program program-path "v2" "#22cc44")
+  (let swapped2 (call pump-host-until-swap host 2 10000))
+  (let edit-elapsed-ms (/ (- (call monotonic-time-nanoseconds) edit-started) 1000000u64))
+  (call (. t expect) "file edit triggers watched rebuild and swap" true swapped2)
+  (call (. t check) "received v2 tag from swapped child" (has tags "v2"))
+  (call (. t check) "second executable uses a fresh staged path" (!= (. host active-path) first-path))
+  (call (. t check) "hot reload swap completed in reasonable time" (< edit-elapsed-ms 10000u64))
+  (let good-gen (. host active-generation))
+  (let count-before-bad (. builds length))
+  (call write-file-atomically program-path "(main (call nonexistent-symbol-xyz))\n")
+  (let bad-deadline (+ (call monotonic-time-nanoseconds) 10000000000u64))
+  (while (and (< (call monotonic-time-nanoseconds) bad-deadline) (<= (. builds length) count-before-bad))
+    (call (. (as 20ms Nanoseconds) wait))
+  )
+  (call (. t check) "broken edit emits failed build result" (> (. builds length) count-before-bad))
+  (let bad-res ([] builds (- (. builds length) 1)))
+  (call (. t expect) "broken build succeeded is false" false (. bad-res succeeded))
+  (call (. t check) "broken build includes compiler diagnostic" (> (. bad-res output length) 0))
+  (call (. t expect) "broken build keeps last good process active" good-gen (. host active-generation))
+  (call write-probe-program program-path "v3" "#2244cc")
+  (let swapped3 (call pump-host-until-swap host 3 10000))
+  (call (. t expect) "fixing broken edit swaps cleanly to v3" true swapped3)
+  (call (. t check) "received v3 tag after recovery" (has tags "v3"))
+  (return t)
+)
+
+(type _ LagSwapWindow (is Window)
+  (prop + frame-counter I64 (= 0))
+  (prop + gpu-lag I64 (= 2))
+  (fn-do + ensure-native _)
+  (fn-expr + last-metal-frame-id _ :get
+    frame-counter
+  )
+  (fn-expr + completed-metal-frame-id _ :get
+    (if-expr (> frame-counter gpu-lag) (- frame-counter gpu-lag) 0i64)
+  )
+  (fn-expr + render _
+    true
+  )
+  (fn-do + schedule-render _)
+)
+
+(fn-do _ write-starvation-probe-program _ (?! Error)
+  (param path Path)
+  (let src
+    (str
+      "(import /core/markup)\n"
+      "(import /graphics/color)\n"
+      "(import /gui/box)\n"
+      "(import /gui/shorthands)\n"
+      "(import /gui/surface-view)\n"
+      "(import /gui/surface-window)\n"
+      "(import /os/message-channel)\n"
+      "(import /time/duration)\n"
+      "(type + StarveProbeWindow (is SurfaceWindow)\n"
+      "  (prop + swatch Box)\n"
+      "  (prop + tick-count Int (= 0))\n"
+      "  (fn-do + This _\n"
+      "    (call super)\n"
+      "    (= is-steady false)\n"
+      "    (= frame-interval (/ 1s 120))\n"
+      "    (let box (<> Box (• flex 1) (• bg (call RGBA \"#204080\"))))\n"
+      "    (= swatch box)\n"
+      "    (call markup-append this box)\n"
+      "  )\n"
+      "  (fn-do + handle _\n"
+      "    (param message Message)\n"
+      "    (return-if (if (!= (. message kind) (. SurfaceMessageKind app))))\n"
+      "    (let text (call (. message text)))\n"
+      "    (+= tick-count 1)\n"
+      "    (= (. swatch background-color) (if-expr (== (% tick-count 2) 0) (call RGBA \"#cc3344\") (call RGBA \"#33aa55\")))\n"
+      "    (call (. swatch invalidate-paint))\n"
+      "    (call schedule-render)\n"
+      "    (call (?. channel send-text) (. SurfaceMessageKind app) text)\n"
+      "  )\n"
+      ")\n"
+      "(main\n"
+      "  (let win (call StarveProbeWindow))\n"
+      "  (catch (call (. win run)))\n"
+      ")\n"
+    )
+  )
+  (call write-file-atomically path src)
+)
+
+(fn-do _ surface-starvation-recovery-tests TestCase
+  (param t TestCase)
+  (let checkout (call find-test-checkout))
+  (call (. t check) "found compiler checkout" (!= checkout null))
+  (return-if t (if (not checkout)))
+  (let root (call temporary-directory "swap-starve-test"))
+  (finally
+    (catch (call remove-tree root))
+  )
+  (let program-path (/ root "starve.bx"))
+  (call write-starvation-probe-program program-path)
+  (let command (call checkout-service-command checkout (list (/ checkout "stdlib") root)))
+  (let watch (call BuildWatch program-path command null (str root) (/ root "staged")))
+  (let win (call LagSwapWindow))
+  (= (. win size) (call Dimensions 320 180))
+  (let host (call SwapHost))
+  (call markup-append win host)
+  (call (. win open))
+  (call (. host arrange-bounds) (call Rect 0 0 320 180))
+  (finally
+    (call (. host close))
+    (call (. win close))
+    (call (. watch close))
+  )
+  (let replies (call (of List String)))
+  (for (on res (. watch built))
+    (if (and (. res succeeded) (> (. res executable length) 0))
+      (let ignored (call (. host swap) (call SwapProcessSpec (. res executable))))
+    )
+  )
+  (for (on env (. host app-message))
+    (+= replies (call (. (. env message) text)))
+  )
+  (call (. watch start))
+  (let swapped (call pump-host-until-swap host 1 20000))
+  (call (. t expect) "starvation probe settles initial swap" true swapped)
+  (return-if t (if (not swapped)))
+  (let act (. host active-view))
+  (call (. t check) "active SurfaceView exists" (!= act null))
+  (return-if t (if (not act)))
+  (let paint-canvas (use (call RasterCanvas (call Dimensions 320 180) 1.0 (call RGBA "#000000"))))
+  (let i Int 0)
+  (while (< i 60)
+    (let ignored (call (. host send-app-text) (str "tick-" i)))
+    (+= (. win frame-counter) 1)
+    (let now (as (call monotonic-time-nanoseconds) Nanoseconds))
+    (call (. (. win window-clock) tick) now 8333333ns)
+    (if (== (% i 3) 0)
+      (call (. act paint-self) paint-canvas)
+    )
+    (call (. (as 8ms Nanoseconds) wait))
+    (+= i 1)
+  )
+  (let ignored-done (call (. host send-app-text) "done-sentinel"))
+  (let deadline (+ (call monotonic-time-nanoseconds) 4000000000u64))
+  (while (and (< (call monotonic-time-nanoseconds) deadline) (not (has replies "done-sentinel")))
+    (+= (. win frame-counter) 1)
+    (let now (as (call monotonic-time-nanoseconds) Nanoseconds))
+    (call (. (. win window-clock) tick) now 8333333ns)
+    (call (. act paint-self) paint-canvas)
+    (call (. (as 10ms Nanoseconds) wait))
+  )
+  (call (. t expect) "child stays responsive and echoes final sentinel after GPU lag burst" true (has replies "done-sentinel"))
+  (call (. t check) "active view continued receiving frames across burst" (>= (. act frames-received) 15))
+  (return t)
+)

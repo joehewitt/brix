@@ -1,0 +1,1344 @@
+(import /core/markup)
+(import /crypto/digest)
+(import /data/json)
+(import /graphics/canvas)
+(import /graphics/color)
+(import /graphics/image)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /gui/build-watch)
+(import /gui/metal)
+(import /gui/scene)
+(import /gui/surface-view)
+(import /gui/swap-host)
+(import /gui/window)
+(import /lang/build-service)
+(import /math)
+(import /media/media-asset)
+(import /media/movie)
+(import /media/store)
+(import /media/video-player)
+(import /net/fake-network)
+(import /net/http)
+(import /net/http-server)
+(import /net/network)
+(import /net/s3)
+(import /os/file)
+(import /os/path)
+(import /os/process)
+(import /test)
+(import /time/duration)
+(import /time/flicks)
+(import /time/timer)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "Mixed Timeline Sequence And Frame-Accurate Render"))
+  (call (. cases run) mixed-sequence-and-render-tests)
+  (= cases (call (. cases then) "Trim-Drag Preview, Source Edit, And Sequence Rebuild" trim-preview-and-rebuild-tests))
+  (= cases (call (. cases then) "Prefetch Slate And Ready Transition" prefetch-slate-tests))
+  (= cases (call (. cases then) "Hosted SurfaceWindow Video Playback And Direct Trim" hosted-video-playback-tests))
+  (= cases (call (. cases then) "Dissolve Playback, Hold Caching, And Paused Scrubbing" dissolve-and-scrub-tests))
+  (= cases (call (. cases then) "Source Trim Hardening, Symlinks, And Preview Layout" source-trim-hardening-and-preview-tests))
+  (return cases)
+)
+
+(type _ MotionTestWindow (is Window)
+  (fn-do + ensure-native _)
+  (fn-expr + render _
+    true
+  )
+  (fn-do + schedule-render _)
+)
+
+(type _ MotionSampleMovie (is Movie)
+  (rule This
+    (= width 320)
+    (= height 180)
+    (= fps 24)
+    (= art "Motion test storyboard")
+  )
+)
+
+(type _ FakeMovieS3Service (is HTTPService)
+  (prop + objects (map String ([] Byte)))
+  (prop + get-gate (? (channel Bool)) (= null))
+  (prop + get-started Bool (= false))
+  (prop + get-count Size (= 0))
+  (prop _ lock _ (= (call Mutex)))
+  (fn-do + seed-object _
+    (param path String)
+    (param bytes ([] Byte))
+    (use lock)
+    (= ([] objects path) bytes)
+  )
+  (fn-do + has-started Bool :get
+    (use lock)
+    (return get-started)
+  )
+  (fn-do + respond HTTPResponse (?! Error)
+    (param request HTTPRequest)
+    (let path (. request path))
+    (match (. request method)
+      (case .head
+        (let found (call lookup path))
+        (if (not found)
+          (return (call HTTPResponse (. HTTPStatus not-found)))
+        )
+        (return (call HTTPResponse (. HTTPStatus ok) null (list (tuple "Content-Length" (str (. found size))))))
+      )
+      (case .get
+        (do
+          (use lock)
+          (= get-started true)
+        )
+        (let gate get-gate)
+        (if gate
+          (<- gate)
+        )
+        (let found (call lookup path))
+        (do
+          (use lock)
+          (+= get-count 1)
+        )
+        (if (not found)
+          (return (call HTTPResponse (. HTTPStatus not-found) "missing"))
+        )
+        (return (call HTTPResponse (. HTTPStatus ok) found))
+      )
+      (default
+        (return (call HTTPResponse (. HTTPStatus method-not-allowed)))
+      )
+    )
+  )
+  (fn-do _ lookup (? ([] Byte))
+    (param path String)
+    (use lock)
+    (return ([] objects path))
+  )
+)
+
+(fn-do _ find-test-checkout (? Path)
+  (let cwd (. (call Path "." 0) resolved))
+  (let direct (call find-brix-checkout cwd))
+  (return-if direct (if direct))
+  (return (call find-brix-checkout (/ cwd "brix")))
+)
+
+(fn-do _ run-tool-checked _ (?! Error)
+  (param binary String)
+  (param args (list String))
+  (let proc (use (call Process binary (. ProcessStderr capture) args)))
+  (let out (as proc String))
+  (let err (if-expr (. proc stderr) (as (. proc stderr) String) ""))
+  (let code (?? (call (. proc wait) null) 1))
+  (throw (call Error (str binary " failed (" code "): " err " " out)) (if (!= code 0)))
+)
+
+(fn-do _ build-clip-generator Path (?! Error)
+  (param dir Path)
+  (let mm-src
+    (str
+      "#import <Foundation/Foundation.h>\n"
+      "#import <AVFoundation/AVFoundation.h>\n"
+      "#import <CoreMedia/CoreMedia.h>\n"
+      "#import <CoreVideo/CoreVideo.h>\n"
+      "#import <AudioToolbox/AudioToolbox.h>\n"
+      "#include <cmath>\n"
+      "#include <cstring>\n"
+      "#include <cstdio>\n"
+      "#include <cstdlib>\n"
+      "int main(int argc, char** argv) {\n"
+      "  @autoreleasepool {\n"
+      "    if (argc < 6) return 2;\n"
+      "    NSString* outPath = [NSString stringWithUTF8String:argv[1]];\n"
+      "    int width = 160, height = 90, fps = 24;\n"
+      "    int frameCount = atoi(argv[2]);\n"
+      "    int baseR = atoi(argv[3]);\n"
+      "    int baseG = atoi(argv[4]);\n"
+      "    int baseB = atoi(argv[5]);\n"
+      "    double freq = argc > 6 ? atof(argv[6]) : 440.0;\n"
+      "    [[NSFileManager defaultManager] removeItemAtPath:outPath error:nil];\n"
+      "    NSURL* url = [NSURL fileURLWithPath:outPath];\n"
+      "    NSError* err = nil;\n"
+      "    AVAssetWriter* writer = [[AVAssetWriter alloc] initWithURL:url fileType:AVFileTypeMPEG4 error:&err];\n"
+      "    if (!writer || err) return 3;\n"
+      "    NSDictionary* vset = @{\n"
+      "      AVVideoCodecKey: AVVideoCodecTypeH264,\n"
+      "      AVVideoWidthKey: @(width),\n"
+      "      AVVideoHeightKey: @(height),\n"
+      "      AVVideoCompressionPropertiesKey: @{ AVVideoAverageBitRateKey: @(1200000), AVVideoMaxKeyFrameIntervalKey: @(24) }\n"
+      "    };\n"
+      "    AVAssetWriterInput* vin = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:vset];\n"
+      "    vin.expectsMediaDataInRealTime = NO;\n"
+      "    NSDictionary* pba = @{\n"
+      "      (NSString*)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),\n"
+      "      (NSString*)kCVPixelBufferWidthKey: @(width),\n"
+      "      (NSString*)kCVPixelBufferHeightKey: @(height)\n"
+      "    };\n"
+      "    AVAssetWriterInputPixelBufferAdaptor* adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:vin sourcePixelBufferAttributes:pba];\n"
+      "    NSDictionary* aset = @{\n"
+      "      AVFormatIDKey: @(kAudioFormatMPEG4AAC),\n"
+      "      AVSampleRateKey: @(48000),\n"
+      "      AVNumberOfChannelsKey: @(2),\n"
+      "      AVEncoderBitRateKey: @(128000)\n"
+      "    };\n"
+      "    AVAssetWriterInput* ain = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:aset];\n"
+      "    ain.expectsMediaDataInRealTime = NO;\n"
+      "    [writer addInput:vin];\n"
+      "    [writer addInput:ain];\n"
+      "    if (![writer startWriting]) return 4;\n"
+      "    [writer startSessionAtSourceTime:kCMTimeZero];\n"
+      "    dispatch_group_t grp = dispatch_group_create();\n"
+      "    dispatch_group_enter(grp);\n"
+      "    __block int f = 0;\n"
+      "    dispatch_queue_t vq = dispatch_queue_create(\"v\", DISPATCH_QUEUE_SERIAL);\n"
+      "    [vin requestMediaDataWhenReadyOnQueue:vq usingBlock:^{\n"
+      "      while (vin.readyForMoreMediaData && f < frameCount) {\n"
+      "        CVPixelBufferRef pb = NULL;\n"
+      "        CVPixelBufferPoolCreatePixelBuffer(NULL, adaptor.pixelBufferPool, &pb);\n"
+      "        CVPixelBufferLockBaseAddress(pb, 0);\n"
+      "        uint8_t* base = (uint8_t*)CVPixelBufferGetBaseAddress(pb);\n"
+      "        size_t stride = CVPixelBufferGetBytesPerRow(pb);\n"
+      "        uint8_t r = (uint8_t)(baseR < 0 ? 16 + f * 4 : baseR);\n"
+      "        uint8_t g = (uint8_t)(baseG < 0 ? 16 + f * 4 : baseG);\n"
+      "        uint8_t b = (uint8_t)(baseB < 0 ? 16 + f * 4 : baseB);\n"
+      "        for (int y = 0; y < height; y++) {\n"
+      "          uint8_t* row = base + y * stride;\n"
+      "          for (int x = 0; x < width; x++) {\n"
+      "            row[x*4+0] = b; row[x*4+1] = g; row[x*4+2] = r; row[x*4+3] = 255;\n"
+      "          }\n"
+      "        }\n"
+      "        CVPixelBufferUnlockBaseAddress(pb, 0);\n"
+      "        [adaptor appendPixelBuffer:pb withPresentationTime:CMTimeMake(f, fps)];\n"
+      "        CVPixelBufferRelease(pb);\n"
+      "        f++;\n"
+      "      }\n"
+      "      if (f >= frameCount) { [vin markAsFinished]; dispatch_group_leave(grp); }\n"
+      "    }];\n"
+      "    AudioStreamBasicDescription asbd = {0};\n"
+      "    asbd.mSampleRate = 48000;\n"
+      "    asbd.mFormatID = kAudioFormatLinearPCM;\n"
+      "    asbd.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;\n"
+      "    asbd.mBitsPerChannel = 16;\n"
+      "    asbd.mChannelsPerFrame = 2;\n"
+      "    asbd.mBytesPerFrame = 4;\n"
+      "    asbd.mFramesPerPacket = 1;\n"
+      "    asbd.mBytesPerPacket = 4;\n"
+      "    CMAudioFormatDescriptionRef fmt = NULL;\n"
+      "    CMAudioFormatDescriptionCreate(kCFAllocatorDefault, &asbd, 0, NULL, 0, NULL, NULL, &fmt);\n"
+      "    int totalSamples = (int)((int64_t)frameCount * 48000 / fps);\n"
+      "    dispatch_group_enter(grp);\n"
+      "    __block int pos = 0;\n"
+      "    dispatch_queue_t aq = dispatch_queue_create(\"a\", DISPATCH_QUEUE_SERIAL);\n"
+      "    [ain requestMediaDataWhenReadyOnQueue:aq usingBlock:^{\n"
+      "      while (ain.readyForMoreMediaData && pos < totalSamples) {\n"
+      "        int chunk = (totalSamples - pos < 1024) ? (totalSamples - pos) : 1024;\n"
+      "        size_t bytes = (size_t)chunk * 4;\n"
+      "        CMBlockBufferRef bb = NULL;\n"
+      "        CMBlockBufferCreateWithMemoryBlock(kCFAllocatorDefault, NULL, bytes, kCFAllocatorDefault, NULL, 0, bytes, kCMBlockBufferAssureMemoryNowFlag, &bb);\n"
+      "        char* dst = NULL;\n"
+      "        CMBlockBufferGetDataPointer(bb, 0, NULL, NULL, &dst);\n"
+      "        int16_t* pcm = (int16_t*)dst;\n"
+      "        for (int i = 0; i < chunk; i++) {\n"
+      "          double t = (double)(pos + i) / 48000.0;\n"
+      "          int16_t s = (int16_t)(sin(2.0 * M_PI * freq * t) * 4000.0);\n"
+      "          pcm[i*2+0] = s; pcm[i*2+1] = s;\n"
+      "        }\n"
+      "        CMSampleBufferRef sb = NULL;\n"
+      "        CMSampleTimingInfo ti = { CMTimeMake(1, 48000), CMTimeMake(pos, 48000), kCMTimeInvalid };\n"
+      "        CMSampleBufferCreateReady(kCFAllocatorDefault, bb, fmt, chunk, 1, &ti, 0, NULL, &sb);\n"
+      "        [ain appendSampleBuffer:sb];\n"
+      "        CFRelease(sb);\n"
+      "        CFRelease(bb);\n"
+      "        pos += chunk;\n"
+      "      }\n"
+      "      if (pos >= totalSamples) { [ain markAsFinished]; dispatch_group_leave(grp); }\n"
+      "    }];\n"
+      "    dispatch_group_wait(grp, DISPATCH_TIME_FOREVER);\n"
+      "    CFRelease(fmt);\n"
+      "    dispatch_semaphore_t done = dispatch_semaphore_create(0);\n"
+      "    [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];\n"
+      "    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);\n"
+      "    return writer.status == AVAssetWriterStatusCompleted ? 0 : 5;\n"
+      "  }\n"
+      "}\n"
+    )
+  )
+  (let src-path (/ dir "mkclip.mm"))
+  (let bin-path (/ dir "mkclip"))
+  (call write-file-atomically src-path mm-src)
+  (call run-tool-checked "/usr/bin/clang++"
+    (list
+      "-std=c++17"
+      "-fobjc-arc"
+      "-ObjC++"
+      (str src-path)
+      "-o"
+      (str bin-path)
+      "-framework" "Foundation"
+      "-framework" "AVFoundation"
+      "-framework" "CoreMedia"
+      "-framework" "CoreVideo"
+      "-framework" "AudioToolbox"
+    )
+  )
+  (return bin-path)
+)
+
+(fn-do _ generate-av-clip _ (?! Error)
+  (param generator Path)
+  (param out Path)
+  (param frames Int)
+  (param r Int)
+  (param g Int)
+  (param b Int)
+  (param freq String)
+  (call run-tool-checked (str generator) (list (str out) (str frames) (str r) (str g) (str b) freq))
+)
+
+(fn-do _ write-still-png _ (?! Error)
+  (param out Path)
+  (param hex String)
+  (let canvas (use (call RasterCanvas (call Dimensions 160 90) 1.0 (call RGBA hex))))
+  (call (. canvas write) out)
+)
+
+(fn-do _ write-take-record _ (?! Error)
+  (param media-dir Path)
+  (param id String)
+  (param kind String)
+  (param ext String)
+  (param sha String)
+  (param shot String)
+  (param role (? String))
+  (param verdict (? String))
+  (param frames (? Int))
+  (param sound (? Bool))
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:id id)
+        (:kind kind)
+        (:ext ext)
+        (:hash sha)
+        (:shot shot)
+      )
+    )
+  )
+  (if role
+    (= ([] fields "role") role)
+  )
+  (if verdict
+    (= ([] fields "verdict") verdict)
+  )
+  (if (!= frames null)
+    (= ([] fields "frames") frames)
+  )
+  (if (!= sound null)
+    (= ([] fields "sound") sound)
+  )
+  (call write-file-atomically (/ media-dir (str id ".json")) (call to-json fields))
+)
+
+(fn-do _ center-pixel-rgba (tuple Int Int Int)
+  (param canvas RasterCanvas)
+  (let color (call (. canvas pixel-color) (call Point (/ (. canvas width) 2.0) (/ (. canvas height) 2.0))))
+  (return (tuple (as (call color-channel-byte (. color red)) Int) (as (call color-channel-byte (. color green)) Int) (as (call color-channel-byte (. color blue)) Int)))
+)
+
+(fn-do _ image-center-rgb (tuple Int Int Int)
+  (param img Image)
+  (return (call center-pixel-rgba (. img canvas)))
+)
+
+(fn-do _ ingest-motion-take (tuple String String) (?! Error)
+  (param store MediaStore)
+  (param media-dir Path)
+  (param source Path)
+  (param kind String)
+  (param ext String)
+  (param shot String)
+  (param role (? String))
+  (param verdict (? String))
+  (param frames (? Int))
+  (param sound (? Bool))
+  (let stored (call (. store ingest) source ext))
+  (let bare (. stored bare-hash))
+  (let id (if-expr (>= (. bare length) 10) ([] bare (..< 0 10)) bare))
+  (call write-take-record media-dir id kind ext (. stored hash) shot role verdict frames sound)
+  (return (tuple id bare))
+)
+
+(type _ MixedFixture (is Tuple)
+  (prop + root Path)
+  (prop + mov Movie)
+  (prop + media-dir Path)
+  (prop + store-dir Path)
+  (prop + loader MovieMediaLoader)
+  (prop + tl MovieExportTimeline)
+  (prop + id-va String)
+  (prop + hash-va String)
+  (prop + id-vb String)
+  (prop + hash-vb String)
+)
+
+(fn-do _ setup-mixed-fixture MixedFixture (?! Error)
+  (param label String)
+  (let root (call temporary-directory label))
+  (let media-dir (/ root "media"))
+  (let store-dir (/ root "store"))
+  (call (. media-dir make-directories))
+  (let store (call MediaStore (call MediaStoreConfig (. MediaBackendKind local) store-dir (/ store-dir "derived"))))
+  (let gen (call build-clip-generator root))
+  (let still1 (/ root "src-still1.png"))
+  (let still2 (/ root "src-still2.png"))
+  (let clip-a (/ root "src-clip-a.mp4"))
+  (let clip-b (/ root "src-clip-b.mp4"))
+  (call write-still-png still1 "#22aa44")
+  (call write-still-png still2 "#ddbb22")
+  (call generate-av-clip gen clip-a 48 220 -1 24 "440")
+  (call generate-av-clip gen clip-b 48 24 -1 220 "660")
+  (let (tuple id-s1 _) (call ingest-motion-take store media-dir still1 "image" "png" "s010" "boards" "keeper" null null))
+  (let (tuple id-va hash-va) (call ingest-motion-take store media-dir clip-a "video" "mp4" "s020" "draft" "keeper" 48 true))
+  (let (tuple id-s2 _) (call ingest-motion-take store media-dir still2 "image" "png" "s030" "keyframe" null null null))
+  (let (tuple id-vb hash-vb) (call ingest-motion-take store media-dir clip-b "video" "mp4" "s040" "final" "keeper" 48 true))
+  (<> MotionSampleMovie (id: mov)
+    (= media-dir media-dir)
+    (= media-kind (. MediaBackendKind local))
+    (= media-path store-dir)
+    (<> Scene (id: sc1) (text: "Motion Mix")
+      (<> Shot (id: s010) (text: "Opening still")
+        (= frames 12)
+        (= take id-s1)
+      )
+      (<> Shot (id: s020) (text: "Red clip mid-GOP")
+        (= in 6)
+        (= frames 18)
+        (= take id-va)
+      )
+      (<> Shot (id: s030) (text: "Middle still")
+        (= frames 12)
+        (= take id-s2)
+      )
+      (<> Shot (id: s040) (text: "Blue clip mid-GOP")
+        (= in 4)
+        (= frames 18)
+        (= take id-vb)
+      )
+      (<> Shot (id: s050) (text: "Trailing placeholder")
+        (= frames 12)
+      )
+    )
+  )
+  (let records (call movie-load-records media-dir))
+  (let loader (call MovieMediaLoader records store mov))
+  (call (. loader prepare-takes) (list id-s1 id-va id-s2 id-vb) false)
+  (let tl (call build-movie-export-timeline mov loader 1))
+  (return (call MixedFixture root mov media-dir store-dir loader tl id-va hash-va id-vb hash-vb))
+)
+
+(fn-do _ mixed-sequence-and-render-tests TestCase
+  (param t TestCase)
+  (let fx (call setup-mixed-fixture "movie-motion-mix"))
+  (let root (. fx root))
+  (let media-dir (. fx media-dir))
+  (let store-dir (. fx store-dir))
+  (let loader (. fx loader))
+  (let tl (. fx tl))
+  (finally
+    (call (. loader close))
+    (catch (call remove-tree root))
+  )
+  (call (. t expect) "mixed timeline has 5 shots" 5 (. tl shots length))
+  (call (. t expect) "mixed timeline has 72 frames" 72 (. tl frames))
+  (call (. t expect) "s020 media-kind is video" "video" (. ([] (. tl shots) 1) media-kind))
+  (call (. t expect) "s040 media-kind is video" "video" (. ([] (. tl shots) 3) media-kind))
+  (let expected-poster (/ store-dir "derived" (. fx hash-va) "poster.png"))
+  (call (. t expect) "s020 auto-generated poster lives in single store derived path" (str expected-poster) (?? (. ([] (. tl shots) 1) poster) ""))
+  (call (. t check) "s020 auto-generated poster exists" (. expected-poster is-file))
+  (let legacy-png (/ media-dir "fa11223344.png"))
+  (let legacy-poster (/ media-dir "fa11223344.poster.png"))
+  (call write-still-png legacy-png "#ff00ff")
+  (call write-still-png legacy-poster "#00ffff")
+  (call write-take-record media-dir "fa11223344" "image" "png" "sha256:fa11223344fa11223344fa11223344fa11223344fa11223344fa112233440000" "s050" "boards" null null null)
+  (call (. loader reload-records) (call movie-load-records media-dir))
+  (call (. loader prepare-takes) (list "fa11223344") false)
+  (let uningested-info (call (. loader status-for) "fa11223344"))
+  (call (. t expect) "loader ignores files beside records when not in MediaStore" (. MovieMediaStatus missing) (. uningested-info status))
+  (call (. t check) "loader does not resolve legacy path beside records" (== (. uningested-info path) null))
+  (call (. t check) "loader does not fall back to legacy sidecar poster" (== (. uningested-info poster) null))
+  (let plan (call build-movie-sequence-plan tl loader))
+  (call (. t expect) "sequence plan has video" true (. plan has-video))
+  (call (. t expect) "sequence plan total frames" 72 (. plan total-frames))
+  (call (. t expect) "sequence plan trims trailing gap to video-end 60" 60 (. plan video-end-frame))
+  (call (. t expect) "sequence plan has 5 segments" 5 (. plan segments length))
+  (call (. t expect) "sequence plan has 4 clips (gap, A, gap, B)" 4 (. plan clips length))
+  (call (. t expect) "frame 0 (still) is not video" false (call movie-sequence-is-video-frame plan 0))
+  (call (. t expect) "frame 11 (still) is not video" false (call movie-sequence-is-video-frame plan 11))
+  (call (. t expect) "frame 12 (clipA start) is video" true (call movie-sequence-is-video-frame plan 12))
+  (call (. t expect) "frame 29 (clipA end) is video" true (call movie-sequence-is-video-frame plan 29))
+  (call (. t expect) "frame 30 (middle still) is not video" false (call movie-sequence-is-video-frame plan 30))
+  (call (. t expect) "frame 42 (clipB start) is video" true (call movie-sequence-is-video-frame plan 42))
+  (call (. t expect) "frame 59 (clipB end) is video" true (call movie-sequence-is-video-frame plan 59))
+  (call (. t expect) "frame 60 (trailing placeholder) is not video" false (call movie-sequence-is-video-frame plan 60))
+  (let seq (call build-movie-sequence-asset plan))
+  (call (. t check) "sequence MediaAsset built" (!= seq null))
+  (if seq
+    (finally
+      (call (. seq close))
+    )
+    (call (. t expect) "sequence asset has video" true (. seq has-video))
+    (call (. t expect) "sequence asset preserves audio track" true (> (. seq audio-tracks length) 0))
+    (call (. t expect) "sequence asset spans 60 video+gap frames duration" (call movie-frame-to-flicks 60 24) (. seq duration))
+    (call (. t expect) "sequence asset carries 36 video frames across 2 clips" 36i64 (. (!! (. seq video)) frame-count))
+    (let f12 (use (call (. seq image-at) (call movie-frame-to-flicks 12 24) 160 true)))
+    (let (tuple r12 g12 b12) (call image-center-rgb f12))
+    (call (. t check) "frame 12 matches clipA source frame 6 (red, g~40)" (and (>= r12 180) (>= g12 25) (<= g12 58) (<= b12 60)))
+    (let f29 (use (call (. seq image-at) (call movie-frame-to-flicks 29 24) 160 true)))
+    (let (tuple r29 g29 b29) (call image-center-rgb f29))
+    (call (. t check) "frame 29 matches clipA source frame 23 (red, g~108)" (and (>= r29 180) (>= g29 90) (<= g29 125) (<= b29 60)))
+    (let f42 (use (call (. seq image-at) (call movie-frame-to-flicks 42 24) 160 true)))
+    (let (tuple r42 g42 b42) (call image-center-rgb f42))
+    (call (. t check) "frame 42 matches clipB source frame 4 (blue, g~32)" (and (<= r42 60) (>= g42 18) (<= g42 48) (>= b42 180)))
+  )
+  (let c-still (use (call RasterCanvas (call Dimensions 160 90) 1.0 (call RGBA "#0b0c0f"))))
+  (call render-movie-frame c-still (call Rect 0 0 160 90) tl 5 loader)
+  (let (tuple rs gs bs) (call center-pixel-rgba c-still))
+  (call (. t check) "render-movie-frame still s010 draws green still" (and (<= rs 60) (>= gs 140) (<= bs 90)))
+  (let c-vid (use (call RasterCanvas (call Dimensions 160 90) 1.0 (call RGBA "#0b0c0f"))))
+  (call render-movie-frame c-vid (call Rect 0 0 160 90) tl 42 loader)
+  (let (tuple rv gv bv) (call center-pixel-rgba c-vid))
+  (call (. t check) "render-movie-frame video s040 draws exact blue video frame" (and (<= rv 60) (>= gv 18) (<= gv 52) (>= bv 180)))
+  (<> MotionSampleMovie (id: dissolve-mov)
+    (= media-dir media-dir)
+    (= media-kind (. MediaBackendKind local))
+    (= media-path store-dir)
+    (<> Scene (id: sc1) (text: "Dissolve")
+      (<> Shot (id: s010) (text: "Red clip")
+        (= in 0)
+        (= frames 24)
+        (= take (. fx id-va))
+      )
+      (<> Shot (id: s020) (text: "Blue clip with dissolve")
+        (= in 0)
+        (= frames 24)
+        (= take (. fx id-vb))
+        (= enter (. Transition dissolve))
+        (= enter-frames 6)
+      )
+    )
+  )
+  (let dissolve-tl (call build-movie-export-timeline dissolve-mov loader 1))
+  (let dissolve-plan (call build-movie-sequence-plan dissolve-tl loader))
+  (call (. t expect) "dissolve plan resolves to 42 total frames without overlap" 42 (. dissolve-plan total-frames))
+  (call (. t expect) "dissolve plan has 2 non-overlapping video clips" 2 (. dissolve-plan clips length))
+  (call (. t expect) "dissolve first segment trimmed to 18 frames" 18 (. ([] (. dissolve-plan segments) 0) frames))
+  (return t)
+)
+
+(fn-do _ trim-preview-and-rebuild-tests TestCase
+  (param t TestCase)
+  (let fx (call setup-mixed-fixture "movie-motion-trim"))
+  (let root (. fx root))
+  (let loader (. fx loader))
+  (let base-tl (. fx tl))
+  (finally
+    (call (. loader close))
+    (catch (call remove-tree root))
+  )
+  (let stage (<> MovieStageBox))
+  (let ctrl (call MoviePlaybackController loader base-tl stage))
+  (finally
+    (call (. ctrl close))
+  )
+  (call (. t expect) "initial sequence built once" 1 (. ctrl sequence-rebuilds))
+  (call (. t expect) "initial frame 0 shows still overlay" false (. ctrl shows-video))
+  (call (. ctrl seek) 15 true)
+  (call (. t expect) "seek to frame 15 shows video" true (. ctrl shows-video))
+  (call (. ctrl seek) 35 true)
+  (call (. t expect) "seek to frame 35 (middle still) hides video" false (. ctrl shows-video))
+  (call (. ctrl seek) 45 true)
+  (call (. t expect) "seek to frame 45 (clipB) shows video" true (. ctrl shows-video))
+  (call (. ctrl seek) 65 true)
+  (call (. t expect) "seek to frame 65 (trailing placeholder) hides video" false (. ctrl shows-video))
+  (call (. ctrl seek) 18 true)
+  (let prev-1 (call resolve-movie-trim-preview base-tl (call MovieTrimPreviewCommand "s020" 10 14 "start") loader))
+  (call (. ctrl apply-timeline) base-tl prev-1)
+  (call (. t expect) "start-edge trim drag enters trim preview" true (. ctrl is-trim-preview))
+  (call (. t expect) "start-edge trim drag targets source frame 10" 10 (?? (?. (. ctrl trim-preview-state) source-frame) -1))
+  (call (. t expect) "start-edge trim drag engages muted scrub player" true (and (. ctrl shows-video) (?? (?. (. ctrl active-video-player) is-muted) false)))
+  (call (. t check) "scrub player is distinct from sequence player" (!= (as (!! (. ctrl active-video-player)) Pointer) (as (!! (. ctrl sequence-player)) Pointer)))
+  (call (. t expect) "zero sequence rebuilds during first drag tick" 1 (. ctrl sequence-rebuilds))
+  (let prev-end (call resolve-movie-trim-preview base-tl (call MovieTrimPreviewCommand "s020" 6 24 "end") loader))
+  (call (. ctrl apply-timeline) base-tl prev-end)
+  (call (. t expect) "end-edge trim drag targets source frame 29 (in + frames - 1)" 29 (?? (?. (. ctrl trim-preview-state) source-frame) -1))
+  (call (. t expect) "still zero sequence rebuilds mid-drag" 1 (. ctrl sequence-rebuilds))
+  (let s020 (as (!! (call (. (. fx mov) element-named) "s020")) Shot))
+  (= (. s020 in) 10)
+  (= (. s020 frames) 12)
+  (let tl-committed (call build-movie-export-timeline (. fx mov) loader 4))
+  (call (. ctrl apply-timeline) tl-committed null)
+  (call (. t expect) "committing trim exits trim preview" false (. ctrl is-trim-preview))
+  (call (. t expect) "committing trim rebuilds sequence once" 2 (. ctrl sequence-rebuilds))
+  (call (. t expect) "playhead preserved at frame 18 across trim rebuild" 18 (. ctrl frame))
+  (call (. t expect) "rebuilt sequence video-end shrunk from 60 to 54" 54 (. (. ctrl plan) video-end-frame))
+  (let sample-src "(main\n  (<> Movie (id: m)\n    (<> Scene (id: sc1)\n      (<> Shot (id: s010) (text: \"Opening\")\n        (= frames 72)\n      )\n      (<> Shot (id: s020) (text: \"Second\")\n        (= in 6)\n        (= frames 48)\n      )\n    )\n  )\n)\n")
+  (let edited-1 (call movie-edit-shot-trim-text sample-src "s010" 12 60))
+  (call (. t check) "source trim inserts (= in 12) when missing" (!= (call (. edited-1 find) "(= in 12)") null))
+  (call (. t check) "source trim updates (= frames 60)" (!= (call (. edited-1 find) "(= frames 60)") null))
+  (let edited-2 (call movie-edit-shot-trim-text edited-1 "s020" 0 36))
+  (call (. t check) "source trim writes explicit (= in 0) when reset to 0" (!= (call (. edited-2 find) "(= in 0)") null))
+  (call (. t check) "source trim updates s020 frames to 36" (!= (call (. edited-2 find) "(= frames 36)") null))
+  (call (. t check) "source trim rejects unknown shot id" (is (catch (call movie-edit-shot-trim-text sample-src "s999" 0 24)) Error))
+  (let expr-src "(main\n  (<> Movie (id: m)\n    (<> Shot (id: s010)\n      (= frames (+ 24 24))\n    )\n  )\n)\n")
+  (call (. t check) "source trim rejects non-literal frames" (is (catch (call movie-edit-shot-trim-text expr-src "s010" 0 24)) Error))
+  (call (. ctrl seek) 54 true)
+  (call (. ctrl play))
+  (let play-deadline (+ (call monotonic-time-nanoseconds) 2000000000u64))
+  (while (and (< (call monotonic-time-nanoseconds) play-deadline) (< (. ctrl frame) 58))
+    (let ignored (call (. ctrl sync)))
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (call (. t check) "trailing still after video-end plays via MoviePlaybackClock" (>= (. ctrl frame) 58))
+  (call (. ctrl pause))
+  (call (. t expect) "pause stops controller playback" false (. ctrl is-playing))
+  (return t)
+)
+
+(fn-do _ prefetch-slate-tests TestCase
+  (param t TestCase)
+  (let root (call temporary-directory "movie-motion-prefetch"))
+  (finally
+    (catch (call remove-tree root))
+  )
+  (let media-dir (/ root "media"))
+  (call (. media-dir make-directories))
+  (let gen (call build-clip-generator root))
+  (let raw-clip (/ root "remote-clip.mp4"))
+  (call generate-av-clip gen raw-clip 24 220 40 30 "520")
+  (let clip-bytes (call read-file-bytes raw-clip))
+  (let digest (call sha256 clip-bytes))
+  (let bare (str (as digest Hex)))
+  (let sha (str "sha256:" bare))
+  (let take-id ([] bare (..< 0 10)))
+  (call write-take-record media-dir take-id "video" "mp4" sha "s010" "draft" null 24 true)
+  (let alt-clip (/ root "remote-alt-clip.mp4"))
+  (call generate-av-clip gen alt-clip 24 30 200 60 "640")
+  (let alt-bytes (call read-file-bytes alt-clip))
+  (let alt-digest (call sha256 alt-bytes))
+  (let alt-bare (str (as alt-digest Hex)))
+  (let alt-sha (str "sha256:" alt-bare))
+  (let alt-id ([] alt-bare (..< 0 10)))
+  (call write-take-record media-dir alt-id "video" "mp4" alt-sha "s010" "draft" null 24 true)
+  (<> MotionSampleMovie (id: mov)
+    (= media-dir media-dir)
+    (<> Scene (id: sc1) (text: "Prefetch")
+      (<> Shot (id: s010) (text: "Remote video take")
+        (= frames 24)
+        (= take take-id)
+      )
+    )
+  )
+  (let creds (call S3Credentials "R2TESTKEY" "r2-test-secret"))
+  (let fake-s3 (call FakeMovieS3Service))
+  (call (. fake-s3 seed-object) (str "/movies/" bare ".mp4") clip-bytes)
+  (call (. fake-s3 seed-object) (str "/movies/" alt-bare ".mp4") alt-bytes)
+  (do-with network (call FakeNetwork)
+    (<> HTTPServer (id: server)
+      (= host "acct-movie-pf.r2.cloudflarestorage.com")
+      (= port 443)
+      (= service fake-s3)
+    )
+    (call (. server start))
+    (finally
+      (call (. server close))
+    )
+    (let gate (channel Bool))
+    (= (. fake-s3 get-gate) gate)
+    (let cfg (call media-r2-config "movies" "acct-movie-pf"))
+    (let store (use (call MediaStore cfg creds (/ root "cache") (/ root "outbox") 10485760)))
+    (let records (call movie-load-records media-dir))
+    (let loader (call MovieMediaLoader records store mov))
+    (finally
+      (= (. fake-s3 get-gate) null)
+      (call (. loader close))
+    )
+    (let changed-count Size 0)
+    (= (. loader on-change) (=> () :do (+= changed-count 1)))
+    (call (. loader prepare-takes) (list alt-id) false)
+    (call (. t expect) "remote alternate take stays none when start-prefetch is false" (. MovieMediaStatus none) (. (call (. loader status-for) alt-id) status))
+    (call (. t expect) "remote alternate take issues no GET when not prefetched" false (. fake-s3 has-started))
+    (call (. loader prepare-takes) (list take-id) true)
+    (let fetching-info (call (. loader status-for) take-id))
+    (call (. t expect) "remote uncached take enters fetching status" (. MovieMediaStatus fetching) (. fetching-info status))
+    (let tl-fetching (call build-movie-export-timeline mov loader 1))
+    (call (. t expect) "timeline shot reports fetching status while downloading" (. MovieMediaStatus fetching) (. ([] (. tl-fetching shots) 0) media-status))
+    (let c-fetch (use (call RasterCanvas (call Dimensions 160 90) 1.0 (call RGBA "#0b0c0f"))))
+    (call render-movie-frame c-fetch (call Rect 0 0 160 90) tl-fetching 0 loader)
+    (let (tuple rf gf bf) (call center-pixel-rgba c-fetch))
+    (call (. t check) "fetching slate renders dark blue card instead of red video" (and (< rf 90) (< gf 90)))
+    (let ctrl (call MoviePlaybackController loader tl-fetching null))
+    (finally
+      (call (. ctrl close))
+    )
+    (call (. t expect) "controller does not show video while fetching" false (. ctrl shows-video))
+    (let enter-deadline (+ (call monotonic-time-nanoseconds) 5000000000u64))
+    (while (and (< (call monotonic-time-nanoseconds) enter-deadline) (not (. fake-s3 has-started)))
+      (call (. (as 15ms Nanoseconds) wait))
+    )
+    (call (. t expect) "prefetch issued remote GET request" true (. fake-s3 has-started))
+    (= (. fake-s3 get-gate) null)
+    (if (. fake-s3 has-started)
+      (<- gate true)
+    )
+    (let wait-deadline (+ (call monotonic-time-nanoseconds) 5000000000u64))
+    (while (and (< (call monotonic-time-nanoseconds) wait-deadline) (!= (. (call (. loader status-for) take-id) status) (. MovieMediaStatus ready)))
+      (call (. (as 15ms Nanoseconds) wait))
+    )
+    (let ready-info (call (. loader status-for) take-id))
+    (call (. t expect) "take transitions to ready after prefetch finishes" (. MovieMediaStatus ready) (. ready-info status))
+    (call (. t check) "loader notified on-change after prefetch" (> changed-count 0))
+    (let expected-remote-poster (call (. store derived-path) sha "poster.png"))
+    (call (. t expect) "remote video poster lives in store derived path" (str expected-remote-poster) (if-expr (. ready-info poster) (str (. ready-info poster)) ""))
+    (call (. t check) "video poster auto-generated after prefetch" (and (!= (. ready-info poster) null) (. (. ready-info poster) is-file)))
+    (call (. t expect) "unselected alternate take is still none, not stuck fetching" (. MovieMediaStatus none) (. (call (. loader status-for) alt-id) status))
+    (call (. loader prepare-takes) (list alt-id) true)
+    (let alt-deadline (+ (call monotonic-time-nanoseconds) 5000000000u64))
+    (while (and (< (call monotonic-time-nanoseconds) alt-deadline) (!= (. (call (. loader status-for) alt-id) status) (. MovieMediaStatus ready)))
+      (call (. (as 15ms Nanoseconds) wait))
+    )
+    (call (. t expect) "alternate take fetches and becomes ready once selected" (. MovieMediaStatus ready) (. (call (. loader status-for) alt-id) status))
+    (let tl-ready (call build-movie-export-timeline mov loader 2))
+    (call (. ctrl apply-timeline) tl-ready null)
+    (call (. t expect) "controller builds sequence and shows video once ready" true (. ctrl shows-video))
+    (call (. t expect) "sequence built after prefetch arrival" 1 (. ctrl sequence-rebuilds))
+    (let c-ready (use (call RasterCanvas (call Dimensions 160 90) 1.0 (call RGBA "#0b0c0f"))))
+    (call render-movie-frame c-ready (call Rect 0 0 160 90) tl-ready 0 loader)
+    (let (tuple rr gr br) (call center-pixel-rgba c-ready))
+    (call (. t check) "ready frame renders actual red video pixels" (and (>= rr 180) (<= br 70)))
+  )
+  (return t)
+)
+
+(fn-do _ write-hosted-video-movie _ (?! Error)
+  (param path Path)
+  (param label String)
+  (param s020-frames Int)
+  (param id-va String)
+  (param id-st String)
+  (param id-vb String)
+  (let src
+    (str
+      "(import /media/movie)\n"
+      "(import /media/store)\n"
+      "(type + HostedVideoMovie (is Movie)\n"
+      "  (rule This\n"
+      "    (= width 320)\n"
+      "    (= height 180)\n"
+      "    (= fps 24)\n"
+      "    (= art \"Hosted video test\")\n"
+      "    (= media-dir (/ (call module-dir) \"media\"))\n"
+      "    (= media-kind (. MediaBackendKind local))\n"
+      "    (= media-path (/ (call module-dir) \"store\"))\n"
+      "  )\n"
+      ")\n"
+      "(main\n"
+      "  (<> HostedVideoMovie (id: live)\n"
+      "    (<> Scene (id: sc1) (text: \"Act 1\")\n"
+      "      (<> Shot (id: s010) (text: \"" label "\")\n"
+      "        (= in 6)\n"
+      "        (= frames 18)\n"
+      "        (= take \"" id-va "\")\n"
+      "      )\n"
+      "      (<> Shot (id: s020) (text: \"Mid still\")\n"
+      "        (= frames " s020-frames ")\n"
+      "        (= take \"" id-st "\")\n"
+      "      )\n"
+      "      (<> Shot (id: s030) (text: \"Second clip\")\n"
+      "        (= in 4)\n"
+      "        (= frames 18)\n"
+      "        (= take \"" id-vb "\")\n"
+      "      )\n"
+      "      (<> Shot (id: s040) (text: \"Trailing still\")\n"
+      "        (= frames 12)\n"
+      "      )\n"
+      "    )\n"
+      "  )\n"
+      "  (call (. live run))\n"
+      ")\n"
+    )
+  )
+  (call write-file-atomically path src)
+)
+
+(fn-do _ pump-until-swaps Bool
+  (param host SwapHost)
+  (param target-swaps Size)
+  (param timeout-ms U64)
+  (let deadline (+ (call monotonic-time-nanoseconds) (* timeout-ms 1000000u64)))
+  (let canvas (use (call RasterCanvas (call Dimensions 320 180) 1.0 (call RGBA "#000000"))))
+  (while (< (call monotonic-time-nanoseconds) deadline)
+    (let stg (. host staging-view))
+    (if stg
+      (call (. stg arrange-bounds) (call Rect 0 0 320 180))
+      (call (. stg request-size))
+      (call (. stg paint-self) canvas)
+    )
+    (let act (. host active-view))
+    (if act
+      (call (. act paint-self) canvas)
+    )
+    (return-if true (if (>= (. host swap-count) target-swaps)))
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (return (>= (. host swap-count) target-swaps))
+)
+
+(fn-do _ hosted-video-playback-tests TestCase
+  (param t TestCase)
+  (let checkout (call find-test-checkout))
+  (call (. t check) "found compiler checkout" (!= checkout null))
+  (return-if t (if (not checkout)))
+  (let root (call temporary-directory "movie-motion-host"))
+  (finally
+    (catch (call remove-tree root))
+  )
+  (let media-dir (/ root "media"))
+  (let store-dir (/ root "store"))
+  (call (. media-dir make-directories))
+  (let store (call MediaStore (call MediaStoreConfig (. MediaBackendKind local) store-dir (/ store-dir "derived"))))
+  (let gen (call build-clip-generator root))
+  (let src-va (/ root "host-va.mp4"))
+  (let src-vb (/ root "host-vb.mp4"))
+  (let src-st (/ root "host-st.png"))
+  (call generate-av-clip gen src-va 48 220 -1 24 "440")
+  (call generate-av-clip gen src-vb 48 24 -1 220 "660")
+  (call write-still-png src-st "#22aa44")
+  (let (tuple id-va _) (call ingest-motion-take store media-dir src-va "video" "mp4" "s010" "draft" "keeper" 48 true))
+  (let (tuple id-st _) (call ingest-motion-take store media-dir src-st "image" "png" "s020" "boards" null null null))
+  (let (tuple id-vb _) (call ingest-motion-take store media-dir src-vb "video" "mp4" "s030" "final" "keeper" 48 true))
+  (let src-path (/ root "movie.bx"))
+  (call write-hosted-video-movie src-path "First clip v1" 12 id-va id-st id-vb)
+  (let command (call checkout-service-command checkout (list (/ checkout "stdlib") root)))
+  (let watch (call BuildWatch src-path command null (str root) (/ root "staged")))
+  (let win (call MotionTestWindow))
+  (= (. win size) (call Dimensions 320 180))
+  (let host (call SwapHost))
+  (call markup-append win host)
+  (call (. win open))
+  (call (. host arrange-bounds) (call Rect 0 0 320 180))
+  (finally
+    (call (. host close))
+    (call (. win close))
+    (call (. watch close))
+  )
+  (let current-frame Int 0)
+  (let is-playing Bool false)
+  (let latest-timeline (? MovieExportTimeline) null)
+  (let desired-frame Int 0)
+  (let synced-gen U64 0)
+  (for (on res (. watch built))
+    (if (and (. res succeeded) (> (. res executable length) 0))
+      (let spec (call SwapProcessSpec (. res executable) (list "--host") (str root)))
+      (let ignored (call (. host swap) spec))
+    )
+  )
+  (for (on env (. host app-message))
+    (let parsed (catch? (call parse-movie-host-message (call (. (. env message) text)))))
+    (if parsed
+      (match parsed
+        (case (call .timeline tl)
+          (= latest-timeline tl)
+          (if (!= synced-gen (. env generation))
+            (= synced-gen (. env generation))
+            (call (. host send-to) (. env generation) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction pause) desired-frame true null)))
+          )
+        )
+        (case (call .position pos)
+          (if (not (. env is-staging))
+            (= current-frame (. pos frame))
+            (= is-playing (. pos playing))
+          )
+        )
+        (default)
+      )
+    )
+  )
+  (call (. watch start))
+  (let swapped1 (call pump-until-swaps host 1 20000))
+  (call (. t expect) "hosted video movie settles first frame" true swapped1)
+  (let tl1 latest-timeline)
+  (call (. t check) "received hosted video timeline" (!= tl1 null))
+  (if tl1
+    (call (. t expect) "hosted timeline total frames is 60" 60 (. tl1 frames))
+    (call (. t expect) "s010 media-kind is video" "video" (. ([] (. tl1 shots) 0) media-kind))
+    (call (. t expect) "s020 media-kind is image" "image" (. ([] (. tl1 shots) 1) media-kind))
+    (call (. t expect) "s030 media-kind is video" "video" (. ([] (. tl1 shots) 2) media-kind))
+  )
+  (call (. host send-app-text) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction seek) 12 true null)))
+  (let seek-deadline (+ (call monotonic-time-nanoseconds) 3000000000u64))
+  (while (and (< (call monotonic-time-nanoseconds) seek-deadline) (!= current-frame 12))
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (call (. t expect) "hosted seek moves playhead to frame 12" 12 current-frame)
+  (call (. host send-app-text) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction play) null false null)))
+  (let play-deadline (+ (call monotonic-time-nanoseconds) 5000000000u64))
+  (let paint-canvas (use (call RasterCanvas (call Dimensions 320 180) 1.0 (call RGBA "#000000"))))
+  (while (and (< (call monotonic-time-nanoseconds) play-deadline) (< current-frame 50))
+    (let act (. host active-view))
+    (if act
+      (call (. act paint-self) paint-canvas)
+    )
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (call (. t check) "hosted video playback crosses clipA -> still gap -> clipB -> trailing still" (>= current-frame 50))
+  (call (. host send-app-text) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction pause) null false null)))
+  (let pause-deadline (+ (call monotonic-time-nanoseconds) 2000000000u64))
+  (while (and (< (call monotonic-time-nanoseconds) pause-deadline) is-playing)
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (call (. t expect) "hosted video pause stops playback" false is-playing)
+  (call (. host send-app-text) (call movie-trim-preview-json (call MovieTrimPreviewCommand "s010" 10 14 "start")))
+  (call (. host send-app-text) (call movie-trim-preview-json (call MovieTrimPreviewCommand null)))
+  (= desired-frame current-frame)
+  (call movie-write-shot-trim src-path "s010" 10 12)
+  (let swapped2 (call pump-until-swaps host 2 12000))
+  (call (. t expect) "direct source trim triggers hot swap" true swapped2)
+  (let tl2 latest-timeline)
+  (call (. t expect) "hot swap reflects trimmed s010 total frames (54f)" 54 (?? (?. tl2 frames) -1))
+  (call (. t expect) "hot swap preserves playhead frame" desired-frame current-frame)
+  (return t)
+)
+
+(fn-do _ write-dissolve-scrub-movie _ (?! Error)
+  (param path Path)
+  (param id-st String)
+  (param id-va String)
+  (param id-vb String)
+  (let src
+    (str
+      "(import /core/markup)\n"
+      "(import /media/movie)\n"
+      "(type + DissolveScrubMovie (is Movie)\n"
+      "  (rule This\n"
+      "    (= width 320)\n"
+      "    (= height 180)\n"
+      "    (= fps 24)\n"
+      "    (= art \"Dissolve scrub test\")\n"
+      "  )\n"
+      ")\n"
+      "(main\n"
+      "  (<> DissolveScrubMovie (id: live)\n"
+      "    (= media-dir (/ (call module-dir) \"media\"))\n"
+      "    (= media-kind (. MediaBackendKind local))\n"
+      "    (= media-path (/ (call module-dir) \"store\"))\n"
+      "    (<> Scene (id: sc1) (text: \"Dissolve scene\")\n"
+      "      (<> Shot (id: s010) (text: \"Blue still\")\n"
+      "        (= frames 24)\n"
+      "        (= take \"" id-st "\")\n"
+      "      )\n"
+      "      (<> Shot (id: s020) (text: \"Green clip with hold\")\n"
+      "        (= enter (. Transition dissolve))\n"
+      "        (= enter-frames 6)\n"
+      "        (= frames 36)\n"
+      "        (= take \"" id-va "\")\n"
+      "      )\n"
+      "      (<> Shot (id: s030) (text: \"Red clip\")\n"
+      "        (= enter (. Transition dissolve))\n"
+      "        (= enter-frames 6)\n"
+      "        (= frames 24)\n"
+      "        (= take \"" id-vb "\")\n"
+      "      )\n"
+      "    )\n"
+      "  )\n"
+      "  (call (. live run))\n"
+      ")\n"
+    )
+  )
+  (call write-file-atomically path src)
+)
+
+(fn-do _ sample-center-rgb (tuple Int Int Int)
+  (param canvas RasterCanvas)
+  (let c (call (. canvas pixel-color) (call Point (/ (. canvas width) 2.0) (/ (. canvas height) 2.0))))
+  (return
+    (tuple
+      (as (call round (* (. c red) 255.0)) Int)
+      (as (call round (* (. c green) 255.0)) Int)
+      (as (call round (* (. c blue) 255.0)) Int)
+    )
+  )
+)
+
+(fn-do _ dissolve-and-scrub-tests TestCase
+  (param t TestCase)
+  (let checkout (call find-test-checkout))
+  (call (. t check) "found compiler checkout" (!= checkout null))
+  (return-if t (if (not checkout)))
+  (let root (call temporary-directory "movie-dissolve-scrub"))
+  (finally
+    (catch (call remove-tree root))
+  )
+  (let media-dir (/ root "media"))
+  (let store-dir (/ root "store"))
+  (call (. media-dir make-directories))
+  (let store (call MediaStore (call MediaStoreConfig (. MediaBackendKind local) store-dir (/ store-dir "derived"))))
+  (let gen (call build-clip-generator root))
+  (let src-st (/ root "blue.png"))
+  (let src-va (/ root "green-12f.mp4"))
+  (let src-vb (/ root "red-24f.mp4"))
+  (call write-still-png src-st "#1430dc")
+  (call generate-av-clip gen src-va 12 20 215 30 "440")
+  (call generate-av-clip gen src-vb 24 220 25 25 "660")
+  (let (tuple id-st _) (call ingest-motion-take store media-dir src-st "image" "png" "s010" "keyframe" "keeper" null null))
+  (let (tuple id-va _) (call ingest-motion-take store media-dir src-va "video" "mp4" "s020" "draft" "keeper" 12 true))
+  (let (tuple id-vb _) (call ingest-motion-take store media-dir src-vb "video" "mp4" "s030" "draft" "keeper" 24 true))
+
+  (<> MotionSampleMovie (id: local-movie)
+    (= media-dir media-dir)
+    (= media-kind (. MediaBackendKind local))
+    (= media-path store-dir)
+    (<> Scene (id: sc1) (text: "Local")
+      (<> Shot (id: s010) (text: "Blue")
+        (= frames 24)
+        (= take id-st)
+      )
+      (<> Shot (id: s020) (text: "Green")
+        (= enter (. Transition dissolve))
+        (= enter-frames 6)
+        (= frames 36)
+        (= take id-va)
+      )
+      (<> Shot (id: s030) (text: "Red")
+        (= enter (. Transition dissolve))
+        (= enter-frames 6)
+        (= frames 24)
+        (= take id-vb)
+      )
+    )
+  )
+  (let records (call movie-load-records media-dir))
+  (let loader (use (call MovieMediaLoader records store null)))
+  (call (. loader prepare-takes) (list id-st id-va id-vb) false)
+  (let tl (call build-movie-export-timeline local-movie loader 1))
+  (let ctrl (use (call MoviePlaybackController loader tl null)))
+  (call (. ctrl seek) 20 true)
+  (call (. t expect) "shows-video stays true during still-to-video dissolve" true (. ctrl shows-video))
+  (call (. ctrl seek) 35 true)
+  (call (. t expect) "shows-video is false during hold past short clip end" false (. ctrl shows-video))
+  (call (. ctrl seek) 50 true)
+  (call (. t expect) "shows-video stays true during hold-to-video dissolve" true (. ctrl shows-video))
+  (let (tuple vs ve) (call (. ctrl video-valid-range)))
+  (call (. t check) "video-valid-range bounds active video segment" (and (!= vs null) (!= ve null) (> (as ve I64) (as vs I64))))
+  (let va-info (call (. loader status-for) id-va))
+  (let va-asset (call (. loader media-asset-for) (. va-info path)))
+  (call (. t check) "loaded green clip asset" (!= va-asset null))
+  (if va-asset
+    (let t30 (call movie-clip-source-time va-asset 30 24 1))
+    (let t35 (call movie-clip-source-time va-asset 35 24 1))
+    (call (. t expect) "hold frames map to identical canonical clip timestamp" (as t30 I64) (as t35 I64))
+    (let f1 (call (. loader video-frame-for) (. va-info path) t30 320 true))
+    (let f2 (call (. loader video-frame-for) (. va-info path) t35 320 true))
+    (call (. t check) "hold frame lookup hits MovieMediaLoader cache" (and (!= f1 null) (!= f2 null) (== (as f1 Pointer) (as f2 Pointer))))
+    (if f1
+      (call (. f1 release))
+    )
+    (if f2
+      (call (. f2 release))
+    )
+  )
+
+  (let src-path (/ root "movie.bx"))
+  (call write-dissolve-scrub-movie src-path id-st id-va id-vb)
+  (let command (call checkout-service-command checkout (list (/ checkout "stdlib") root)))
+  (let watch (call BuildWatch src-path command null (str root) (/ root "staged")))
+  (let win (call MotionTestWindow))
+  (= (. win size) (call Dimensions 320 180))
+  (let host (call SwapHost))
+  (call markup-append win host)
+  (call (. win open))
+  (call (. host arrange-bounds) (call Rect 0 0 320 180))
+  (finally
+    (call (. host close))
+    (call (. win close))
+    (call (. watch close))
+  )
+  (let current-frame Int 0)
+  (let is-playing Bool false)
+  (let saw-zero-after-end Bool false)
+  (let reached-high Bool false)
+  (for (on res (. watch built))
+    (if (and (. res succeeded) (> (. res executable length) 0))
+      (let ignored (call (. host swap) (call SwapProcessSpec (. res executable) (list "--host") (str root))))
+    )
+  )
+  (for (on env (. host app-message))
+    (let parsed (catch? (call parse-movie-host-message (call (. (. env message) text)))))
+    (if parsed
+      (match parsed
+        (case (call .position pos)
+          (if (not (. env is-staging))
+            (= current-frame (. pos frame))
+            (= is-playing (. pos playing))
+            (if (>= current-frame 68)
+              (= reached-high true)
+            )
+            (if (and reached-high (== current-frame 0))
+              (= saw-zero-after-end true)
+            )
+          )
+        )
+        (default)
+      )
+    )
+  )
+  (call (. watch start))
+  (let swapped (call pump-until-swaps host 1 20000))
+  (call (. t expect) "dissolve scrub movie settles first frame" true swapped)
+  (return-if t (if (not swapped)))
+  (let act (. host active-view))
+  (return-if t (if (not act)))
+  (let paint-canvas (use (call RasterCanvas (call Dimensions 320 180) 1.0 (call RGBA "#000000"))))
+
+  (let drag-targets (list 6 12 20 26 36 50 58 64 36 24 6))
+  (let saw-blue-drag false)
+  (let saw-green-drag false)
+  (let saw-red-drag false)
+  (for (in target drag-targets)
+    (let ignored (call (. host send-app-text) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction seek) target false null))))
+    (let wait-end (+ (call monotonic-time-nanoseconds) 80000000u64))
+    (while (< (call monotonic-time-nanoseconds) wait-end)
+      (call (. act paint-self) paint-canvas)
+      (let img (. act newest-image))
+      (if img
+        (let (tuple r g b) (call sample-center-rgb img))
+        (if (and (> b 140) (< r 80) (< g 100))
+          (= saw-blue-drag true)
+        )
+        (if (and (> g 140) (< r 90) (< b 90))
+          (= saw-green-drag true)
+        )
+        (if (and (> r 140) (< g 90) (< b 90))
+          (= saw-red-drag true)
+        )
+      )
+      (call (. (as 10ms Nanoseconds) wait))
+    )
+  )
+  (call (. t expect) "scrubbing while paused renders blue still frames during drag" true saw-blue-drag)
+  (call (. t expect) "scrubbing while paused renders green video frames during drag" true saw-green-drag)
+  (call (. t expect) "scrubbing while paused renders red video frames during drag" true saw-red-drag)
+
+  (let ignored-land (call (. host send-app-text) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction seek) 60 true null))))
+  (let land-deadline (+ (call monotonic-time-nanoseconds) 2000000000u64))
+  (let landed-red false)
+  (while (and (< (call monotonic-time-nanoseconds) land-deadline) (not landed-red))
+    (call (. act paint-self) paint-canvas)
+    (let img (. act newest-image))
+    (if img
+      (let (tuple r g b) (call sample-center-rgb img))
+      (if (and (== current-frame 60) (> r 140) (< g 90) (< b 90))
+        (= landed-red true)
+      )
+    )
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (call (. t expect) "exact scrub release lands on red video frame 60" true landed-red)
+
+  (= reached-high false)
+  (= saw-zero-after-end false)
+  (let ignored-seek12 (call (. host send-app-text) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction seek) 12 true null))))
+  (let s12-dl (+ (call monotonic-time-nanoseconds) 1500000000u64))
+  (while (and (< (call monotonic-time-nanoseconds) s12-dl) (!= current-frame 12))
+    (call (. act paint-self) paint-canvas)
+    (call (. (as 15ms Nanoseconds) wait))
+  )
+  (let ignored-play (call (. host send-app-text) (call movie-transport-json (call MovieTransportCommand (. MovieTransportAction play) null false null))))
+  (let play-dl (+ (call monotonic-time-nanoseconds) 6000000000u64))
+  (let saw-flash-after-d1 false)
+  (let saw-flash-after-d2 false)
+  (let saw-d1-green false)
+  (let saw-d2-red false)
+  (while (and (< (call monotonic-time-nanoseconds) play-dl) (or is-playing (< current-frame 70)))
+    (call (. act paint-self) paint-canvas)
+    (let img (. act newest-image))
+    (if img
+      (let (tuple r g b) (call sample-center-rgb img))
+      (if (and (>= current-frame 25) (<= current-frame 29))
+        (if (and (> g 140) (> g r) (> g b))
+          (= saw-d1-green true)
+          (else-if (> b (+ g 40))
+            (= saw-flash-after-d1 true)
+          )
+        )
+      )
+      (if (and (>= current-frame 55) (<= current-frame 66))
+        (if (and (> r 140) (> r g) (> r b))
+          (= saw-d2-red true)
+          (else-if (> g (+ r 40))
+            (= saw-flash-after-d2 true)
+          )
+        )
+      )
+    )
+    (call (. (as 12ms Nanoseconds) wait))
+  )
+  (call (. t expect) "dissolve 1 exit shows green video smoothly" true saw-d1-green)
+  (call (. t expect) "dissolve 1 exit does not flash back to blue still" false saw-flash-after-d1)
+  (call (. t expect) "dissolve 2 exit shows red video smoothly" true saw-d2-red)
+  (call (. t expect) "dissolve 2 exit does not flash back to green clip" false saw-flash-after-d2)
+  (call (. t expect) "non-looping playback reaches end without wrapping to 0" false saw-zero-after-end)
+  (return t)
+)
+
+(fn-do _ compile-and-load-timeline MovieExportTimeline (?! Error)
+  (param checkout Path)
+  (param src-path Path)
+  (param out-bin Path)
+  (let svc (use (call BuildService)))
+  (let cmd (call checkout-service-command checkout (list (/ checkout "stdlib"))))
+  (let built (call (. svc build) cmd (list "--compile" "-o" (str out-bin) (str src-path)) true))
+  (throw (call Error (str "Failed compiling " src-path ": " (?? (?. built output) ""))) (if (or (not built) (!= (. built status) 0))))
+  (let proc (use (call Process (str out-bin) (. ProcessStderr capture) (list "--timeline"))))
+  (let out (as proc String))
+  (let status (?? (call (. proc wait) null) 1))
+  (throw (call Error (str "Running --timeline failed (" status "): " out)) (if (!= status 0)))
+  (return (call parse-movie-timeline-json out))
+)
+
+(fn-do _ source-trim-hardening-and-preview-tests TestCase
+  (param t TestCase)
+  (let checkout (call find-brix-checkout (. (call Path "." 0) resolved)))
+  (call (. t check) "found compiler checkout for source-trim tests" (!= checkout null))
+  (return-if t (if (not checkout)))
+  (let root (call temporary-directory "movie-source-trim-hardening"))
+  (finally
+    (catch (call remove-tree root))
+  )
+  (let real-dir (/ root "real"))
+  (call (. real-dir make-directories))
+  (call (. (/ real-dir "media") make-directories))
+  (let real-src (/ real-dir "movie.bx"))
+  (let compact-movie
+    (str
+      "(import /media/movie)\n"
+      "(style CompactLook\n"
+      "  (using Recipe)\n"
+      "  (using Cut)\n"
+      "  (rule Shot (= frames 72) (= in 12))\n"
+      "  (rule lens (param mm String) (= lens mm))\n"
+      ")\n"
+      "(type + CompactMovie (is Movie)\n"
+      "  (using CompactLook)\n"
+      ")\n"
+      "(main\n"
+      "  (<> CompactMovie (id: movie)\n"
+      "    (= media-dir (/ (call module-dir) \"media\"))\n"
+      "    (= media-kind (. MediaBackendKind local))\n"
+      "    (= media-path (/ (call module-dir) \"store\"))\n"
+      "    (<> Scene (id: arrival) (text: \"Arrival\")\n"
+      "      (<> Shot (id: s010) (text: \"Lighthouse at dusk, wide\") (• lens \"24mm\"))\n"
+      "      (<> Shot (id: s020) (text: \"Second shot\") (= in 12) (= frames 48))\n"
+      "    )\n"
+      "  )\n"
+      "  (call (. movie run))\n"
+      ")\n"
+    )
+  )
+  (call write-file-atomically real-src compact-movie)
+  (let link-src (/ root "linked-movie.bx"))
+  (call (. real-src soft-link) link-src)
+  (let h0 (!! (call movie-source-file-hash link-src)))
+  (call movie-write-shot-trim link-src "s010" 8 60 (call MovieShotTrimExpectation 12 72 h0))
+  (call (. t expect) "trimming through symlink preserves symlink" true (. link-src is-link))
+  (let tl1 (call compile-and-load-timeline checkout real-src (/ root "compact-1")))
+  (let sh10 ([] (. tl1 shots) 0))
+  (let sh20 ([] (. tl1 shots) 1))
+  (call (. t expect) "reloaded compact one-line s010 has trimmed in=8" 8 (. sh10 in-frame))
+  (call (. t expect) "reloaded compact one-line s010 has trimmed frames=60" 60 (. sh10 frames))
+  (call (. t expect) "sibling s020 untouched by compact one-line trim (no leak onto Scene)" 12 (. sh20 in-frame))
+  (call (. t expect) "sibling s020 frames untouched" 48 (. sh20 frames))
+  (let h1 (!! (call movie-source-file-hash real-src)))
+  (call movie-write-shot-trim real-src "s010" 0 50 (call MovieShotTrimExpectation 8 60 h1))
+  (let tl2 (call compile-and-load-timeline checkout real-src (/ root "compact-2")))
+  (call (. t expect) "reloaded s010 trimmed to 0 overrides styled (= in 12) with 0" 0 (. ([] (. tl2 shots) 0) in-frame))
+  (call (. t expect) "reloaded s010 has frames=50" 50 (. ([] (. tl2 shots) 0) frames))
+  (let h2 (!! (call movie-source-file-hash real-src)))
+  (call movie-write-shot-trim real-src "s020" 0 36 (call MovieShotTrimExpectation 12 48 h2))
+  (let tl3 (call compile-and-load-timeline checkout real-src (/ root "compact-3")))
+  (call (. t expect) "reloaded s020 trimmed from local in=12 to 0 overrides styled in=12" 0 (. ([] (. tl3 shots) 1) in-frame))
+  (call (. t expect) "reloaded s020 has frames=36" 36 (. ([] (. tl3 shots) 1) frames))
+  (let stale-hash-err (catch (call movie-write-shot-trim real-src "s010" 4 40 (call MovieShotTrimExpectation 0 50 h1))))
+  (call (. t check) "stale source-hash rejects write" (is stale-hash-err Error))
+  (let h3 (!! (call movie-source-file-hash real-src)))
+  (let stale-val-err (catch (call movie-write-shot-trim real-src "s010" 4 40 (call MovieShotTrimExpectation 0 99 h3))))
+  (call (. t check) "stale expected frames rejects write" (is stale-val-err Error))
+  (let concurrent-err
+    (catch
+      (call movie-write-shot-trim real-src "s010" 4 40 (call MovieShotTrimExpectation 0 50 h3)
+        (=> () :do
+          (block
+            (let cur (catch? (call read-file-text real-src)))
+            (if cur
+              (catch (call write-file-atomically real-src (str cur "\n")))
+            )
+          )
+        )
+      )
+    )
+  )
+  (call (. t check) "concurrent modification between read and replace rejects write" (is concurrent-err Error))
+  (let tl-after-reject (call compile-and-load-timeline checkout real-src (/ root "compact-4")))
+  (call (. t expect) "rejected concurrent trim left s010 frames=50 intact" 50 (. ([] (. tl-after-reject shots) 0) frames))
+  (let wrong-type-src "(main\n  (<> Movie (id: m)\n    (<> Sound (id: s010) (= frames 48))\n  )\n)\n")
+  (call (. t check) "rejects non-Shot element with matching id" (is (catch (call movie-edit-shot-trim-text wrong-type-src "s010" 0 24)) Error))
+  (call (. t expect) "writable shot ids excludes non-Shot s010" false (has (call movie-writable-shot-ids wrong-type-src) "s010"))
+  (let dup-shot-src "(main\n  (<> Movie (id: m)\n    (<> Shot (id: s010) (= frames 24))\n    (<> Shot (id: s010) (= frames 48))\n  )\n)\n")
+  (call (. t check) "rejects duplicate Shot declarations" (is (catch (call movie-edit-shot-trim-text dup-shot-src "s010" 0 30)) Error))
+  (call (. t expect) "writable shot ids excludes duplicate Shot s010" false (has (call movie-writable-shot-ids dup-shot-src) "s010"))
+  (let malformed-src "(main\n  (<> Movie (id: m)\n    (<> Shot (id: s010) (= frames))\n  )\n)\n")
+  (call (. t check) "rejects malformed (= frames) binding" (is (catch (call movie-edit-shot-trim-text malformed-src "s010" 0 30)) Error))
+  (call (. t expect) "writable shot ids excludes malformed (= frames)" false (has (call movie-writable-shot-ids malformed-src) "s010"))
+  (let dup-binding-src "(main\n  (<> Movie (id: m)\n    (<> Shot (id: s010) (= frames 24) (= frames 48))\n  )\n)\n")
+  (call (. t check) "rejects duplicate (= frames ...) bindings" (is (catch (call movie-edit-shot-trim-text dup-binding-src "s010" 0 30)) Error))
+  (call (. t expect) "writable shot ids excludes duplicate frames bindings" false (has (call movie-writable-shot-ids dup-binding-src) "s010"))
+  (let helper-and-shot-src "(fn-do _ unused _ (<> Sound (id: s010) (= frames 12)))\n(main\n  (<> Movie (id: m)\n    (<> Shot (id: s010) (= frames 48))\n  )\n)\n")
+  (call (. t expect) "writable shot ids finds unique Shot even when helper Sound shares id" true (has (call movie-writable-shot-ids helper-and-shot-src) "s010"))
+  (let base-tl
+    (call MovieExportTimeline
+      (block
+        (:serial 1)
+        (:name "Preview Layout")
+        (:fps 24000)
+        (:fps-denominator 1001)
+        (:movie-id "m")
+        (:frames 60)
+        (:scenes (list (call MovieExportScene "sc1" "Scene 1" 0 36) (call MovieExportScene "sc2" "Scene 2" 36 24)))
+        (:shots
+          (list
+            (call MovieExportShot (:id "s010") (:scene "sc1") (:start 0) (:in-frame 0) (:frames 24) (:enter "cut") (:enter-frames 0))
+            (call MovieExportShot (:id "s020") (:scene "sc1") (:start 12) (:in-frame 0) (:frames 24) (:enter "dissolve") (:enter-frames 12))
+            (call MovieExportShot (:id "s030") (:scene "sc2") (:start 36) (:in-frame 0) (:frames 24) (:enter "cut") (:enter-frames 0))
+          )
+        )
+        (:sounds (list (call MovieExportSound (:id "a020") (:anchor "s020") (:start 14) (:frames 24) (:offset 2) (:inherits-frames true))))
+        (:layers (list (call MovieExportLayer (:id "t030") (:anchor "s030") (:start 40) (:frames 10) (:offset 4) (:inherits-frames false))))
+      )
+    )
+  )
+  (let preview-tl (call preview-movie-export-timeline base-tl "s010" 0 6))
+  (call (. t expect) "preview clamps 12f dissolve overlap to 6f shot so s020 starts at 0 not -6" 0 (. ([] (. preview-tl shots) 1) start))
+  (call (. t expect) "preview shifts s030 start to 24" 24 (. ([] (. preview-tl shots) 2) start))
+  (call (. t expect) "preview updates total frames to 48" 48 (. preview-tl frames))
+  (call (. t expect) "preview moves scene sc2 marker start to 24" 24 (. ([] (. preview-tl scenes) 1) start))
+  (call (. t expect) "preview moves anchored sound a020 with s020 to start 2" 2 (. ([] (. preview-tl sounds) 0) start))
+  (call (. t expect) "preview moves anchored layer t030 with s030 to start 28" 28 (. ([] (. preview-tl layers) 0) start))
+  (call (. t expect) "movie-format-fps-label formats 24000/1001 as 23.98 fps" "23.98 fps" (call movie-format-fps-label 24000 1001))
+  (call (. t expect) "movie-format-duration formats 240 frames at 24000/1001 as 10.0s" "10.0s" (call movie-format-duration 240 24000 1001))
+  (return t)
+)
