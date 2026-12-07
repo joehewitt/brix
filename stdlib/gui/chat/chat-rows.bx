@@ -13,6 +13,7 @@
   (prop + replies (list AIChatMessage) (= (call (of List AIChatMessage))))
   (prop + previous-at (? Timestamp) (= null))
   (prop + prompt-id (? String) (= null))
+  (prop + continues-sender Bool (= false))
 )
 
 (type + ChatPinnedQuestion (is Tuple)
@@ -135,6 +136,7 @@
               (arg (. last replies))
               (arg (. last previous-at))
               (arg (. last prompt-id))
+              (arg (. last continues-sender))
             )
           )
         )
@@ -206,12 +208,13 @@
         (let previous ([] rows (- (. rows length) 1)))
         (let combined (++ (call (of List AIChatMessage) (. previous replies)) (list message)))
         (= ([] rows (- (. rows length) 1))
-          (call ChatRow (. previous key) (. previous message) (. previous fold) (. previous is-last) combined (. previous previous-at) (. previous prompt-id))
+          (call ChatRow (. previous key) (. previous message) (. previous fold) (. previous is-last) combined (. previous previous-at) (. previous prompt-id) (. previous continues-sender))
         )
         (else
           (let replies (if-expr is-assistant (list message) (call (of List AIChatMessage))))
           (let row-prompt (only-if active-prompt (if is-assistant)))
-          (+= rows (call ChatRow (. message id) message null false replies last-at row-prompt))
+          (let continues (call chat-row-continues-sender rows message))
+          (+= rows (call ChatRow (. message id) message null false replies last-at row-prompt continues))
         )
       )
       (= last-at (. message created-at))
@@ -255,7 +258,7 @@
         (return true)
       )
       (case (: extension AIExtensionPart)
-        (return-if true (if (or (== (. extension part-type) ai-steer-part) (== (. extension part-type) ai-compaction-part))))
+        (return-if true (if (or (== (. extension part-type) ai-steer-part) (== (. extension part-type) ai-compaction-part) (== (. extension part-type) ai-merge-diff-part))))
         (if (== (. extension part-type) ai-chat-notice-part)
           (let notice (call ai-chat-notice-from (. extension data)))
           (return-if true (if (and notice (!= (. notice kind) "wake"))))
@@ -268,6 +271,16 @@
     )
   )
   (return false)
+)
+
+(fn-expr _ chat-row-continues-sender Bool
+  (param rows (list ChatRow))
+  (param message AIChatMessage)
+  (and (!= sender null) (> (. rows length) 0) (== (. previous fold) null) (== (?. (. previous message sender) id) (. sender id)))
+  (where
+    (lazy sender (. message sender))
+    (lazy previous ([] rows (- (. rows length) 1)))
+  )
 )
 
 (fn-expr + chat-row-latest AIChatMessage
