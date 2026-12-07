@@ -3,6 +3,7 @@
 (import /openssl/hmac.h)
 (blank)
 (prop + sha1-size Size (= 20))
+(prop + sha256-size Size (= 32))
 (prop + sha512-size Size (= 64))
 
 (fn-do + sha1 ([] Byte)
@@ -11,6 +12,17 @@
   (call C:EVP_Digest data (. data size) digest null (call C:EVP_sha1) null
     (block
       (throw (call Panic "SHA-1 failed") (if (!= it 1)))
+    )
+  )
+  (return digest)
+)
+
+(fn-do + sha256 ([] Byte)
+  (param data (of ImmutableArray Byte))
+  (let digest ([] Byte sha256-size))
+  (call C:EVP_Digest data (. data size) digest null (call C:EVP_sha256) null
+    (block
+      (throw (call Panic "SHA-256 failed") (if (!= it 1)))
     )
   )
   (return digest)
@@ -27,6 +39,19 @@
   (return digest)
 )
 
+(fn-do + hmac-sha256 ([] Byte)
+  (param key (of ImmutableArray Byte))
+  (param data (of ImmutableArray Byte))
+  (let mac ([] Byte sha256-size))
+  (let size U32)
+  (let empty ([] Byte 1))
+  (let key-buf (if-expr (> (. key size) 0) key empty))
+  (let data-buf (if-expr (> (. data size) 0) data empty))
+  (call C:HMAC (call C:EVP_sha256) key-buf (. key size) data-buf (. data size) mac &size)
+  (throw (call Panic "HMAC-SHA-256 failed") (if (!= size sha256-size)))
+  (return mac)
+)
+
 (fn-do + hmac-sha512 ([] Byte)
   (param key (of ImmutableArray Byte))
   (param data (of ImmutableArray Byte))
@@ -35,6 +60,57 @@
   (call C:HMAC (call C:EVP_sha512) key (. key size) data (. data size) mac &size)
   (throw (call Panic "HMAC-SHA-512 failed") (if (!= size sha512-size)))
   (return mac)
+)
+
+(type + SHA256Hasher
+  (implements Closable)
+  (prop _ ctx (of CPointer I8))
+  (fn-do + This _
+    (= ctx (call C:EVP_MD_CTX_new))
+    (throw (call Panic "SHA-256 context creation failed") (if (not ctx)))
+    (let ok (call C:EVP_DigestInit_ex ctx (call C:EVP_sha256) null))
+    (if (!= ok 1)
+      (call C:EVP_MD_CTX_free ctx)
+      (= ctx null)
+      (throw (call Panic "SHA-256 init failed"))
+    )
+  )
+  (fn-expr + begin-using _
+    this
+  )
+  (fn-do + end-using _
+    (call close)
+  )
+  (fn-do + close _
+    (return-if (if (not ctx)))
+    (call C:EVP_MD_CTX_free ctx)
+    (= ctx null)
+  )
+  (fn-do + update _
+    (param data (of ImmutableArray Byte))
+    (param count Size (= -1))
+    (throw (call Panic "SHA-256 hasher is closed") (if (not ctx)))
+    (let length (if-expr (< count 0) (. data size) count))
+    (return-if (if (<= length 0)))
+    (call C:EVP_DigestUpdate ctx data length
+      (block
+        (throw (call Panic "SHA-256 update failed") (if (!= it 1)))
+      )
+    )
+  )
+  (fn-do + finish ([] Byte)
+    (throw (call Panic "SHA-256 hasher is closed") (if (not ctx)))
+    (let digest ([] Byte sha256-size))
+    (let size U32)
+    (call C:EVP_DigestFinal_ex ctx digest &size
+      (block
+        (throw (call Panic "SHA-256 final failed") (if (!= it 1)))
+      )
+    )
+    (call close)
+    (throw (call Panic "SHA-256 final size mismatch") (if (!= size sha256-size)))
+    (return digest)
+  )
 )
 
 (fn-do + hkdf-sha512 ([] Byte)

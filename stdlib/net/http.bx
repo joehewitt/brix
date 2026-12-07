@@ -12,7 +12,7 @@
 (import /stream/aggregate)
 (import /stream/filter)
 (blank)
-(prop _ http-transfer-size Size (= 4096))
+(prop _ http-transfer-size Size (= 65536))
 (prop _ http-line-limit Size (= 4096))
 (prop _ http-redirect-limit Size (= 8))
 (prop _ http-credential-headers _ (= (list "authorization" "cookie" "proxy-authorization")))
@@ -870,17 +870,24 @@
   (param request HTTPRequest)
   (spread (. request headers))
   (item? (only-if (tuple "Content-Length" (str size)) (if (and has-body (!= size null)))))
-  (item? (only-if (tuple "Transfer-Encoding" "chunked") (if (and has-body (== size null)))))
+  (item? (only-if (tuple "Transfer-Encoding" "chunked") (if (and has-body (== size null) (not has-content-length)))))
   (item (tuple "Connection" "close"))
   (item (tuple "User-Agent" "Brix HTTP"))
   (item (tuple "Accept-Language" "en"))
-  (item (tuple "Host" (?? (?. (. request url) host) "")))
+  (item (tuple "Host" default-host))
   (pipe |> (call distinct (:where (. each name lowercased))))
   (pipe |> List)
   (where
     (lazy size (call http-body-size (. request body)))
     (lazy has-body (is-not (. request body) Null))
+    (lazy has-content-length (!= (call http-header (. request headers) "Content-Length") null))
+    (lazy default-host (if-expr (. request url) (call http-host-header (. request url)) ""))
   )
+)
+
+(fn-expr _ http-host-header String
+  (param url URL)
+  (if-expr (and (> (. url port) 0) (!= (. url port) (call port-for-scheme (. url scheme)))) (str (. url host) ":" (. url port)) (. url host))
 )
 
 (fn-expr _ http-response-framing HTTPFraming

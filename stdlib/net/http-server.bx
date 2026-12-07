@@ -525,7 +525,7 @@
   (spread (. response headers))
   (item? (only-if (tuple "Content-Type" content-type) (if content-type)))
   (item? (only-if (tuple "Content-Length" (str size)) (if (and has-body (!= size null)))))
-  (item? (only-if (tuple "Transfer-Encoding" "chunked") (if (and has-body (== size null)))))
+  (item? (only-if (tuple "Transfer-Encoding" "chunked") (if (and has-body (== size null) (not has-content-length)))))
   (item? (only-if (tuple "Cache-Control" "no-cache") (if is-events)))
   (item? (only-if (tuple "X-Accel-Buffering" "no") (if is-events)))
   (item? (only-if (tuple "Connection" "close") (if (not keeps-alive))))
@@ -536,6 +536,7 @@
     (lazy size (call http-body-size body))
     (lazy is-events (is body (of Iterable ServerSentEvent)))
     (lazy content-type (call http-content-type body))
+    (lazy has-content-length (!= (call http-header (. response headers) "Content-Length") null))
   )
 )
 
