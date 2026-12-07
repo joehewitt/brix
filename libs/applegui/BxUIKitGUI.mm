@@ -1070,6 +1070,8 @@ guiMainQueueScheduleIdleCollect(uint64_t delayNanoseconds) {
         });
 }
 
+static std::atomic<bool> guiMainQueueHeadless{false};
+
 static void
 guiMainQueueSourcePerform(void*) {
     guiMainNoteActivity();
@@ -1077,6 +1079,10 @@ guiMainQueueSourcePerform(void*) {
     uint32_t result = brixDrainMainTaskQueue(kGuiMainQueueTaskBudget, now + kGuiMainQueueNanosecondBudget);
     if (guiMainQueueStopRequested.load(std::memory_order_acquire) ||
         brixProcessTerminationRequested()) {
+        if (guiMainQueueHeadless.load(std::memory_order_acquire)) {
+            CFRunLoopStop(CFRunLoopGetMain());
+            return;
+        }
         std::exit(brixGetProcessExitCode());
     }
     if (result == 0) {
@@ -1232,6 +1238,47 @@ brixGuiAppRun(void* ptr) {
 
 extern "C" void
 brixGuiAppStop(void* ptr) {
+    guiMainQueueRequestStop();
+}
+
+static void
+guiHeadlessRunHost(void*) {
+    guiMainQueueStopRequested.store(false, std::memory_order_release);
+    guiMainQueueHeadless.store(true, std::memory_order_release);
+    CFRunLoopSourceContext context = {};
+    context.perform = guiMainQueueSourcePerform;
+    CFRunLoopSourceRef source = CFRunLoopSourceCreate(nullptr, 0, &context);
+    CFRunLoopRef runLoop = CFRunLoopGetMain();
+    {
+        std::lock_guard<std::mutex> lock(guiMainQueueSourceMutex);
+        guiMainQueueSource = source;
+        guiMainQueueRunLoop = (CFRunLoopRef)CFRetain(runLoop);
+    }
+    CFRunLoopAddSource(runLoop, source, kCFRunLoopCommonModes);
+    guiMainQueueWake(nullptr);
+    CFRunLoopRun();
+    guiMainQueueHeadless.store(false, std::memory_order_release);
+    {
+        std::lock_guard<std::mutex> lock(guiMainQueueSourceMutex);
+        guiMainQueueSource = nullptr;
+        guiMainQueueRunLoop = nullptr;
+    }
+    if (source) {
+        CFRunLoopSourceInvalidate(source);
+        CFRelease(source);
+    }
+    if (runLoop) {
+        CFRelease(runLoop);
+    }
+}
+
+extern "C" void
+brixGuiRunLoopRun(void) {
+    brixRunMainTaskQueueHost(guiHeadlessRunHost, guiMainQueueWake, nullptr);
+}
+
+extern "C" void
+brixGuiRunLoopStop(void) {
     guiMainQueueRequestStop();
 }
 

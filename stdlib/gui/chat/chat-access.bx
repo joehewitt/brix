@@ -12,7 +12,7 @@
       )
       (<> Text (• chat-access-text) (• mt 6)
         (<> Span
-          (= text (call chat-access-message #service #access (. #access #account) (. #access #is-checking)))
+          (= text (call chat-access-message #service #access (. #access #account) (. #access #is-checking) (. #access #has-found-key)))
         )
       )
       (if (!= (. #access #problem) null)
@@ -45,6 +45,9 @@
   )
   (fn-do + mounted _
     (call (. super mounted))
+    (if (not (. access is-granted))
+      (call (. access refresh))
+    )
     (call inspect false)
   )
   (fn-do _ act _
@@ -75,7 +78,7 @@
       )
       (<> Text (• chat-access-text) (• mt 6)
         (<> Span
-          (= text (call chat-access-request #access (. #access #asking)))
+          (= text (call chat-access-request #access (. #access #asking) (. #access #has-found-key)))
         )
       )
       (if (!= (. #access #problem) null)
@@ -103,7 +106,7 @@
   (event + declined Bool)
   (content
     (<> This (• flex-col)
-      (if (and (. #access has-found-key) (not #shows-key-entry))
+      (if (and (. #access #has-found-key) (not #shows-key-entry))
         (<> Box (• flex-row)
           (<> Box (• flex 1))
           (if #can-decline
@@ -126,7 +129,7 @@
         (else
           (<> ChatAccessKeyEntry
             (= access #access)
-            (= can-cancel (or (. #access has-found-key) #can-decline))
+            (= can-cancel (or (. #access #has-found-key) #can-decline))
             (= focuses (or #shows-key-entry #can-decline))
             (for (on _ dismissed)
               (call leave-entry)
@@ -206,7 +209,8 @@
   (param access AIAccess)
   (param account (? AIAccount))
   (param is-checking Bool)
-  (case? (and (== (. access kind) (. AIAccessKind api-key)) (. access has-found-key))
+  (param has-found-key Bool)
+  (case? (and (== (. access kind) (. AIAccessKind api-key)) has-found-key)
     (str "Found your " (. access name) " API key in the " (?? (. access variable) "") " environment variable. Use it to chat with " (. service title) ", or use another key. Usage is billed to the key's " (. access name) " account.")
   )
   (case? (== (. access kind) (. AIAccessKind api-key))
@@ -230,7 +234,8 @@
 (fn-expr _ chat-access-request String
   (param access AIAccess)
   (param asking (? String))
-  (case? (. access has-found-key)
+  (param has-found-key Bool)
+  (case? has-found-key
     (str lead "Found your " (. access name) " API key in the " (?? (. access variable) "") " environment variable. Use it, or use another key. Usage is billed to the key's " (. access name) " account.")
   )
   (default

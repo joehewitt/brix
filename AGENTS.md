@@ -7,6 +7,10 @@ Before writing or editing a `.bx` file, also read `docs/style/agent-brix.md`.
 
 Before adding or changing a Brix diagnostic or rule, read `docs/style/agent-brix-enforcement.md`.
 
+Before writing GUI markup, read `docs/style/agent-brix-style-gui.md`. Icons and labels need no
+color, size or truncation styles to look right in light and dark themes; YG-08 says why. A stage or
+image that fills a slot takes its size from the layout; YG-09 says how.
+
 When reviewing Brix code for style, follow `docs/style/agent-brix-review.md`. Do this review only when explicitly asked.
 
 Do not lint brix files automatically as part of verification. Use the linter only when asked to do so explicitly.

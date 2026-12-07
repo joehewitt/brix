@@ -40,13 +40,16 @@
     (param ticket ThumbnailTicket)
     0
   )
+  (fn-do + shown-image-changed _
+    (call invalidate-paint)
+  )
   (fn-do + thumbnail-loaded _
     (param ticket ThumbnailTicket)
     (if (and wanted (== (as wanted Pointer) (as ticket Pointer)))
       (= wanted null)
       (call adopt ticket)
       (else-if (and shown (== (as shown Pointer) (as ticket Pointer)))
-        (call invalidate-paint)
+        (call shown-image-changed)
       )
     )
   )
@@ -74,7 +77,7 @@
     (if previous
       (= shown null)
       (call (?. ticket-cache cancel) previous)
-      (call invalidate-paint)
+      (call shown-image-changed)
     )
     (= ticket-path null)
     (= ticket-cache null)
@@ -91,7 +94,7 @@
       (= ticket-path target)
       (= ticket-cache owner)
       (= shown (call (. owner ready-ticket) target this))
-      (call invalidate-paint)
+      (call shown-image-changed)
     )
     (return-if (if (<= pixel-size 0)))
     (blank)
@@ -118,7 +121,7 @@
     (if previous
       (call (?. ticket-cache cancel) previous)
     )
-    (call invalidate-paint)
+    (call shown-image-changed)
   )
   (fn-do _ drop-wanted _
     (let pending wanted)
@@ -131,35 +134,57 @@
 
 (type + ImageTile (is ThumbnailBox)
   (using GUIDefaultTheme)
-  (prop + fits _ (= true))
+  (prop + fit _ (= (. ImageFit contain)))
   (prop + is-stacked _ (= false))
   (prop + inset Length (= 3))
   (prop + radius Length (= image-tile-radius))
   (blank)
-  (depends invalidate-paint fits is-stacked inset radius)
+  (prop _ measured-aspect F64 (= 1))
+  (depends invalidate-paint fit is-stacked inset radius)
+  (fn-expr + measured-content-size _
+    (param query MeasureQuery)
+    (call Dimensions width (* width (call image-tile-aspect natural)))
+    (where
+      (lazy natural (?. shown-image size))
+      (lazy width (?? (. (call derived-child-measure-query query) inline available) (?? (?. natural width) 0)))
+    )
+  )
+  (fn-do + shown-image-changed _
+    (call (. super shown-image-changed))
+    (let aspect (call image-tile-aspect (?. shown-image size)))
+    (if (!= aspect measured-aspect)
+      (= measured-aspect aspect)
+      (call invalidate-content-size)
+    )
+  )
   (fn-do + paint-self _
     (param canvas Canvas)
-    (let content content-bounds)
-    (let room (- (call min (. content width) (. content height)) (* inset 2)))
-    (return-if (if (<= room 0)))
+    (let area (call (. content-bounds pad) inset))
+    (return-if (if (or (<= (. area width) 0) (<= (. area height) 0))))
     (blank)
-    (let depth (if-expr is-stacked (* room tile-stack-depth) 0))
-    (let side (- room (* depth 2)))
+    (let depth (if-expr is-stacked (* (call min (. area width) (. area height)) tile-stack-depth) 0))
+    (let face (call Rect (. area x) (+ (. area y) (* depth 2)) (- (. area width) (* depth 2)) (- (. area height) (* depth 2))))
     (let current shown-image)
-    (let tile (call tile-fitted-rect content side depth (only-if (. current size) (if (and current fits)))))
-    (let corner (if-expr fits (/ radius 2) radius))
+    (let picture (only-if (call image-fit-rect (. current size) face fit (. AnchorPoint center) (. AnchorPoint center)) (if current)))
+    (let card (if-expr picture (call (. picture intersection) face) face))
+    (let corner (if-expr (or (== fit (. ImageFit cover)) (== fit (. ImageFit fill))) radius (/ radius 2)))
     (if (> depth 0)
-      (call paint-stack-cards canvas tile depth corner $gui-panel-color $gui-border-color)
+      (call paint-stack-cards canvas card depth corner $gui-panel-color $gui-border-color)
     )
     (do-use (. canvas saved-state)
       (if current
-        (call paint-fitted-tile-image canvas tile current corner $gui-panel-color $gui-border-color)
+        (call paint-fitted-tile-image canvas card current corner $gui-panel-color $gui-border-color picture)
         (else
-          (call paint-dashed-tile-placeholder canvas tile radius $gui-border-color)
+          (call paint-dashed-tile-placeholder canvas card radius $gui-border-color)
         )
       )
     )
   )
+)
+
+(fn-expr + image-tile-aspect F64
+  (param natural (? Dimensions))
+  (if-expr (and natural (> (. natural width) 0) (> (. natural height) 0)) (/ (. natural height) (. natural width)) 1.0)
 )
 
 (fn-expr + tile-fitted-rect Rect
@@ -206,6 +231,7 @@
   (param corner Length)
   (param fill RGBA)
   (param stroke RGBA)
+  (param picture (? Rect) (= null))
   (let card (call SmoothRect tile corner))
   (= (. canvas fill-color) fill)
   (= (. canvas stroke-color) stroke)
@@ -214,7 +240,7 @@
   (call (. card outline) canvas)
   (call (. canvas end) true)
   (call (. card clip) canvas)
-  (call (. current draw) canvas tile (. ImageSampling smooth))
+  (call (. current draw) canvas (?? picture tile) (. ImageSampling smooth))
 )
 
 (fn-do + paint-dashed-tile-placeholder _

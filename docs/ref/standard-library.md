@@ -243,6 +243,24 @@ and `/gui/chat` each gather a larger component. Icons from the Lucide set are ea
 own, such as `/gui/icons/lucide/star`, and so are the icons of AI providers, such as
 `/gui/icons/ai/claude`.
 
+Every icon is an `Icon`: a vector image drawn in the current text color, 16 points square alone and
+sized by the control it sits in, such as a button's slot. `(• text …)` colors it, and a component
+sizes the icons inside it with a nested `(rule Icon …)`. An icon inside another icon fills it.
+
+Text stays inside its box. A `Label` is one line that ends in "…" when it has no room: in a flex row
+it shrinks before the boxes beside it, and in a column it keeps its height. `text-wrap` set to
+`(. TextWrap word)` wraps it instead. A one-line `TextInput` ends in "…" while it is not being
+edited. `flow-row` lays its children at their own widths and starts a new line when the next one
+does not fit, unless it scrolls sideways, and both flow layouts put `gap` between their children and
+lines.
+
+`flex` gives a child the room its siblings leave in any flex or flow layout: the height left in a
+column, or the rest of its line in a flow row. A box whose children are all `absolute` has no size
+of its own and needs `flex` or a size. `SurfaceWindow` lays out its content as a flex column, as a
+`Window` does with `(• flex-col)`. `ImageTile` is as wide as its slot and as tall as its picture's
+aspect, and its `fit` shows the picture whole (`contain`, the default), fills the tile and crops it
+(`cover`) or stretches it (`fill`).
+
 A `/gui/chat` workspace supports three presentation modes through `ChatMode`: `coding` (the default
 document transcript with tool groups and prompt folds), `chat` (conversational speech bubbles with
 typing indicators and buffered replies), and `floating`. Set its `mode` to

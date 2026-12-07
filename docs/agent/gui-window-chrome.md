@@ -77,7 +77,8 @@ buttons at any zoom; `TabBar` uses it when `is-beside-stoplights`. Read it from 
 rules cannot read it.
 
 `SurfaceWindow` inherits the same zoom. Its `size` is the host's requested size, and a toy host can
-treat `zoom` as a camera scale over `viewport`.
+treat `zoom` as a camera scale over `viewport`. It lays out its content as a flex column, so a stage
+that fills it takes `(• flex 1)`.
 
 ## Draggable content
 

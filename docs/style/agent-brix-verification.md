@@ -117,18 +117,42 @@ option. Write the preview in `.tmp/scratch` with mock data, and run it with
   into absolute ones, edit the copy, and import it in place of the original. A style sheet can't
   declare a rule again, so a preview can't override one.
 - Show the user the images, and the gaps that matter, with the `show_preview` tool when you have
-  it. For multiple screens or states, or a proposal with options and controls the user can try,
-  use `canvas_card` instead to create or update a board of frames. Each frame tracks its own
-  revisions, and updating a board records a change only for the frames whose rendered PNG bytes
+  it. Images appear under the tool call, so don't describe what the user can already see; label real
+  renders A, B, and so on. With `gaps` (up to 12), each image is followed by a marked-up copy with
+  numbered measurements in points; keep the same gap list and order across versions so numbers stay
+  consistent (`nearly_equal` reports pairs differing by > 0.5 and <= 2 pt). `measure` takes `gap`
+  (space between non-overlapping elements), `top`/`bottom`/`left`/`right` (edge distance, or padding
+  when nested), or `center-x`/`center-y` (visual centers). Measuring reads the adjacent `.json`
+  layout file (`{"scale": px/pt, "elements": [{"name", "kind": "text"|"icon"|"surface", "box":
+  [x, y, w, h], "visible"?, "inner"?}]}`).
+- For multiple screens or states, or a proposal with options and controls the user can try,
+  use `canvas_card` instead to create or update a board of up to 24 frames. Each frame tracks its
+  own revisions, and updating a board records a change only for the frames whose rendered PNG bytes
   changed; group related states (such as `"Inbox"` and `"Inbox · Empty"`) into frames sharing a
   group. Keep each board's preview program in `.tmp/previews/<board-slug>/` and never delete it,
   so the user can refresh the board directly from current code, and keep mock data fixed with no
   clocks, randomness, or mid-flight animations.
-- A proposal attaches `options` and `controls` to a single change, scoped to the frames in
-  `scope` (or every frame when omitted). Keep the first option as the code is now, with no values;
-  other options give control values or point to their own `previews` folder and `program` with the
-  same preview names. Agree on a version before changing the component, then re-render and update
-  the board to confirm the change.
+- On `canvas_card` updates, pass the `board` ID (empty string for a new board), list only added,
+  renamed, or regrouped frames in `frames` (each `{preview, name, group, previews, program}`, where
+  empty `group`/`previews`/`program` inherit the board's defaults), and drop frames via `remove` (a
+  call with no pixel changes, frame-list edits, or proposal fails). Put the returned
+  `place_in_reply` block on lines of its own in your final reply. Use `scope` to name the frames a
+  change targets (`changed_outside_scope` and `unchanged_in_scope` report mismatches). When the
+  user presses Use This, update the code, re-render, and call `canvas_card` with `check_pick: true`
+  (`compared_with_pick` checks the match).
+- A proposal attaches up to 8 `options` (each `{name, previews, values: [{control, value}]}` with
+  values as text such as `12`, `#1a2b3c`, or `true`) and 8 `controls` to a single change, scoped to
+  the frames in `scope` (or every frame when omitted). Keep the first option as the code is now,
+  with no values; other options give control `values` or point to their own `previews` folder with
+  the same preview names. Agree on a version before changing the component, then re-render and
+  update the board to confirm the change.
+- Use `canvas_look` to inspect a board, change, frame, or note as the user sees it (and get a report
+  of boards, revisions, notes, and box-enclosed elements/gaps); look before acting on user marks and
+  after updating a board. Use `canvas_annotate` to add, edit, or remove your own notes (`text`
+  beside `from`, `box` around `from` or `from`..`to`, `arrow` from `from` to `to`, `gap` measuring
+  `from`..`to` with `measure`; empty `from` targets the whole frame, and `option` targets a proposal
+  option). Unsent notes follow their elements across revisions while sent notes stay pinned. You
+  cannot edit or remove the user's notes; answer one by passing its ID in `about`.
 - Give mock data only states the app can reach. When the app works out what a component shows, run
   the app's own code on mock records rather than writing the result by hand.
 - A preview has no window around it, so it can miss what the app's layout does to the component.

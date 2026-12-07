@@ -1455,6 +1455,8 @@ guiMainQueueScheduleIdleCollect(uint64_t delayNanoseconds) {
         });
 }
 
+static std::atomic<bool> guiMainQueueHeadless{false};
+
 static void
 guiMainQueueSourcePerform(void*) {
     guiMainQueueWakePending.store(false, std::memory_order_release);
@@ -1473,17 +1475,21 @@ guiMainQueueSourcePerform(void*) {
 
     if (guiMainQueueStopRequested.load(std::memory_order_acquire) ||
         brixProcessTerminationRequested()) {
-        [NSApp stop:nil];
-        NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                           location:NSZeroPoint
-                                      modifierFlags:0
-                                          timestamp:0
-                                       windowNumber:0
-                                            context:nil
-                                            subtype:0
-                                              data1:0
-                                              data2:0];
-        [NSApp postEvent:wake atStart:NO];
+        if (guiMainQueueHeadless.load(std::memory_order_acquire)) {
+            CFRunLoopStop(CFRunLoopGetMain());
+        } else {
+            [NSApp stop:nil];
+            NSEvent* wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                               location:NSZeroPoint
+                                          modifierFlags:0
+                                              timestamp:0
+                                           windowNumber:0
+                                                context:nil
+                                                subtype:0
+                                                  data1:0
+                                                  data2:0];
+            [NSApp postEvent:wake atStart:NO];
+        }
     }
     if (result == 1) {
         guiMainQueueWake(nullptr);
@@ -1546,6 +1552,20 @@ guiExtensionRunHost(void*) {
         std::abort();
     }
     NSExtensionMain(brixGetArgC(), const_cast<const char**>(brixGetArgV()));
+    guiMainQueueRemoveSource();
+}
+
+static void
+guiHeadlessRunHost(void*) {
+    guiMainQueueStopRequested.store(false, std::memory_order_release);
+    guiMainQueueHeadless.store(true, std::memory_order_release);
+    if (!guiMainQueueInstallSource()) {
+        guiMainQueueHeadless.store(false, std::memory_order_release);
+        std::fprintf(stderr, "Unable to install the main task queue source\n");
+        std::abort();
+    }
+    CFRunLoopRun();
+    guiMainQueueHeadless.store(false, std::memory_order_release);
     guiMainQueueRemoveSource();
 }
 
@@ -6055,6 +6075,20 @@ brixGuiAppStop(void* ptr) {
         BxGuiAppHost* app = (__bridge BxGuiAppHost*)ptr;
         app->scheduledStopGeneration.fetch_add(1, std::memory_order_release);
     }
+    guiMainQueueRequestStop();
+}
+
+extern "C" void
+brixGuiRunLoopRun(void) {
+    if (!brixRunMainTaskQueueHost(guiHeadlessRunHost, guiMainQueueWake, nullptr) &&
+        !brixProcessTerminationRequested()) {
+        std::fprintf(stderr, "SurfaceWindow.run must own the active main Brix task queue\n");
+        std::abort();
+    }
+}
+
+extern "C" void
+brixGuiRunLoopStop(void) {
     guiMainQueueRequestStop();
 }
 
@@ -11281,9 +11315,9 @@ brixGuiTextInputCreate(
     [control setEditable:YES];
     [control setSelectable:YES];
     [control setUsesSingleLineMode:YES];
-    [control setLineBreakMode:NSLineBreakByClipping];
     [[control cell] setWraps:NO];
     [[control cell] setScrollable:YES];
+    [control setLineBreakMode:NSLineBreakByTruncatingTail];
     input.control = control;
 
     [guiWindow.contentView addSubview:control positioned:NSWindowAbove relativeTo:guiWindow.metalView];
@@ -11541,9 +11575,9 @@ brixGuiTextInputSetSecure(void* ptr, bool secure) {
     [control setEditable:[old isEditable]];
     [control setSelectable:[old isSelectable]];
     [control setUsesSingleLineMode:[old usesSingleLineMode]];
-    [control setLineBreakMode:[old lineBreakMode]];
     [[control cell] setWraps:[[old cell] wraps]];
     [[control cell] setScrollable:[[old cell] isScrollable]];
+    [control setLineBreakMode:[old lineBreakMode]];
     [control setHidden:[old isHidden]];
     [control setAlphaValue:[old alphaValue]];
     control.cursorStyle = old.cursorStyle;
@@ -11701,9 +11735,9 @@ brixGuiTextInputSetWraps(void* ptr, bool wraps) {
     }
     NSTextField* control = input.control;
     [control setUsesSingleLineMode:!wraps];
-    [control setLineBreakMode:wraps ? NSLineBreakByWordWrapping : NSLineBreakByClipping];
     [[control cell] setWraps:wraps];
     [[control cell] setScrollable:!wraps];
+    [control setLineBreakMode:wraps ? NSLineBreakByWordWrapping : NSLineBreakByTruncatingTail];
     [control setClipsToBounds:wraps];
 }
 

@@ -382,6 +382,146 @@ Work inside this boundary changes the `gui` library itself. In the Brix repo, wh
 happens, read `docs/agent/gui-display-scene.md` before changing the scene's representation or frame
 phases.
 
+## YG-08: Let Icons And Text Keep Their Defaults
+
+An icon is an `Icon`, and every Lucide and AI provider icon is one. It is drawn in the current text
+color and sized by the control it sits in, so write it bare: a button's slot, a menu item or a tool
+gives it its size, and `(• text …)` on it or on any box above it gives it its color. Give it
+`(• w …)` and `(• h …)` only to depart from its slot. Never set `stroke` or `fill` to a color, to
+`$gui-text-color` or to `Stroke inherit` to make an icon follow the text: it already does, in light
+and dark themes alike.
+
+Incorrect:
+
+```brix
+(<> Button (text: "Export")
+  (<> LucideDownload (slot: leading) (• w 12) (• h 12)
+    (= stroke black)
+  )
+)
+(<> LucideTriangleAlert (• w 15) (• h 15)
+  (= stroke $gui-text-color)
+)
+```
+
+Correct:
+
+```brix
+(<> Button (text: "Export")
+  (<> LucideDownload (slot: leading))
+)
+(<> LucideTriangleAlert (• text gui-danger-color))
+```
+
+A component that sizes the icons inside it writes a nested `(rule Icon …)`, as `Button` does. An
+icon inside another icon fills it, so a view that chooses its icon at run time is a type that `is
+Icon` and holds the icon it chose.
+
+Text stays inside its box. A `Label` is one line that ends in "…" when its row has no room for it:
+in a flex row it shrinks before the boxes beside it, and in a column it keeps its height. Give it
+`(= text-wrap (. TextWrap word))` to wrap instead. Do not add `(• shrink 1)`, `(• min-w 0)` or
+`text-overflow` to a label to make it truncate. A box that holds labels shrinks in a row only with
+`(• flex 1)` or `(• shrink 1)` on it. A one-line `TextInput` ends in "…" when it is not being
+edited.
+
+Chips, tags and buttons that should wrap go in a `flow-row`, which lays them at their own widths
+and starts a new line when the next one does not fit, with `gap` between them and between lines.
+Do not give equal-width `(• flex 1)` buttons labels longer than their share; they end in "…".
+
+Incorrect:
+
+```brix
+(<> Box (• flex-row)
+  (= gap 4)
+  (for (in tag #tags (keyed-by tag))
+    (<> Label (• tag-chip) (• shrink 1) (• min-w 0)
+      (= text tag)
+      (= text-overflow (. TextOverflow truncate-tail))
+    )
+  )
+)
+```
+
+Correct:
+
+```brix
+(<> Box (• flow-row)
+  (= gap 4)
+  (for (in tag #tags (keyed-by tag))
+    (<> Label (• tag-chip)
+      (= text tag)
+    )
+  )
+)
+```
+
+Before handing off a view, preview it as `docs/style/agent-brix-verification.md` says with text long
+enough to overflow, in both `(. WindowAppearance light)` and the default dark appearance.
+
+## YG-09: Give Views That Fill A Slot Their Size From The Layout
+
+A stage, a canvas, a video view or any box whose children are all `absolute` has no size of its
+own. It measures zero and paints nothing unless its parent gives it room, so give it `(• flex 1)`
+in its parent's layout, or a `w` and an `h`. `flex` and `shrink` work in `flex-col`, `flex-row`,
+`flow-col` and `flow-row` alike: in a flow column a flexible child takes the height the others
+leave, and in a flow row it takes the rest of its line. A window lays out its content as a
+`flex-col`. `SurfaceWindow` does so by default, and a `Window` takes `(• flex-col)` in its markup.
+
+Incorrect:
+
+```brix
+(<> Window (• flex-col)
+  (<> Box (• stage)
+    (<> StageLayer (• absolute) (• cover .parent))
+  )
+)
+```
+
+Correct:
+
+```brix
+(<> Window (• flex-col)
+  (<> Box (• stage) (• flex 1)
+    (<> StageLayer (• absolute) (• cover .parent))
+  )
+)
+```
+
+Show a picture in a slot with `ImageTile`. It is as wide as the slot and as tall as its picture's
+aspect, so a parent that centers it cannot collapse it, and `(• flex 1)` makes it fill the slot.
+`fit` says how the picture meets the tile: `contain`, the default, shows all of it, `cover` fills
+the tile and crops, as a poster or a thumbnail should, and `fill` stretches it. Do not give a tile a
+square size to frame a picture that is not square, and center the placeholder shown while there is
+no picture, not the tile.
+
+Incorrect:
+
+```brix
+(<> Box (• flex-col) (• items-center) (• justify-center) (• h 148)
+  (<> ImageTile (• w 148) (• h 148)
+    (= path #poster)
+  )
+)
+```
+
+Correct:
+
+```brix
+(<> Box (• flex-col) (• h 148)
+  (if #poster
+    (<> ImageTile (• flex 1)
+      (= path #poster)
+      (= fit (. ImageFit cover))
+    )
+    (else
+      (<> Box (• flex-col) (• flex 1) (• items-center) (• justify-center)
+        (<> Label (text: "No poster yet"))
+      )
+    )
+  )
+)
+```
+
 ## Related Rules
 
 For markup nodes, style sheets, style shorthands, and reactive markup shape, read

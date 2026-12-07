@@ -602,7 +602,7 @@ def render_icon(icon_name, type_name, icon):
         '(style-extend GUIDefaultTheme',
         '  (rule icon-%s' % icon_name,
         '    (own-rule icon-host',
-        '      (<> LucideIcon (slot: first-child) (• icon)',
+        '      (<> LucideIcon (slot: first-child)',
         '        (= glyph (call lucide-glyph-program))',
         '      )',
         '    )',

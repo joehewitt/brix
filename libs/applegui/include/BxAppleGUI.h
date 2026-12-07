@@ -82,6 +82,8 @@ extern "C" void* brixGuiAppCreate(void);
 extern "C" void brixGuiAppRelease(void* app);
 extern "C" BX_GUI_WITHOUT_BLOCKING void brixGuiAppRun(void* app);
 extern "C" void brixGuiAppStop(void* app);
+extern "C" BX_GUI_WITHOUT_BLOCKING void brixGuiRunLoopRun(void);
+extern "C" void brixGuiRunLoopStop(void);
 extern "C" void brixGuiAppScheduleStop(void* app, uint64_t delayNanoseconds);
 extern "C" void brixGuiAppSetTitle(void* app, const char* title);
 extern "C" void brixGuiAppSetQuitCallback(void* app, BxGuiActionCallback callback, void* context);
