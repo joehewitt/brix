@@ -1998,6 +1998,8 @@
   (prop _ strings (list String))
   (prop _ path-points (list String))
   (prop _ gradient-count Size (= 0))
+  (prop _ mask-count Size (= 0))
+  (prop _ group-starts (list Size))
   (fn-do + This _
     (param width I32)
     (param height I32)
@@ -2021,6 +2023,8 @@
     (param color (? RGBA))
     (= strings (call (of List String)))
     (= gradient-count 0)
+    (= mask-count 0)
+    (= group-starts (call (of List Size)))
   )
   (fn-do + fill-gradient _
     (param rect Rect)
@@ -2060,14 +2064,14 @@
     (let geometry (str " x=\"" (. rect x) "\" y=\"" (. rect y) "\""))
     (+= geometry (str " width=\"" (. rect width) "\" height=\"" (. rect height) "\""))
     (let transform-style (call svg-transform-style (?? (?. state current-transform) (call Matrix))))
-    (+= strings (str "<rect" geometry " fill=\"url(#" id ")\" stroke=\"none\"" transform-style "/>"))
+    (call emit (str "<rect" geometry " fill=\"" (if-expr is-erasing "#000000" (str "url(#" id ")")) "\" stroke=\"none\"" transform-style "/>"))
   )
   (fn-do + rect _
     (param rect Rect)
     (if (or fill-color stroke-color)
       (let geometry (str " x=\"" (. rect x) "\" y=\"" (. rect y) "\""))
       (+= geometry (str " width=\"" (. rect width) "\" height=\"" (. rect height) "\""))
-      (+= strings (str "<rect" geometry (call svg-style (. FillRule nonzero)) "/>"))
+      (call emit (str "<rect" geometry (call svg-style (. FillRule nonzero)) "/>"))
     )
   )
   (fn-do + square _
@@ -2083,7 +2087,7 @@
       (let cy (+ (. rect y) (/ (. rect height) 2)))
       (let geometry (str " cx=\"" cx "\" cy=\"" cy "\""))
       (+= geometry (str " rx=\"" (/ (. rect width) 2) "\" ry=\"" (/ (. rect height) 2) "\""))
-      (+= strings (str "<ellipse" geometry (call svg-style (. FillRule nonzero)) "/>"))
+      (call emit (str "<ellipse" geometry (call svg-style (. FillRule nonzero)) "/>"))
     )
   )
   (fn-do + circle _
@@ -2091,7 +2095,7 @@
     (param cy Coord)
     (param radius Length)
     (if (or fill-color stroke-color)
-      (+= strings (str "<circle cx=\"" cx "\" cy=\"" cy "\" r=\"" radius "\"" (call svg-style (. FillRule nonzero)) "/>"))
+      (call emit (str "<circle cx=\"" cx "\" cy=\"" cy "\" r=\"" radius "\"" (call svg-style (. FillRule nonzero)) "/>"))
     )
   )
   (fn-do + move _
@@ -2122,8 +2126,12 @@
     (param opacity Ratio)
     (let value (as opacity Percent UnitString))
     (+= strings (str "<g opacity=\"" value "\">"))
+    (+= group-starts (. strings length))
   )
   (fn-do + end-opacity _
+    (if (> (. group-starts length) 0)
+      (let ignored (call (. group-starts pop)))
+    )
     (+= strings "</g>")
   )
   (fn-do + begin _
@@ -2140,19 +2148,47 @@
     (let style (if-expr (or stroke-color fill-color) (call svg-style fill-rule) ""))
     (blank)
     (if (or fill-color stroke-color)
-      (+= strings (str "<path d=\"" points "\"" style "/>"))
+      (call emit (str "<path d=\"" points "\"" style "/>"))
       (probe-count graphics.canvas.paths)
     )
     (probe-group - graphics.canvas.path)
   )
   (fn-do + close _)
+  (fn-expr _ is-erasing Bool :get
+    (or (== blend-mode (. BlendMode clear)) (== blend-mode (. BlendMode destination-out)))
+  )
+  (fn-do _ emit _
+    (param element String)
+    (if (not is-erasing)
+      (+= strings element)
+      (return)
+    )
+    (+= mask-count 1)
+    (let id (str "mask-" mask-count))
+    (let start (if-expr (> (. group-starts length) 0) ([] group-starts (- (. group-starts length) 1)) 0))
+    (let field (str " x=\"0\" y=\"0\" width=\"" width "\" height=\"" height "\""))
+    (let masked (call (of List String)))
+    (for (in index (..< 0 start))
+      (+= masked ([] strings index))
+    )
+    (+= masked (str "<defs><mask id=\"" id "\" maskUnits=\"userSpaceOnUse\"" field "><rect" field " fill=\"#ffffff\"/>" element "</mask></defs>"))
+    (+= masked (str "<g mask=\"url(#" id ")\">"))
+    (for (in index (..< start (. strings length)))
+      (+= masked ([] strings index))
+    )
+    (+= masked "</g>")
+    (= strings masked)
+  )
   (fn-expr _ color-to-svg _
     (param color (? RGBA))
-    (case? color
-      (as color Hex)
+    (case? (not color)
+      "none"
+    )
+    (case? is-erasing
+      "#000000"
     )
     (default
-      "none"
+      (as color Hex)
     )
   )
   (fn-expr _ svg-style _
@@ -2175,7 +2211,7 @@
   (fn-expr _ svg-opacity-style String
     (param attribute String)
     (param color (? RGBA))
-    (case? (< alpha 1)
+    (case? (and (< alpha 1) (!= blend-mode (. BlendMode clear)))
       (str " " attribute "-opacity=\"" alpha "\"")
     )
     (default
