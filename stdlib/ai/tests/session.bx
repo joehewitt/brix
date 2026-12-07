@@ -26,6 +26,7 @@
   (= cases (call (. cases then) "AI Chat Document Close" document-close-tests))
   (= cases (call (. cases then) "AI Chat Branch Ids" branch-id-tests))
   (= cases (call (. cases then) "AI Chat Message Ids" message-id-tests))
+  (= cases (call (. cases then) "AI Chat Document Restore Identity" document-restore-id-tests))
   (return cases)
 )
 
@@ -421,6 +422,24 @@
   (let fresh ([] (. session messages) (..< 2 4)))
   (call (. t expect) "the side chat had messages of its own" 2 (. earlier length))
   (call (. t check) "a reloaded chat never reissues a removed message's id" (not (call some fresh (:where (has earlier (. each id))))))
+  (return t)
+)
+
+(fn-do + document-restore-id-tests TestCase
+  (param t TestCase)
+  (let store (call AIChatStore (list (call echo-service (call EchoProvider)))))
+  (let active (. store active))
+  (let old-id (. active chat id))
+  (let rejected (catch (call (. active document restore) (call AIChat "other-chat" "root" "Wrong"))))
+  (call (. t check) "restoring a different chat id raises AIError" (is rejected AIError))
+  (call (. t expect) "rejected restore preserves document chat id" old-id (. active chat id))
+  (call (. t check) "session-named still finds original id" (== (call (. store session-named) old-id) active))
+  (call (. t check) "session-named does not index rejected id" (== (call (. store session-named) "other-chat") null))
+  (call (. active document restore) (call AIChat old-id "root" "Restored"))
+  (call (. t expect) "restoring matching chat id updates title" "Restored" (?? (. active title) ""))
+  (call (. t check) "session-named still finds restored session" (== (call (. store session-named) old-id) active))
+  (call (. store delete) active)
+  (call (. t check) "deleting session removes original id from index" (== (call (. store session-named) old-id) null))
   (return t)
 )
 

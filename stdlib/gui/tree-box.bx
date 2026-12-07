@@ -385,7 +385,10 @@
   (fn-do + reload _
     (let was-pending reveal-pending)
     (call (. child-cache clear))
-    (call rebuild-entries)
+    (call (. items-by-key clear))
+    (let previous-parents parent-keys)
+    (= parent-keys (call (of Map String String)))
+    (call rebuild-entries-from selected-key previous-parents)
     (= reveal-pending was-pending)
   )
   (fn-do + open-selection _
@@ -532,6 +535,7 @@
   )
   (fn-do _ rebuild-entries-from _
     (param selection (? String))
+    (param fallback-parents (? (of Map String String)) (= null))
     (let next (list (of TreeBoxEntry Item)) (call (of List (of TreeBoxEntry Item))))
     (let current-root root-node)
     (if current-root
@@ -543,7 +547,7 @@
     (blank)
     (= walked next)
     (call arrange-display)
-    (let restored (call restored-selection selection))
+    (let restored (call restored-selection selection fallback-parents))
     (if (!= restored selected-key)
       (call move-cursor restored)
     )
@@ -722,6 +726,7 @@
   )
   (fn-expr _ restored-selection (? String)
     (param key (? String))
+    (param fallback-parents (? (of Map String String)) (= null))
     (case? (or (not entries) (not key))
       null
     )
@@ -729,16 +734,17 @@
       key
     )
     (default
-      (call visible-ancestor-key key)
+      (call visible-ancestor-key key fallback-parents)
     )
   )
   (fn-do _ visible-ancestor-key _
     (param key String)
-    (let candidate (call parent-key-of key))
+    (param fallback-parents (? (of Map String String)) (= null))
+    (let candidate (?? (call parent-key-of key) (?[] fallback-parents key)))
     (while candidate
       (return-if candidate (if (!= (call entry-index-for-key candidate) null)))
       (blank)
-      (= candidate (call parent-key-of candidate))
+      (= candidate (?? (call parent-key-of candidate) (?[] fallback-parents candidate)))
     )
   )
   (fn-expr _ parent-key-of _
