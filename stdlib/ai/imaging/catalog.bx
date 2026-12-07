@@ -10,11 +10,32 @@
   (prop + quality AIQuality)
 )
 
+(type + AIImageTransparency (is Union)
+  (variant none)
+  (variant generate)
+  (variant full)
+)
+
 (type + AIImageModel (is Tuple)
   (prop + id String)
   (prop + name String)
   (prop + tiers (list AIImageTier) (= (call (of List AIImageTier))))
   (prop + default-tier (? String) (= null))
+  (prop + transparency AIImageTransparency (= (. AIImageTransparency none)))
+  (fn-expr + supports-transparent Bool
+    (param has-inputs Bool (= false))
+    (match transparency
+      (case (. AIImageTransparency full)
+        true
+      )
+      (case (. AIImageTransparency generate)
+        (not has-inputs)
+      )
+      (case (. AIImageTransparency none)
+        false
+      )
+    )
+  )
 )
 
 (type + AIImageService

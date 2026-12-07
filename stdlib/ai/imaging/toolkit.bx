@@ -309,15 +309,16 @@
         )
       )
     )
-    (let backdrop (?? fixed-bg (call ai-image-backdrop ([] fields "background"))))
+    (let raw-backdrop (?? fixed-bg (call ai-image-backdrop ([] fields "background"))))
     (let style (if-expr resolved null (call chosen-style request fields ids)))
     (let written (call ai-written-prompt prompt style active-brief))
     (if (and wants-quick (> count 1))
-      (let sheet (call quick written sources count directions ratio backdrop pick))
+      (let sheet-backdrop (call ai-effective-backdrop raw-backdrop (. pick model) true))
+      (let sheet (call quick written sources count directions ratio sheet-backdrop pick))
       (= (. sheet style) style)
       (= (. sheet sources) ids)
       (= (. sheet directions) directions)
-      (= (. sheet backdrop) backdrop)
+      (= (. sheet backdrop) sheet-backdrop)
       (= (. sheet model) (. pick model id))
       (= (. sheet quality) (?. (. pick tier) id))
       (= (. sheet prompt) prompt)
@@ -325,6 +326,7 @@
       (return sheet)
     )
     (blank)
+    (let backdrop (call ai-effective-backdrop raw-backdrop (. pick model) (> (. sources length) 0)))
     (let requests (call (of List AIRequest)))
     (for (in index (..< 0 count))
       (+= requests
@@ -390,6 +392,7 @@
     (let active-brief (?? (?. active-rules brief) brief))
     (let written (call ai-written-prompt (. origin prompt) (. origin style) active-brief))
     (let ratio (?? fixed-ratio (. origin ratio)))
+    (let backdrop (call ai-effective-backdrop (?? fixed-bg (. origin backdrop)) (. pick model) (> (. references length) 0)))
     (let made
       (call ai-paint
         (block
@@ -400,7 +403,7 @@
                 (arg (call ai-full-size-prompt written (. origin direction) (> (. origin sources length) 0)))
                 (arg references)
                 (arg ratio)
-                (arg (?? fixed-bg (. origin backdrop)))
+                (arg backdrop)
                 (arg pick)
               )
             )
@@ -1239,6 +1242,16 @@
         )
       )
     )
+  )
+)
+
+(fn-expr _ ai-effective-backdrop (? AIImageBackground)
+  (param backdrop (? AIImageBackground))
+  (param model AIImageModel)
+  (param has-inputs Bool)
+  (if-expr (and (== backdrop (. AIImageBackground transparent)) (not (call (. model supports-transparent) has-inputs)))
+    null
+    backdrop
   )
 )
 
