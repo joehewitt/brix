@@ -93,6 +93,18 @@
     (call (. file copy) (/ directory (str chosen "." (. file extension))))
     (return chosen)
   )
+  (fn-do + import-path String (?! Error)
+    (param file Path)
+    (let extension (call ai-image-extension (call ai-image-format (. file ext lowercased))))
+    (call (. directory make-directories))
+    (let id (call next-id))
+    (let target (/ directory (str id "." extension)))
+    (let cloned (catch (call (. file clone) target)))
+    (if (is cloned Error)
+      (call (. file copy) target)
+    )
+    (return id)
+  )
   (fn-do _ store String (?! Error)
     (param image AIImage)
     (let source (. image file source))
@@ -114,6 +126,13 @@
       (+= last-number 1)
     )
     (return (str "img-" last-number))
+  )
+)
+
+(type + AIImageScope (is Interface)
+  (fn-do + holds-image Bool
+    (param request AIRequest)
+    (param id String)
   )
 )
 
@@ -170,6 +189,9 @@
   (param extension String)
   (match extension
     (case "jpg"
+      ai-format-jpeg
+    )
+    (case "jpeg"
       ai-format-jpeg
     )
     (case "webp"

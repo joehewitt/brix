@@ -161,6 +161,7 @@
     (let instructions (call antigravity-instructions request))
     (let servers (if-expr no-tools (call (of List CLIMCPServer)) (call cli-mcp-servers-for mcp-servers (. request chat-id))))
     (let permission (if-expr no-tools (. AIPermission read-only) (?? (. request choice permission) (call default-permission))))
+    (let hosted-sig (if-expr (> (. used-toolkits length) 0) (call ai-toolkits-signature used-toolkits request) ""))
     (let settings-key
       (call to-json
         (call (of Map String JSON)
@@ -171,6 +172,7 @@
             (:permission? (only-if (call ai-permission-name permission) (if permission)))
             (:instructions? instructions)
             (:servers (call (of List JSON) (in (call antigravity-mcp-json each) servers)))
+            (:hosted? (only-if hosted-sig (if (> (. hosted-sig length) 0))))
           )
         )
       )
@@ -185,7 +187,8 @@
     (let process (call antigravity-process program directory base permission))
     (let resume-session (only-if (. (. plan point) session) (if (and (. plan point) (not replays)))))
     (let origin (only-if (. plan point) (if (not (. plan is-merged)))))
-    (let host (only-if (call AntigravityToolHost used-toolkits) (if (> (. used-toolkits length) 0))))
+    (let candidate-host (only-if (call AntigravityToolHost used-toolkits request) (if (> (. used-toolkits length) 0))))
+    (let host (only-if candidate-host (if (and candidate-host (. candidate-host has-tools)))))
     (if host
       (catch (call (. host start)))
     )

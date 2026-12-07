@@ -1,0 +1,313 @@
+(import ./media)
+(import ./model)
+(import ./recipes)
+(import /data)
+(import /data/json)
+(import /net/http)
+(import /net/url)
+(import /os/file)
+(import /os/path)
+(import /time/duration)
+(blank)
+(prop + ai-sound-tool-name _ (= "generate_sound"))
+(prop _ ai-sound-owner _ (= "chat-sounds"))
+(prop _ ai-sound-extensions _ (= (list "wav" "mp3" "m4a" "ogg" "flac")))
+
+(type + AISoundKind (is Union)
+  (variant voice)
+  (variant music)
+  (variant effect)
+)
+
+(fn-expr + ai-sound-kind-name String
+  (param kind AISoundKind)
+  (match kind
+    (case .voice
+      "voice"
+    )
+    (case .music
+      "music"
+    )
+    (case .effect
+      "effect"
+    )
+  )
+)
+
+(fn-expr + ai-sound-kind-named (? AISoundKind)
+  (param name String)
+  (match (. (call (. name trim)) lowercased)
+    (case= "voice"
+      (. AISoundKind voice)
+    )
+    (case= "speech"
+      (. AISoundKind voice)
+    )
+    (case= "dialogue"
+      (. AISoundKind voice)
+    )
+    (case= "music"
+      (. AISoundKind music)
+    )
+    (case= "score"
+      (. AISoundKind music)
+    )
+    (case= "effect"
+      (. AISoundKind effect)
+    )
+    (case= "sfx"
+      (. AISoundKind effect)
+    )
+    (case= "ambience"
+      (. AISoundKind effect)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(type + AISoundMade (is Tuple)
+  (prop + id String)
+  (prop + audio AIAudio)
+  (prop + path Path)
+  (prop + kind AISoundKind)
+  (prop + model String)
+  (prop + prompt String)
+  (prop + voice (? String) (= null))
+  (prop + duration (? Duration) (= null))
+  (prop + recipe (? AIRecipe) (= null))
+)
+
+(type + AISoundStore
+  (prop + directory Path)
+  (blank)
+  (prop _ last-number Size)
+  (fn-do + This _
+    (param directory _)
+  )
+  (fn-expr + id (? String)
+    (param audio AIAudio)
+    (match? (. audio file source)
+      (case (all (: stored AIProviderFileSource) ({} (== (. it provider-id) ai-sound-owner)))
+        (. stored file-id)
+      )
+      (case (: kept AIPathSource)
+        (call ai-kept-sound-id directory (call Path (. kept path) 0))
+      )
+    )
+  )
+  (fn-expr + referenced AIAudio
+    (param audio AIAudio)
+    (if-expr found (call ai-audio-with audio (call AIFile (call AIProviderFileSource ai-sound-owner found) (. audio file mime-type))) audio)
+    (where
+      (lazy found (call id audio))
+    )
+  )
+  (fn-do + located AIAudio
+    (param audio AIAudio)
+    (let found (call id audio))
+    (let file (only-if (call path found) (if found)))
+    (return-if audio (if (not file)))
+    (return (call ai-audio-with audio (call AIFile (call AIPathSource (str file)) (. audio file mime-type))))
+  )
+  (fn-do + path (? Path)
+    (param id String)
+    (return-if null (if (not (call ai-is-sound-id id))))
+    (blank)
+    (for (in extension ai-sound-extensions)
+      (let candidate (/ directory (str id "." extension)))
+      (return-if candidate (if (. candidate exists)))
+    )
+    (return null)
+  )
+  (fn-do + input AIAudio (?! AIError)
+    (param id String)
+    (let found (call path id))
+    (throw (call AIError (. AIErrorKind invalid-request) (str "There is no sound with ID " id)) (if (not found)))
+    (return (call AIAudio (call AIFile (call AIPathSource (str found)) (call ai-sound-format (. found extension)))))
+  )
+  (fn-do + record (? (map String JSON))
+    (param id String)
+    (return-if null (if (not (call ai-is-sound-id id))))
+    (let text (catch? (call read-file-text (/ directory (str id ".json")))))
+    (return-if null (if (not text)))
+    (return (call json-object (catch? (call parse-json text))))
+  )
+  (fn-do + save AISoundMade (?! Error)
+    (param audio AIAudio)
+    (param kind AISoundKind)
+    (param model String)
+    (param prompt String)
+    (param voice (? String) (= null))
+    (param recipe (? AIRecipe) (= null))
+    (call (. directory make-directories))
+    (let id (call next-id))
+    (let mime (. audio file mime-type))
+    (let ext (call ai-sound-extension mime))
+    (let target (/ directory (str id "." ext)))
+    (let partial (call Path (str target ".part") 0))
+    (finally
+      (if (. partial exists)
+        (catch (call (. partial delete)))
+      )
+    )
+    (call ai-sound-write (. audio file) partial)
+    (call (. partial move) target)
+    (let stored (call ai-audio-with audio (call AIFile (call AIProviderFileSource ai-sound-owner id) mime)))
+    (let sidecar (call ai-sound-record id kind model prompt voice (. audio duration) mime (str id "." ext) recipe))
+    (call write-file-atomically (/ directory (str id ".json")) (call to-json sidecar))
+    (return (call AISoundMade id stored target kind model prompt voice (. audio duration) recipe))
+  )
+  (fn-do _ next-id String
+    (+= last-number 1)
+    (while (or (call path (str "snd-" last-number)) (. (/ directory (str "snd-" last-number ".json")) exists))
+      (+= last-number 1)
+    )
+    (return (str "snd-" last-number))
+  )
+)
+
+(fn-expr + ai-is-sound-call Bool
+  (param call AIToolCallPart)
+  (call ai-tool-matches-name (. call tool-name) ai-sound-tool-name)
+)
+
+(fn-expr + ai-is-sound-id Bool
+  (param id String)
+  (match id
+    (~ (seq "snd-" (+ (chars "0-9")) (! .))
+      true
+    )
+    (default
+      false
+    )
+  )
+)
+
+(fn-expr + ai-audio-with AIAudio
+  (param audio AIAudio)
+  (param file AIFile)
+  (call AIAudio file (. audio duration) (. audio transcript) (. audio source-id) (. audio provider-output-id))
+)
+
+(fn-expr + ai-sound-extension String
+  (param mime-type String)
+  (match (. (call (. mime-type trim)) lowercased)
+    (case "audio/mpeg"
+      "mp3"
+    )
+    (case "audio/mp3"
+      "mp3"
+    )
+    (case "audio/mp4"
+      "m4a"
+    )
+    (case "audio/aac"
+      "m4a"
+    )
+    (case "audio/ogg"
+      "ogg"
+    )
+    (case "audio/flac"
+      "flac"
+    )
+    (default
+      "wav"
+    )
+  )
+)
+
+(fn-expr + ai-sound-format String
+  (param extension String)
+  (match (. extension lowercased)
+    (case "mp3"
+      ai-format-mp3
+    )
+    (case "m4a"
+      ai-format-m4a
+    )
+    (case "aac"
+      ai-format-m4a
+    )
+    (case "ogg"
+      ai-format-ogg
+    )
+    (case "flac"
+      ai-format-flac
+    )
+    (default
+      ai-format-wav
+    )
+  )
+)
+
+(fn-do + ai-sound-write _ (?! Error)
+  (param file AIFile)
+  (param path Path)
+  (match (. file source)
+    (case (: linked AIURLSource)
+      (let response (call http-download (call URL (. linked url)) path))
+      (if (not (. response status is-success))
+        (throw (call AIError (. AIErrorKind server) (str "The sound could not be downloaded: HTTP " (as (. response status) Int)) (as (. response status) Int) true))
+      )
+    )
+    (case (: held AIBytesSource)
+      (call ai-sound-write-bytes path (. held data))
+    )
+    (case (: encoded AIBase64Source)
+      (call ai-sound-write-bytes path (call decode-base64 (str (. encoded data))))
+    )
+    (case (: kept AIPathSource)
+      (call (. (call Path (. kept path) 0) copy) path)
+    )
+    (case (: owned AIProviderFileSource)
+      (throw (call AIError (. AIErrorKind invalid-response) (str "The sound is kept by " (. owned provider-id) " and can't be saved")))
+    )
+  )
+)
+
+(fn-do _ ai-sound-write-bytes _ (?! Error)
+  (param path Path)
+  (param data ([] Byte))
+  (let file (use (call (of File Byte) path (+ (. FileFlags write-mode) (. FileFlags create-mode) (. FileFlags truncate-mode)))))
+  (call (. file write) data (. data size))
+)
+
+(fn-do _ ai-sound-record (map String JSON)
+  (param id String)
+  (param kind AISoundKind)
+  (param model String)
+  (param prompt String)
+  (param voice (? String))
+  (param duration (? Duration))
+  (param format String)
+  (param file String)
+  (param recipe (? AIRecipe))
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:id id)
+        (:kind (call ai-sound-kind-name kind))
+        (:model model)
+        (:prompt prompt)
+        (:voice? voice)
+        (:format format)
+        (:file file)
+      )
+    )
+  )
+  (if (!= duration null)
+    (= ([] fields "duration") (/ duration 1s))
+  )
+  (if recipe
+    (= ([] fields "recipe") (call ai-recipe-sidecar-json recipe))
+  )
+  (return fields)
+)
+
+(fn-expr _ ai-kept-sound-id (? String)
+  (param directory Path)
+  (param file Path)
+  (only-if (. file base-name) (if (and (== (. file parent) directory) (call ai-is-sound-id (. file base-name)))))
+)

@@ -138,40 +138,9 @@
           (arg
             (call (of Map String JSON)
               (block
-                (:question
-                  (call schema-string
-                    (block
-                      (arg
-                        (paragraph
-                          "The one decision, in at most 100 characters: never two decisions joined by “and”, and no reason, recommendation, or list of the choices"
-                        )
-                      )
-                    )
-                  )
-                )
-                (:context
-                  (call schema-string
-                    (block
-                      (arg
-                        (paragraph
-                          "One or two sentences the person needs in order to decide, or an empty string when the question stands on its own"
-                        )
-                      )
-                    )
-                  )
-                )
-                (:choices
-                  (call schema-array
-                    (block
-                      (arg (call ai-question-choice-schema))
-                      (arg
-                        (paragraph
-                          "One to three answers, your recommendation first. Add another only when it is a realistic alternative the person might pick instead, not a menu of everything you mentioned."
-                        )
-                      )
-                    )
-                  )
-                )
+                (:question (call schema-string "One decision (max 100 chars, no 'and' or choices)"))
+                (:context (call schema-string "1-2 sentences of context, or empty"))
+                (:choices (call schema-array (call ai-question-choice-schema) "1-3 choices, recommended first"))
               )
             )
           )
@@ -187,18 +156,8 @@
       (arg
         (call (of Map String JSON)
           (block
-            (:label
-              (call schema-string
-                (block
-                  (arg
-                    (paragraph
-                      "The answer in the person's own words, one to three words, such as “Yes, fix it” or “Not now”. Choosing it sends these words to you as their reply."
-                    )
-                  )
-                )
-              )
-            )
-            (:detail (call schema-string "What choosing it leads to, in one short line, or an empty string"))
+            (:label (call schema-string "1-3 words sent as user's reply"))
+            (:detail (call schema-string "Short outcome line, or empty"))
           )
         )
       )
@@ -208,12 +167,7 @@
 
 (fn-expr _ ai-question-description _
   (paragraph
-    "Shows the person one question about what happens next, as choices under your reply."
-    "Call it once, when your work for the turn is done and before your closing message, only when the next move is the person's call: a choice between approaches, a go-ahead for a next step you recommend, or an approval."
-    "Most turns need none. Do not ask about work that belongs to the task; do it."
-    "Do not offer speculative extras, and do not repeat an offer the person passed over unless what it acts on has changed."
-    "It does not wait for an answer: the person's choice arrives as their next message."
-    "After calling it, write your closing message: your full answer, as the last thing in the turn. Never write that answer before the call, and do not mention the question or repeat its choices."
+    "Show one follow-up decision with 1-3 choices under your reply. Call once before your closing message only when the user must choose; returns immediately."
   )
 )
 
@@ -222,7 +176,7 @@
     "<next-step>"
     (str "When this turn leaves the person a decision that is theirs to make, such as a choice between approaches, a go-ahead for a next step you recommend, or an approval, ask it with the " ai-question-tool-name " tool rather than in your reply, loading the tool first if it is deferred.")
     "Most turns leave none. Don't ask about work that belongs to the task; do it. Don't offer speculative extras, and don't repeat an offer the person passed over."
-    "Call it once your work is done and before your closing message, then write your full answer as the last thing in the turn, without mentioning the question."
+    "Call it once your work is done and before your closing message; it returns immediately and the person's choice arrives as their next message. Write your full answer after calling it, without mentioning the question or repeating its choices."
     "</next-step>"
   )
 )

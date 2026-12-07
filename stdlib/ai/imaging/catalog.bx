@@ -72,6 +72,27 @@
   (return (call AIImagePick service model (call ai-image-default-tier model)))
 )
 
+(fn-do + ai-image-pick-model (? AIImagePick)
+  (param services (list AIImageService))
+  (param model-id String)
+  (param asked (? String) (= null))
+  (param fallback-tier (? String) (= null))
+  (for (in service services)
+    (let found (call ai-image-model-of service model-id))
+    (if found
+      (if asked
+        (let chosen (call ai-image-tier-pick service found asked false))
+        (return-if chosen (if chosen))
+        (return (call AIImagePick service found (call ai-image-default-tier found)))
+      )
+      (let kept (call ai-image-tier-pick service found fallback-tier false))
+      (return-if kept (if kept))
+      (return (call AIImagePick service found (call ai-image-default-tier found)))
+    )
+  )
+  (return null)
+)
+
 (fn-do + ai-image-tier-ids (list String)
   (param services (list AIImageService))
   (let ids (call (of List String)))

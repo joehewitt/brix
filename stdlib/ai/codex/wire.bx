@@ -551,6 +551,7 @@
   (param settings (map String JSON))
   (param is-persistent _ (= true))
   (param toolkits _ (= (call (of List AIToolkit))))
+  (param request (? AIRequest) (= null))
   (let params (call (of Map String JSON)))
   (for (in (tuple key value) settings)
     (= ([] params key) value)
@@ -560,7 +561,7 @@
     (if (not is-persistent)
       (= ([] params "ephemeral") true)
     )
-    (let offered (call codex-dynamic-tools toolkits))
+    (let offered (call codex-dynamic-tools toolkits request))
     (if offered
       (= ([] params "dynamicTools") offered)
     )
@@ -582,9 +583,11 @@
 
 (fn-do + codex-dynamic-tools (list JSON)
   (param toolkits (list AIToolkit))
+  (param request (? AIRequest) (= null))
   (let offered (call (of List JSON)))
   (for (in kit toolkits)
-    (for (in tool (call (. kit tools)))
+    (let listed (if-expr request (call (. kit tools-for) request) (call (. kit tools))))
+    (for (in tool listed)
       (+= offered
         (call (of Map String JSON)
           (block

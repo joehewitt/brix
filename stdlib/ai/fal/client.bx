@@ -180,7 +180,7 @@
   )
 )
 
-(fn-do _ fal-error-message (? String)
+(fn-do + fal-error-message (? String)
   (param decoded (? JSON))
   (let root (call json-object decoded))
   (return-if null (if (not root)))
@@ -189,6 +189,10 @@
   (let said (call json-string detail))
   (return-if said (if said))
   (blank)
+  (if (call json-object detail)
+    (let nested (?? (call fal-error-message detail) (call fal-detail-line detail)))
+    (return-if nested (if nested))
+  )
   (let items (call json-array detail))
   (if items
     (let lines (call (of List String)))
@@ -197,7 +201,14 @@
     )
     (return-if (call (. "; " join) lines) (if (. lines length)))
   )
-  (return (?? (call json-string ([] root "error")) (call json-string ([] root "message"))))
+  (let err-val ([] root "error"))
+  (let err-str (call json-string err-val))
+  (return-if err-str (if err-str))
+  (if (call json-object err-val)
+    (let err-nested (call fal-error-message err-val))
+    (return-if err-nested (if err-nested))
+  )
+  (return (?? (call json-string ([] root "message")) (call json-string ([] root "msg"))))
 )
 
 (fn-expr _ fal-detail-line (? String)
@@ -213,7 +224,7 @@
   )
   (where
     (lazy fields (call json-object item))
-    (lazy message (call json-string (?[] fields "msg")))
+    (lazy message (?? (call json-string (?[] fields "msg")) (call json-string (?[] fields "message")) (call json-string (?[] fields "detail"))))
     (lazy place
       (match? (?[] fields "loc")
         (case (: path (list JSON))
@@ -295,17 +306,22 @@
   )
 )
 
-(fn-expr _ fal-status-error (? String)
+(fn-do _ fal-status-error (? String)
   (param value (? JSON))
-  (case? (call json-string value)
-    it
+  (let said (call json-string value))
+  (return-if said (if said))
+  (if (call json-object value)
+    (return (call fal-error-message value))
   )
-  (case? (call json-object value)
-    (call fal-error-message value)
+  (let items (call json-array value))
+  (if items
+    (let lines (call (of List String)))
+    (for (in item items)
+      (+=? lines (call fal-detail-line item))
+    )
+    (return-if (call (. "; " join) lines) (if (. lines length)))
   )
-  (default
-    null
-  )
+  (return null)
 )
 
 (fn-expr _ fal-url URL (?! AIError)

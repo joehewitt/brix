@@ -239,8 +239,10 @@
     (let no-tools (== (. request tool-choice) (. AIToolChoice none)))
     (let servers (if-expr no-tools (call (of List CLIMCPServer)) (call cli-mcp-servers-for mcp-servers (. request chat-id))))
     (let used-toolkits (if-expr no-tools (call (of List AIToolkit)) toolkits))
-    (if (> (. used-toolkits length) 0)
-      (+= servers (call claude-hosted-server used-toolkits))
+    (let hosted-server (only-if (call claude-hosted-server used-toolkits request) (if (> (. used-toolkits length) 0))))
+    (let has-hosted (and hosted-server (> (. hosted-server tools length) 0)))
+    (if has-hosted
+      (+= servers (!! hosted-server))
     )
     (let used-tools (if-expr no-tools (call (of List String)) tools))
     (let used-safe (if-expr no-tools true is-safe-mode))
@@ -248,26 +250,30 @@
     (let used-permission (if-expr no-tools null permission-mode))
     (let prompt (call claude-prompt request))
     (let plan (call claude-resume request))
+    (let hosted-sig (if-expr has-hosted (call ai-toolkits-signature used-toolkits request) ""))
     (let settings
-      (call (. "\n" join)
-        (block
-          (arg
-            (call claude-arguments
-              (block
-                (arg request)
-                (arg used-tools)
-                (arg used-safe)
-                (arg used-allowed)
-                (arg used-permission)
-                (arg (call ClaudeResume))
-                (arg is-persistent)
-                (arg effort)
-                (arg servers)
-                (arg thinking-display)
+      (str
+        (call (. "\n" join)
+          (block
+            (arg
+              (call claude-arguments
+                (block
+                  (arg request)
+                  (arg used-tools)
+                  (arg used-safe)
+                  (arg used-allowed)
+                  (arg used-permission)
+                  (arg (call ClaudeResume))
+                  (arg is-persistent)
+                  (arg effort)
+                  (arg servers)
+                  (arg thinking-display)
+                )
               )
             )
           )
         )
+        (if-expr (> (. hosted-sig length) 0) (str "\n" hosted-sig) "")
       )
     )
     (let live (call reusable plan settings))
@@ -312,7 +318,7 @@
     )
     (let process (call cli-process "Claude Code" program arguments working-directory variables))
     (let basis (only-if (call claude-marks-basis merges) (if merges)))
-    (let host (only-if (call ClaudeToolHost used-toolkits) (if (> (. used-toolkits length) 0))))
+    (let host (only-if (call ClaudeToolHost used-toolkits) (if has-hosted)))
     (let choice (. request choice))
     (let link (call ClaudeLink this process settings choice (if-expr no-tools null (call claude-chosen-mode choice permission-mode)) origin basis host))
     (call (. links add) link)
@@ -406,7 +412,7 @@
     (blank)
     (let uuid (call claude-session-uuid))
     (= ([] steers uuid) steer-id)
-    (call (. process write) (str (call claude-user-line prompt "next" uuid) "\n")
+    (call send-line (call claude-user-line prompt "next" uuid)
       (block
         (on-error (: failure Error)
           (-= ([] steers uuid))
