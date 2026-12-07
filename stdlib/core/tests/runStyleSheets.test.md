@@ -5504,6 +5504,75 @@ node TextStyle seg=owned gen=1 mask=1 ink=3 size=1 weight=0 / node TextStyle seg
 node TextStyle seg=owned gen=2 mask=2 ink=3 size=4 weight=0 / node TextStyle seg=owned gen=2 mask=3 ink=20 size=4 weight=0 / node TextStyle seg=owned gen=2 mask=2 ink=5 size=4 weight=2
 ```
 
+### A rule a derived sheet restates takes a tracked value a class gives it, and takes it again as it changes, under whichever member is active.
+
+```brix
+(import /core/style)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> BatchDemo (id: demo)
+    (<> Mover (id: mover))
+  )
+  (blank)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (. mover $ink))
+  (= (. mover amount) 2)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (. mover $ink))
+  (blank)
+  (call style-set-theme-tag demo "light" true)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (. mover $ink))
+  (= (. mover amount) 5)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (. mover $ink))
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TintStyle (is Style)
+  (prop + ink I64 (= 0))
+)
+
+(style TintSheet
+  (using TintStyle)
+  (rule tint
+    (param value I64)
+    (= ink value)
+  )
+)
+
+(style TintLight (is TintSheet) (for light)
+  (rule tint
+    (param value I64)
+    (= ink (+ value 1))
+  )
+)
+
+(type + Mover (is Box)
+  (using TintStyle)
+  (using TintSheet)
+  (prop + amount _ (= 1))
+  (rule This (• tint #amount))
+)
+```
+
+```output
+1
+2
+3
+6
+```
+
 ### A subtree's theme tags are those turned on nearest it, and in each family its active member is the most specific variant of the theme it uses whose tags all hold, or that theme itself. A variant of a variant needs the tags of both. Turning a tag off, or using another theme, holds for the subtree; a tag set to null is inherited again. A theme a subtree uses by name stays active where no variant of it matches.
 
 ```brix

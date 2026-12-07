@@ -1637,7 +1637,7 @@
         (lazy persistent (or (. row inherits) (. row cached) (. row once) (!= (. row sheet) (. U32 max))))
       )
     )
-    (if (and (. styling family-gated) (or (and live (not gated)) (!= author (. U32 max)) (!= given (. U32 max)) (not sited)))
+    (if (and (. styling family-gated) (or (and live (not gated)) (!= author (. U32 max)) (and (== given (. U32 max)) (not sited))))
       (call refuse .refused-statement (. row site))
       (return association)
     )
@@ -2174,20 +2174,21 @@
     (param head (list Operand))
     (param bits-call InstanceId)
     (param object-call InstanceId)
-    ; Declares a value the runtime holds a handle to, by calls given what comes before the value: an
-    ; object by a holder of its own, which an optional that holds nothing is too, flagged none; an
-    ; optional of any other value that holds nothing as no bits, flagged none; and what it holds
-    ; otherwise as `author-held` says.
+    (param tail (list Operand) (= (call (of List Operand))))
+    ; Declares a value the runtime holds a handle to, by calls given what comes before the value and
+    ; what follows it: an object by a holder of its own, which an optional that holds nothing is
+    ; too, flagged none; an optional of any other value that holds nothing as no bits, flagged none;
+    ; and what it holds otherwise as `author-held` says.
     (let inner (if-expr (call (. types is-optional) type) (call (. types optional-inner) type) type))
     (let optional (call (. types is-optional) type))
     (if (== (call intrinsic inner) .class)
       (let none (call none-flag site type value))
       (let holder (call value-holder site inner value optional))
-      (call call-held site head (. none operand) (. holder operand) 0 0 object-call)
+      (call call-held site head (. none operand) (. holder operand) 0 0 object-call tail)
       (return)
     )
     (if (not optional)
-      (call author-held site inner value head bits-call object-call)
+      (call author-held site inner value head bits-call object-call tail)
       (return)
     )
     (let there (call present site (call Typed value type)))
@@ -2196,10 +2197,10 @@
     (let joined (call (. ir reserve-block)))
     (call branch (. there operand) holding empty)
     (call (. ir start-block) holding)
-    (call author-held site inner (. (call payload site (call Typed value type)) operand) head bits-call object-call)
+    (call author-held site inner (. (call payload site (call Typed value type)) operand) head bits-call object-call tail)
     (call jump joined)
     (call (. ir start-block) empty)
-    (call call-bits site head (call integer .machine-i64 0) (call integer .machine-u8 1) bits-call)
+    (call call-bits site head (call integer .machine-i64 0) (call integer .machine-u8 1) bits-call tail)
     (call jump joined)
     (call (. ir start-block) joined)
   )
@@ -2210,13 +2211,14 @@
     (param head (list Operand))
     (param bits-call InstanceId)
     (param object-call InstanceId)
+    (param tail (list Operand))
     ; A value that is no optional and no object, declared by a holder: its box, or for a union the
     ; case it holds, a whole number of at most 32 bits as bits above the case's number, an object
     ; by a holder of its own and any other value by its box, framed by the case's number.
     (let no (call integer .machine-u8 0))
     (if (!= (call intrinsic type) .union)
       (let box (call wide-holder site type value))
-      (call call-held site head no (. box operand) 0 0 object-call)
+      (call call-held site head no (. box operand) 0 0 object-call tail)
       (return)
     )
     (let layout (call layout-of type site))
@@ -2240,15 +2242,16 @@
             (arg (call bitwise site .bitwise-or shifted (call integer .machine-i64 (as index U64)) i64-layout))
             (arg no)
             (arg bits-call)
+            (arg tail)
           )
         )
         (else-if (== (call intrinsic case-type) .class)
           (let holder (call value-holder site case-type held false))
-          (call call-held site head no (. holder operand) 8 (as index U32) object-call)
+          (call call-held site head no (. holder operand) 8 (as index U32) object-call tail)
         )
         (else
           (let box (call wide-holder site case-type held))
-          (call call-held site head no (. box operand) 8 (as index U32) object-call)
+          (call call-held site head no (. box operand) 8 (as index U32) object-call tail)
         )
       )
       (call jump joined)
@@ -2263,13 +2266,18 @@
     (param bits Operand)
     (param none Operand)
     (param callee InstanceId)
-    ; Declares the bits of a value by the call given, after what comes before the value.
+    (param tail (list Operand) (= (call (of List Operand))))
+    ; Declares the bits of a value by the call given, after what comes before the value and before
+    ; what follows it.
     (let mark (. pending length))
     (for (in operand head)
       (+= pending operand)
     )
     (+= pending bits)
     (+= pending none)
+    (for (in operand tail)
+      (+= pending operand)
+    )
     (do
       (inline (call call-instance callee site mark))
     )
@@ -2282,8 +2290,10 @@
     (param shift U32)
     (param tag U32)
     (param callee InstanceId)
+    (param tail (list Operand))
     ; Declares a value by its holder by the call given, after what comes before the value: whether
-    ; it is none, the holder, and the shift and number of the union case that frames it.
+    ; it is none, the holder, and the shift and number of the union case that frames it, then what
+    ; follows the value.
     (let mark (. pending length))
     (for (in operand head)
       (+= pending operand)
@@ -2292,6 +2302,9 @@
     (+= pending holder)
     (+= pending (call integer .machine-u32 shift))
     (+= pending (call integer .machine-i64 tag))
+    (for (in operand tail)
+      (+= pending operand)
+    )
     (do
       (inline (call call-instance callee site mark))
     )
@@ -2960,24 +2973,39 @@
     (+= head (call integer .machine-u32 (. row layer)))
     (+= head (call integer .machine-u32 (. row order)))
     (+= head (call integer .machine-i64 (. U64 max)))
-    (call author-again-value statement (. property type) (. value operand) head)
+    (call author-again-value statement (. property type) (. value operand) head (. U32 max) 0)
   )
   (fn-do _ author-again-value _
     (param site SyntaxId)
     (param type TypeId)
     (param value Operand)
     (param head (list Operand))
-    ; Declares a value made again for an object, after what comes before it: by a holder where the
-    ; runtime holds a handle to it (`author-value`), and otherwise its bits, flagged none where an
-    ; optional holds nothing.
+    (param family U32)
+    (param members U64)
+    ; Declares a value made again for an object, after what comes before it and before the record of
+    ; the style sheet of the family that gates it, with the members it holds for, or none where
+    ; `family` is `U32.max`: by a holder where the runtime holds a handle to it (`author-value`),
+    ; and otherwise its bits, flagged none where an optional holds nothing.
     (let runtime (. facts style-runtime))
+    (let gate (list Operand))
+    (if (== family (. U32 max))
+      (+= gate (. (call empty-optional (. runtime family-info) (call layout-of (. runtime family-info) site)) operand))
+      (else
+        (let mark (. pending length))
+        (+= pending (call integer .machine-u64 (call (. tables sheet-number) family)))
+        (let sheet (call call-instance (. runtime sheet-info-required) site mark))
+        (let held (call (. types optional-inner) (. runtime family-info)))
+        (+= gate (. (call wrap site (call Typed (. sheet operand) held) (. runtime family-info)) operand))
+      )
+    )
+    (+= gate (call integer .machine-u64 members))
     (if (call holds-style-handle type)
-      (call author-value site type value head (. runtime author-dynamic) (. runtime author-object))
+      (call author-value site type value head (. runtime author-dynamic) (. runtime author-object) gate)
       (return)
     )
     (let none (call none-flag site type value))
     (let bits (call style-bits site type value))
-    (call call-bits site head bits (. none operand) (. runtime author-dynamic))
+    (call call-bits site head bits (. none operand) (. runtime author-dynamic) gate)
   )
   (fn-do + apply-style-defaults _
     (param level TypeId)
@@ -3314,7 +3342,7 @@
     (+= head (call load kept (. (call (. tables layouts field) layout 2) offset) u32-layout site))
     (+= head (call load kept (. (call (. tables layouts field) layout 3) offset) u32-layout site))
     (+= head (call load kept (. (call (. tables layouts field) layout 1) offset) i64-layout site))
-    (call author-again-value site (. property type) value head)
+    (call author-again-value site (. property type) value head (. U32 max) 0)
     (call return-value (call make-operand .operand-void 0) site)
   )
   (fn-do + emit-given-author _
@@ -3324,11 +3352,13 @@
     ; (`bind-live-values`) and the line's value on the object, read through the instance that types
     ; the rule, with the trackers of the action that runs it noting what they read. A declaration's
     ; value is declared by the style runtime for the object at the layer, the order and in the block
-    ; kept, as `author-again-value` says, and one that sets a property is stored in it.
+    ; kept, under the family that gates the application, as `author-again-value` says, and one that
+    ; sets a property is stored in it.
     (let index ([] (. tables given-applications) (. function place)))
     (let layout ([] (. tables given-layouts) (. function place)))
     (let site ([] (. tables given-sites) (. function place)))
-    (let unit-id (. ([] (. facts style-applications) index) unit))
+    (let application ([] (. facts style-applications) index))
+    (let unit-id (. application unit))
     (let row (call (. facts style-declaration-of) unit-id site))
     (let update (call (. facts rule-update-of) unit-id site))
     (let live (. instances live))
@@ -3379,7 +3409,7 @@
     (+= head (call load kept (. (call (. tables layouts field) layout 2) offset) u32-layout site))
     (+= head (call load kept (. (call (. tables layouts field) layout 3) offset) u32-layout site))
     (+= head (call load kept (. (call (. tables layouts field) layout 1) offset) i64-layout site))
-    (call author-again-value site (. property type) (. value operand) head)
+    (call author-again-value site (. property type) (. value operand) head (. application family) (. application members))
     (call return-value (call make-operand .operand-void 0) site)
   )
   (fn-do + register-styles SyntaxId

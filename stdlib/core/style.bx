@@ -1195,8 +1195,11 @@
   (param block I64)
   (param bits I64)
   (param is-none Bool)
+  (param family (? StyleSheetInfo) (= null))
+  (param members U64 (= 0))
   ; Live write for one dynamic authored declaration. Unmounted subjects drop the write: authored
-  ; state is contextual, and mounting re-runs the site's dynamic actions to re-derive it.
+  ; state is contextual, and mounting re-runs the site's dynamic actions to re-derive it. A
+  ; declaration of a rule a family gates holds only while a member of `members` is active.
   (blank)
   (let attachment (call style-live-attachment object-pointer))
   (return-if (if (not attachment)))
@@ -1218,6 +1221,8 @@
       (= (. declaration kind) (. StyleValueKind dynamic))
       (= (. declaration bits) bits)
       (= (. declaration is-none) is-none)
+      (= (. declaration family) family)
+      (= (. declaration members) members)
       (if existing
         (return-if (if (call style-record-has-identical-authored live-record declaration)))
         (blank)
@@ -3510,9 +3515,11 @@
   (param holder (? StyleObjectHolder) (= null))
   (param value-shift U32 (= 0))
   (param value-tag I64 (= 0))
+  (param family (? StyleSheetInfo) (= null))
+  (param members U64 (= 0))
   ; Live write for one dynamic holder-backed declaration. The record owns the new holder while its
   ; computed bits are live; reclaimed holders leave stable registry slots that can never be reused.
-  ; Unmounted subjects drop the write.
+  ; Unmounted subjects drop the write. A family gates it as `style-author-dynamic` says.
   (blank)
   (let attachment (call style-live-attachment object-pointer))
   (return-if (if (not attachment)))
@@ -3528,6 +3535,8 @@
   (= (. declaration held-shift) value-shift)
   (= (. declaration held-tag) value-tag)
   (= (. declaration is-none) is-none)
+  (= (. declaration family) family)
+  (= (. declaration members) members)
   (return-if (if (call style-record-has-identical-authored live-record declaration)))
   (blank)
   (= (. declaration bits) (call (. declaration acquire-held-bits)))
