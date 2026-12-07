@@ -17,6 +17,7 @@
   (= cases (call (. cases then) "Claude Wire Turn Failures" failure-tests))
   (= cases (call (. cases then) "Claude Wire Arguments" argument-tests))
   (= cases (call (. cases then) "Claude Wire Prompts" prompt-tests))
+  (= cases (call (. cases then) "Claude Wire Multi-Part Entries" entry-tests))
   (return cases)
 )
 
@@ -219,6 +220,67 @@
   (let foreign (catch (call claude-prompt (call AIRequest "" messages))))
   (call (. t check) "another provider's reply cannot be continued" (is foreign AIError))
   (return t)
+)
+
+(fn-do _ entry-tests TestCase
+  (param t TestCase)
+  (call (. t expect) "a counter-suffixed uuid is detected as derived" true (call claude-is-derived-uuid "7074efb7-10fb-4f47-94f3-000000000001"))
+  (call (. t expect) "a zero-suffixed uuid is detected as derived" true (call claude-is-derived-uuid "7074efb7-10fb-4f47-94f3-000000000000"))
+  (call (. t expect) "a real random uuid is not derived" false (call claude-is-derived-uuid "7074efb7-10fb-4f47-94f3-ed429d3d294b"))
+  (call (. t expect) "a short id is not derived" false (call claude-is-derived-uuid "u1"))
+  (blank)
+  (let derived-reply (call decode-reply (call multipart-derived-lines)))
+  (let derived-mark (call reply-mark derived-reply))
+  (call (. t expect) "a multi-part reply keeps both reasoning and text" "pong" (call ai-parts-text (. derived-reply parts)))
+  (call (. t expect)
+    (block
+      (arg "a multi-part reply records only the real uuid")
+      (arg "7074efb7-10fb-4f47-94f3-ed429d3d294b")
+      (arg (?? (?. (?. derived-mark point) entry) ""))
+    )
+  )
+  (blank)
+  (let real-reply (call decode-reply (call multipart-real-lines)))
+  (let real-mark (call reply-mark real-reply))
+  (call (. t expect)
+    (block
+      (arg "a multi-part reply advances across distinct real uuids")
+      (arg "81a2c3d4-2222-4333-9444-abcdef123456")
+      (arg (?? (?. (?. real-mark point) entry) ""))
+    )
+  )
+  (blank)
+  (let tool-reply (call decode-reply (call multipart-tool-result-lines)))
+  (let tool-mark (call reply-mark tool-reply))
+  (call (. t expect)
+    (block
+      (arg "a later real tool result uuid updates the entry after a derived block")
+      (arg "92b3d4e5-3333-4444-8555-fedcba654321")
+      (arg (?? (?. (?. tool-mark point) entry) ""))
+    )
+  )
+  (return t)
+)
+
+(fn-do _ decode-reply AIReply (?! AIError) (?! JSONLineError)
+  (param text String)
+  (let decoder (call ClaudeDecoder))
+  (let reply (call AIReply))
+  (for (in line (~> text \json-line))
+    (for (in event (call (. decoder decode) line))
+      (call (. reply apply) event)
+    )
+  )
+  (return reply)
+)
+
+(fn-do _ reply-mark (? ClaudeMark)
+  (param reply AIReply)
+  (let found (? ClaudeMark))
+  (for (in part (. reply parts))
+    (= found (?? (call claude-part-mark part) found))
+  )
+  (return found)
 )
 
 (fn-do _ session-reply (list AIMessagePart)
@@ -511,5 +573,33 @@
 (fn-expr _ recovered-lines _
   (paragraph
     "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"ok\",\"stop_reason\":\"end_turn\",\"total_cost_usd\":0,\"usage\":{\"input_tokens\":3,\"output_tokens\":1},\"terminal_reason\":\"completed\"}"
+  )
+)
+
+(fn-expr _ multipart-derived-lines _
+  (paragraph
+    "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"11111111-1111-4111-8111-111111111111\",\"model\":\"claude-haiku-4-5-20251001\"}"
+    "{\"type\":\"assistant\",\"uuid\":\"7074efb7-10fb-4f47-94f3-ed429d3d294b\",\"message\":{\"id\":\"msg_01\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"thought\",\"signature\":\"c2ln\"}]},\"parent_tool_use_id\":null}"
+    "{\"type\":\"assistant\",\"uuid\":\"7074efb7-10fb-4f47-94f3-000000000001\",\"message\":{\"id\":\"msg_01\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"pong\"}]},\"parent_tool_use_id\":null}"
+    "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"pong\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"
+  )
+)
+
+(fn-expr _ multipart-real-lines _
+  (paragraph
+    "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"11111111-1111-4111-8111-111111111111\",\"model\":\"claude-haiku-4-5-20251001\"}"
+    "{\"type\":\"assistant\",\"uuid\":\"7074efb7-10fb-4f47-94f3-ed429d3d294b\",\"message\":{\"id\":\"msg_01\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"thought\",\"signature\":\"c2ln\"}]},\"parent_tool_use_id\":null}"
+    "{\"type\":\"assistant\",\"uuid\":\"81a2c3d4-2222-4333-9444-abcdef123456\",\"message\":{\"id\":\"msg_01\",\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"pong\"}]},\"parent_tool_use_id\":null}"
+    "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"pong\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"
+  )
+)
+
+(fn-expr _ multipart-tool-result-lines _
+  (paragraph
+    "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"11111111-1111-4111-8111-111111111111\",\"model\":\"claude-haiku-4-5-20251001\"}"
+    "{\"type\":\"assistant\",\"uuid\":\"7074efb7-10fb-4f47-94f3-ed429d3d294b\",\"message\":{\"id\":\"msg_01\",\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"thought\",\"signature\":\"c2ln\"}]},\"parent_tool_use_id\":null}"
+    "{\"type\":\"assistant\",\"uuid\":\"7074efb7-10fb-4f47-94f3-000000000001\",\"message\":{\"id\":\"msg_01\",\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"Read\",\"input\":{\"file_path\":\"a.txt\"}}]},\"parent_tool_use_id\":null}"
+    "{\"type\":\"user\",\"uuid\":\"92b3d4e5-3333-4444-8555-fedcba654321\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1\",\"content\":\"ok\",\"is_error\":false}]},\"parent_tool_use_id\":null}"
+    "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\",\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":1,\"output_tokens\":1}}"
   )
 )

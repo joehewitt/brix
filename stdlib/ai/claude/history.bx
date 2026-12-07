@@ -65,8 +65,16 @@
   (call write-file-atomically path (str (call (. "\n" join) lines) "\n"))
 )
 
-(fn-expr + claude-history-home Path
-  (call Path (?? (call env "CLAUDE_CONFIG_DIR") (str (?? (call env "HOME") "/tmp") "/.claude")) 0)
+(fn-do + claude-history-home Path
+  (param variables (? (map String String)) (= null))
+  (if variables
+    (let config ([] variables "CLAUDE_CONFIG_DIR"))
+    (return-if (call Path config 0) (if config))
+    (blank)
+    (let home ([] variables "HOME"))
+    (return-if (call Path (str home "/.claude") 0) (if home))
+  )
+  (return (call Path (?? (call env "CLAUDE_CONFIG_DIR") (str (?? (call env "HOME") "/tmp") "/.claude")) 0))
 )
 
 (fn-do + claude-history-directory (? Path)

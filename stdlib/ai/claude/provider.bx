@@ -178,7 +178,8 @@
   )
   (fn-do + caught-up (? (list AIMessagePart)) (?! Error)
     (param parts (list AIMessagePart))
-    (return (call claude-caught-up parts working-directory))
+    (let base (only-if (call variables) (if variables)))
+    (return (call claude-caught-up parts working-directory (call claude-history-home base)))
   )
   (fn-do _ hosted-stream (stream AIEvent)
     (param request AIRequest)
@@ -283,19 +284,39 @@
     (let program (?? executable (call cli-executable (list "claude") base)))
     (throw (call AIError (. AIErrorKind unknown) "Claude Code is not installed") (if (not program)))
     (blank)
-    (let point (. plan point))
-    (let merges
+    (let home (call claude-history-home base))
+    (let marks (call claude-marks (. request messages)))
+    (let planned (. plan point))
+    (let point (only-if (call claude-resolve-point planned marks working-directory home) (if planned)))
+    (let stranded (and point (call claude-is-stranded point working-directory home)))
+    (let raw-merges (if-expr stranded (list (call ClaudeMark (!! planned))) (. plan merges)))
+    (let resolved-merges
       (block
-        (case? (and point (call claude-is-stranded point working-directory))
-          (list (call ClaudeMark point))
+        (case? stranded
+          (list (call ClaudeMark (!! point)))
+        )
+        (case? (. plan merges)
+          (call claude-resolve-marks (. plan merges) working-directory home)
         )
         (default
-          (. plan merges)
+          null
         )
       )
     )
-    (let resume (if-expr merges (call ClaudeResume (call claude-merge-history merges)) plan))
-    (let origin (if-expr merges (. ([] merges (- (. merges length) 1)) point) (. plan point)))
+    (let resume
+      (block
+        (case? resolved-merges
+          (call ClaudeResume (call claude-merge-history resolved-merges home))
+        )
+        (case? point
+          (call ClaudeResume point (. plan forks))
+        )
+        (default
+          plan
+        )
+      )
+    )
+    (let origin (if-expr raw-merges (. ([] raw-merges (- (. raw-merges length) 1)) point) planned))
     (let arguments
       (call claude-arguments
         (block
@@ -317,7 +338,7 @@
       (= ([] variables "CLAUDE_CODE_ENABLE_TODO_TOOLS") "1")
     )
     (let process (call cli-process "Claude Code" program arguments working-directory variables))
-    (let basis (only-if (call claude-marks-basis merges) (if merges)))
+    (let basis (only-if (call claude-marks-basis raw-merges) (if raw-merges)))
     (let host (only-if (call ClaudeToolHost used-toolkits) (if has-hosted)))
     (let choice (. request choice))
     (let link (call ClaudeLink this process settings choice (if-expr no-tools null (call claude-chosen-mode choice permission-mode)) origin basis host))

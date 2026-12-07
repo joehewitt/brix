@@ -131,7 +131,7 @@
     (param root (map String JSON))
     (let uuid (call json-string ([] root "uuid")))
     (let id session-id)
-    (return-if (if (or (not uuid) (not id))))
+    (return-if (if (or (not uuid) (not id) (call claude-is-derived-uuid uuid))))
     (blank)
     (= entry uuid)
     (yield (call AIPartEndEvent (call session-part id)))
@@ -460,6 +460,26 @@
   (where
     (lazy points (call (. "|" join) (in (str (. each point session) "@" (?? (. each point entry) "")) marks)))
   )
+)
+
+(fn-do + claude-is-derived-uuid Bool
+  (param uuid String)
+  (return-if false (if (!= (. uuid length) 36)))
+  (blank)
+  (let index Size 0)
+  (for (in ch uuid)
+    (if (or (== index 8) (== index 13) (== index 18) (== index 23))
+      (return-if false (if (!= ch '-')))
+      (else-if (and (>= index 24) (< index 32))
+        (return-if false (if (!= ch '0')))
+      )
+      (else
+        (return-if false (if (not (or (and (>= ch '0') (<= ch '9')) (and (>= ch 'a') (<= ch 'f')) (and (>= ch 'A') (<= ch 'F'))))))
+      )
+    )
+    (+= index 1)
+  )
+  (return (== index 36))
 )
 
 (fn-expr + claude-same-point _
