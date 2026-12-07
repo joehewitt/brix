@@ -29,7 +29,7 @@
   (prop + can-queue _ (= false))
   (prop + has-draft _ (= false))
   (prop + can-send-empty _ (= false))
-  (prop + is-queueing _ (= (and #is-busy #can-queue #has-draft)))
+  (prop + is-queueing _ (= (and #is-busy (or #can-queue (!= #addressee null)) #has-draft)))
   (prop + placeholder _ (= "Send a message"))
   (prop + branch-modifiers (? PointerModifiers) (= null))
   (prop + images (? AIImageStore))
@@ -296,7 +296,7 @@
     (= attachments (call (of List AIImage) (. draft images)))
     (= addressee (. draft addressee))
     (= mention null)
-    (= has-draft (not (. draft is-empty)))
+    (= has-draft (or (not (. draft is-empty)) can-send-empty))
     (if mark
       (call (. field select-range) (. mark selection-start) (. mark selection-end))
       (let saved-scroll (. mark scroll-y))
@@ -321,7 +321,7 @@
   )
   (fn-do + send-draft _
     (param queues _ (= false))
-    (return-if (if (and is-busy (not can-queue))))
+    (return-if (if (and is-busy (not can-queue) (== addressee null))))
     (blank)
     (let draft (call take-draft))
     (return-if (if (and (. draft is-empty) (not can-send-empty))))
@@ -412,7 +412,7 @@
   )
   (fn-do _ take-draft ChatDraft
     (let draft (call ChatDraft (call (. field text trim)) attachments addressee))
-    (return-if draft (if (. draft is-empty)))
+    (return-if draft (if (and (. draft is-empty) (not can-send-empty))))
     (blank)
     (= (. field text) "")
     (call (. field clear-text-scroll-y))
