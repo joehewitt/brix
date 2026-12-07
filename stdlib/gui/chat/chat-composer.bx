@@ -66,7 +66,7 @@
     (<> This (• chat-composer) (• flex-col)
       (= align-y (. Alignment end))
       (= focus-group true)
-      (<> ChatComposerColumn (• chat-composer-column)
+      (<> ChatComposerColumn (id: column) (• chat-composer-column)
         (<> ChatComposerBeside (• chat-composer-beside) (• flex-row)
           (+<> Box (id: beside-leading) (• flex-row) (• items-center)
             (<> ChatComposerVacancy)
@@ -184,8 +184,8 @@
           )
         )
         (<> ChatComposerPass (• chat-composer-below) (• flex-row)
-          (<> ChatComposerSlot (• chat-composer-below-slot) (• flex-row)
-            (+<> Box (id: below-leading) (• flex-row) (• items-center)
+          (<> ChatComposerSlot (• chat-composer-below-slot) (• flex-row) (• shrink 100) (• min-w 0)
+            (+<> Box (id: below-leading) (• flex-row) (• items-center) (• shrink 1) (• min-w 0)
               (<> ChatComposerVacancy)
             )
           )
@@ -276,6 +276,11 @@
   (fn-expr + hit-contains _
     (param point Point)
     (and (not is-floating) (call (. super hit-contains) point))
+  )
+  (fn-do + field-center-y Length
+    (param available-width Length)
+    (let inner-width (call max 0.0 (- available-width (. margin-edges horizontal) (. border-edges horizontal) (. padding-edges horizontal))))
+    (return (+ (. margin-edges top) (. border-edges top) (. padding-edges top) (call (. column field-center-y) inner-width)))
   )
   (fn-do + draft _
     (param text String)
@@ -606,6 +611,17 @@
 (type _ ChatComposerColumn (is ChatComposerPass)
   (rule This
     (= layout (call ChatComposerLayout))
+  )
+  (fn-do + field-center-y Length
+    (param available-width Length)
+    (let room (call max 0.0 (- available-width (. margin-edges horizontal) (. border-edges horizontal) (. padding-edges horizontal))))
+    (let parts (call chat-composer-parts this))
+    (let lead (call chat-composer-natural (. parts lead)))
+    (let trail (call chat-composer-natural (. parts trail)))
+    (let span (call chat-composer-span room (. lead width) (. trail width)))
+    (let field (call chat-composer-fitted (. parts field) span))
+    (let rise (call max (. field height) (call max (. lead height) (. trail height))))
+    (return (+ (. margin-edges top) (. border-edges top) (. padding-edges top) rise (- (/ (. field height) 2))))
   )
 )
 
