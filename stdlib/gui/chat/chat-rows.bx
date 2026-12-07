@@ -14,6 +14,7 @@
   (prop + previous-at (? Timestamp) (= null))
   (prop + prompt-id (? String) (= null))
   (prop + continues-sender Bool (= false))
+  (prop + is-sender-followed Bool (= false))
 )
 
 (type + ChatPinnedQuestion (is Tuple)
@@ -137,6 +138,7 @@
               (arg (. last previous-at))
               (arg (. last prompt-id))
               (arg (. last continues-sender))
+              (arg (. last is-sender-followed))
             )
           )
         )
@@ -208,12 +210,15 @@
         (let previous ([] rows (- (. rows length) 1)))
         (let combined (++ (call (of List AIChatMessage) (. previous replies)) (list message)))
         (= ([] rows (- (. rows length) 1))
-          (call ChatRow (. previous key) (. previous message) (. previous fold) (. previous is-last) combined (. previous previous-at) (. previous prompt-id) (. previous continues-sender))
+          (call ChatRow (. previous key) (. previous message) (. previous fold) (. previous is-last) combined (. previous previous-at) (. previous prompt-id) (. previous continues-sender) (. previous is-sender-followed))
         )
         (else
           (let replies (if-expr is-assistant (list message) (call (of List AIChatMessage))))
           (let row-prompt (only-if active-prompt (if is-assistant)))
           (let continues (call chat-row-continues-sender rows message))
+          (if continues
+            (call chat-row-mark-followed rows)
+          )
           (+= rows (call ChatRow (. message id) message null false replies last-at row-prompt continues))
         )
       )
@@ -280,6 +285,27 @@
   (where
     (lazy sender (. message sender))
     (lazy previous ([] rows (- (. rows length) 1)))
+  )
+)
+
+(fn-do _ chat-row-mark-followed _
+  (param rows (list ChatRow))
+  (let index (- (. rows length) 1))
+  (let previous ([] rows index))
+  (= ([] rows index)
+    (call ChatRow
+      (block
+        (arg (. previous key))
+        (arg (. previous message))
+        (arg (. previous fold))
+        (arg (. previous is-last))
+        (arg (. previous replies))
+        (arg (. previous previous-at))
+        (arg (. previous prompt-id))
+        (arg (. previous continues-sender))
+        (arg true)
+      )
+    )
   )
 )
 
