@@ -3,6 +3,7 @@
 (import ./recipes)
 (import /data)
 (import /data/json)
+(import /media/media-id)
 (import /net/http)
 (import /net/url)
 (import /os/file)
@@ -81,8 +82,6 @@
 
 (type + AISoundStore
   (prop + directory Path)
-  (blank)
-  (prop _ last-number Size)
   (fn-do + This _
     (param directory _)
   )
@@ -142,29 +141,47 @@
     (param voice (? String) (= null))
     (param recipe (? AIRecipe) (= null))
     (call (. directory make-directories))
-    (let id (call next-id))
     (let mime (. audio file mime-type))
     (let ext (call ai-sound-extension mime))
-    (let target (/ directory (str id "." ext)))
-    (let partial (call Path (str target ".part") 0))
+    (let partial (call claim-part ext))
     (finally
       (if (. partial exists)
         (catch (call (. partial delete)))
       )
     )
     (call ai-sound-write (. audio file) partial)
-    (call (. partial move) target)
-    (let stored (call ai-audio-with audio (call AIFile (call AIProviderFileSource ai-sound-owner id) mime)))
-    (let sidecar (call ai-sound-record id kind model prompt voice (. audio duration) mime (str id "." ext) recipe))
+    (let hash (call media-hash-file partial))
+    (let id (call mint-id hash))
+    (let existing (call path id))
+    (let target (?? existing (/ directory (str id "." ext))))
+    (if (not existing)
+      (call (. partial move) target)
+    )
+    (let final-mime (if-expr existing (call ai-sound-format (. existing extension)) mime))
+    (let stored (call ai-audio-with audio (call AIFile (call AIProviderFileSource ai-sound-owner id) final-mime)))
+    (let sidecar (call ai-sound-record id kind model prompt voice (. audio duration) final-mime (. target name) recipe))
     (call write-file-atomically (/ directory (str id ".json")) (call to-json sidecar))
     (return (call AISoundMade id stored target kind model prompt voice (. audio duration) recipe))
   )
-  (fn-do _ next-id String
-    (+= last-number 1)
-    (while (or (call path (str "snd-" last-number)) (. (/ directory (str "snd-" last-number ".json")) exists))
-      (+= last-number 1)
+  (fn-do _ mint-id String
+    (param hash String)
+    (return (call media-mint-id (. MediaIdKind sound) hash (=> (candidate) (call existing-hash candidate))))
+  )
+  (fn-do _ existing-hash (? String)
+    (param candidate String)
+    (let existing (call path candidate))
+    (return-if null (if (not existing)))
+    (return (?? (catch? (call media-hash-file existing)) ""))
+  )
+  (fn-do _ claim-part Path (?! Error)
+    (param ext String)
+    (let attempt Size 0)
+    (let task-id (. (call Task) id))
+    (while true
+      (+= attempt 1)
+      (let candidate (/ directory (str "snd-" task-id "-" attempt "." ext ".part")))
+      (return-if candidate (if (call ai-sound-claim candidate)))
     )
-    (return (str "snd-" last-number))
   )
 )
 
@@ -176,7 +193,7 @@
 (fn-expr + ai-is-sound-id Bool
   (param id String)
   (match id
-    (~ (seq "snd-" (+ (chars "0-9")) (! .))
+    (~ (seq "snd-" (+ (chars "0-9a-f")) (! .))
       true
     )
     (default
@@ -272,6 +289,18 @@
   (param data ([] Byte))
   (let file (use (call (of File Byte) path (+ (. FileFlags write-mode) (. FileFlags create-mode) (. FileFlags truncate-mode)))))
   (call (. file write) data (. data size))
+)
+
+(fn-do _ ai-sound-claim Bool (?! Error)
+  (param path Path)
+  (let made (catch? (call (of File Byte) path (+ (. FileFlags write-mode) (. FileFlags create-mode) (. FileFlags exclusive-mode)))))
+  (if made
+    (catch? (call (. made close)))
+    (return true)
+  )
+  (throw (call IOError (str "Unable to create " path)) (if (not (. path exists))))
+  (blank)
+  (return false)
 )
 
 (fn-do _ ai-sound-record (map String JSON)

@@ -59,6 +59,7 @@
   (prop + defaults (? AIImageDefaults))
   (prop + recipes (? AIRecipeSource) (= null))
   (prop + has-objects _ (= false))
+  (prop + has-sessions _ (= false))
   (prop + scope (? AIImageScope) (= null))
   (prop + host (? AIImageHost) (= null))
   (prop + observers (list AIImageObserver) (= (call (of List AIImageObserver))))
@@ -71,7 +72,7 @@
   )
   (fn-do + tools (list AITool)
     (let listed (call (of List AITool)))
-    (+= listed (call ai-image-tool (call ai-image-tier-ids services) (!= defaults null) has-objects (!= recipes null)))
+    (+= listed (call ai-image-tool (call ai-image-tier-ids services) (!= defaults null) has-objects (!= recipes null) has-sessions))
     (+= listed (call ai-full-size-tool))
     (+= listed (call ai-view-tool))
     (return listed)
@@ -81,7 +82,7 @@
     (let source recipes)
     (let has-rec (and (!= source null) (call (. source has-recipes) request)))
     (let listed (call (of List AITool)))
-    (+= listed (call ai-image-tool (call ai-image-tier-ids services) (!= defaults null) has-objects has-rec))
+    (+= listed (call ai-image-tool (call ai-image-tier-ids services) (!= defaults null) has-objects has-rec has-sessions))
     (+= listed (call ai-full-size-tool))
     (+= listed (call ai-view-tool))
     (return listed)
@@ -670,6 +671,7 @@
   (param has-styles _ (= false))
   (param has-objects _ (= false))
   (param has-recipes _ (= false))
+  (param has-sessions _ (= false))
   (let properties (call ai-image-properties))
   (if has-recipes
     (= ([] properties "shot") (call schema-string "Movie element ID" true))
@@ -685,6 +687,9 @@
   (if has-objects
     (= ([] properties "object") (call schema-string "Canvas object ID" true))
     (= ([] properties "title") (call schema-string "New image title" true))
+  )
+  (if has-sessions
+    (= ([] properties "session") (call schema-string "Media session path" true))
   )
   (return (call AITool ai-image-tool-name (call ai-image-tool-description) (call schema-object properties)))
 )

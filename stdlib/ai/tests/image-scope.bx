@@ -22,8 +22,8 @@
     (catch (call remove-tree folder))
   )
   (let images (call AIImageStore (/ folder "images")))
-  (let mine (call stored-id images))
-  (let foreign (call stored-id images))
+  (let mine (call stored-id images 1u8))
+  (let foreign (call stored-id images 2u8))
   (let painter (call CountingPainter))
   (let service (call AIImageService "fake" "Fake" painter (list (call AIImageModel "fake-image-model" "Fake"))))
   (let kit (call AIImageToolkit (list service) images))
@@ -43,7 +43,10 @@
 
 (fn-do _ stored-id String (?! Error)
   (param images AIImageStore)
-  (let saved (call (. images save) (call AIImage (call AIFile (call AIBytesSource ([] Byte 4)) ai-format-png) 1 1)))
+  (param tag Byte)
+  (let data ([] Byte 4))
+  (= ([] data 0) tag)
+  (let saved (call (. images save) (call AIImage (call AIFile (call AIBytesSource data) ai-format-png) 1 1)))
   (return (!! (call (. images id) saved)))
 )
 

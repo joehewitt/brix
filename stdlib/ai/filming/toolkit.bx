@@ -23,6 +23,7 @@
   (prop + recipes (? AIRecipeSource) (= null))
   (prop + scope (? AIImageScope) (= null))
   (prop + has-objects _ (= false))
+  (prop + has-sessions _ (= false))
   (prop + observers (list AIVideoObserver) (= (call (of List AIVideoObserver))))
   (fn-do + This _
     (param services _)
@@ -30,13 +31,13 @@
     (param images (? AIImageStore) (= null))
   )
   (fn-do + tools (list AITool)
-    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects (!= recipes null)))))
+    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects (!= recipes null) has-sessions))))
   )
   (fn-do + tools-for (list AITool)
     (param request AIRequest)
     (let source recipes)
     (let has-rec (and (!= source null) (call (. source has-recipes) request)))
-    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects has-rec))))
+    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects has-rec has-sessions))))
   )
   (fn-expr + context (? String)
     (param request AIRequest)
@@ -244,15 +245,19 @@
     (let raw-recipe-ratio (?. resolved aspect-ratio))
     (let recipe-ratio (only-if raw-recipe-ratio (if (and raw-recipe-ratio (!= raw-recipe-ratio (. AIAspectRatio automatic))))))
     (= (. options aspect-ratio)
-      (if-expr (and shape-named (!= shape-named ai-video-default))
+      (if-expr (and shape-named (> (. shape-named length) 0) (!= shape-named ai-video-default))
         (call ai-video-shape shape-named)
-        (if-expr (and (not has-frames) recipe-ratio)
-          recipe-ratio
-          (call ai-video-chosen-shape ([] fields "shape") has-frames defaults)
+        (if-expr has-frames
+          (. AIAspectRatio automatic)
+          (?? recipe-ratio (call (?. defaults default-shape)) (. AIAspectRatio automatic))
         )
       )
     )
-    (= (. options duration) (?? (call ai-video-seconds ([] fields "duration")) (?. resolved duration) (call (?. defaults default-duration))))
+    (let raw-rec-dur (?. resolved duration))
+    (let rec-dur (only-if raw-rec-dur (if (and raw-rec-dur (> raw-rec-dur 0s)))))
+    (let raw-def-dur (call (?. defaults default-duration)))
+    (let def-dur (only-if raw-def-dur (if (and raw-def-dur (> raw-def-dur 0s)))))
+    (= (. options duration) (?? (call ai-video-seconds ([] fields "duration")) rec-dur def-dur))
     (= (. options audio) (?? (call json-bool ([] fields "audio")) (call (?. defaults default-audio))))
     (let raw-res (?. resolved resolution))
     (let recipe-res (only-if raw-res (if (and raw-res (> (. raw-res length) 0)))))
@@ -350,6 +355,7 @@
   (param models (list AIVideoModel))
   (param has-objects _ (= false))
   (param has-recipes _ (= false))
+  (param has-sessions _ (= false))
   (let properties (call ai-video-properties models))
   (let required (call ai-video-required))
   (if has-recipes
@@ -405,6 +411,17 @@
     (+= required "object")
     (+= required "title")
   )
+  (if has-sessions
+    (= ([] properties "session")
+      (call (of Map String JSON)
+        (block
+          (:type (call (of List JSON) (in each (list "string" "null"))))
+          (:description "Media session path")
+        )
+      )
+    )
+    (+= required "session")
+  )
   (let parameters
     (call (of Map String JSON)
       (block
@@ -416,24 +433,6 @@
     )
   )
   (return (call AITool ai-video-tool-name (call ai-video-tool-description) parameters))
-)
-
-(fn-expr + ai-video-shape-name String
-  (param shape AIAspectRatio)
-  (match shape
-    (case (. AIAspectRatio square)
-      "square"
-    )
-    (case (. AIAspectRatio landscape)
-      "landscape"
-    )
-    (case (. AIAspectRatio portrait)
-      "portrait"
-    )
-    (case (. AIAspectRatio automatic)
-      "auto"
-    )
-  )
 )
 
 (fn-do + ai-video-output (map String JSON)
@@ -488,42 +487,6 @@
     )
     (default
       null
-    )
-  )
-)
-
-(fn-expr _ ai-video-chosen-shape AIAspectRatio
-  (param value (? JSON))
-  (param has-frames Bool)
-  (param defaults (? AIVideoDefaults))
-  (case? (and named (!= named ai-video-default))
-    (call ai-video-shape named)
-  )
-  (case? has-frames
-    (. AIAspectRatio automatic)
-  )
-  (default
-    (?? (call (?. defaults default-shape)) (. AIAspectRatio automatic))
-  )
-  (where
-    (lazy named (call json-string value))
-  )
-)
-
-(fn-expr _ ai-video-shape AIAspectRatio
-  (param name String)
-  (match name
-    (case= "landscape"
-      (. AIAspectRatio landscape)
-    )
-    (case= "portrait"
-      (. AIAspectRatio portrait)
-    )
-    (case= "square"
-      (. AIAspectRatio square)
-    )
-    (default
-      (. AIAspectRatio automatic)
     )
   )
 )
