@@ -6,6 +6,7 @@
 (import ./chat-memory)
 (import ./chat-options)
 (import ./chat-parts)
+(import ./chat-presence)
 (import ./chat-questions)
 (import ./chat-reply)
 (import ./chat-rows)
@@ -47,6 +48,7 @@
 (prop _ chat-end-slack Length (= 24))
 (prop _ chat-page-overlap Length (= 40))
 (prop _ chat-setup-inset Length (= 24))
+(prop _ chat-no-presences (list ChatPresence) (= (call (of List ChatPresence))))
 
 (type + ChatLaunch
   (prop + message-id String)
@@ -70,9 +72,11 @@
   (prop + bottom-inset Length (= 0))
   (prop + starter (? (fn-type Box)) (= null))
   (prop + notice (? (fn-type Box)) (= null))
+  (prop + presences (list ChatPresence))
   (event + answering String)
   (event + diff-requested AITurnDiff)
   (event + notice-activated String)
+  (event + presence-opened ChatPresence)
   (prop + source _ (= (call ChatMessageSource #session #transcript-mode)))
   (prop + is-end-hidden _ (= false))
   (prop + is-launching _ (= (?? (?. #launched #is-flying) false)))
@@ -179,6 +183,7 @@
                 (= mode #transcript-mode)
                 (= launch (call chat-row-launch #launched row))
                 (= notice (only-if #notice (if (. row is-last))))
+                (= presences (if-expr (. row is-last) #presences chat-no-presences))
                 (= pinned-question (only-if #pinned-question (if (. row is-last))))
                 (for (on toggled toggle)
                   (call fold-toggle toggled)
@@ -200,6 +205,9 @@
                 )
                 (for (on target notice-activated)
                   (<- notice-activated target)
+                )
+                (for (on presence presence-opened)
+                  (<- presence-opened presence)
                 )
               )
             )
@@ -558,6 +566,7 @@
   (prop + mode _ (= (. ChatMode coding)))
   (prop + launch (? ChatLaunch) (= null))
   (prop + notice (? (fn-type Box)) (= null))
+  (prop + presences (list ChatPresence))
   (prop + pinned-question (? ChatPinnedQuestion) (= null))
   (prop + message _ (= (. #row message)))
   (prop + latest _ (= (call chat-row-latest #row)))
@@ -571,6 +580,7 @@
   (prop + is-guest _ (= (!= #speaker null)))
   (prop + head (? ChatSpeaker) (= (only-if #speaker (if (or (not (. #row continues-sender)) (!= #bubble-stamp null))))))
   (prop + shows-notice _ (= (and (!= #notice null) (. #row is-last) (not (. session #is-busy)))))
+  (prop + has-presences _ (= (> (. #presences length) 0)))
   (prop + can-collapse _
     (=
       (block
@@ -613,6 +623,7 @@
   (event + answer String)
   (event + diff-requested AITurnDiff)
   (event + notice-activated String)
+  (event + presence-opened ChatPresence)
   (content
     (<> This (• flex-row)
       (if #has-menu
@@ -697,7 +708,16 @@
         (if #shows-notice
           (call (!! #notice))
         )
-        (if (and (not #has-actions) (not #shows-notice))
+        (if #has-presences
+          (<> ChatPresenceStack
+            (= presences #presences)
+            (= speakers (. #options speakers))
+            (for (on presence opened)
+              (<- presence-opened presence)
+            )
+          )
+        )
+        (if (and (not #has-actions) (not #shows-notice) (not #has-presences))
           (if #is-chat
             (<> Box (• h 8))
             (else
