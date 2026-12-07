@@ -1,3 +1,4 @@
+(export ./media-id)
 (import /crypto/digest)
 (import /crypto/random)
 (import /data/json)
@@ -11,9 +12,7 @@
 (import /time/duration)
 (import /time/timer)
 (blank)
-(prop + media-hash-prefix _ (= "sha256:"))
 (prop + media-default-cache-max-bytes FileSize (= 10737418240))
-(prop _ media-hash-chunk-size Size (= 65536))
 (prop _ media-default-upload-attempts Size (= 5))
 (prop _ media-default-retry-delay Milliseconds (= 250ms))
 (prop _ media-default-outbox-retry-initial Duration (= 5s))
@@ -97,6 +96,17 @@
   (variant cached)
   (variant downloaded)
   (variant failed)
+  (variant canceled)
+)
+
+(type + MediaPrefetchErrorKind (is Union)
+  (variant not-found)
+  (variant missing-credentials)
+  (variant unauthorized)
+  (variant unreachable)
+  (variant hash-mismatch)
+  (variant invalid-config)
+  (variant invalid-hash)
 )
 
 (type + MediaPrefetchEvent (is Tuple)
@@ -106,6 +116,7 @@
   (prop + error (? String) (= null))
   (prop + completed Size)
   (prop + total Size)
+  (prop + error-kind (? MediaPrefetchErrorKind) (= null))
 )
 
 (type + MediaPrefetchHandler (is (fn-type Void (param event MediaPrefetchEvent))))
@@ -143,11 +154,15 @@
   (prop _ lock _ (= (call Mutex)))
   (prop _ completed-count Size (= 0))
   (prop _ failed-count Size (= 0))
+  (prop _ canceled-count Size (= 0))
   (prop _ results (list MediaPrefetchEvent))
-  (prop _ is-canceled Bool (= false))
+  (prop _ is-canceled-flag Bool (= false))
+  (prop _ is-finished-flag Bool (= false))
   (prop _ task (? Task) (= null))
   (fn-do + This _
     (param total Size)
+    (= (. this total) total)
+    (= is-finished-flag (== total 0))
   )
   (fn-do + completed Size :get
     (use lock)
@@ -157,12 +172,28 @@
     (use lock)
     (return failed-count)
   )
+  (fn-do + canceled Size :get
+    (use lock)
+    (return canceled-count)
+  )
+  (fn-do + is-canceled Bool :get
+    (use lock)
+    (return is-canceled-flag)
+  )
+  (fn-do + is-finished Bool :get
+    (use lock)
+    (return is-finished-flag)
+  )
   (fn-do + cancel _
     (use lock)
-    (= is-canceled true)
+    (= is-canceled-flag true)
   )
   (fn-do + wait (list MediaPrefetchEvent)
-    (let running task)
+    (let running (? Task) null)
+    (do
+      (use lock)
+      (= running task)
+    )
     (if running
       (call (. running wait))
     )
@@ -171,23 +202,32 @@
   )
   (fn-do _ should-cancel Bool
     (use lock)
-    (return is-canceled)
+    (return is-canceled-flag)
   )
   (fn-do _ attach _
     (param running Task)
+    (use lock)
     (= task running)
+  )
+  (fn-do _ finish _
+    (use lock)
+    (= is-finished-flag true)
   )
   (fn-do _ record MediaPrefetchEvent
     (param key MediaKey)
     (param status MediaPrefetchStatus)
     (param path (? Path))
     (param error (? String))
+    (param error-kind (? MediaPrefetchErrorKind) (= null))
     (use lock)
     (+= completed-count 1)
     (if (== status (. MediaPrefetchStatus failed))
       (+= failed-count 1)
+      (else-if (== status (. MediaPrefetchStatus canceled))
+        (+= canceled-count 1)
+      )
     )
-    (let event (call MediaPrefetchEvent key status path error completed-count total))
+    (let event (call MediaPrefetchEvent key status path error completed-count total error-kind))
     (+= results event)
     (return event)
   )
@@ -258,65 +298,41 @@
 
 (fn-do + media-config-to-json (map String JSON)
   (param config MediaStoreConfig)
-  (let fields (call (of Map String JSON)))
+  (param include-cache-max Bool (= true))
   (match (. config kind)
     (case .local
-      (= ([] fields "kind") "local")
       (let local-path (. config local-path))
-      (if local-path
-        (= ([] fields "path") (str local-path))
-      )
       (let derived-path (. config derived-path))
-      (if derived-path
-        (= ([] fields "derived") (str derived-path))
+      (return
+        (call (of Map String JSON)
+          (block
+            (entry "kind" "local")
+            (entry? "path" (only-if (str local-path) (if local-path)))
+            (entry? "derived" (only-if (str derived-path) (if derived-path)))
+          )
+        )
       )
     )
-    (case .r2
-      (= ([] fields "kind") "r2")
-      (let bucket (. config bucket))
-      (if bucket
-        (= ([] fields "bucket") bucket)
-      )
-      (let account (. config account))
-      (if account
-        (= ([] fields "account") account)
-      )
-      (if (> (. config prefix length) 0)
-        (= ([] fields "prefix") (. config prefix))
-      )
-      (let cache-max (. config cache-max-bytes))
-      (if (!= cache-max null)
-        (= ([] fields "cacheMaxBytes") (as cache-max Int))
-      )
-    )
-    (case .s3
-      (= ([] fields "kind") "s3")
-      (let bucket (. config bucket))
-      (if bucket
-        (= ([] fields "bucket") bucket)
-      )
-      (let region (. config region))
-      (if region
-        (= ([] fields "region") region)
-      )
+    (default
       (let endpoint (. config endpoint))
-      (if endpoint
-        (= ([] fields "endpoint") endpoint)
-      )
-      (let path-style (. config path-style))
-      (if (!= path-style null)
-        (= ([] fields "pathStyle") path-style)
-      )
-      (if (> (. config prefix length) 0)
-        (= ([] fields "prefix") (. config prefix))
-      )
-      (let cache-max (. config cache-max-bytes))
-      (if (!= cache-max null)
-        (= ([] fields "cacheMaxBytes") (as cache-max Int))
+      (let raw-max (. config cache-max-bytes))
+      (let is-r2 (== (. config kind) (. MediaBackendKind r2)))
+      (return
+        (call (of Map String JSON)
+          (block
+            (entry "kind" (if-expr is-r2 "r2" "s3"))
+            (entry? "account" (if-expr is-r2 (. config account) null))
+            (entry? "bucket" (. config bucket))
+            (entry? "region" (if-expr (not is-r2) (. config region) null))
+            (entry? "endpoint" (only-if endpoint (if (and (not is-r2) endpoint (> (. endpoint length) 0)))))
+            (entry? "pathStyle" (if-expr (not is-r2) (. config path-style) null))
+            (entry? "prefix" (only-if (. config prefix) (if (> (. config prefix length) 0))))
+            (entry? "cacheMaxBytes" (only-if (as raw-max Int) (if (and include-cache-max (!= raw-max null)))))
+          )
+        )
       )
     )
   )
-  (return fields)
 )
 
 (fn-do + media-parse-config MediaStoreConfig (?! Error)
@@ -416,6 +432,62 @@
   (return (/ (call temporary-root) "brix" "media-outbox"))
 )
 
+(fn-do + media-default-local-store-root Path
+  (let home (call non-empty-env "HOME"))
+  (if home
+    (return (/ (call Path home 0) "Library" "Application Support" "brix" "media-store"))
+  )
+  (return (/ (call temporary-root) "brix" "media-store"))
+)
+
+(fn-do + media-parse-default-store MediaStoreConfig (?! Error)
+  (param raw (? String))
+  (param source-name String (= "BRIX_MEDIA_STORE"))
+  (if (not raw)
+    (return (call media-local-config (call media-default-local-store-root)))
+  )
+  (let trimmed (call (. raw trim)))
+  (if (== (. trimmed length) 0)
+    (return (call media-local-config (call media-default-local-store-root)))
+  )
+  (if (call (. trimmed starts-with) "{")
+    (let parsed (catch (call parse-json trimmed)))
+    (match parsed
+      (case (: failure Error)
+        (throw (call MediaStoreError (. MediaStoreErrorKind invalid-config) (str source-name " is not valid JSON: " (. failure message))))
+      )
+      (case (: value JSON)
+        (let config (catch (call media-parse-config (call media-default-local-store-root) value source-name)))
+        (match config
+          (case (: resolved MediaStoreConfig)
+            (return resolved)
+          )
+          (case (: failure MediaStoreError)
+            (throw failure)
+          )
+          (case (: failure Error)
+            (throw (call MediaStoreError (. MediaStoreErrorKind invalid-config) (. failure message)))
+          )
+        )
+      )
+    )
+  )
+  (if (call (. trimmed starts-with) "~/")
+    (let home (call non-empty-env "HOME"))
+    (throw (call MediaStoreError (. MediaStoreErrorKind invalid-config) (str source-name " uses ~/ path but HOME is not set")) (if (not home)))
+    (let expanded (call Path (. (/ (call Path home 0) ([] trimmed (... 2))) normalized) 0))
+    (return (call media-local-config expanded))
+  )
+  (if (call (. trimmed starts-with) "/")
+    (return (call media-local-config (call Path (. (call Path trimmed 0) normalized) 0)))
+  )
+  (throw (call MediaStoreError (. MediaStoreErrorKind invalid-config) (str source-name " path must be absolute, start with ~/, or be a JSON config: " trimmed)))
+)
+
+(fn-do + media-default-store-config MediaStoreConfig (?! Error)
+  (return (call media-parse-default-store (call env "BRIX_MEDIA_STORE")))
+)
+
 (fn-do + media-discover-outboxes (list (tuple MediaStoreConfig Path))
   (param outbox-root Path)
   (let found (call (of List (tuple MediaStoreConfig Path))))
@@ -449,34 +521,6 @@
   (return media-default-cache-max-bytes)
 )
 
-(fn-expr + media-bare-hash String
-  (param hash String)
-  (if-expr (call (. lowered starts-with) media-hash-prefix) ([] lowered (... (. media-hash-prefix length))) lowered)
-  (where
-    (lazy lowered (. (call (. hash trim)) lowercased))
-  )
-)
-
-(fn-expr + media-full-hash String
-  (param hash String)
-  (str media-hash-prefix (call media-bare-hash hash))
-)
-
-(fn-expr + media-is-valid-hash Bool
-  (param hash String)
-  (match bare
-    (~ (seq (+ (chars "0-9a-f")) (! .))
-      (== (. bare length) 64)
-    )
-    (default
-      false
-    )
-  )
-  (where
-    (lazy bare (call media-bare-hash hash))
-  )
-)
-
 (fn-expr + media-object-name String
   (param hash String)
   (param ext String (= ""))
@@ -485,21 +529,6 @@
     (lazy bare (call media-bare-hash hash))
     (lazy clean-ext (call clean-extension ext))
   )
-)
-
-(fn-do + media-hash-file String (?! Error)
-  (param source Path)
-  (let file (use (call (of File Byte) source (. FileFlags read-mode))))
-  (let hasher (use (call SHA256Hasher)))
-  (let buffer ([] Byte media-hash-chunk-size))
-  (while true
-    (let count (call (. file read) (. buffer size) buffer))
-    (if (== count 0)
-      (break)
-    )
-    (call (. hasher update) buffer count)
-  )
-  (return (str (as (call (. hasher finish)) Hex)))
 )
 
 (fn-expr + media-content-type String
@@ -875,9 +904,16 @@
     (call retry-outbox-if-needed)
     (let running
       (do-new
+        (finally
+          (call (. job finish))
+        )
         (for (in item unique)
           (if (call (. job should-cancel))
-            (break)
+            (let event (call (. job record) item (. MediaPrefetchStatus canceled) null "Prefetch canceled" null))
+            (if on-progress
+              (call on-progress event)
+            )
+            (continue)
           )
           (let pre-local (call has-local-copy (. item hash) (. item ext)))
           (let outcome (catch (call resolve-internal (. item hash) (. item ext) false)))
@@ -887,7 +923,7 @@
                 (call (. job record) item (if-expr pre-local (. MediaPrefetchStatus cached) (. MediaPrefetchStatus downloaded)) resolved null)
               )
               (case (: failure Error)
-                (call (. job record) item (. MediaPrefetchStatus failed) null (. failure message))
+                (call (. job record) item (. MediaPrefetchStatus failed) null (. failure message) (call media-prefetch-error-kind failure))
               )
             )
           )
@@ -1495,6 +1531,56 @@
     )
   )
   (return result)
+)
+
+(fn-expr + media-prefetch-error-kind MediaPrefetchErrorKind
+  (param err Error)
+  (match err
+    (case (: mse MediaStoreError)
+      (match (. mse kind)
+        (case .not-found
+          (. MediaPrefetchErrorKind not-found)
+        )
+        (case .missing-credentials
+          (. MediaPrefetchErrorKind missing-credentials)
+        )
+        (case .hash-mismatch
+          (. MediaPrefetchErrorKind hash-mismatch)
+        )
+        (case .invalid-config
+          (. MediaPrefetchErrorKind invalid-config)
+        )
+        (case .invalid-hash
+          (. MediaPrefetchErrorKind invalid-hash)
+        )
+        (default
+          (. MediaPrefetchErrorKind unreachable)
+        )
+      )
+    )
+    (case (: s3 S3Error)
+      (match (. s3 kind)
+        (case .not-found
+          (. MediaPrefetchErrorKind not-found)
+        )
+        (case .unauthorized
+          (. MediaPrefetchErrorKind unauthorized)
+        )
+        (case .forbidden
+          (. MediaPrefetchErrorKind unauthorized)
+        )
+        (case .invalid-config
+          (. MediaPrefetchErrorKind invalid-config)
+        )
+        (default
+          (. MediaPrefetchErrorKind unreachable)
+        )
+      )
+    )
+    (default
+      (. MediaPrefetchErrorKind unreachable)
+    )
+  )
 )
 
 (fn-expr _ is-retryable-upload-error Bool

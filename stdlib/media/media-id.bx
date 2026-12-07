@@ -1,0 +1,160 @@
+(import /crypto/digest)
+(import /os/file)
+(import /os/path)
+(blank)
+(prop + media-hash-prefix _ (= "sha256:"))
+(prop + media-id-min-digits Size (= 10))
+(prop _ media-id-step-digits Size (= 2))
+(prop _ media-hash-hex-length Size (= 64))
+(prop _ media-hash-chunk-size Size (= 65536))
+
+(type + MediaIdKind (is Union)
+  (variant image)
+  (variant video)
+  (variant sound)
+)
+
+(type + MediaIdLookup (is (fn-type (? String) (param id String))))
+
+(fn-expr + media-id-prefix String
+  (param kind MediaIdKind)
+  (match kind
+    (case .image
+      "img-"
+    )
+    (case .video
+      "vid-"
+    )
+    (case .sound
+      "snd-"
+    )
+  )
+)
+
+(fn-expr + media-bare-hash String
+  (param hash String)
+  (if-expr (call (. lowered starts-with) media-hash-prefix) ([] lowered (... (. media-hash-prefix length))) lowered)
+  (where
+    (lazy lowered (. (call (. hash trim)) lowercased))
+  )
+)
+
+(fn-expr + media-full-hash String
+  (param hash String)
+  (str media-hash-prefix (call media-bare-hash hash))
+)
+
+(fn-expr + media-is-valid-hash Bool
+  (param hash String)
+  (match bare
+    (~ (seq (+ (chars "0-9a-f")) (! .))
+      (== (. bare length) media-hash-hex-length)
+    )
+    (default
+      false
+    )
+  )
+  (where
+    (lazy bare (call media-bare-hash hash))
+  )
+)
+
+(fn-do + media-hash-file String (?! Error)
+  (param source Path)
+  (let file (use (call (of File Byte) source (. FileFlags read-mode))))
+  (let hasher (use (call SHA256Hasher)))
+  (let buffer ([] Byte media-hash-chunk-size))
+  (while true
+    (let count (call (. file read) (. buffer size) buffer))
+    (if (== count 0)
+      (break)
+    )
+    (call (. hasher update) buffer count)
+  )
+  (return (str (as (call (. hasher finish)) Hex)))
+)
+
+(fn-do + media-content-id String
+  (param kind MediaIdKind)
+  (param hash String)
+  (param digits Size (= 10))
+  (let bare (call media-bare-hash hash))
+  (let count (if-expr (< digits media-id-min-digits) media-id-min-digits digits))
+  (if (!= (% count 2) 0)
+    (+= count 1)
+  )
+  (if (> count (. bare length))
+    (= count (. bare length))
+  )
+  (return (str (call media-id-prefix kind) ([] bare (..< 0 count))))
+)
+
+(fn-do + media-mint-id String
+  (param kind MediaIdKind)
+  (param hash String)
+  (param taken (? MediaIdLookup) (= null))
+  (let bare (call media-bare-hash hash))
+  (return-if (call media-content-id kind bare media-id-min-digits) (if (not taken)))
+  (let digits media-id-min-digits)
+  (let max-digits (. bare length))
+  (while (< digits max-digits)
+    (let candidate (call media-content-id kind bare digits))
+    (let existing (call taken candidate))
+    (if (or (not existing) (== (call media-bare-hash existing) bare))
+      (return candidate)
+    )
+    (+= digits media-id-step-digits)
+  )
+  (return (call media-content-id kind bare max-digits))
+)
+
+(fn-expr + media-id-kind (? MediaIdKind)
+  (param id String)
+  (case? (and (> (. id length) 4) (call (. id starts-with) "img-"))
+    (. MediaIdKind image)
+  )
+  (case? (and (> (. id length) 4) (call (. id starts-with) "vid-"))
+    (. MediaIdKind video)
+  )
+  (case? (and (> (. id length) 4) (call (. id starts-with) "snd-"))
+    (. MediaIdKind sound)
+  )
+  (default
+    null
+  )
+)
+
+(fn-expr + media-id-is-content Bool
+  (param id String)
+  (!= (call content-id-hex id) null)
+)
+
+(fn-do + media-id-matches Bool
+  (param id String)
+  (param hash String)
+  (let hex (call content-id-hex id))
+  (return-if false (if (not hex)))
+  (let bare (call media-bare-hash hash))
+  (return-if false (if (not (call media-is-valid-hash bare))))
+  (return (call (. bare starts-with) hex))
+)
+
+(fn-do _ content-id-hex (? String)
+  (param id String)
+  (let kind (call media-id-kind id))
+  (return-if null (if (not kind)))
+  (let prefix (call media-id-prefix kind))
+  (let hex ([] id (... (. prefix length))))
+  (let len (. hex length))
+  (return-if null (if (or (< len media-id-min-digits) (> len media-hash-hex-length) (!= (% len 2) 0))))
+  (return
+    (match hex
+      (~ (seq (+ (chars "0-9a-f")) (! .))
+        hex
+      )
+      (default
+        null
+      )
+    )
+  )
+)
