@@ -30,6 +30,7 @@ Writing:
 
 - Add a permanent test only as a `stdlib/core/tests` or `stdlib/lang/tests/parse` case, or when the
   user asks for one.
+- Existing tests outside of those folders are not precedent to add more.
 - To check your own change, write a scratch case in `.tmp/scratch` that exercises only the changed
   behavior. Scratch cases are git-ignored. Delete them when they pass.
 - A scratch case's prints are what it checks. To see what a program does or why a case fails, run a
