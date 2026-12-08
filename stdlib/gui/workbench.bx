@@ -859,6 +859,7 @@
   (prop + is-drawer-covered _ (= #is-primary-covering))
   (prop + primary-leading-inset Length (= 0))
   (prop + primary-trailing-inset Length (= 0))
+  (prop _ left-dock-edge Length (= 0))
   (prop _ shows-drawer _ (= (or (not #has-primary) #is-drawer-open)))
   (prop _ has-right-drawer _ (= (and #has-primary #shows-drawer)))
   (prop _ shows-bottom-toggle _ (= (or #has-bottom #can-open-bottom)))
@@ -924,7 +925,7 @@
           (= bench this)
           (= side (. PaneSide left))
         )
-        (<> PaneDockView
+        (<> PaneDockView (id: left-dock-view)
           (= margin-left (if-expr (call left-has-strip #left-dock #dragging #carried-payload) 0 (/ workbench-gap 2)))
           (= bench this)
           (= side (. PaneSide left))
@@ -1118,11 +1119,12 @@
         (= left (call (. PositionOffset coord) 0))
         (= top (call (. PositionOffset coord) workbench-chrome-drop))
         (= padding-left #stoplight-inset)
+        (= min-width (call (. SizeSpec coord) (call max 0.0 (- #left-dock-edge #stoplight-inset (/ workbench-gap 2)))))
         (<> PaneDockToggle
           (= bench this)
           (= side (. PaneSide left))
         )
-        (+<> Box (id: leading) (• flex-row) (• items-center))
+        (+<> Box (id: leading) (• flex-row) (• flex 1) (• items-center))
       )
       (<> Box (id: trailing-chrome) (• workbench-chrome) (• flex-row) (• absolute) (• pr workbench-chrome-trail)
         (= right (call (. PositionOffset coord) 0))
@@ -1225,6 +1227,7 @@
   )
   (fn-do + did-layout _
     (call (. super did-layout))
+    (call refit-leading)
     (call refit-primary)
     (for (in header headers)
       (call (. header refit))
@@ -1244,6 +1247,12 @@
     (param overlaps Bool)
     (if (!= overlaps is-overlapping)
       (= is-overlapping overlaps)
+    )
+  )
+  (fn-do _ refit-leading _
+    (let edge (if-expr (. left-dock-view is-displayed) (- (. left-dock-view bounds right) (. bounds x)) 0))
+    (if (> (call abs (- edge left-dock-edge)) 0.5)
+      (= left-dock-edge edge)
     )
   )
   (fn-do _ refit-primary _
