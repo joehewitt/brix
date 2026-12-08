@@ -1,0 +1,92 @@
+(import ./../test-config)
+(import ./../test-model)
+(import /os/file)
+(import /os/path)
+(import /test)
+(import /time/clock)
+(import /time/duration)
+(import /time/fake-clock)
+
+(main
+  (call tests)
+)
+
+(type _ ChangeSource
+  (implements (of Usable Void))
+  (implements Closable)
+  (prop + is-listened _ (= false))
+  (blank)
+  (delegate (of Broadcastable PathWatchEvent))
+  (prop _ channel _ (:= (call (of AsyncOnDemandChannel PathWatchEvent) this)))
+  (fn-do + begin-using _
+    (= is-listened true)
+  )
+  (fn-do + end-using _
+    (= is-listened false)
+  )
+  (fn-do + send _
+    (param event PathWatchEvent)
+    (<- channel event)
+  )
+  (fn-do + close _
+    (call (. channel close))
+  )
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "Test Model Close"))
+  (call (. cases run) close-tests)
+  (= cases (call (. cases then) "Test Model Close Before Its Source" source-close-tests))
+  (return cases)
+)
+
+(fn-do + close-tests TestCase
+  (param t TestCase)
+  (let fake (call FakeClock))
+  (let root (call unconfigured-root))
+  (let source (call ChangeSource))
+  (do-with clock fake
+    (let model (call TestModel root source))
+    (call (. model discover))
+    (call (. t check) "discovering listens for changes" (. source is-listened))
+    (call (. source send) (call config-removed root))
+    (call (. fake advance) 100ms)
+    (let revision (. model revision))
+    (call (. model close))
+    (call (. fake advance) 1s)
+    (call (. t check) "a refresh pending at close does not listen again" (not (. source is-listened)))
+    (call (. t expect) "a refresh pending at close does not discover" revision (. model revision))
+  )
+  (return t)
+)
+
+(fn-do + source-close-tests TestCase
+  (param t TestCase)
+  (let fake (call FakeClock))
+  (let root (call unconfigured-root))
+  (let source (call ChangeSource))
+  (do-with clock fake
+    (let model (call TestModel root source))
+    (call (. model discover))
+    (call (. source send) (call config-removed root))
+    (call (. fake advance) 100ms)
+    (let revision (. model revision))
+    (call (. model close))
+    (call (. source close))
+    (call (. fake advance) 1s)
+    (call (. t expect) "a refresh pending when its source closes does nothing" revision (. model revision))
+  )
+  (return t)
+)
+
+(fn-do _ unconfigured-root String
+  (let folder (call Path "unconfigured/.brix" 0))
+  (call (. folder make-directories))
+  (call write-file-atomically (call Path (str "unconfigured/" test-config-path) 0) "[]")
+  (return "unconfigured")
+)
+
+(fn-expr _ config-removed PathWatchEvent
+  (param root String)
+  (call PathWatchEvent (call Path root 0) (call Path (str root "/" test-config-path) 0) (. PathWatchFlags removed) true)
+)

@@ -79,6 +79,7 @@
   (prop _ inputs (map String Bool))
   (prop _ folders (map String (list String)))
   (prop _ is-stale _ (= false))
+  (prop _ is-closed _ (= false))
   (prop _ schedule-refresh DebouncedAction)
   (prop _ live (list TestStatus))
   (prop _ results (list (? TestResult)))
@@ -97,6 +98,8 @@
     )
   )
   (fn-do + discover _
+    (return-if (if is-closed))
+    (blank)
     (= is-stale false)
     (= problem null)
     (call listen)
@@ -243,6 +246,7 @@
     (and (!= run null) (not (. run is-settled)))
   )
   (fn-do + close _
+    (= is-closed true)
     (call stop)
     (call (?. listener close))
     (= listener null)
