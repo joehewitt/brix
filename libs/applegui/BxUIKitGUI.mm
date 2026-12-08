@@ -1623,6 +1623,7 @@ brixGuiWindowSetEventCallback(void* ptr, BxGuiWindowEventCallback callback, void
 
 extern "C" void brixGuiWindowSetTextActionCallback(void* window, BxGuiWindowTextActionCallback callback, void* context) {}
 extern "C" void brixGuiWindowSetTextInputActive(void* window, bool active) {}
+extern "C" void brixGuiWindowSetKeyPressHandled(void* window, bool handled) {}
 extern "C" void brixGuiWindowSetUndoState(void* window, bool canUndo, const char* undoTitle, bool canRedo, const char* redoTitle) {}
 extern "C" void brixGuiWindowClearCommandShortcuts(void* window) {}
 extern "C" void brixGuiWindowAddCommandShortcut(void* window, uint32_t key, const char* characters, uint64_t modifiers) {}
@@ -1792,6 +1793,9 @@ extern "C" bool brixGuiWindowDebugInjectTransactionalContentSize(
 extern "C" void brixGuiWindowDebugInjectBackingScaleChange(void* window) {}
 extern "C" void brixGuiWindowDebugSendMouseClick(void* window, double x, double y) {}
 extern "C" void brixGuiWindowDebugPostMouseClick(void* window, double x, double y) {}
+extern "C" void brixGuiWindowDebugPostKey(void* window, uint32_t nativeKeyCode, uint64_t modifiers, const char* characters) {}
+extern "C" void brixGuiWindowDebugPostScroll(void* window, double x, double y, double deltaY) {}
+extern "C" bool brixGuiWindowDebugPerformUndoMenu(void* window, bool redoes) { return false; }
 extern "C" void brixGuiAppDebugMainLoopProbeStart(uint64_t intervalNanoseconds) {}
 extern "C" int64_t brixGuiAppDebugMainLoopProbeValue(int32_t field) { return 0; }
 extern "C" void brixGuiWindowDebugInjectPointerEvent(
@@ -2105,8 +2109,16 @@ extern "C" void brixGuiTextInputReplaceText(void* input, const char* text) {}
 extern "C" void brixGuiTextInputPasteText(void* input) {}
 extern "C" void brixGuiTextInputMoveCaretToEnd(void* input) {}
 extern "C" void brixGuiTextInputSyncText(void* input, const char* text) {}
+extern "C" void brixGuiTextInputSetUsesNativeUndo(void* input, bool usesNativeUndo) {}
 extern "C" bool brixGuiTextInputCanUndo(void* input, bool redoes) { return false; }
 extern "C" void brixGuiTextInputUndo(void* input, bool redoes) {}
+extern "C" bool brixGuiTextInputGetCaretRect(
+    void* input,
+    bool hasOffset,
+    uint32_t offset,
+    double* outRect
+) { return false; }
+extern "C" uint32_t brixGuiTextInputGetOffsetAtPoint(void* input, double x, double y) { return 0; }
 extern "C" double brixGuiTextInputGetTextOriginX(void* input) { return 0; }
 extern "C" double brixGuiTextInputGetTextBaseline(void* input) { return 0; }
 extern "C" void brixGuiTextInputDebugInjectEvent(void* input, uint32_t eventKind, const char* text) {}

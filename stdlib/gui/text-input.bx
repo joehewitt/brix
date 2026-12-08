@@ -93,7 +93,6 @@
   (prop + has-selection _ (= false))
   (prop + text-scroll-y (? Length) (= null))
   (prop + native (? Pointer))
-  (prop + undo-target _ (=> this))
   (prop + is-focus-ready _ (=> (or is-native-shown (not is-natively-hosted))))
   (prop + inline-ascent _ (=> (only-if (call fitted-inline-ascent) (if fits-text))))
   (prop + inline-outset _ (=> (call Dimensions $inline-outset-x $inline-outset-y)))
@@ -122,6 +121,11 @@
   (prop _ native-fitting-height (? Length))
   (prop _ native-text-inset Length (= 0))
   (prop _ native-text-bottom-inset Length (= 0))
+  (prop _ native-offset-x Length (= 0))
+  (prop _ native-offset-y Length (= 0))
+  (prop _ wrapped-measured-width Length (= -1))
+  (prop _ undo-target-value (? UndoTarget) (:= (as this UndoTarget)))
+  (prop _ native-uses-undo (? Bool))
   (prop _ has-selection-request _ (= false))
   (prop _ has-scroll-request _ (= false))
   (prop _ painted-layout (? TextLayout))
@@ -138,6 +142,18 @@
   (depends native-secure-changed is-secure)
   (depends native-max-length-changed max-length)
   (depends native-passed-keys-changed passes-keys)
+  (fn-expr + undo-target _ :get
+    undo-target-value
+  )
+  (fn-do + undo-target _ :set
+    (param value (? UndoTarget))
+    (= undo-target-value value)
+    (call sync-native-undo)
+    (let host window)
+    (if host
+      (call (. (as host Window) sync-undo-state))
+    )
+  )
   (fn-do + mounted _
     (call (. super mounted))
     (let host-box window)
@@ -165,6 +181,7 @@
     (call C:brixGuiTextInputSetAcceptsNewlines (!! native) accepts-newlines)
     (call C:brixGuiTextInputSetSelectsAllOnFocus (!! native) selects-all-on-focus)
     (call native-passed-keys-changed)
+    (call sync-native-undo)
     (call sync-native-cursor)
     (call sync-native-text-color)
     (call sync-native-font)
@@ -189,6 +206,10 @@
     (= native-fitting-height null)
     (= native-text-inset 0)
     (= native-text-bottom-inset 0)
+    (= native-offset-x 0)
+    (= native-offset-y 0)
+    (= wrapped-measured-width -1)
+    (= native-uses-undo null)
     (= is-native-shown false)
   )
   (fn-do + close _
@@ -297,6 +318,7 @@
     )
     (call C:brixGuiTextInputSetPlaceholder (!! native) placeholder)
     (call C:brixGuiTextInputSetEnabled (!! native) is-effectively-enabled)
+    (call sync-native-undo)
   )
   (fn-do + sync-native-geometry-self _
     (param native-origin Point)
@@ -321,6 +343,8 @@
       (call set-native-frame left top width fitting-height native-origin transform)
       (let text-x Length (/ (call C:brixGuiTextInputGetTextOriginX (!! native)) zoom))
       (let baseline Length (/ (call C:brixGuiTextInputGetTextBaseline (!! native)) zoom))
+      (= native-offset-x (- 0 text-x))
+      (= native-offset-y (- fitted-ascent baseline))
       (call set-native-frame
         (block
           (arg (- left text-x))
@@ -332,7 +356,7 @@
         )
       )
       (else-if wraps
-        (if (not wrapped-line-height)
+        (if (or (not wrapped-line-height) (!= wrapped-measured-width (. content width)))
           (call measure-wrapped (. content width))
         )
         (call C:brixGuiTextInputSetLineMetrics (!! native) (* wrapped-line-height zoom) (* $line-spacing zoom))
@@ -355,6 +379,8 @@
         (call sync-native-text-insets (* inset zoom) (* bottom-inset zoom))
         (let shift (- (+ wrapped-ascent slack) baseline inset))
         (let growth (if-expr (or overflows grows-upward) 0 (+ wrapped-line-height $line-spacing)))
+        (= native-offset-x (- 0 text-x))
+        (= native-offset-y shift)
         (call set-native-frame
           (block
             (arg (- left text-x))
@@ -369,6 +395,8 @@
       (else
         (let fitting-height (call native-line-fitting-height))
         (let line-height (call min (. content height) fitting-height))
+        (= native-offset-x 0)
+        (= native-offset-y (/ (- (. content height) line-height) 2))
         (call set-native-frame
           (block
             (arg left)
@@ -501,6 +529,7 @@
     (= wrapped-ascent (. layout ascent))
     (= wrapped-line-height (+ (. layout ascent) (. layout descent) (. layout leading)))
     (= wrapped-text-height (. layout height))
+    (= wrapped-measured-width width)
     (return (. layout height))
   )
   (fn-expr _ wrapped-request TextLayoutRequest
@@ -544,10 +573,18 @@
   (subscribe-for (on event copy)
     (if (> selection-end selection-start)
       (call (. event cancel))
+      (let host window)
+      (if (and native host)
+        (call (. (as host Window) defer-key-to-native))
+      )
     )
   )
   (subscribe-for (on event cut)
     (call (. event cancel))
+    (let host window)
+    (if (and native host)
+      (call (. (as host Window) defer-key-to-native))
+    )
   )
   (fn-do + replace-text _
     (param value String)
@@ -583,6 +620,73 @@
     (= has-selection true)
     (= has-selection-request true)
     (call sync-native-selection)
+  )
+  (fn-do + caret-rect Rect
+    (param offset (? Size) (= null))
+    (let peer native)
+    (if (and peer is-native-shown)
+      (let clamped (? Size) (only-if (call min (call max offset 0) (. text length)) (if (!= offset null))))
+      (let rect ([] F64 4))
+      (if (call C:brixGuiTextInputGetCaretRect peer (!= clamped null) (?? clamped 0) rect)
+        (let zoom native-zoom)
+        (let scale (if-expr (> zoom 0) zoom 1))
+        (let content content-bounds)
+        (return
+          (call Rect
+            (block
+              (arg (+ (. content x) native-offset-x (/ ([] rect 0) scale)))
+              (arg (+ (. content y) native-offset-y (/ ([] rect 1) scale)))
+              (arg (/ ([] rect 2) scale))
+              (arg (/ ([] rect 3) scale))
+            )
+          )
+        )
+      )
+    )
+    (let layout (use (call text-geometry-layout)))
+    (let frame (call shown-text-frame layout))
+    (if (== (. text length) 0)
+      (let shift (call (. layout line-offset) 0 (. frame width) $text-alignment))
+      (return (call Rect (+ (. frame x) shift) (. frame y) 0 (. layout height)))
+    )
+    (let target (call min (call max (?? offset selection-start) 0) (. text length)))
+    (let byte-offset (call text-input-byte-offset text target))
+    (let local (call (. layout caret-rect) byte-offset))
+    (let row (call (. layout line-at) byte-offset))
+    (let shift (call (. layout line-offset) row (. frame width) $text-alignment))
+    (return (call Rect (+ (. frame x) shift (. local x)) (+ (. frame y) (. local y)) 0 (. local height)))
+  )
+  (fn-do + offset-at Size
+    (param point Point)
+    (let peer native)
+    (if (and peer is-native-shown (> (. content-bounds width) 0))
+      (let zoom native-zoom)
+      (let scale (if-expr (> zoom 0) zoom 1))
+      (let content content-bounds)
+      (let local-x (* (- (. point x) (. content x) native-offset-x) scale))
+      (let local-y (* (- (. point y) (. content y) native-offset-y) scale))
+      (return (call min (as (call C:brixGuiTextInputGetOffsetAtPoint peer local-x local-y) Size) (. text length)))
+    )
+    (return-if 0 (if (== (. text length) 0)))
+    (blank)
+    (let layout (use (call text-geometry-layout)))
+    (let frame (call shown-text-frame layout))
+    (let y (- (. point y) (. frame y)))
+    (let row (call (. layout line-at) (call (. layout offset-at) (call Point 0 y))))
+    (let shift (call (. layout line-offset) row (. frame width) $text-alignment))
+    (let byte-offset (call (. layout offset-at) (call Point (- (. point x) (. frame x) shift) y)))
+    (return (call min (call text-input-codepoint-offset text byte-offset) (. text length)))
+  )
+  (fn-expr _ text-geometry-layout TextLayout
+    (call text-input-layout request)
+    (where
+      (lazy width (call gui-safe-span (. content-bounds width)))
+      (lazy room (call gui-safe-span (- width (* text-input-text-inset 2))))
+      (lazy font (call Font $font-family $font-size $font-weight))
+      (lazy sample (if-expr (. text length) text " "))
+      (lazy single-line (call TextLayoutRequest sample font (only-if room (if (not fits-text))) (. TextOverflow truncate-tail)))
+      (lazy request (if-expr (and wraps (not fits-text)) (call wrapped-request text width) single-line))
+    )
   )
   (fn-do + set-text-scroll-y _
     (param value Length)
@@ -678,6 +782,22 @@
     )
     (call C:brixGuiTextInputSetPassedKeys (!! native) mask)
   )
+  (fn-expr _ uses-native-undo Bool :get
+    (and (!= target null) (== (as target Pointer) (as this Pointer)))
+    (where
+      (lazy target undo-target)
+    )
+  )
+  (fn-do _ sync-native-undo _
+    (let peer native)
+    (return-if (if (not peer)))
+    (blank)
+    (let uses uses-native-undo)
+    (return-if (if (== native-uses-undo uses)))
+    (blank)
+    (= native-uses-undo uses)
+    (call C:brixGuiTextInputSetUsesNativeUndo peer uses)
+  )
   (fn-do _ sync-native-text-color _
     (return-if (if (not native)))
     (blank)
@@ -733,10 +853,12 @@
     (= native-font font)
     (= native-font-zoom zoom)
     (= native-fitting-height null)
+    (= wrapped-measured-width -1)
     (return true)
   )
   (fn-do _ intrinsic-content-changed _
     (= native-fitting-height null)
+    (= wrapped-measured-width -1)
     (call invalidate-content-size)
   )
   (fn-do _ programmatic-text-changed _
@@ -778,6 +900,10 @@
     (= accepting-native-text false)
     (<- input (call InputEvent text))
     (call schedule-live-edit)
+    (let host window)
+    (if host
+      (call (. (as host Window) sync-undo-state))
+    )
   )
   (fn-do + accept-native-paste _
     (let pasting (call PasteEvent))
@@ -827,6 +953,10 @@
     (= is-dirty false)
     (<- change (call ChangeEvent old-text text))
     (call sync-native-text)
+    (let host window)
+    (if host
+      (call (. (as host Window) sync-undo-state))
+    )
   )
   (fn-do _ schedule-live-edit _
     (let delay live-edit-delay)
@@ -955,10 +1085,39 @@
     (case= (. Key tab)
       1024
     )
+    (case= (. Key backspace)
+      2048
+    )
+    (case= (. Key delete)
+      4096
+    )
     (default
       0
     )
   )
+)
+
+(fn-expr _ text-input-byte-offset Size
+  (param text String)
+  (param offset Size)
+  (. ([] text (..< 0 offset)) size)
+)
+
+(fn-do _ text-input-codepoint-offset Size
+  (param text String)
+  (param byte-offset Size)
+  (let bytes (call byte-view text))
+  (let limit (call min (call max byte-offset 0) (. bytes size)))
+  (let index Size 0)
+  (let count Size 0)
+  (while (< index limit)
+    (let byte ([] bytes index))
+    (if (!= (/and/ byte 0xC0) 0x80)
+      (+= count 1)
+    )
+    (+= index 1)
+  )
+  (return count)
 )
 
 (type + NativeTextInputEventKind (is U32)

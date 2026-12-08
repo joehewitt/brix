@@ -43,6 +43,32 @@
 @class BxGuiStoplightView;
 @class BxGuiPopupHost;
 @class BxGuiQuickLookPanelController;
+@class BxGuiPendingTextInputKey;
+
+@protocol BxGuiKeyForwardingWindow <NSObject>
+
+- (void)forwardUnconsumedKeyEvent:(NSEvent*)event;
+
+@end
+
+@interface BxGuiPendingTextInputKey : NSObject
+
+@property(nonatomic, weak) BxGuiWindowHost* host;
+@property(nonatomic, weak) NSWindow* targetWindow;
+@property(nonatomic, weak) NSResponder* originalResponder;
+@property(nonatomic, weak) NSTextField* originalControl;
+@property(nonatomic, strong) NSEvent* event;
+@property(nonatomic, copy) NSString* charactersIgnoringModifiers;
+@property(nonatomic, assign) uint32_t key;
+@property(nonatomic, assign) uint32_t nativeKeyCode;
+@property(nonatomic, assign) uint64_t modifiers;
+@property(nonatomic, assign) BOOL isRepeat;
+@property(nonatomic, assign) BOOL allowReplay;
+@property(nonatomic, assign) BOOL synchronousPhase;
+@property(nonatomic, assign) BOOL completed;
+@property(nonatomic, assign) BOOL handled;
+
+@end
 
 extern "C" int NSExtensionMain(int argc, const char** argv);
 
@@ -53,7 +79,7 @@ extern "C" int NSExtensionMain(int argc, const char** argv);
 
 @end
 
-@interface BxGuiEventWindow : NSWindow
+@interface BxGuiEventWindow : NSWindow <BxGuiKeyForwardingWindow>
 
 @property(nonatomic, weak) BxGuiWindowHost* guiWindow;
 @property(nonatomic, strong) NSTextView* guiFieldEditor;
@@ -602,6 +628,9 @@ guiSchedulePointerCallback(
     }
 }
 
+static void guiPreparePendingTextInputKey(BxGuiPendingTextInputKey* pending);
+static void guiCompletePendingTextInputKey(BxGuiPendingTextInputKey* pending, bool ranCallback);
+
 struct BxGuiWindowEventCallbackRecord : BxGuiInputCallbackRecord {
     BxGuiWindowEventCallbackRecord(
         BxGuiWindowEventCallback aCallback,
@@ -613,7 +642,8 @@ struct BxGuiWindowEventCallbackRecord : BxGuiInputCallbackRecord {
         uint32_t aNativeKeyCode,
         uint64_t someModifiers,
         bool repeat,
-        const char* someText):
+        const char* someText,
+        BxGuiPendingTextInputKey* aPendingKey = nil):
         BxGuiInputCallbackRecord(aContext, std::move(aStream), std::move(anEvent)),
         callback(aCallback),
         eventKind(anEventKind),
@@ -621,8 +651,14 @@ struct BxGuiWindowEventCallbackRecord : BxGuiInputCallbackRecord {
         nativeKeyCode(aNativeKeyCode),
         modifiers(someModifiers),
         isRepeat(repeat),
-        text(someText ? someText : "")
+        text(someText ? someText : ""),
+        pendingKey(aPendingKey)
     {}
+    ~BxGuiWindowEventCallbackRecord() override {
+        if (pendingKey && !pendingKey.completed) {
+            guiCompletePendingTextInputKey(pendingKey, false);
+        }
+    }
     BxGuiWindowEventCallback callback;
     uint32_t eventKind;
     uint32_t key;
@@ -630,15 +666,21 @@ struct BxGuiWindowEventCallbackRecord : BxGuiInputCallbackRecord {
     uint64_t modifiers;
     bool isRepeat;
     std::string text;
+    BxGuiPendingTextInputKey* pendingKey;
 };
 
 static void
 guiRunWindowEventCallback(void* closure) {
     BxGuiWindowEventCallbackRecord* record =
         static_cast<BxGuiWindowEventCallbackRecord*>(closure);
+    BxGuiPendingTextInputKey* pending = record->pendingKey;
     bool active = record->begin();
+    bool ranCallback = false;
     if ((active || record->eventKind == 6) && !brixProcessTerminationRequested()) {
         record->serviced();
+        if (pending) {
+            guiPreparePendingTextInputKey(pending);
+        }
         record->callback(
             record->context,
             record->eventKind,
@@ -648,6 +690,10 @@ guiRunWindowEventCallback(void* closure) {
             record->isRepeat,
             record->text.c_str()
         );
+        ranCallback = true;
+    }
+    if (pending) {
+        guiCompletePendingTextInputKey(pending, ranCallback);
     }
     guiFinishCallbackTask(record);
 }
@@ -877,6 +923,9 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, assign) void* eventContextRoot;
 @property(nonatomic, assign) BxGuiWindowEventCallback eventCallback;
 @property(nonatomic, strong) NSString* eventText;
+@property(nonatomic, assign) BOOL keyPressHandled;
+@property(nonatomic, strong) BxGuiPendingTextInputKey* textInputKeyInFlight;
+@property(nonatomic, strong) NSMutableArray<BxGuiPendingTextInputKey*>* pendingTextInputKeys;
 @property(nonatomic, assign) void* textActionContext;
 @property(nonatomic, assign) void* textActionContextRoot;
 @property(nonatomic, assign) BxGuiWindowTextActionCallback textActionCallback;
@@ -925,6 +974,9 @@ struct BxGuiCommandShortcut {
 - (BOOL)performDrop:(id<NSDraggingInfo>)info windowPoint:(NSPoint)windowPoint;
 - (void)handleWindowEvent:(NSEvent*)event;
 - (BOOL)handleKeyEvent:(NSEvent*)event;
+- (BOOL)handleKeyEvent:(NSEvent*)event allowReplay:(BOOL)allowReplay;
+- (void)finishDeferredTextInputKey:(BxGuiPendingTextInputKey*)pending;
+- (void)pumpPendingTextInputKeys;
 - (BOOL)matchesCommandShortcut:(NSEvent*)event;
 - (void)handleKeyReleaseEvent:(NSEvent*)event;
 - (void)dispatchPeerKeyEvent:(NSEvent*)event;
@@ -1186,6 +1238,7 @@ guiReceiveMoveNotification(BxGuiWindowHost* guiWindow) {
 @property(nonatomic, assign) uint32_t passedKeys;
 @property(nonatomic, assign) uint32_t maxLength;
 @property(nonatomic, assign) BOOL acceptsNewlines;
+@property(nonatomic, assign) BOOL usesNativeUndo;
 @property(nonatomic, assign) double lineHeight;
 @property(nonatomic, assign) double lineSpacing;
 @property(nonatomic, assign) double textTopInset;
@@ -1210,6 +1263,7 @@ guiReceiveMoveNotification(BxGuiWindowHost* guiWindow) {
 - (void)applyLineMetrics;
 - (void)applyCellLineMetrics;
 - (void)applyTextArea;
+- (void)applyEditorUndo;
 - (void)applyEditorLayout;
 - (NSParagraphStyle*)lineStyle;
 - (void)sendEventKind:(uint32_t)eventKind;
@@ -1258,7 +1312,7 @@ typedef NSTextField<BxGuiTextControl> BxGuiTextControlField;
 
 @end
 
-@interface BxGuiPopupPanel : NSPanel
+@interface BxGuiPopupPanel : NSPanel <BxGuiKeyForwardingWindow>
 
 @property(nonatomic, weak) BxGuiWindowHost* ownerHost;
 @property(nonatomic, strong) NSTextView* guiFieldEditor;
@@ -2021,6 +2075,23 @@ guiWindowPeerPassesScroll(NSWindow* window, NSPoint windowPoint) {
     return guiViewHasPeerFlag(hit, &guiPeerPassesScrollKey);
 }
 
+static bool guiTextControlScrollEditor(BxGuiTextControlField* control, NSEvent* event);
+
+static BxGuiTextControlField*
+guiWindowTextControlAt(NSWindow* window, NSPoint windowPoint) {
+    NSView* content = [window contentView];
+    NSView* frame = [content superview];
+    if (!frame) {
+        return nil;
+    }
+    for (NSView* view = [content hitTest:[frame convertPoint:windowPoint fromView:nil]]; view; view = [view superview]) {
+        if (guiIsTextControl(view)) {
+            return static_cast<BxGuiTextControlField*>(view);
+        }
+    }
+    return nil;
+}
+
 static bool
 guiViewContainsCursorPeer(NSView* view) {
     for (NSView* subview in [view subviews]) {
@@ -2677,6 +2748,16 @@ guiFullScreenFrame(NSScreen* screen) {
     return [super validateMenuItem:item];
 }
 
+- (void)forwardUnconsumedKeyEvent:(NSEvent*)event {
+    BOOL previousInSendEvent = self.inSendEvent;
+    NSEvent* previousSendEvent = self.currentSendEvent;
+    self.inSendEvent = YES;
+    self.currentSendEvent = event;
+    [super sendEvent:event];
+    self.inSendEvent = previousInSendEvent;
+    self.currentSendEvent = previousSendEvent;
+}
+
 - (void)sendEvent:(NSEvent*)event {
     if ([event type] == NSEventTypeFlagsChanged) {
         [self.guiWindow dispatchWindowEventKind:7 key:0 nativeKeyCode:0
@@ -2684,6 +2765,15 @@ guiFullScreenFrame(NSScreen* screen) {
     }
     if ([event type] == NSEventTypeScrollWheel || [event type] == NSEventTypeMagnify) {
         NSPoint windowPoint = [self.guiWindow windowPointForEvent:event];
+        if ([event type] == NSEventTypeScrollWheel) {
+            BxGuiTextControlField* field = guiWindowTextControlAt(self, windowPoint);
+            if (field) {
+                if (!guiTextControlScrollEditor(field, event)) {
+                    [self.guiWindow dispatchPointerEvent:event kind:4];
+                }
+                return;
+            }
+        }
         if ([self.guiWindow isCanvasTargetAtWindowPoint:windowPoint] ||
             ([event type] == NSEventTypeScrollWheel && guiWindowPeerPassesScroll(self, windowPoint))) {
             [self.guiWindow dispatchPointerEvent:event kind:[event type] == NSEventTypeMagnify ? 7 : 4];
@@ -2695,19 +2785,13 @@ guiFullScreenFrame(NSScreen* screen) {
     if (guiIsPointerEventType([event type])) {
         [self.guiWindow handleWindowEvent:event];
     }
-    if ([event type] == NSEventTypeKeyDown && [self.guiWindow handleKeyEvent:event]) {
+    if ([event type] == NSEventTypeKeyDown && [self.guiWindow handleKeyEvent:event allowReplay:YES]) {
         return;
     }
     if ([event type] == NSEventTypeKeyUp) {
         [self.guiWindow handleKeyReleaseEvent:event];
     }
-    BOOL previousInSendEvent = self.inSendEvent;
-    NSEvent* previousSendEvent = self.currentSendEvent;
-    self.inSendEvent = YES;
-    self.currentSendEvent = event;
-    [super sendEvent:event];
-    self.inSendEvent = previousInSendEvent;
-    self.currentSendEvent = previousSendEvent;
+    [self forwardUnconsumedKeyEvent:event];
 }
 
 - (void)selectKeyViewFollowingView:(NSView*)view {
@@ -3465,6 +3549,72 @@ guiPresentCanvas(
 @implementation BxGuiAppHost
 @end
 
+@implementation BxGuiPendingTextInputKey
+@end
+
+static void
+guiPreparePendingTextInputKey(BxGuiPendingTextInputKey* pending) {
+    BxGuiWindowHost* host = pending.host;
+    if (host) {
+        host.keyPressHandled = NO;
+    }
+}
+
+static void
+guiCompletePendingTextInputKey(BxGuiPendingTextInputKey* pending, bool ranCallback) {
+    if (!pending || pending.completed) {
+        return;
+    }
+    BxGuiWindowHost* host = pending.host;
+    BOOL handled = (!ranCallback || !host || host.closed) ? YES : host.keyPressHandled;
+    pending.handled = handled;
+    pending.completed = YES;
+    if (!pending.synchronousPhase && host) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [host finishDeferredTextInputKey:pending];
+        });
+    }
+}
+
+static NSTextField*
+guiTextControlForResponder(NSResponder* responder) {
+    if (guiIsTextControl(responder)) {
+        return static_cast<NSTextField*>(responder);
+    }
+    if ([responder isKindOfClass:[NSTextView class]]) {
+        id delegate = [static_cast<NSTextView*>(responder) delegate];
+        if (guiIsTextControl(delegate)) {
+            return static_cast<NSTextField*>(delegate);
+        }
+    }
+    return nil;
+}
+
+static BOOL
+guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
+    if (!pending) {
+        return NO;
+    }
+    NSWindow* window = pending.targetWindow;
+    NSResponder* responder = pending.originalResponder;
+    NSTextField* control = pending.originalControl;
+    if (!window || !responder || [window firstResponder] != responder) {
+        return NO;
+    }
+    if ([responder isKindOfClass:[NSTextView class]]) {
+        NSTextView* view = static_cast<NSTextView*>(responder);
+        if (!control || [control window] != window ||
+            [control currentEditor] != view || [view delegate] != control) {
+            return NO;
+        }
+        if ([view hasMarkedText]) {
+            return NO;
+        }
+        return YES;
+    }
+    return control != nil && [control window] == window && responder == control;
+}
+
 @implementation BxGuiWindowHost
 
 - (void)beginFrameUpdate {
@@ -3650,6 +3800,8 @@ guiPresentCanvas(
     self.closed = YES;
     self.textInputActive = NO;
     self.markedText = nil;
+    self.textInputKeyInFlight = nil;
+    [self.pendingTextInputKeys removeAllObjects];
     [self closeQuickLookPanel];
     [self closePopups];
     [self finishFrameUpdate];
@@ -4112,11 +4264,196 @@ guiPresentCanvas(
     return NO;
 }
 
+- (void)finishDeferredTextInputKey:(BxGuiPendingTextInputKey*)pending {
+    if (!pending) {
+        return;
+    }
+    if (self.textInputKeyInFlight == pending) {
+        self.textInputKeyInFlight = nil;
+    }
+    if (self.closed) {
+        [self.pendingTextInputKeys removeAllObjects];
+        return;
+    }
+    if (pending.handled) {
+        guiMarkNativeChange(self);
+    } else if (pending.allowReplay && pending.key != 1 &&
+               guiPendingTextInputKeyResponderIsValid(pending)) {
+        NSWindow* targetWindow = pending.targetWindow;
+        if ([targetWindow conformsToProtocol:@protocol(BxGuiKeyForwardingWindow)]) {
+            [static_cast<NSWindow<BxGuiKeyForwardingWindow>*>(targetWindow)
+                forwardUnconsumedKeyEvent:pending.event];
+        }
+    }
+    [self pumpPendingTextInputKeys];
+}
+
+- (void)pumpPendingTextInputKeys {
+    if (self.textInputKeyInFlight) {
+        return;
+    }
+    if (self.closed || !self.eventCallback || !inputStreamState || inputStreamState->canceled) {
+        [self.pendingTextInputKeys removeAllObjects];
+        return;
+    }
+    while (self.pendingTextInputKeys.count > 0) {
+        BxGuiPendingTextInputKey* next = self.pendingTextInputKeys[0];
+        [self.pendingTextInputKeys removeObjectAtIndex:0];
+        BxGuiInputEvent inputEvent(BxGuiInputKind::Barrier, reinterpret_cast<uintptr_t>(self));
+        inputEvent.eventKind = 0;
+        if (inputStreamState->tryMerge(inputEvent)) {
+            continue;
+        }
+        next.synchronousPhase = NO;
+        self.textInputKeyInFlight = next;
+        BxGuiWindowEventCallbackRecord* record = new BxGuiWindowEventCallbackRecord(
+            self.eventCallback,
+            self.eventContext,
+            inputStreamState,
+            std::move(inputEvent),
+            0,
+            next.key,
+            next.nativeKeyCode,
+            next.modifiers,
+            static_cast<bool>(next.isRepeat),
+            [next.charactersIgnoringModifiers UTF8String],
+            next
+        );
+        if (!brixScheduleMainTaskFromNative(guiRunWindowEventCallback, record)) {
+            self.textInputKeyInFlight = nil;
+            next.completed = YES;
+            delete record;
+            [self.pendingTextInputKeys removeAllObjects];
+            return;
+        }
+        return;
+    }
+}
+
+- (BOOL)dispatchTextInputKeyEvent:(NSEvent*)event
+                        responder:(NSResponder*)responder
+                           window:(NSWindow*)targetWindow
+                              key:(uint32_t)key
+                    nativeKeyCode:(uint32_t)nativeKeyCode
+                        modifiers:(uint64_t)modifiers
+                         isRepeat:(BOOL)isRepeat
+                             text:(NSString*)charactersIgnoringModifiers
+                      allowReplay:(BOOL)allowReplay {
+    if (!self.eventCallback || !inputStreamState || inputStreamState->canceled) {
+        return NO;
+    }
+    BxGuiPendingTextInputKey* pending = [[BxGuiPendingTextInputKey alloc] init];
+    pending.host = self;
+    pending.targetWindow = targetWindow;
+    pending.originalResponder = responder;
+    pending.originalControl = guiTextControlForResponder(responder);
+    pending.event = event;
+    pending.charactersIgnoringModifiers = charactersIgnoringModifiers ?: @"";
+    pending.key = key;
+    pending.nativeKeyCode = nativeKeyCode;
+    pending.modifiers = modifiers;
+    pending.isRepeat = isRepeat;
+    pending.allowReplay = allowReplay;
+
+    if (!self.pendingTextInputKeys) {
+        self.pendingTextInputKeys = [NSMutableArray array];
+    }
+    if (self.textInputKeyInFlight || self.pendingTextInputKeys.count > 0) {
+        [self.pendingTextInputKeys addObject:pending];
+        return YES;
+    }
+
+    uint32_t drained = brixDrainMainTaskQueue(
+        kGuiMainQueueTaskBudget,
+        guiDeadlineAfter(kGuiMainQueueNanosecondBudget));
+    if (drained == 1) {
+        guiMainQueueWake(nullptr);
+    }
+    if (self.closed || !self.eventCallback || !inputStreamState || inputStreamState->canceled) {
+        return YES;
+    }
+    if (drained != 0 || inputStreamState->pendingCallbacks > 0 ||
+        self.textInputKeyInFlight || self.pendingTextInputKeys.count > 0) {
+        [self.pendingTextInputKeys addObject:pending];
+        [self pumpPendingTextInputKeys];
+        return YES;
+    }
+
+    NSResponder* currentResponder = [targetWindow firstResponder];
+    NSTextField* currentControl = guiTextControlForResponder(currentResponder);
+    if (currentResponder != responder || currentControl != pending.originalControl) {
+        pending.originalResponder = guiResponderEditsTextInput(currentResponder) ? currentResponder : nil;
+        pending.originalControl = guiTextControlForResponder(pending.originalResponder);
+    }
+
+    BxGuiInputEvent inputEvent(BxGuiInputKind::Barrier, reinterpret_cast<uintptr_t>(self));
+    inputEvent.eventKind = 0;
+    if (inputStreamState->tryMerge(inputEvent)) {
+        return NO;
+    }
+    pending.synchronousPhase = YES;
+    self.textInputKeyInFlight = pending;
+    BxGuiWindowEventCallbackRecord* record = new BxGuiWindowEventCallbackRecord(
+        self.eventCallback,
+        self.eventContext,
+        inputStreamState,
+        std::move(inputEvent),
+        0,
+        key,
+        nativeKeyCode,
+        modifiers,
+        static_cast<bool>(isRepeat),
+        [pending.charactersIgnoringModifiers UTF8String],
+        pending
+    );
+    uint32_t result = brixRunMainTaskFromNativeUntilDeadline(
+        guiRunWindowEventCallback,
+        record,
+        guiDeadlineAfter(kGuiMainQueueNanosecondBudget));
+    if (result == BxMainTaskDeadlineFailed) {
+        self.textInputKeyInFlight = nil;
+        pending.completed = YES;
+        delete record;
+        return NO;
+    }
+    if (pending.completed || result == BxMainTaskDeadlineCompleted) {
+        self.textInputKeyInFlight = nil;
+        BOOL handled = pending.completed ? pending.handled : YES;
+        if (self.pendingTextInputKeys.count > 0) {
+            if (handled) {
+                guiMarkNativeChange(self);
+            } else if (allowReplay && key != 1 && !self.closed &&
+                       guiPendingTextInputKeyResponderIsValid(pending) &&
+                       [targetWindow conformsToProtocol:@protocol(BxGuiKeyForwardingWindow)]) {
+                [static_cast<NSWindow<BxGuiKeyForwardingWindow>*>(targetWindow)
+                    forwardUnconsumedKeyEvent:event];
+            }
+            [self pumpPendingTextInputKeys];
+            return YES;
+        }
+        if (handled) {
+            guiMarkNativeChange(self);
+            return YES;
+        }
+        if (key == 1 || (allowReplay && !guiPendingTextInputKeyResponderIsValid(pending))) {
+            return YES;
+        }
+        return NO;
+    }
+    pending.synchronousPhase = NO;
+    return YES;
+}
+
 - (BOOL)handleKeyEvent:(NSEvent*)event {
+    return [self handleKeyEvent:event allowReplay:NO];
+}
+
+- (BOOL)handleKeyEvent:(NSEvent*)event allowReplay:(BOOL)allowReplay {
     if (!self.eventCallback || self.closed) {
         return NO;
     }
-    NSResponder* responder = [([event window] ?: [self effectiveWindow]) firstResponder];
+    NSWindow* targetWindow = [event window] ?: [self effectiveWindow];
+    NSResponder* responder = [targetWindow firstResponder];
     if (guiResponderPeerOwnsKeys(responder)) {
         return NO;
     }
@@ -4133,6 +4470,22 @@ guiPresentCanvas(
     }
     BOOL canvasFocused = canvas != nil;
     NSString* charactersIgnoringModifiers = [event charactersIgnoringModifiers] ?: @"";
+    if (!canvasFocused && guiResponderEditsTextInput(responder)) {
+        if ([responder isKindOfClass:[NSTextView class]] &&
+            [static_cast<NSTextView*>(responder) hasMarkedText]) {
+            return NO;
+        }
+        self.eventText = charactersIgnoringModifiers;
+        return [self dispatchTextInputKeyEvent:event
+                                     responder:responder
+                                        window:targetWindow
+                                           key:key
+                                 nativeKeyCode:nativeKeyCode
+                                     modifiers:modifiers
+                                      isRepeat:[event isARepeat]
+                                          text:charactersIgnoringModifiers
+                                   allowReplay:allowReplay];
+    }
     BOOL commandDown = (nativeModifiers & NSEventModifierFlagCommand) != 0;
     BOOL interprets = canvasFocused && self.textInputActive;
     std::vector<BxGuiTextAction> actions;
@@ -4740,6 +5093,8 @@ guiPresentCanvas(
 
 @end
 
+static NSEvent* guiCurrentWindowEvent(NSWindow* window);
+
 @implementation BxGuiTextInputHost
 
 - (void)dealloc {
@@ -4764,8 +5119,9 @@ guiPresentCanvas(
     NSRange selection = editor
         ? [editor selectedRange]
         : (self.hasLastSelection ? self.lastSelection : NSMakeRange([text length], 0));
+    NSEvent* currentEvent = guiCurrentWindowEvent([self.control window]) ?: [NSApp currentEvent];
     uint64_t modifiers = eventKind == 2 || eventKind == 6
-        ? guiModifierBits([[NSApp currentEvent] modifierFlags])
+        ? guiModifierBits([currentEvent modifierFlags])
         : 0;
     guiMarkNativeChange(self.guiWindow);
     guiScheduleTextInputCallback(
@@ -4790,6 +5146,7 @@ guiPresentCanvas(
 }
 
 - (void)controlTextDidBeginEditing:(NSNotification*)notification {
+    [self applyEditorUndo];
     [self sendEventKind:3];
 }
 
@@ -4873,7 +5230,20 @@ guiPresentCanvas(
     [storage addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, [storage length])];
 }
 
+- (void)applyEditorUndo {
+    NSText* editor = self.control ? [self.control currentEditor] : nil;
+    if (![editor isKindOfClass:[NSTextView class]]) {
+        return;
+    }
+    NSTextView* view = static_cast<NSTextView*>(editor);
+    [view setAllowsUndo:self.usesNativeUndo];
+    if (!self.usesNativeUndo) {
+        [[view undoManager] removeAllActions];
+    }
+}
+
 - (void)applyEditorLayout {
+    [self applyEditorUndo];
     [self applyLineMetrics];
     [self applyTextArea];
 }
@@ -4910,7 +5280,7 @@ guiPresentCanvas(
 }
 
 - (BOOL)control:(NSControl*)control textView:(NSTextView*)textView doCommandBySelector:(SEL)commandSelector {
-    NSEvent* event = [NSApp currentEvent];
+    NSEvent* event = guiCurrentWindowEvent([control window]) ?: [NSApp currentEvent];
     if (!(self.passedKeys & 4) && [event type] == NSEventTypeKeyDown &&
         ([event modifierFlags] & NSEventModifierFlagCommand) &&
         guiLogicalKeyKind([event keyCode]) == 2) {
@@ -4965,6 +5335,12 @@ guiPresentCanvas(
     if ((commandSelector == @selector(insertTab:) ||
          commandSelector == @selector(insertBacktab:)) &&
         (self.passedKeys & 1024)) {
+        return YES;
+    }
+    if (commandSelector == @selector(deleteBackward:) && (self.passedKeys & 2048)) {
+        return YES;
+    }
+    if (commandSelector == @selector(deleteForward:) && (self.passedKeys & 4096)) {
         return YES;
     }
     return commandSelector == @selector(cancelOperation:);
@@ -5124,6 +5500,7 @@ guiTextControlBecameFirstResponder(BxGuiTextControlField* control, BOOL accepted
     if (!accepted || !host) {
         return;
     }
+    [host applyEditorUndo];
     if (host.appliedFocusSelection) {
         host.appliedFocusSelection = NO;
         return;
@@ -5164,6 +5541,9 @@ guiTextControlScrollEditor(BxGuiTextControlField* control, NSEvent* event) {
     }
     CGFloat delta = [event hasPreciseScrollingDeltas] ? [event scrollingDeltaY] : [event scrollingDeltaY] * 10.0;
     CGFloat y = MIN(limit, MAX(0.0, visible.origin.y - delta));
+    if (fabs(y - visible.origin.y) < 0.5) {
+        return false;
+    }
     [clip scrollToPoint:NSMakePoint(visible.origin.x, y)];
     [control.inputHost captureEditorState];
     return true;
@@ -5178,9 +5558,10 @@ guiTextControlShouldChange(
     NSRange range,
     NSString* string
 ) {
+    NSEvent* currentEvent = guiCurrentWindowEvent([control window]) ?: [NSApp currentEvent];
     if ((control.inputHost.passedKeys & 512) &&
         [string isEqualToString:@" "] &&
-        [[NSApp currentEvent] type] == NSEventTypeKeyDown) {
+        [currentEvent type] == NSEventTypeKeyDown) {
         return NO;
     }
     NSUInteger limit = control.inputHost.maxLength;
@@ -5342,6 +5723,12 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
         return YES;
     }
     if (action == @selector(undo:) || action == @selector(redo:)) {
+        BxGuiTextInputHost* host = guiIsTextControl(control)
+            ? static_cast<id<BxGuiTextControl>>(control).inputHost
+            : nil;
+        if (host && !host.usesNativeUndo) {
+            return NO;
+        }
         NSUndoManager* manager = [editor undoManager];
         BOOL redoes = action == @selector(redo:);
         if (redoes ? [manager canRedo] : [manager canUndo]) {
@@ -5587,16 +5974,19 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 }
 
 - (void)performUndo:(BOOL)redoes {
-    NSUndoManager* manager = [self undoManager];
-    if (redoes ? [manager canRedo] : [manager canUndo]) {
-        if (redoes) {
-            [manager redo];
-        } else {
-            [manager undo];
+    BxGuiTextInputHost* host = [self inputHost];
+    if (!host || host.usesNativeUndo) {
+        NSUndoManager* manager = [self undoManager];
+        if (redoes ? [manager canRedo] : [manager canUndo]) {
+            if (redoes) {
+                [manager redo];
+            } else {
+                [manager undo];
+            }
+            return;
         }
-        return;
     }
-    guiPerformEditKey([[self inputHost] guiWindow], [self window], @"z", 6, redoes);
+    guiPerformEditKey([host guiWindow], [self window], @"z", 6, redoes);
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
@@ -5604,13 +5994,23 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
         return YES;
     }
     if (guiIsUndoAction([item action])) {
+        BxGuiTextInputHost* host = [self inputHost];
         bool redoes = [item action] == @selector(redo:);
-        NSUndoManager* manager = [self undoManager];
-        if (redoes ? [manager canRedo] : [manager canUndo]) {
-            [item setTitle:redoes ? [manager redoMenuItemTitle] : [manager undoMenuItemTitle]];
-            return YES;
+        if (!host || host.usesNativeUndo) {
+            NSUndoManager* manager = [self undoManager];
+            if (redoes ? [manager canRedo] : [manager canUndo]) {
+                [item setTitle:redoes ? [manager redoMenuItemTitle] : [manager undoMenuItemTitle]];
+                return YES;
+            }
+        } else {
+            uint32_t drained = brixDrainMainTaskQueue(
+                kGuiMainQueueTaskBudget,
+                guiDeadlineAfter(kGuiMainQueueNanosecondBudget));
+            if (drained == 1) {
+                guiMainQueueWake(nullptr);
+            }
         }
-        return guiValidateRoutedUndo([[self inputHost] guiWindow], item);
+        return guiValidateRoutedUndo([host guiWindow], item);
     }
     if ([NSTextView instancesRespondToSelector:@selector(validateMenuItem:)]) {
         return [super validateMenuItem:item];
@@ -5770,6 +6170,16 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
     return NO;
 }
 
+- (void)forwardUnconsumedKeyEvent:(NSEvent*)event {
+    BOOL previousInSendEvent = self.inSendEvent;
+    NSEvent* previousSendEvent = self.currentSendEvent;
+    self.inSendEvent = YES;
+    self.currentSendEvent = event;
+    [super sendEvent:event];
+    self.inSendEvent = previousInSendEvent;
+    self.currentSendEvent = previousSendEvent;
+}
+
 - (void)sendEvent:(NSEvent*)event {
     BxGuiWindowHost* owner = self.ownerHost;
     if (!owner || owner.closed) {
@@ -5783,6 +6193,15 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
     }
     if (type == NSEventTypeScrollWheel || type == NSEventTypeMagnify) {
         NSPoint windowPoint = [owner windowPointForEvent:event];
+        if (type == NSEventTypeScrollWheel) {
+            BxGuiTextControlField* field = guiWindowTextControlAt(self, [event locationInWindow]);
+            if (field) {
+                if (!guiTextControlScrollEditor(field, event)) {
+                    [owner dispatchPointerEvent:event kind:4];
+                }
+                return;
+            }
+        }
         if ([owner isCanvasTargetAtWindowPoint:windowPoint] ||
             (type == NSEventTypeScrollWheel && guiWindowPeerPassesScroll(self, [event locationInWindow]))) {
             [owner dispatchPointerEvent:event kind:type == NSEventTypeMagnify ? 7 : 4];
@@ -5794,19 +6213,13 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
     if (guiIsPointerEventType(type)) {
         [owner handleWindowEvent:event];
     }
-    if (type == NSEventTypeKeyDown && [owner handleKeyEvent:event]) {
+    if (type == NSEventTypeKeyDown && [owner handleKeyEvent:event allowReplay:YES]) {
         return;
     }
     if (type == NSEventTypeKeyUp) {
         [owner handleKeyReleaseEvent:event];
     }
-    BOOL previousInSendEvent = self.inSendEvent;
-    NSEvent* previousSendEvent = self.currentSendEvent;
-    self.inSendEvent = YES;
-    self.currentSendEvent = event;
-    [super sendEvent:event];
-    self.inSendEvent = previousInSendEvent;
-    self.currentSendEvent = previousSendEvent;
+    [self forwardUnconsumedKeyEvent:event];
 }
 
 - (void)selectKeyViewFollowingView:(NSView*)view {
@@ -7984,6 +8397,14 @@ brixGuiWindowSetTextActionCallback(
 }
 
 extern "C" void
+brixGuiWindowSetKeyPressHandled(void* ptr, bool handled) {
+    BxGuiWindowHost* guiWindow = getWindow(ptr);
+    if (guiWindow) {
+        guiWindow.keyPressHandled = handled ? YES : NO;
+    }
+}
+
+extern "C" void
 brixGuiWindowSetUndoState(void* ptr, bool canUndo, const char* undoTitle, bool canRedo, const char* redoTitle) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
     if (!guiWindow) {
@@ -9211,6 +9632,161 @@ brixGuiWindowDebugPostMouseClick(void* ptr, double x, double y) {
                                             pressure:type == NSEventTypeLeftMouseDown ? 1.0 : 0.0];
         [NSApp postEvent:event atStart:NO];
     }
+}
+
+extern "C" void
+brixGuiWindowDebugPostScroll(void* ptr, double x, double y, double deltaY) {
+    BxGuiWindowHost* guiWindow = getWindow(ptr);
+    if (!guiWindow || guiWindow.closed || !guiWindow.window) {
+        return;
+    }
+    NSWindow* window = guiWindow.window;
+    NSPoint location = [guiWindow.canvasView convertPoint:NSMakePoint(x, y) toView:nil];
+    NSEvent* moved = [NSEvent mouseEventWithType:NSEventTypeMouseMoved
+                                        location:location
+                                   modifierFlags:0
+                                       timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                    windowNumber:[window windowNumber]
+                                         context:nil
+                                     eventNumber:0
+                                      clickCount:0
+                                        pressure:0];
+    CGEventRef wheel = moved ? CGEventCreateCopy([moved CGEvent]) : nullptr;
+    if (!wheel) {
+        return;
+    }
+    CGEventSetType(wheel, kCGEventScrollWheel);
+    CGEventSetIntegerValueField(wheel, kCGScrollWheelEventIsContinuous, 1);
+    CGEventSetIntegerValueField(wheel, kCGScrollWheelEventPointDeltaAxis1, static_cast<int64_t>(deltaY));
+    CGEventSetDoubleValueField(wheel, kCGScrollWheelEventFixedPtDeltaAxis1, deltaY);
+    NSEvent* event = [NSEvent eventWithCGEvent:wheel];
+    CFRelease(wheel);
+    if (!event) {
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (guiWindow.closed || !guiWindow.window) {
+            return;
+        }
+        [guiWindow.window sendEvent:event];
+    });
+}
+
+static NSEventModifierFlags
+guiNativeModifierFlags(uint64_t modifiers, unsigned short keyCode) {
+    NSEventModifierFlags flags = 0;
+    if (modifiers & 1) flags |= NSEventModifierFlagShift;
+    if (modifiers & 2) flags |= NSEventModifierFlagControl;
+    if (modifiers & 4) flags |= NSEventModifierFlagOption;
+    if (modifiers & 8) flags |= NSEventModifierFlagCommand;
+    if (modifiers & 16) flags |= NSEventModifierFlagCapsLock;
+    if (modifiers & 32) flags |= NSEventModifierFlagFunction;
+    if (keyCode == 123 || keyCode == 124 || keyCode == 125 || keyCode == 126) {
+        flags |= NSEventModifierFlagNumericPad | NSEventModifierFlagFunction;
+    } else if (keyCode == 115 || keyCode == 116 || keyCode == 117 || keyCode == 119 || keyCode == 121) {
+        flags |= NSEventModifierFlagFunction;
+    }
+    return flags;
+}
+
+static NSString*
+guiDebugKeyCharacters(unsigned short keyCode, uint64_t modifiers, const char* characters) {
+    if (characters && characters[0]) {
+        return stringFromUTF8(characters);
+    }
+    unichar ch = 0;
+    switch (keyCode) {
+        case 36:
+        case 76: ch = '\r'; break;
+        case 48: ch = (modifiers & 1) ? 0x19 : '\t'; break;
+        case 51: ch = 0x7f; break;
+        case 53: ch = 0x1b; break;
+        case 115: ch = NSHomeFunctionKey; break;
+        case 116: ch = NSPageUpFunctionKey; break;
+        case 117: ch = NSDeleteFunctionKey; break;
+        case 119: ch = NSEndFunctionKey; break;
+        case 121: ch = NSPageDownFunctionKey; break;
+        case 123: ch = NSLeftArrowFunctionKey; break;
+        case 124: ch = NSRightArrowFunctionKey; break;
+        case 125: ch = NSDownArrowFunctionKey; break;
+        case 126: ch = NSUpArrowFunctionKey; break;
+        default: return @"";
+    }
+    return [NSString stringWithCharacters:&ch length:1];
+}
+
+extern "C" void
+brixGuiWindowDebugPostKey(void* ptr, uint32_t nativeKeyCode, uint64_t modifiers, const char* characters) {
+    BxGuiWindowHost* guiWindow = getWindow(ptr);
+    if (!guiWindow || guiWindow.closed || !guiWindow.window) {
+        return;
+    }
+    unsigned short keyCode = static_cast<unsigned short>(nativeKeyCode);
+    NSEventModifierFlags flags = guiNativeModifierFlags(modifiers, keyCode);
+    NSString* chars = guiDebugKeyCharacters(keyCode, modifiers, characters);
+    NSString* unmod = (modifiers & 1) && [chars length] == 1 ? [chars uppercaseString] : chars;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (guiWindow.closed || !guiWindow.window) {
+            return;
+        }
+        NSWindow* window = [guiWindow effectiveWindow];
+        if (!window) {
+            return;
+        }
+        NSTimeInterval now = [[NSProcessInfo processInfo] systemUptime];
+        NSEvent* press = [NSEvent keyEventWithType:NSEventTypeKeyDown
+                                          location:NSZeroPoint
+                                     modifierFlags:flags
+                                         timestamp:now
+                                      windowNumber:[window windowNumber]
+                                           context:nil
+                                        characters:chars
+                       charactersIgnoringModifiers:unmod
+                                         isARepeat:NO
+                                           keyCode:keyCode];
+        NSEvent* release = [NSEvent keyEventWithType:NSEventTypeKeyUp
+                                            location:NSZeroPoint
+                                       modifierFlags:flags
+                                           timestamp:now
+                                        windowNumber:[window windowNumber]
+                                             context:nil
+                                          characters:chars
+                         charactersIgnoringModifiers:unmod
+                                           isARepeat:NO
+                                             keyCode:keyCode];
+        if (!(flags & NSEventModifierFlagCommand) || ![window performKeyEquivalent:press]) {
+            [window sendEvent:press];
+        }
+        [window sendEvent:release];
+    });
+}
+
+extern "C" bool
+brixGuiWindowDebugPerformUndoMenu(void* ptr, bool redoes) {
+    BxGuiWindowHost* guiWindow = getWindow(ptr);
+    if (!guiWindow || guiWindow.closed || !guiWindow.window) {
+        return false;
+    }
+    NSWindow* window = [guiWindow effectiveWindow];
+    NSResponder* responder = [window firstResponder];
+    SEL action = redoes ? @selector(redo:) : @selector(undo:);
+    NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:redoes ? @"Redo" : @"Undo"
+                                                  action:action
+                                           keyEquivalent:redoes ? @"Z" : @"z"];
+    for (NSResponder* cursor = responder; cursor; cursor = [cursor nextResponder]) {
+        if ([cursor respondsToSelector:action]) {
+            BOOL enabled = YES;
+            if ([cursor respondsToSelector:@selector(validateMenuItem:)]) {
+                enabled = [static_cast<id>(cursor) validateMenuItem:item];
+            }
+            if (!enabled) {
+                return false;
+            }
+            [NSApp sendAction:action to:cursor from:item];
+            return true;
+        }
+    }
+    return false;
 }
 
 static std::atomic<uint64_t> guiMainLoopProbeSentNanoseconds{0};
@@ -11309,6 +11885,7 @@ brixGuiTextInputCreate(
     BxGuiTextInputHost* input = [[BxGuiTextInputHost alloc] init];
     input.guiWindow = guiWindow;
     input.selectsAllOnFocus = YES;
+    input.usesNativeUndo = YES;
     BxGuiTextControlField* control = guiMakeTextControl(input, frame, false);
     [control setStringValue:stringFromUTF8(text)];
     [control setPlaceholderString:stringFromUTF8(placeholder)];
@@ -12013,10 +12590,23 @@ brixGuiTextInputSyncText(void* ptr, const char* text) {
     input.hasLastScrollY = NO;
 }
 
+extern "C" void
+brixGuiTextInputSetUsesNativeUndo(void* ptr, bool usesNativeUndo) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input) {
+        return;
+    }
+    input.usesNativeUndo = usesNativeUndo ? YES : NO;
+    [input applyEditorUndo];
+}
+
 extern "C" bool
 brixGuiTextInputCanUndo(void* ptr, bool redoes) {
     BxGuiTextInputHost* input = getTextInput(ptr);
-    NSText* editor = input && input.control ? [input.control currentEditor] : nil;
+    if (!input || !input.usesNativeUndo || !input.control) {
+        return false;
+    }
+    NSText* editor = [input.control currentEditor];
     NSUndoManager* manager = [editor undoManager];
     return manager && (redoes ? [manager canRedo] : [manager canUndo]);
 }
@@ -12024,7 +12614,10 @@ brixGuiTextInputCanUndo(void* ptr, bool redoes) {
 extern "C" void
 brixGuiTextInputUndo(void* ptr, bool redoes) {
     BxGuiTextInputHost* input = getTextInput(ptr);
-    NSText* editor = input && input.control ? [input.control currentEditor] : nil;
+    if (!input || !input.usesNativeUndo || !input.control) {
+        return;
+    }
+    NSText* editor = [input.control currentEditor];
     NSUndoManager* manager = [editor undoManager];
     if (redoes ? [manager canRedo] : [manager canUndo]) {
         if (redoes) {
@@ -12124,6 +12717,324 @@ guiTextInputTextOrigin(BxGuiTextInputHost* input) {
     NSRect title = [[control cell] titleRectForBounds:bounds];
     CGFloat top = [control isFlipped] ? NSMinY(title) : NSHeight(bounds) - NSMaxY(title);
     return NSMakePoint(NSMinX(title) + 2.0, top + input.textTopInset + [font ascender]);
+}
+
+static NSUInteger
+guiUTF16IndexFromCodepoint(NSString* text, uint32_t codepointOffset) {
+    NSString* value = text ?: @"";
+    NSUInteger utf16Length = [value length];
+    NSUInteger index = 0;
+    uint32_t seen = 0;
+    while (index < utf16Length && seen < codepointOffset) {
+        unichar ch = [value characterAtIndex:index];
+        if (ch >= 0xD800 && ch <= 0xDBFF && index + 1 < utf16Length) {
+            unichar next = [value characterAtIndex:index + 1];
+            if (next >= 0xDC00 && next <= 0xDFFF) {
+                index += 2;
+                seen += 1;
+                continue;
+            }
+        }
+        index += 1;
+        seen += 1;
+    }
+    return index;
+}
+
+static bool
+guiIsLineBreakChar(unichar ch) {
+    return ch == '\n' || ch == '\r' || ch == 0x2028 || ch == 0x2029;
+}
+
+static NSRect
+guiLayoutManagerCaretRect(
+    NSLayoutManager* layoutManager,
+    NSTextContainer* container,
+    NSString* text,
+    NSFont* font,
+    NSUInteger charIndex,
+    BOOL upstreamAffinity
+) {
+    NSUInteger length = [text length];
+    NSUInteger clamped = MIN(charIndex, length);
+    NSUInteger glyphCount = [layoutManager numberOfGlyphs];
+    NSRect extraRect = [layoutManager extraLineFragmentRect];
+    BOOL hasExtra = extraRect.size.height > 0;
+    CGFloat fallbackHeight = font ? [layoutManager defaultLineHeightForFont:font] : 16.0;
+
+    if (glyphCount == 0) {
+        if (hasExtra) {
+            NSRect used = [layoutManager extraLineFragmentUsedRect];
+            CGFloat x = used.size.height > 0
+                ? used.origin.x
+                : extraRect.origin.x + [container lineFragmentPadding];
+            return NSMakeRect(x, extraRect.origin.y, 0.0, extraRect.size.height);
+        }
+        return NSMakeRect([container lineFragmentPadding], 0.0, 0.0, fallbackHeight);
+    }
+
+    if (clamped == length && hasExtra) {
+        NSRect used = [layoutManager extraLineFragmentUsedRect];
+        CGFloat x = used.size.height > 0
+            ? used.origin.x
+            : extraRect.origin.x + [container lineFragmentPadding];
+        return NSMakeRect(x, extraRect.origin.y, 0.0, extraRect.size.height);
+    }
+
+    if (upstreamAffinity && clamped > 0 && clamped < length &&
+        !guiIsLineBreakChar([text characterAtIndex:clamped - 1])) {
+        NSUInteger glyphIndex = [layoutManager glyphIndexForCharacterAtIndex:clamped];
+        if (glyphIndex < glyphCount && glyphIndex > 0) {
+            NSRange lineRange;
+            [layoutManager lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:&lineRange];
+            if (glyphIndex == lineRange.location) {
+                NSUInteger prevGlyph = glyphIndex - 1;
+                NSRect prevLine = [layoutManager lineFragmentRectForGlyphAtIndex:prevGlyph effectiveRange:nullptr];
+                NSUInteger prevChar = [layoutManager characterIndexForGlyphAtIndex:prevGlyph];
+                NSRange prevCluster = [text rangeOfComposedCharacterSequenceAtIndex:prevChar];
+                NSUInteger prevRectCount = 0;
+                NSRectArray prevRects = [layoutManager rectArrayForCharacterRange:prevCluster
+                                                    withinSelectedCharacterRange:NSMakeRange(NSNotFound, 0)
+                                                                 inTextContainer:container
+                                                                       rectCount:&prevRectCount];
+                if (prevRectCount > 0) {
+                    NSRect prevCharRect = prevRects[0];
+                    NSUInteger startCount = 0;
+                    NSRectArray startRects = [layoutManager rectArrayForCharacterRange:NSMakeRange(prevCluster.location, 0)
+                                                          withinSelectedCharacterRange:NSMakeRange(prevCluster.location, 0)
+                                                                       inTextContainer:container
+                                                                             rectCount:&startCount];
+                    BOOL rtl = startCount > 0 &&
+                        fabs(startRects[0].origin.x - NSMaxX(prevCharRect)) <
+                        fabs(startRects[0].origin.x - NSMinX(prevCharRect));
+                    CGFloat x = rtl ? NSMinX(prevCharRect) : NSMaxX(prevCharRect);
+                    return NSMakeRect(x, prevLine.origin.y, 0.0, prevLine.size.height);
+                }
+                NSRect prevUsed = [layoutManager lineFragmentUsedRectForGlyphAtIndex:prevGlyph effectiveRange:nullptr];
+                return NSMakeRect(NSMaxX(prevUsed), prevLine.origin.y, 0.0, prevLine.size.height);
+            }
+        }
+    }
+
+    NSUInteger rectCount = 0;
+    NSRectArray rects = [layoutManager rectArrayForCharacterRange:NSMakeRange(clamped, 0)
+                                    withinSelectedCharacterRange:NSMakeRange(clamped, 0)
+                                                 inTextContainer:container
+                                                       rectCount:&rectCount];
+    if (rectCount > 0) {
+        NSRect caret = rects[0];
+        return NSMakeRect(caret.origin.x, caret.origin.y, 0.0, caret.size.height);
+    }
+
+    NSUInteger lastGlyph = glyphCount - 1;
+    NSRect lineRect = [layoutManager lineFragmentRectForGlyphAtIndex:lastGlyph effectiveRange:nullptr];
+    NSRect usedRect = [layoutManager lineFragmentUsedRectForGlyphAtIndex:lastGlyph effectiveRange:nullptr];
+    return NSMakeRect(NSMaxX(usedRect), lineRect.origin.y, 0.0, lineRect.size.height);
+}
+
+static uint32_t
+guiLayoutManagerOffsetAtPoint(
+    NSLayoutManager* layoutManager,
+    NSTextContainer* container,
+    NSString* text,
+    NSPoint point
+) {
+    NSUInteger length = [text length];
+    NSUInteger glyphCount = [layoutManager numberOfGlyphs];
+    if (length == 0 || glyphCount == 0) {
+        return 0;
+    }
+    NSRect extraRect = [layoutManager extraLineFragmentRect];
+    if (extraRect.size.height > 0 && point.y >= NSMinY(extraRect)) {
+        return guiCodepointCount(text, length);
+    }
+    CGFloat fraction = 0.0;
+    NSUInteger charIndex = [layoutManager characterIndexForPoint:point
+                                                 inTextContainer:container
+                        fractionOfDistanceBetweenInsertionPoints:&fraction];
+    if (charIndex >= length) {
+        return guiCodepointCount(text, length);
+    }
+    NSRange charRange = [text rangeOfComposedCharacterSequenceAtIndex:charIndex];
+    if (charRange.location < length && guiIsLineBreakChar([text characterAtIndex:charRange.location])) {
+        return guiCodepointCount(text, charRange.location);
+    }
+    NSUInteger resultIndex = charRange.location;
+    if (fraction >= 0.5) {
+        NSUInteger nextIndex = NSMaxRange(charRange);
+        NSUInteger glyphIndex = [layoutManager glyphIndexForCharacterAtIndex:charRange.location];
+        BOOL atSoftWrapEnd = NO;
+        if (glyphIndex < glyphCount) {
+            NSRange lineGlyphRange;
+            [layoutManager lineFragmentRectForGlyphAtIndex:glyphIndex effectiveRange:&lineGlyphRange];
+            NSRange lineCharRange = [layoutManager characterRangeForGlyphRange:lineGlyphRange actualGlyphRange:nullptr];
+            atSoftWrapEnd = nextIndex == NSMaxRange(lineCharRange) && nextIndex < length;
+        }
+        if (!atSoftWrapEnd) {
+            resultIndex = nextIndex;
+        }
+    }
+    return guiCodepointCount(text, MIN(resultIndex, length));
+}
+
+static NSLayoutManager*
+guiBuildUnfocusedLayout(
+    BxGuiTextInputHost* input,
+    NSTextStorage** outStorage,
+    NSTextContainer** outContainer,
+    NSString** outText,
+    NSFont** outFont,
+    NSPoint* outOrigin
+) {
+    NSTextField* control = input.control;
+    NSRect bounds = [control bounds];
+    if (NSWidth(bounds) <= 0 || NSHeight(bounds) <= 0) {
+        return nil;
+    }
+    NSRect title = [[control cell] titleRectForBounds:bounds];
+    BOOL wraps = [[control cell] wraps];
+    NSFont* font = [control font] ?: [NSFont systemFontOfSize:[NSFont systemFontSize]];
+    NSParagraphStyle* style = [input lineStyle];
+    if (!style) {
+        NSMutableParagraphStyle* fallback = [[NSParagraphStyle defaultParagraphStyle] mutableCopy];
+        [fallback setAlignment:[control alignment]];
+        [fallback setLineBreakMode:[control lineBreakMode]];
+        style = fallback;
+    }
+    NSString* text = [control stringValue] ?: @"";
+    NSTextStorage* storage = [[NSTextStorage alloc] initWithString:text
+                                                        attributes:@{
+                                                            NSFontAttributeName: font,
+                                                            NSParagraphStyleAttributeName: style
+                                                        }];
+    NSLayoutManager* layoutManager = [[NSLayoutManager alloc] init];
+    CGFloat containerWidth = wraps ? MAX(NSWidth(title), 1.0) : CGFLOAT_MAX;
+    NSTextContainer* container = [[NSTextContainer alloc] initWithSize:NSMakeSize(containerWidth, CGFLOAT_MAX)];
+    [container setLineFragmentPadding:2.0];
+    [layoutManager addTextContainer:container];
+    [storage addLayoutManager:layoutManager];
+    [layoutManager ensureLayoutForTextContainer:container];
+    CGFloat top = [control isFlipped] ? NSMinY(title) : NSHeight(bounds) - NSMaxY(title);
+    if (outStorage) *outStorage = storage;
+    if (outContainer) *outContainer = container;
+    if (outText) *outText = text;
+    if (outFont) *outFont = font;
+    if (outOrigin) *outOrigin = NSMakePoint(NSMinX(title), top + input.textTopInset);
+    return layoutManager;
+}
+
+extern "C" bool
+brixGuiTextInputGetCaretRect(
+    void* ptr,
+    bool hasOffset,
+    uint32_t offset,
+    double* outRect
+) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control || !outRect) {
+        return false;
+    }
+    NSTextField* control = input.control;
+    NSRect bounds = [control bounds];
+    NSText* editor = [control currentEditor];
+    NSRect rectInControl = NSZeroRect;
+    if ([editor isKindOfClass:[NSTextView class]]) {
+        NSTextView* view = static_cast<NSTextView*>(editor);
+        NSLayoutManager* layoutManager = [view layoutManager];
+        NSTextContainer* container = [view textContainer];
+        if (!layoutManager || !container) {
+            return false;
+        }
+        [layoutManager ensureLayoutForTextContainer:container];
+        NSString* text = [view string] ?: @"";
+        NSUInteger charIndex = hasOffset
+            ? guiUTF16IndexFromCodepoint(text, offset)
+            : [view selectedRange].location;
+        BOOL upstream = !hasOffset && [view selectionAffinity] == NSSelectionAffinityUpstream;
+        NSRect caret = guiLayoutManagerCaretRect(
+            layoutManager, container, text, [control font], charIndex, upstream);
+        NSPoint origin = [view textContainerOrigin];
+        NSRect rectInView = NSMakeRect(
+            origin.x + caret.origin.x,
+            origin.y + caret.origin.y,
+            caret.size.width,
+            caret.size.height
+        );
+        rectInControl = [control convertRect:rectInView fromView:view];
+        if (![control isFlipped]) {
+            rectInControl.origin.y = NSHeight(bounds) - NSMaxY(rectInControl);
+        }
+    } else {
+        NSTextStorage* storage = nil;
+        NSTextContainer* container = nil;
+        NSString* text = nil;
+        NSFont* font = nil;
+        NSPoint origin = NSZeroPoint;
+        NSLayoutManager* layoutManager = guiBuildUnfocusedLayout(
+            input, &storage, &container, &text, &font, &origin);
+        if (!layoutManager) {
+            return false;
+        }
+        NSUInteger charIndex = hasOffset
+            ? guiUTF16IndexFromCodepoint(text, offset)
+            : MIN(guiTextInputCurrentRange(input, nullptr).location, [text length]);
+        NSRect caret = guiLayoutManagerCaretRect(layoutManager, container, text, font, charIndex, NO);
+        rectInControl = NSMakeRect(
+            origin.x + caret.origin.x,
+            origin.y + caret.origin.y,
+            caret.size.width,
+            caret.size.height
+        );
+    }
+    outRect[0] = static_cast<double>(rectInControl.origin.x);
+    outRect[1] = static_cast<double>(rectInControl.origin.y);
+    outRect[2] = static_cast<double>(rectInControl.size.width);
+    outRect[3] = static_cast<double>(rectInControl.size.height);
+    return true;
+}
+
+extern "C" uint32_t
+brixGuiTextInputGetOffsetAtPoint(void* ptr, double x, double y) {
+    BxGuiTextInputHost* input = getTextInput(ptr);
+    if (!input || !input.control) {
+        return 0;
+    }
+    NSTextField* control = input.control;
+    NSRect bounds = [control bounds];
+    NSText* editor = [control currentEditor];
+    if ([editor isKindOfClass:[NSTextView class]]) {
+        NSTextView* view = static_cast<NSTextView*>(editor);
+        NSLayoutManager* layoutManager = [view layoutManager];
+        NSTextContainer* container = [view textContainer];
+        if (!layoutManager || !container) {
+            return 0;
+        }
+        [layoutManager ensureLayoutForTextContainer:container];
+        NSString* text = [view string] ?: @"";
+        NSPoint controlPoint = NSMakePoint(
+            static_cast<CGFloat>(x),
+            [control isFlipped] ? static_cast<CGFloat>(y) : NSHeight(bounds) - static_cast<CGFloat>(y)
+        );
+        NSPoint viewPoint = [view convertPoint:controlPoint fromView:control];
+        NSPoint origin = [view textContainerOrigin];
+        NSPoint containerPoint = NSMakePoint(viewPoint.x - origin.x, viewPoint.y - origin.y);
+        return guiLayoutManagerOffsetAtPoint(layoutManager, container, text, containerPoint);
+    }
+    NSTextStorage* storage = nil;
+    NSTextContainer* container = nil;
+    NSString* text = nil;
+    NSFont* font = nil;
+    NSPoint origin = NSZeroPoint;
+    NSLayoutManager* layoutManager = guiBuildUnfocusedLayout(
+        input, &storage, &container, &text, &font, &origin);
+    if (!layoutManager) {
+        return 0;
+    }
+    NSPoint containerPoint = NSMakePoint(
+        static_cast<CGFloat>(x) - origin.x,
+        static_cast<CGFloat>(y) - origin.y
+    );
+    return guiLayoutManagerOffsetAtPoint(layoutManager, container, text, containerPoint);
 }
 
 extern "C" double
