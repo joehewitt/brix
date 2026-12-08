@@ -67,11 +67,6 @@
       (= align-y (. Alignment end))
       (= focus-group true)
       (<> ChatComposerColumn (id: column) (• chat-composer-column)
-        (<> ChatComposerBeside (• chat-composer-beside) (• flex-row)
-          (+<> Box (id: beside-leading) (• flex-row) (• items-center)
-            (<> ChatComposerVacancy)
-          )
-        )
         (<> ChatComposerField (id: field-box) (• chat-composer-field) (• flex-col) (• px 8)
           (<> ChatMentionPopup (id: mention-popup)
             (<> ChatMentionList
@@ -175,12 +170,6 @@
               (= is-busy (and #is-busy (not #is-queueing)))
               (= is-idle (and (not #is-busy) (not #has-draft)))
             )
-          )
-        )
-        (<> ChatComposerBeside (• chat-composer-beside) (• flex-row)
-          (= is-trailing true)
-          (+<> Box (id: beside-trailing) (• flex-row) (• items-center)
-            (<> ChatComposerVacancy)
           )
         )
         (<> ChatComposerPass (• chat-composer-below) (• flex-row)
@@ -599,10 +588,6 @@
 
 (type _ ChatComposerVacancy (is Box))
 
-(type _ ChatComposerBeside (is ChatComposerPass)
-  (prop + is-trailing _ (= false))
-)
-
 (type _ ChatComposerColumn (is ChatComposerPass)
   (rule This
     (= layout (call ChatComposerLayout))
@@ -611,19 +596,13 @@
     (param available-width Length)
     (let room (call max 0.0 (- available-width (. margin-edges horizontal) (. border-edges horizontal) (. padding-edges horizontal))))
     (let parts (call chat-composer-parts this))
-    (let lead (call chat-composer-natural (. parts lead)))
-    (let trail (call chat-composer-natural (. parts trail)))
-    (let span (call chat-composer-span room (. lead width) (. trail width)))
-    (let field (call chat-composer-fitted (. parts field) span))
-    (let rise (call max (. field height) (call max (. lead height) (. trail height))))
-    (return (+ (. margin-edges top) (. border-edges top) (. padding-edges top) rise (- (/ (. field height) 2))))
+    (let field (call chat-composer-fitted (. parts field) (call chat-composer-span room)))
+    (return (+ (. margin-edges top) (. border-edges top) (. padding-edges top) (/ (. field height) 2)))
   )
 )
 
 (type _ ChatComposerParts
-  (prop + lead (? Box) (= null))
   (prop + field (? Box) (= null))
-  (prop + trail (? Box) (= null))
   (prop + below (? Box) (= null))
 )
 
@@ -631,17 +610,11 @@
   (fn-expr + measure-content Dimensions
     (param box Box)
     (param query MeasureQuery)
-    (call Dimensions width (+ (call max field-height (call max lead-height trail-height)) below-height))
+    (call Dimensions span (+ field-height below-height))
     (where
       (lazy parts (call chat-composer-parts box))
-      (lazy lead (call chat-composer-natural (. parts lead)))
-      (lazy trail (call chat-composer-natural (. parts trail)))
-      (lazy room (?? (. query inline available) (+ (. lead width) chat-composer-field-width (. trail width))))
-      (lazy width (call min room (+ (. lead width) chat-composer-field-width (. trail width))))
-      (lazy span (call chat-composer-span room (. lead width) (. trail width)))
+      (lazy span (call chat-composer-span (?? (. query inline available) chat-composer-field-width)))
       (lazy field-height (. (call chat-composer-fitted (. parts field) span) height))
-      (lazy lead-height (. lead height))
-      (lazy trail-height (. trail height))
       (lazy below-height (. (call chat-composer-fitted (. parts below) span) height))
     )
   )
@@ -650,17 +623,11 @@
     (param hint LayoutArrangeHint (= (. LayoutArrangeHint full)))
     (let content (. box content-bounds))
     (let parts (call chat-composer-parts box))
-    (let lead (call chat-composer-natural (. parts lead)))
-    (let trail (call chat-composer-natural (. parts trail)))
-    (let room (. content width))
-    (let span (call chat-composer-span room (. lead width) (. trail width)))
-    (let left (+ (. content x) (call chat-composer-left room span (. lead width) (. trail width))))
+    (let span (call chat-composer-span (. content width)))
+    (let left (+ (. content x) (/ (- (. content width) span) 2)))
     (let field (call chat-composer-fitted (. parts field) span))
-    (let rise (call max (. field height) (call max (. lead height) (. trail height))))
-    (let floor (+ (. content y) rise))
-    (call (?. (. parts field) arrange-outer-bounds) (call Rect left (- floor (. field height)) span (. field height)))
-    (call (?. (. parts lead) arrange-outer-bounds) (call Rect (- left (. lead width)) (- floor (. lead height)) (. lead width) (. lead height)))
-    (call (?. (. parts trail) arrange-outer-bounds) (call Rect (+ left span) (- floor (. trail height)) (. trail width) (. trail height)))
+    (let floor (+ (. content y) (. field height)))
+    (call (?. (. parts field) arrange-outer-bounds) (call Rect left (. content y) span (. field height)))
     (let below (call chat-composer-fitted (. parts below) span))
     (call (?. (. parts below) arrange-outer-bounds) (call Rect left floor span (. below height)))
     (if (== hint (. LayoutArrangeHint children-only))
@@ -675,14 +642,6 @@
   (for (in child (call RenderedChildCursor box))
     (if (and (. child is-displayed) (call (. child participates-in-parent-layout) box))
       (match child
-        (case (: beside ChatComposerBeside)
-          (if (. beside is-trailing)
-            (= (. parts trail) beside)
-            (else
-              (= (. parts lead) beside)
-            )
-          )
-        )
         (case (: field ChatComposerField)
           (= (. parts field) field)
         )
@@ -695,11 +654,6 @@
   (return parts)
 )
 
-(fn-expr _ chat-composer-natural Dimensions
-  (param child (? Box))
-  (if-expr (not child) (call Dimensions 0 0) (. (call (. child flow-measure) (call MeasureQuery (call fit-axis-query) (call fit-axis-query))) outer-size))
-)
-
 (fn-expr _ chat-composer-fitted Dimensions
   (param child (? Box))
   (param width Length)
@@ -708,17 +662,7 @@
 
 (fn-expr _ chat-composer-span Length
   (param room Length)
-  (param lead Length)
-  (param trail Length)
-  (call max 0.0 (call min chat-composer-field-width (- room lead trail)))
-)
-
-(fn-expr _ chat-composer-left Length
-  (param room Length)
-  (param span Length)
-  (param lead Length)
-  (param trail Length)
-  (call max lead (call min (- room trail span) (/ (- room span) 2)))
+  (call max 0.0 (call min chat-composer-field-width room))
 )
 
 (fn-do _ chat-composer-slot-holds Bool
