@@ -40,10 +40,17 @@
     (param directory _)
     (param git-dir _)
     (param common-dir _)
+    (let is-watching false)
+    (finally
+      (if (not is-watching)
+        (call close)
+      )
+    )
     (call watch directory)
     (if (== (call git-watch-inner common-dir directory) null)
       (call watch common-dir)
     )
+    (= is-watching true)
   )
   (fn-do + refresh-ignored _
     (let listed (catch (call git-worktrees directory)))
@@ -68,10 +75,10 @@
   (fn-do _ watch _
     (param root String)
     (let stream (call (. (call Path root 0) watch) true))
+    (+= streams stream)
     (for (on event stream)
       (call note event)
     )
-    (+= streams stream)
   )
   (fn-do _ note _
     (param event PathWatchEvent)
