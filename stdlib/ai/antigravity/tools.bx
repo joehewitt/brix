@@ -26,6 +26,15 @@
       (case= "search_web"
         (str "Search " (?? (call ai-argument arguments "query") "the web"))
       )
+      (case? (and mcp-server mcp-tool)
+        (str mcp-server ": " mcp-tool)
+      )
+      (case= "call_mcp_tool"
+        (?? (call antigravity-mcp-call-title arguments) fallback-title it)
+      )
+      (case? (or (== it "list_resources") (== it "read_resource"))
+        (?? (call antigravity-mcp-resource-title it arguments) fallback-title it)
+      )
       (case? (call (. it starts-with) "mcp_")
         (call cli-mcp-title it "_")
       )
@@ -41,6 +50,9 @@
     (lazy arguments (. call arguments))
     (lazy summary (call cli-first-line (call ai-argument arguments "toolSummary")))
     (lazy title (call cli-first-line (call ai-argument arguments antigravity-title-field)))
+    (lazy fallback-title (only-if title (if (and title (> (. title length) 0)))))
+    (lazy mcp-server (call antigravity-nonempty-argument arguments antigravity-mcp-server-field))
+    (lazy mcp-tool (call antigravity-nonempty-argument arguments antigravity-mcp-tool-field))
   )
 )
 
@@ -86,10 +98,55 @@
     (call ai-argument arguments "path")
     (call ai-argument arguments "query")
     (call ai-argument arguments "url")
+    (call ai-argument arguments "Uri")
+    (call ai-argument arguments "uri")
     (call ai-argument arguments antigravity-title-field)
   )
   (where
     (lazy arguments (. call arguments))
+  )
+)
+
+(fn-expr _ antigravity-nonempty-argument (? String)
+  (param arguments JSON)
+  (param key String)
+  (only-if value (if (and value (> (. value length) 0))))
+  (where
+    (lazy value (call ai-argument arguments key))
+  )
+)
+
+(fn-expr _ antigravity-mcp-call-title (? String)
+  (param arguments JSON)
+  (case? (or (call antigravity-non-mcp-kind (call ai-argument arguments antigravity-kind-field)) (call antigravity-non-mcp-input arguments))
+    null
+  )
+  (case? (and server tool)
+    (str server ": " tool)
+  )
+  (case? tool
+    tool
+  )
+  (default
+    null
+  )
+  (where
+    (lazy server (call antigravity-mcp-input-server arguments))
+    (lazy tool (call antigravity-mcp-input-tool arguments))
+  )
+)
+
+(fn-expr _ antigravity-mcp-resource-title (? String)
+  (param name String)
+  (param arguments JSON)
+  (case? (or (call antigravity-non-mcp-kind (call ai-argument arguments antigravity-kind-field)) (call antigravity-non-mcp-input arguments))
+    null
+  )
+  (default
+    (only-if (str server ": " name) (if server))
+  )
+  (where
+    (lazy server (call antigravity-mcp-input-server arguments))
   )
 )
 

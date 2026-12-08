@@ -496,8 +496,8 @@
     (for (in state (call (. decoder take-open-backgroundable)))
       (if (not (has background-tools (. state id)))
         (= ([] background-tools (. state id)) true)
-        (let title (?? (call antigravity-tool-title (. state call-part)) (. state name)))
-        (let kind (?? (. state kind) (. state name)))
+        (let title (?? (call antigravity-tool-title (. state call-part)) (. state display-name)))
+        (let kind (?? (. state kind) (. state display-name)))
         (call (. provider tool-tasks add) (call AIToolTask (. state id) (. state id) kind title true))
       )
     )
@@ -546,8 +546,15 @@
   )
   (fn-do _ recorded-parts (list AIMessagePart)
     (param call AIToolCallPart)
+    (param target (? AntigravityMCPTarget))
     (let parts (call (of List AIMessagePart)))
-    (let outcome (call (?. host take) (. call tool-name)))
+    (let hosted-name
+      (if-expr target
+        (only-if (str "mcp_" antigravity-tool-server "_" (. target tool)) (if (== (. target server) antigravity-tool-server)))
+        (. call tool-name)
+      )
+    )
+    (let outcome (only-if (call (?. host take) hosted-name) (if hosted-name)))
     (if outcome
       (let made (. outcome result))
       (if made
@@ -565,7 +572,12 @@
     (blank)
     (for (in server (. provider mcp-servers))
       (let log (. server results))
-      (let tool (call antigravity-mcp-tool-name (. server name) (. call tool-name)))
+      (let tool
+        (if-expr target
+          (only-if (. target tool) (if (== (. target server) (. server name))))
+          (call antigravity-mcp-tool-name (. server name) (. call tool-name))
+        )
+      )
       (if (and log tool)
         (let kept (call (. log take) key tool))
         (if kept
