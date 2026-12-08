@@ -74,6 +74,26 @@ Integers
 
 ```brix
 (main
+  0xc0u8
+)
+```
+
+```output
+<Integer value="192" unit="u8"/>
+```
+
+```brix
+(main
+  0x1f32
+)
+```
+
+```output
+<Integer value="7986" unit="u16"/>
+```
+
+```brix
+(main
   -5
 )
 ```

@@ -4642,10 +4642,18 @@
     (let is-negative (== ([] bytes first) 45))
     (let cursor (if-expr is-negative (+ first 1) first))
     (if (and (< (+ cursor 1) last) (== ([] bytes cursor) 48) (== ([] bytes (+ cursor 1)) 120))
-      (let digits (call strip-numeric-separators (call (. bytes slice-string) (..< (+ cursor 2) last))))
+      (+= cursor 2)
+      (let digits-start cursor)
+      (while (and (< cursor last) (or (call is-hex-digit ([] bytes cursor)) (== ([] bytes cursor) 39)))
+        (+= cursor 1)
+      )
+      (let digits (call strip-numeric-separators (call (. bytes slice-string) (..< digits-start cursor))))
+      (throw (call BrixSyntaxError loc "A hex literal needs a digit after 0x") (if (== (. digits length) 0)))
+      (blank)
       (let value (call hex-integer-value digits))
       (let shown (if-expr is-negative (call negated-number-text value 1) value))
-      (return (call (. tree append) (call ASTInteger loc (call (. tree store-string) shown) (call hex-integer-unit tree digits))))
+      (let unit (if-expr (< cursor last) (call (. tree atom-bytes) bytes cursor last) (call hex-integer-unit tree digits)))
+      (return (call (. tree append) (call ASTInteger loc (call (. tree store-string) shown) unit)))
     )
     (let integer-start cursor)
     (while (and (< cursor last) (or (call is-digit ([] bytes cursor)) (== ([] bytes cursor) 39)))
@@ -5825,6 +5833,11 @@
 (fn-expr _ is-digit Bool
   (param byte Byte)
   (and (>= byte 48) (<= byte 57))
+)
+
+(fn-expr _ is-hex-digit Bool
+  (param byte Byte)
+  (or (call is-digit byte) (and (>= byte 97) (<= byte 102)) (and (>= byte 65) (<= byte 70)))
 )
 
 (fn-expr _ brix-assign-operator Operator

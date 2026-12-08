@@ -48,6 +48,9 @@ both, as in `(list 1 2 3)`{.brix} and `[1, 2, 3]`{.rows}.
 - **A hex literal's type** comes from how many digits it has, counting leading zeros: one or two
   make a `U8`, three or four a `U16`, five to eight a `U32`, and more a `U64`. So
   `(+ 0xff 1)`{.brix} is a `U8` sum, and wraps to `0`.
+- **A hex literal's suffix** follows its digits and gives the type instead, as in `0xc0u8` or
+  `0xc0i8`. The digits run to the first letter past `f`, so `0x1f32` is the `U16` 7986, not an
+  `F32`, and `0xffg` is an error: `Unit "g" not found`. `0x` with no digit is an error too.
 
 ### Suffixes
 

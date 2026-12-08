@@ -614,6 +614,58 @@ true
 4294967296u
 ```
 
+### A suffix after a hexadecimal literal's digits gives its type, and keeps the low bits that fit it.
+
+```brix
+(main
+  (print (as 0xc0u8 UnitString))
+  (print (as 0xffu32 UnitString))
+  (print (as 0xc0i8 UnitString))
+  (print (as 0x1'00u UnitString))
+  (print (as 0x1ffu8 UnitString))
+  (print (as 0x1f32 UnitString))
+)
+```
+
+```output
+192u8
+255u32
+-64i8
+256u
+255u8
+7986u16
+```
+
+### A letter past f after a hexadecimal literal's digits begins a unit.
+
+```brix compile-error
+(main
+  (print 0xffg)
+)
+```
+
+```output
+Exception: Unit "g" not found
+<no file:3>
+      (print 0xffg)
+                 ^
+```
+
+### A hexadecimal literal needs a digit after 0x.
+
+```brix compile-error
+(main
+  (print 0xu8)
+)
+```
+
+```output
+Exception: A hex literal needs a digit after 0x
+<no file:3>
+      (print 0xu8)
+             ^^^
+```
+
 ```brix
 (main
   (print (as 255u8 Hex))

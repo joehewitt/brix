@@ -531,6 +531,21 @@ Exception: Unit "zz" not found
               ^^
 ```
 
+### A unit that names nothing is pointed at past every digit, separators included.
+
+```brix compile-error
+(main
+  (print 1'000zz)
+)
+```
+
+```output
+Exception: Unit "zz" not found
+<no file:3>
+      (print 1'000zz)
+                  ^^
+```
+
 ### A number written with a unit whose class declares a constructor is what that constructor returns.
 
 ```brix

@@ -3742,7 +3742,7 @@
     (if (not unit)
       (return false)
     )
-    (if (== (call literal-unit id text unit) invalid-type)
+    (if (== (call literal-unit id unit) invalid-type)
       (return true)
     )
     (if (or (not top) (!= (as text F64) 0.0))
@@ -9350,11 +9350,11 @@
     ; its low bits, while one written with a unit a module declares must fit the unit's number type,
     ; as a plain integer given to it must.
     (let literal (call parse-integer-literal text))
-    (let target (if-expr unit (call literal-unit id text unit) (call (. types type-row) .uint64)))
+    (let target (if-expr unit (call literal-unit id unit) (call (. types type-row) .uint64)))
     (if (and unit (!= target invalid-type) (. ([] (. types completions) target) has-variables))
       (let message (call (. program store-atom) "Unit types must be numeric and unqualified"))
       (call (. frame diagnose) id .stated message)
-      (call (. facts inset-diagnostic) (as (. text length) U32))
+      (call (. facts inset-diagnostic) (call unit-inset id unit))
       (return invalid-type)
     )
     (if (and (!= target invalid-type) (or (. literal overflow) unfit))
@@ -9375,7 +9375,7 @@
     (param unit Atom)
     ; A number with a fraction written with a unit, which must hold fractions where it is a number
     ; of the unit's own.
-    (let target (call literal-unit id text unit))
+    (let target (call literal-unit id unit))
     (if (or (== target invalid-type) (call declares-constructor target))
       (return (call unit-literal id target))
     )
@@ -9455,16 +9455,24 @@
   )
   (fn-do _ literal-unit TypeId
     (param id SyntaxId)
-    (param text String)
-    (param unit (? Atom))
+    (param unit Atom)
     ; The type the unit of a literal names. A unit that names no type is reported where it is
     ; written, past the digits.
     (let target (call unit-class unit))
     (if (== target invalid-type)
       (call (. frame diagnose) id .stated (call (. program store-atom) "Type not found"))
-      (call (. facts inset-diagnostic) (as (. text length) U32))
+      (call (. facts inset-diagnostic) (call unit-inset id unit))
     )
     (return target)
+  )
+  (fn-expr _ unit-inset U32
+    (param id SyntaxId)
+    (param unit Atom)
+    (if-expr (> written (. unit text length)) (as (- written (. unit text length)) U32) 0)
+    (where
+      (lazy loc ([] (. tree nodes loc) id))
+      (lazy written (- (+ (. loc end column) 1) (. loc begin column)))
+    )
   )
   (fn-do _ unit-class TypeId
     (param unit (? Atom))
