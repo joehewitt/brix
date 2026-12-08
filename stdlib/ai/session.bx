@@ -113,6 +113,7 @@
   (event + progressed AIChatProgress)
   (blank)
   (prop _ sessions (list AIChatSession))
+  (prop _ naming-task (? Task) (= null))
   (fn-do + This _
     (param chat _)
     (param service _)
@@ -277,6 +278,8 @@
     (return-if (if is-closed))
     (blank)
     (= is-closed true)
+    (call (?. naming-task cancel-later))
+    (= naming-task null)
     (for (in open sessions)
       (call (. open close))
     )
@@ -333,8 +336,10 @@
     (return-if (if (or is-closed (not namer) (. chat title) (not (. prompt length)) (not (call awaits-name branch-id)))))
     (blank)
     (let request (call ai-chat-naming-request namer prompt))
-    (do-new
-      (call named namer request prompt)
+    (= naming-task
+      (do-new
+        (call named namer request prompt)
+      )
     )
   )
   (fn-do _ named _
@@ -342,7 +347,7 @@
     (param request AIRequest)
     (param prompt String)
     (let response (catch (call complete (. namer provider) request)))
-    (return-if (if (. chat title)))
+    (return-if (if (or is-closed (. chat title))))
     (blank)
     (let found (if-expr (is response AIError) "" (call chat-named-title (call ai-response-text response))))
     (= (. chat title) (if-expr (> (. found length) 0) found (call chat-title prompt)))
@@ -546,7 +551,12 @@
     (return-if (if is-closed))
     (blank)
     (= is-closed true)
+    (let running task)
+    (let following listener)
+    (= listener null)
     (catch (call finish-reply (. AIFinishReason cancellation)))
+    (call (?. running cancel-later))
+    (call (?. following cancel-later))
   )
   (fn-expr + tool-tasks _ :get
     (. service provider tool-tasks)
