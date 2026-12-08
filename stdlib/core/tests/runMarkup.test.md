@@ -3365,6 +3365,54 @@ Exception: "#count" tracks nothing here: a read is followed only where it is wri
 2 40
 ```
 
+### A markup element that sets both stored properties and setter-backed attributes applies all of them regardless of order.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let panel (call Panel))
+  (print (str (. panel first stored) " " (. panel first calls) " " (. panel first last)))
+  (print (str (. panel second stored) " " (. panel second calls) " " (. panel second last)))
+)
+
+(type + Item (is Box)
+  (prop + stored _ (= 0))
+  (prop + calls _ (= 0))
+  (prop + last _ (= 0))
+  (fn-expr + shown Int :get
+    last
+  )
+  (fn-do + shown _ :set (param value Int)
+    (+= calls 1)
+    (= last value)
+  )
+)
+
+(type + Panel (is Box)
+  (prop + first Item)
+  (prop + second Item)
+  (content
+    (<> This
+      (<> Item (id: first)
+        (= stored 7)
+        (= shown 11)
+      )
+      (<> Item (id: second)
+        (= shown 22)
+        (= stored 9)
+      )
+    )
+  )
+)
+```
+
+```output
+7 1 11
+9 1 22
+```
+
 ### The body of a `whenever` rule on a value runs only once the value changes, after the markup has made the element it reads by name.
 
 ```brix
