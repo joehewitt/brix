@@ -65,6 +65,7 @@ BxTaskQueue::BxTaskQueue(BxTaskQueue* aParentQueue, int count):
     liveShards(NULL),
     liveShardCount(count > 1 ? count : 1),
     activeCount(0),
+    childQueueCount(0),
     consecutivePriorityTasks(0),
     threadCount(count),
     sleepingThreads(0),
@@ -254,6 +255,7 @@ BxTaskQueue::unpin() {
         for (size_t i = 0; i < siblings.size(); ++i) {
             if (siblings[i] == queue) {
                 siblings.erase(siblings.begin() + i);
+                parent->childQueueCount.store(siblings.size(), std::memory_order_release);
                 break;
             }
         }
@@ -295,6 +297,7 @@ BxTaskQueue::createQueue(int threadCount) {
     BxTaskQueue* queue = new BxTaskQueue(this, threadCount);
     pthread_mutex_lock(&lock);
     childQueues.push_back(queue);
+    childQueueCount.store(childQueues.size(), std::memory_order_release);
     pthread_mutex_unlock(&lock);
     queue->start();
     return queue;
@@ -854,6 +857,10 @@ BxTaskQueue::nextTask(BxTask** outTask) {
         consecutivePriorityTasks = 0;
         if (!checkedIdleGC && !parentQueue) {
             checkedIdleGC = true;
+            if (hasActiveChildWorkLocked()) {
+                retriesIdleGC = true;
+                continue;
+            }
             pthread_mutex_unlock(&lock);
             bool pending = false;
             if (brixGCRuntimeIdleCollect) {
@@ -967,6 +974,39 @@ BxTaskQueue::tryNextTask(BxTask** outTask) {
 bool
 BxTaskQueue::hasRunnableTasksLocked() {
     return !normalTaskQueue.empty() || !priorityTaskQueue.empty();
+}
+
+bool
+BxTaskQueue::hasActiveWork() {
+    if (isFinished.load(std::memory_order_acquire)) {
+        return false;
+    }
+    if (injectedCount.load(std::memory_order_acquire) > 0) {
+        return true;
+    }
+    int started = startedCount.load(std::memory_order_acquire);
+    if (workers) {
+        return idleWorkerCount.load(std::memory_order_acquire) < started || hasPoolWork();
+    }
+    return sleepingThreads.load(std::memory_order_acquire) < started;
+}
+
+bool
+BxTaskQueue::hasActiveChildWorkLocked() {
+    for (BxTaskQueue* child : childQueues) {
+        if (child->hasActiveWork()) {
+            return true;
+        }
+        if (child->childQueueCount.load(std::memory_order_acquire) != 0) {
+            pthread_mutex_lock(&child->lock);
+            bool active = child->hasActiveChildWorkLocked();
+            pthread_mutex_unlock(&child->lock);
+            if (active) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 bool

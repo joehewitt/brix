@@ -103,7 +103,8 @@ private:
     std::vector<GCMarkWorkBuffer*> ownedBuffers;
     std::vector<GCMarkParticipant*> ownedParticipants;
     std::unordered_map<BrixGCThreadCache*, GCMarkParticipant*> cacheParticipants;
-    size_t activeSlotCapacity = 0;
+    std::atomic<size_t> activeSlotCapacity {0};
+    std::atomic<size_t> provisionedSlotCapacity {0};
     size_t retainedQueueBytes = 0;
 
     std::atomic<size_t> outstanding {0};
@@ -118,8 +119,8 @@ private:
     void lockQueue() const;
     void unlockQueue() const;
     size_t requiredBufferCountLocked() const;
+    void updateProvisionedSlotCapacityLocked();
     bool provisionRequiredBuffersLocked();
-    bool provisionOneBufferLocked();
     GCMarkParticipant* participantFor(BrixGCThreadCache* cache);
     void syncParticipantHandles(BrixGCThreadCache* cache, GCMarkParticipant* participant);
 

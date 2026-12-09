@@ -17,15 +17,36 @@ struct GCPageStats {
     size_t debtPages = 0;
 };
 
+static const size_t kSpanTrackShardCount = 32;
+static const size_t kPageCacheLaneCount = 32;
+static const size_t kMaxCachedSmallSpanPages = 8;
+static const size_t kMaxPageCacheChunkPages = 32;
+
+struct alignas(128) GCSpanTrackShard {
+    std::mutex mutex;
+    std::vector<GCSpan*> spans;
+};
+
+struct alignas(128) GCPageCacheLane {
+    std::mutex mutex;
+    GCArena* arena = nullptr;
+    char* cursor = nullptr;
+    size_t remainingPages = 0;
+    bool zeroed = false;
+};
+
 struct GCHeap {
     std::vector<GCArena*> arenas;
     GCArena* reserveArena = nullptr;
     std::vector<GCArena*> retiredArenas;
     std::vector<std::pair<char*, size_t>> retiredArenaMappings;
-    std::vector<GCSpan*> allSpans;
+    GCSpanTrackShard* spanTrackShards = nullptr;
+    GCPageCacheLane* pageCacheLanes = nullptr;
     std::array<GCSpanStore*, kSizeClassesCount> spanStores {};
     GCSpanList largeSpans;
     size_t nextArenaSearch = 0;
+    size_t totalAllocatedPages = 0;
+    std::atomic<size_t> cachedPageCount {0};
     std::atomic<size_t> sweepStoreIndex {0};
     std::atomic<GCSpan*> retiredSpanHead {nullptr};
     std::atomic<size_t> retiredSpanQueueCount {0};
@@ -73,11 +94,23 @@ struct GCHeap {
 
     char* allocPages(size_t pageCount, bool bestFit = false, bool* zeroed = nullptr);
 
-    void trackSpan(GCSpan* span);
+    char* allocPagesUpTo(
+        size_t minPages,
+        size_t maxPages,
+        size_t& allocatedPages,
+        bool* zeroed = nullptr);
+
+    char* allocSpanPages(size_t pageCount, size_t laneIndex, bool* zeroed = nullptr);
+
+    void flushPageCaches();
+
+    void trackSpan(GCSpan* span, size_t shardIndex);
 
     void untrackSpan(GCSpan* span);
 
-    GCSpan* createSpan(SizeClass sizeClass);
+    void snapshotAllSpans(std::vector<GCSpan*>& out);
+
+    GCSpan* createSpan(SizeClass sizeClass, size_t laneIndex = kInheritStoreLane);
 
     GCSpan* createLargeSpanUnpublished(SizeClass sizeClass);
 
@@ -89,7 +122,11 @@ struct GCHeap {
 
     bool sweepOneLargeClaimable();
 
-    char* allocObject(SizeClass sizeClass, size_t objectSize, void* descriptor);
+    char* allocObject(
+        SizeClass sizeClass,
+        size_t objectSize,
+        void* descriptor,
+        bool allocateBlack = false);
 
     size_t allocBatch(
         SizeClass sizeClass,

@@ -43,6 +43,14 @@ struct GCArena {
 
     char* allocPages(size_t pageCount, bool bestFit = false, bool* zeroed = nullptr);
 
+    char* allocPagesUpTo(
+        size_t minPages,
+        size_t maxPages,
+        size_t& allocatedPages,
+        bool* zeroed = nullptr);
+
+    char* commitAllocatedRun(size_t offset, size_t pageCount, bool* zeroed);
+
     void freePages(char* pointer, size_t pageCount);
 
     size_t scavengeFreePages(size_t budget);

@@ -134,12 +134,12 @@ struct GCSpan {
     // large span. Quiescent retirement swap-fills this slot, so rehome and retirement
     // validate/unlink in O(1) without tombstones or a search.
     size_t sweepRegistryIndex = kInvalidSweepRegistryIndex;
+    size_t heapSpanShard = 0;
     size_t heapSpanIndex = kInvalidHeapSpanIndex;
-    size_t objectsUsed = 0;
+    std::atomic<size_t> objectsUsed {0};
     std::atomic<uint32_t> sweepGen {0};
-    // The generation says whether work is due; this independent CAS elects exactly one owner
-    // for the bitmap flip in that generation.
     std::atomic<unsigned char> sweepState {kSpanSweepAvailable};
+    mutable std::atomic_flag sweepFlipLock = ATOMIC_FLAG_INIT;
     // Explicit cleanup registrations are keyed by target. The count is the per-span
     // common-case filter: zero means termination and sweep need no target lookup here.
     std::atomic<size_t> cleanupRegistrationCount {0};
@@ -171,12 +171,16 @@ struct GCSpan {
 
     bool valid() const { return flatMetadata.valid() && markCapacityRegistered; }
 
+    size_t usedObjects() const {
+        return objectsUsed.load(std::memory_order_acquire);
+    }
+
     bool isFull() const {
-        return objectsUsed == objectsCapacity;
+        return usedObjects() == objectsCapacity;
     }
 
     bool isEmpty() const {
-        return objectsUsed == 0;
+        return usedObjects() == 0;
     }
 
     bool needsSweepNow() const;
@@ -299,7 +303,7 @@ struct GCSpan {
     uint32_t sweepGeneration() const {
         return sweepGen.load(std::memory_order_acquire);
     }
-    char* allocNext(size_t objectSize, void* descriptor);
+    char* allocNext(size_t objectSize, void* descriptor, bool allocateBlack = false);
     size_t allocBatch(
         size_t objectSize,
         void* descriptor,
@@ -315,9 +319,36 @@ struct GCSpan {
 #if !defined(BX_RELEASE)
     void poisonObject(size_t index);
 #endif
+    void lockSweepFlip() const {
+        while (sweepFlipLock.test_and_set(std::memory_order_acquire)) {
+#if defined(__aarch64__)
+            __asm__ __volatile__("yield");
+#endif
+        }
+    }
+
+    void unlockSweepFlip() const {
+        sweepFlipLock.clear(std::memory_order_release);
+    }
+
     bool tryClaimSweep();
     void sweepClaimed();
     bool sweep();
+};
+
+struct GCSpanSweepFlipGuard {
+    const GCSpan& span;
+
+    explicit GCSpanSweepFlipGuard(const GCSpan& span) : span(span) {
+        span.lockSweepFlip();
+    }
+
+    ~GCSpanSweepFlipGuard() {
+        span.unlockSweepFlip();
+    }
+
+    GCSpanSweepFlipGuard(const GCSpanSweepFlipGuard&) = delete;
+    GCSpanSweepFlipGuard& operator=(const GCSpanSweepFlipGuard&) = delete;
 };
 
 // GCSpan records come from an mmap-backed metadata slab instead of the general C++ heap.

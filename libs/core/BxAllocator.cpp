@@ -185,8 +185,8 @@ static std::atomic<size_t> gcRequestedBytes {0};
 static std::atomic<size_t> gcAllocatedBytes {0};
 static std::atomic<size_t> gcAllocatedSpans {0};
 static std::atomic<size_t> gcAllocatedArenas {0};
-static std::atomic<size_t> gcLiveObjects {0};
-static std::atomic<size_t> gcLiveBytes {0};
+alignas(128) static std::atomic<int64_t> gcLiveObjects {0};
+alignas(128) static std::atomic<int64_t> gcLiveBytes {0};
 static std::atomic<size_t> gcIdleSettledLiveBytes {0};
 static std::atomic<size_t> gcIdleSettleSeenLiveBytes {0};
 static std::atomic<uint64_t> gcIdleSettleSeenNanos {0};
@@ -223,11 +223,11 @@ static std::atomic<size_t> gcMarkQueuePushCount {0};
 static std::atomic<size_t> gcMarkQueuePopCount {0};
 static std::atomic<size_t> gcMarkQueuePopBatchCount {0};
 static std::atomic<size_t> gcMarkQueueMaxPopBatch {0};
-static std::atomic<size_t> gcBatchReservedBytes {0};
-static std::atomic<size_t> gcBatchConsumedBytes {0};
+alignas(128) static std::atomic<size_t> gcBatchReservedBytes {0};
+alignas(128) static std::atomic<size_t> gcBatchConsumedBytes {0};
 static std::atomic<size_t> gcBatchReleasedBytes {0};
 static std::atomic<size_t> gcBatchDiscardedBytes {0};
-static std::atomic<size_t> gcBatchCacheBytes {0};
+alignas(128) static std::atomic<size_t> gcBatchCacheBytes {0};
 static std::atomic<size_t> gcStaleBatchDropCount {0};
 static std::atomic<size_t> gcThreadCacheOwnerFlushCount {0};
 static std::atomic<size_t> gcFallbackAllocationCount {0};
@@ -252,7 +252,7 @@ static std::atomic<size_t> gcCurrentCycleHeapGoal {0};
 static std::atomic<uint64_t> gcMarkStartNanos {0};
 static std::atomic<size_t> gcCurrentCycleMarkDurationNanos {0};
 static std::atomic<size_t> gcCurrentCycleScanWork {0};
-static std::atomic<size_t> gcCurrentCycleSweepPages {0};
+alignas(128) static std::atomic<size_t> gcCurrentCycleSweepPages {0};
 static std::atomic<size_t> gcPacerGoalCacheGoal {0};
 static std::atomic<size_t> gcPacerGoalCacheSoftGoal {0};
 static std::atomic<size_t> gcPacerGoalCacheHardGoal {0};
@@ -360,7 +360,9 @@ static constexpr uint64_t kBrixGCIdleSettleQuietNanos = 250000000ull;
 static constexpr size_t kBrixGCDefaultHeapGrowthPercent = 100;
 static constexpr size_t kBrixGCDefaultHeapHardCap = 0;
 static constexpr size_t kBrixGCDefaultThreadBatchCacheBytes = 8ull * 1024ull * 1024ull;
-static constexpr size_t kBrixGCDefaultGlobalBatchCacheBytes = 128ull * 1024ull * 1024ull;
+static constexpr size_t kBrixGCDefaultGlobalBatchCacheBytes = 256ull * 1024ull * 1024ull;
+static constexpr size_t kBrixGCBatchCacheGlobalChunkBytes = 256ull * 1024ull;
+static constexpr size_t kBrixGCLiveBytesFlushThreshold = 64ull * 1024ull;
 static constexpr size_t kBrixGCThreadStatFlushObjectCount = 65536;
 static constexpr unsigned char kBrixGCPhaseIdle = 0;
 static constexpr unsigned char kBrixGCPhaseMarkSetup = 1;
@@ -411,10 +413,10 @@ static constexpr size_t kBrixGCAllocationBatchMaxSize =
 static constexpr size_t kBrixGCDescriptorlessAllocationBatchBytes = 8 * 1024;
 static constexpr size_t kBrixGCDescriptorlessAllocationBatchMinCount = 64;
 static constexpr size_t kBrixGCDescriptorlessAllocationBatchMaxCount = 256;
-static constexpr size_t kBrixGCDescribedSmallAllocationBatchPreferredCount = 8;
+static constexpr size_t kBrixGCDescribedSmallAllocationBatchPreferredCount = 16;
 static constexpr size_t kBrixGCDescribedMediumAllocationBatchPreferredCount = 4;
 static constexpr size_t kBrixGCDescribedLargeAllocationBatchPreferredCount = 2;
-static constexpr size_t kBrixGCAdaptiveAllocationBatchMaxCount = 64;
+static constexpr size_t kBrixGCAdaptiveAllocationBatchMaxCount = 128;
 static constexpr unsigned char kBrixGCAdaptiveFullConsumptionStreak = 2;
 static constexpr size_t kBrixGCAdaptiveLowUseDenominator = 4;
 static constexpr size_t kBrixGCAdaptiveLowUseUnusedParts = 3;
@@ -488,7 +490,8 @@ struct BrixGCThreadAllocationBatch {
     size_t generation = 0;
 };
 
-struct BrixGCSubphaseSamples {
+struct alignas(128) BrixGCSubphaseSamples {
+    std::mutex mutex;
     std::vector<size_t> durations;
     uint64_t sampleSequence = 0;
     uint64_t randomState = 0;
@@ -670,7 +673,8 @@ static void brixRecordGCPublicAllocations(
     size_t requestedSize,
     size_t allocatedSize);
 static void brixGCSubtractAtomicSaturating(std::atomic<size_t>& value, size_t amount);
-static void brixPublishGCThreadBatchConsumption();
+static bool brixPublishGCThreadBatchConsumption();
+static void brixPublishGCThreadLiveBytes();
 static void brixPublishGCThreadAllocationStats();
 static bool brixGCAllocationAssistDisabled();
 static bool brixGCIdleProgressDisabled();
@@ -735,7 +739,12 @@ struct BrixGCThreadStats {
     size_t requestedBytes = 0;
     size_t allocatedBytes = 0;
     size_t cycleAllocatedBytes = 0;
+    size_t batchReservedBytes = 0;
     size_t batchConsumedBytes = 0;
+    size_t batchConsumedToReport = 0;
+    size_t batchReleasedBytes = 0;
+    size_t batchDiscardedBytes = 0;
+    size_t staleBatchDropCount = 0;
     size_t zeroedBytes = 0;
     size_t allocationFastHitCount = 0;
     size_t allocationFastRefillCount = 0;
@@ -767,19 +776,9 @@ struct BrixGCThreadStats {
         flush();
     }
 
-    bool flushBatchConsumption() {
-        if (!batchConsumedBytes) {
-            return false;
-        }
-
-        gcBatchConsumedBytes.fetch_add(batchConsumedBytes, std::memory_order_relaxed);
-        brixGCSubtractAtomicSaturating(gcBatchCacheBytes, batchConsumedBytes);
-        batchConsumedBytes = 0;
-        return true;
-    }
-
     void flush() {
-        bool published = flushBatchConsumption();
+        brixPublishGCThreadLiveBytes();
+        bool published = brixPublishGCThreadBatchConsumption();
 #if BX_ENABLE_BENCH_METRICS
         brixGCPublishBenchThreadRefills(allocationFastRefillCount);
 #endif
@@ -861,21 +860,115 @@ struct BrixGCThreadStats {
     }
 };
 
+static constexpr size_t kBrixGCActiveRangeMaskWords =
+    (BrixGCThreadCacheRangeCount + 63) / 64;
+
 struct BrixGCHotAllocationState {
     size_t batchCacheBytes = 0;
+    size_t batchCacheGlobalCredit = 0;
     size_t batchPendingReservationBytes = 0;
+    size_t pendingLiveObjects = 0;
+    size_t pendingLiveBytes = 0;
     size_t genericPacerPendingBytes = 0;
     size_t genericPacerChargedBytes = 0;
     size_t genericPacerCollectionChecks = 0;
-    // Keep stats last so its thread-exit destructor can publish through the still-live scalars.
+    std::array<uint64_t, kBrixGCActiveRangeMaskWords> activeRangeMask {};
     BrixGCThreadStats stats;
 };
 
 static thread_local BrixGCHotAllocationState gcHotAllocationState;
 
+static size_t
+brixGCLoadLiveBytes() {
+    int64_t value = gcLiveBytes.load(std::memory_order_relaxed);
+    return value > 0 ? static_cast<size_t>(value) : 0;
+}
+
 static void
+brixPublishGCThreadLiveBytes() {
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    if (hot.pendingLiveObjects) {
+        gcLiveObjects.fetch_add(
+            static_cast<int64_t>(hot.pendingLiveObjects),
+            std::memory_order_relaxed);
+        hot.pendingLiveObjects = 0;
+    }
+    if (hot.pendingLiveBytes) {
+        gcLiveBytes.fetch_add(
+            static_cast<int64_t>(hot.pendingLiveBytes),
+            std::memory_order_relaxed);
+        hot.pendingLiveBytes = 0;
+    }
+}
+
+static void
+brixTrimGCThreadBatchCacheCredit(BrixGCHotAllocationState& hot) {
+    if (hot.batchCacheGlobalCredit > kBrixGCBatchCacheGlobalChunkBytes * 2) {
+        size_t excess = hot.batchCacheGlobalCredit - kBrixGCBatchCacheGlobalChunkBytes;
+        hot.batchCacheGlobalCredit = kBrixGCBatchCacheGlobalChunkBytes;
+        brixGCSubtractAtomicSaturating(gcBatchCacheBytes, excess);
+    }
+}
+
+static inline void
+brixMarkGCThreadRangeActive(BrixGCHotAllocationState& hot, size_t index) {
+    if (index < BrixGCThreadCacheRangeCount) {
+        hot.activeRangeMask[index >> 6] |= uint64_t {1} << (index & 63);
+    }
+}
+
+static inline void
+brixMarkAllGCThreadRangesActive(BrixGCHotAllocationState& hot) {
+    for (size_t word = 0; word < kBrixGCActiveRangeMaskWords; ++word) {
+        size_t base = word << 6;
+        size_t remaining = BrixGCThreadCacheRangeCount > base
+            ? BrixGCThreadCacheRangeCount - base
+            : 0;
+        hot.activeRangeMask[word] = remaining >= 64
+            ? ~uint64_t {0}
+            : (remaining ? ((uint64_t {1} << remaining) - 1) : 0);
+    }
+}
+
+static bool
 brixPublishGCThreadBatchConsumption() {
-    gcHotAllocationState.stats.flushBatchConsumption();
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    BrixGCThreadStats& stats = hot.stats;
+    bool published = false;
+    if (stats.batchReservedBytes) {
+        gcBatchReservedBytes.fetch_add(stats.batchReservedBytes, std::memory_order_relaxed);
+        stats.batchReservedBytes = 0;
+        published = true;
+    }
+    size_t consumedUnrecycled = stats.batchConsumedBytes;
+    size_t consumedTotal = consumedUnrecycled + stats.batchConsumedToReport;
+    if (consumedTotal) {
+        gcBatchConsumedBytes.fetch_add(consumedTotal, std::memory_order_relaxed);
+        stats.batchConsumedBytes = 0;
+        stats.batchConsumedToReport = 0;
+        published = true;
+    }
+    if (stats.batchReleasedBytes) {
+        gcBatchReleasedBytes.fetch_add(stats.batchReleasedBytes, std::memory_order_relaxed);
+        stats.batchReleasedBytes = 0;
+        published = true;
+    }
+    if (stats.batchDiscardedBytes) {
+        gcBatchDiscardedBytes.fetch_add(stats.batchDiscardedBytes, std::memory_order_relaxed);
+        stats.batchDiscardedBytes = 0;
+        published = true;
+    }
+    if (stats.staleBatchDropCount) {
+        gcStaleBatchDropCount.fetch_add(stats.staleBatchDropCount, std::memory_order_relaxed);
+        stats.staleBatchDropCount = 0;
+        published = true;
+    }
+    size_t releaseGlobal = consumedUnrecycled + hot.batchCacheGlobalCredit;
+    if (releaseGlobal) {
+        hot.batchCacheGlobalCredit = 0;
+        brixGCSubtractAtomicSaturating(gcBatchCacheBytes, releaseGlobal);
+    }
+    return published;
 }
 
 static void
@@ -1274,26 +1367,45 @@ private:
 };
 
 static bool
+brixGCRunningTaskOwnsBatchAdmission() {
+    if (!brixGCActiveTaskCanUseFastAllocation()) {
+        return false;
+    }
+    uint64_t control = brixGCLoadControlWord();
+    return !brixGCControlWordHandshakeRequested(control) ||
+        !brixGCActiveTaskAcknowledgedHandshake(control);
+}
+
+static bool
 brixReleaseCachedGCAllocationBatch(BrixGCThreadAllocationBatch& batch) {
-    brixPublishGCThreadBatchConsumption();
     if (!batch.cursor || !batch.limit || batch.cursor >= batch.limit) {
         batch = BrixGCThreadAllocationBatch {};
         return true;
     }
 
-    size_t generation = brixGCLoadPublicSweepGeneration();
+    uint64_t control = brixGCLoadControlWord();
+    size_t generation = brixGCControlWordSweepGeneration(control);
     if (batch.generation != generation) {
         brixDiscardCachedGCAllocationBatch(batch);
         return true;
     }
+    if (brixGCControlWordPhase(control) != kBrixGCPhaseIdle) {
+        return false;
+    }
 
     BrixGCThreadAllocationBatch releasedBatch = batch;
     bool released = brixCallGCIgnoringPanic([&]() {
-        return brixGCReleaseUnusedBatch(
-            releasedBatch.cursor,
-            releasedBatch.limit,
-            releasedBatch.slotSize,
-            releasedBatch.generation);
+        return brixGCRunningTaskOwnsBatchAdmission()
+            ? brixGCReleaseUnusedBatchForRunningTask(
+                releasedBatch.cursor,
+                releasedBatch.limit,
+                releasedBatch.slotSize,
+                releasedBatch.generation)
+            : brixGCReleaseUnusedBatch(
+                releasedBatch.cursor,
+                releasedBatch.limit,
+                releasedBatch.slotSize,
+                releasedBatch.generation);
     });
     if (released) {
         batch = BrixGCThreadAllocationBatch {};
@@ -1471,14 +1583,23 @@ brixPublishGCCompilerAllocationBufferConsumptions() {
             brixPublishGCCompilerAllocationBufferConsumption(storage);
         }
     }
-    for (size_t index = 0; index < BrixGCThreadCacheRangeCount; ++index) {
-        BrixGCRuntimeAllocationBuffer& storage = cache->ranges[index];
-        if (gcActiveAllocationBufferStorage != &storage) {
-            brixPublishGCCompilerAllocationBufferConsumption(storage);
-        }
-        for (size_t way = 0; way < BrixGCThreadCacheParkedRangeWayCount; ++way) {
-            brixPublishGCCompilerAllocationBufferConsumption(
-                cache->parkedRanges[index][way]);
+    for (size_t wordIndex = 0; wordIndex < kBrixGCActiveRangeMaskWords; ++wordIndex) {
+        uint64_t mask = gcHotAllocationState.activeRangeMask[wordIndex];
+        while (mask) {
+            size_t bit = static_cast<size_t>(__builtin_ctzll(mask));
+            mask &= mask - 1;
+            size_t index = (wordIndex << 6) + bit;
+            if (index >= BrixGCThreadCacheRangeCount) {
+                break;
+            }
+            BrixGCRuntimeAllocationBuffer& storage = cache->ranges[index];
+            if (gcActiveAllocationBufferStorage != &storage) {
+                brixPublishGCCompilerAllocationBufferConsumption(storage);
+            }
+            for (size_t way = 0; way < BrixGCThreadCacheParkedRangeWayCount; ++way) {
+                brixPublishGCCompilerAllocationBufferConsumption(
+                    cache->parkedRanges[index][way]);
+            }
         }
     }
     gcHotAllocationState.stats.flush();
@@ -1661,6 +1782,7 @@ brixGCParkGCAllocationRange(
         brixGCThreadRangeWay(cache, index, victimWay);
     brixGCClearStagedGCAllocationRange(victim);
     brixGCMoveRuntimeAllocationBuffer(victim, source);
+    brixMarkGCThreadRangeActive(gcHotAllocationState, index);
 }
 
 static bool
@@ -1769,21 +1891,34 @@ brixFlushGCCompilerAllocationBuffer() {
         brixFlushGCCompilerAllocationBuffer(cache->compilerBuffers[slot]);
     }
     cache->activeCompilerBufferCount = 0;
-    for (size_t index = 0; index < BrixGCThreadCacheRangeCount; ++index) {
-        bool rangeLive =
-            cache->ranges[index].base ||
-            cache->ranges[index].buffer.cursor ||
-            cache->ranges[index].buffer.limit;
-        flushedOwnerState = flushedOwnerState || rangeLive;
-        flushedBufferCount += rangeLive ? 1 : 0;
-        brixFlushGCCompilerAllocationBuffer(cache->ranges[index]);
-        for (size_t way = 0; way < BrixGCThreadCacheParkedRangeWayCount; ++way) {
-            BrixGCRuntimeAllocationBuffer& parked = cache->parkedRanges[index][way];
-            bool parkedLive =
-                parked.base || parked.buffer.cursor || parked.buffer.limit;
-            flushedOwnerState = flushedOwnerState || parkedLive;
-            flushedBufferCount += parkedLive ? 1 : 0;
-            brixFlushGCCompilerAllocationBuffer(parked);
+    for (size_t wordIndex = 0; wordIndex < kBrixGCActiveRangeMaskWords; ++wordIndex) {
+        uint64_t mask = gcHotAllocationState.activeRangeMask[wordIndex];
+        if (!mask) {
+            continue;
+        }
+        gcHotAllocationState.activeRangeMask[wordIndex] = 0;
+        while (mask) {
+            size_t bit = static_cast<size_t>(__builtin_ctzll(mask));
+            mask &= mask - 1;
+            size_t index = (wordIndex << 6) + bit;
+            if (index >= BrixGCThreadCacheRangeCount) {
+                break;
+            }
+            bool rangeLive =
+                cache->ranges[index].base ||
+                cache->ranges[index].buffer.cursor ||
+                cache->ranges[index].buffer.limit;
+            flushedOwnerState = flushedOwnerState || rangeLive;
+            flushedBufferCount += rangeLive ? 1 : 0;
+            brixFlushGCCompilerAllocationBuffer(cache->ranges[index]);
+            for (size_t way = 0; way < BrixGCThreadCacheParkedRangeWayCount; ++way) {
+                BrixGCRuntimeAllocationBuffer& parked = cache->parkedRanges[index][way];
+                bool parkedLive =
+                    parked.base || parked.buffer.cursor || parked.buffer.limit;
+                flushedOwnerState = flushedOwnerState || parkedLive;
+                flushedBufferCount += parkedLive ? 1 : 0;
+                brixFlushGCCompilerAllocationBuffer(parked);
+            }
         }
     }
     if (flushedOwnerState) {
@@ -2016,8 +2151,8 @@ brixGCRecordSubphaseSample(
         return;
     }
 
-    std::lock_guard<std::mutex> lock(gcObservabilityMutex);
     BrixGCSubphaseSamples& samples = gcSubphaseSamples[subphase];
+    std::lock_guard<std::mutex> lock(samples.mutex);
     ++samples.sampleSequence;
     if (samples.durations.size() < kBrixGCSubphaseSampleCapacity) {
         samples.durations.push_back(durationNanos);
@@ -2047,8 +2182,9 @@ brixGCSubphasePercentile(size_t subphase, size_t percentile) {
 
     std::vector<size_t> durations;
     {
-        std::lock_guard<std::mutex> lock(gcObservabilityMutex);
-        durations = gcSubphaseSamples[subphase].durations;
+        BrixGCSubphaseSamples& samples = gcSubphaseSamples[subphase];
+        std::lock_guard<std::mutex> lock(samples.mutex);
+        durations = samples.durations;
     }
 
     if (durations.empty()) {
@@ -2147,28 +2283,36 @@ brixGCRemainingBatchBytes(const BrixGCThreadAllocationBatch& batch) {
 
 static void
 brixGCRecordBatchDiscard(size_t bytes) {
-    brixPublishGCThreadBatchConsumption();
     if (!bytes) {
         return;
     }
-    gcBatchDiscardedBytes.fetch_add(bytes, std::memory_order_relaxed);
-    gcStaleBatchDropCount.fetch_add(1, std::memory_order_relaxed);
-    brixGCSubtractAtomicSaturating(gcBatchCacheBytes, bytes);
-    gcHotAllocationState.batchCacheBytes = gcHotAllocationState.batchCacheBytes > bytes ? gcHotAllocationState.batchCacheBytes - bytes : 0;
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    hot.stats.batchDiscardedBytes += bytes;
+    hot.stats.staleBatchDropCount += 1;
+    hot.batchCacheBytes = hot.batchCacheBytes > bytes ? hot.batchCacheBytes - bytes : 0;
+    hot.batchCacheGlobalCredit += bytes;
+    if (!gcAllocationBufferFlushInProgress) {
+        brixTrimGCThreadBatchCacheCredit(hot);
+    }
 }
 
 static void
 brixDiscardCachedGCAllocationBatch(BrixGCThreadAllocationBatch& batch) {
-    brixPublishGCThreadBatchConsumption();
     size_t bytes = brixGCRemainingBatchBytes(batch);
     if (bytes) {
         BrixGCThreadAllocationBatch discardedBatch = batch;
         bool discarded = brixCallGCIgnoringPanic([&]() {
-            return brixGCDiscardUnusedBatch(
-                discardedBatch.cursor,
-                discardedBatch.limit,
-                discardedBatch.slotSize,
-                discardedBatch.generation);
+            return brixGCRunningTaskOwnsBatchAdmission()
+                ? brixGCDiscardUnusedBatchForRunningTask(
+                    discardedBatch.cursor,
+                    discardedBatch.limit,
+                    discardedBatch.slotSize,
+                    discardedBatch.generation)
+                : brixGCDiscardUnusedBatch(
+                    discardedBatch.cursor,
+                    discardedBatch.limit,
+                    discardedBatch.slotSize,
+                    discardedBatch.generation);
         });
         if (!discarded) {
             brixGCRecordBatchDiscard(bytes);
@@ -2299,34 +2443,13 @@ brixGCGlobalBatchCacheByteCap() {
 
 static bool
 brixGCBatchCacheCapAllows(size_t bytes) {
-    brixPublishGCThreadBatchConsumption();
     if (!bytes) {
         return true;
     }
 
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
     size_t threadCap = brixGCThreadBatchCacheByteCap();
-    if (threadCap == 0 || bytes > threadCap || gcHotAllocationState.batchCacheBytes > threadCap - bytes) {
-        return false;
-    }
-
-    size_t globalCap = brixGCGlobalBatchCacheByteCap();
-    size_t globalBytes = gcBatchCacheBytes.load(std::memory_order_relaxed);
-    if (globalCap == 0 || bytes > globalCap || globalBytes > globalCap - bytes) {
-        return false;
-    }
-
-    return true;
-}
-
-static bool
-brixGCBatchCacheReserve(size_t bytes) {
-    brixPublishGCThreadBatchConsumption();
-    if (!bytes) {
-        return true;
-    }
-
-    size_t threadCap = brixGCThreadBatchCacheByteCap();
-    if (threadCap == 0 || bytes > threadCap || gcHotAllocationState.batchCacheBytes > threadCap - bytes) {
+    if (threadCap == 0 || bytes > threadCap) {
         return false;
     }
 
@@ -2335,18 +2458,79 @@ brixGCBatchCacheReserve(size_t bytes) {
         return false;
     }
 
+    if (hot.batchCacheBytes <= threadCap - bytes) {
+        if (hot.batchCacheGlobalCredit + hot.stats.batchConsumedBytes >= bytes) {
+            return true;
+        }
+        if (gcBatchCacheBytes.load(std::memory_order_relaxed) <= globalCap - bytes) {
+            return true;
+        }
+    }
+
+    brixPublishGCThreadBatchConsumption();
+    if (hot.batchCacheBytes > threadCap - bytes) {
+        return false;
+    }
+    return gcBatchCacheBytes.load(std::memory_order_relaxed) <= globalCap - bytes;
+}
+
+static bool
+brixGCBatchCacheReserve(size_t bytes) {
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    if (!bytes) {
+        brixPublishGCThreadBatchConsumption();
+        return true;
+    }
+
+    size_t threadCap = brixGCThreadBatchCacheByteCap();
+    if (threadCap == 0 || bytes > threadCap || hot.batchCacheBytes > threadCap - bytes) {
+        brixPublishGCThreadBatchConsumption();
+        return false;
+    }
+
+    size_t globalCap = brixGCGlobalBatchCacheByteCap();
+    if (globalCap == 0 || bytes > globalCap) {
+        brixPublishGCThreadBatchConsumption();
+        return false;
+    }
+
+    if (hot.stats.batchConsumedBytes) {
+        hot.stats.batchConsumedToReport += hot.stats.batchConsumedBytes;
+        hot.batchCacheGlobalCredit += hot.stats.batchConsumedBytes;
+        hot.stats.batchConsumedBytes = 0;
+    }
+
+    if (hot.batchCacheGlobalCredit >= bytes) {
+        hot.batchCacheGlobalCredit -= bytes;
+        hot.batchCacheBytes += bytes;
+        hot.batchPendingReservationBytes += bytes;
+        brixTrimGCThreadBatchCacheCredit(hot);
+        return true;
+    }
+
+    size_t deficit = bytes - hot.batchCacheGlobalCredit;
+    size_t threadRemaining = threadCap - hot.batchCacheBytes;
+    size_t chunkCap = std::min<size_t>(
+        kBrixGCBatchCacheGlobalChunkBytes,
+        std::min(threadRemaining, std::max(deficit, globalCap / 32)));
+    size_t targetAdd = brixGCVerificationSlowPathsEnabled()
+        ? deficit
+        : std::max(deficit, chunkCap);
     size_t globalBytes = gcBatchCacheBytes.load(std::memory_order_relaxed);
     while (true) {
-        if (globalBytes > globalCap - bytes) {
+        if (globalBytes > globalCap - deficit) {
+            brixPublishGCThreadBatchConsumption();
             return false;
         }
+        size_t add = globalBytes <= globalCap - targetAdd ? targetAdd : deficit;
         if (gcBatchCacheBytes.compare_exchange_weak(
                 globalBytes,
-                globalBytes + bytes,
+                globalBytes + add,
                 std::memory_order_acq_rel,
                 std::memory_order_relaxed)) {
-            gcHotAllocationState.batchCacheBytes += bytes;
-            gcHotAllocationState.batchPendingReservationBytes += bytes;
+            hot.batchCacheGlobalCredit = add - deficit;
+            hot.batchCacheBytes += bytes;
+            hot.batchPendingReservationBytes += bytes;
             return true;
         }
     }
@@ -2357,12 +2541,14 @@ brixGCBatchCacheCancelReservation(size_t bytes) {
     if (!bytes) {
         return;
     }
-    size_t canceled = std::min(bytes, gcHotAllocationState.batchPendingReservationBytes);
-    gcHotAllocationState.batchPendingReservationBytes -= canceled;
-    brixGCSubtractAtomicSaturating(gcBatchCacheBytes, canceled);
-    gcHotAllocationState.batchCacheBytes = gcHotAllocationState.batchCacheBytes > canceled
-        ? gcHotAllocationState.batchCacheBytes - canceled
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    size_t canceled = std::min(bytes, hot.batchPendingReservationBytes);
+    hot.batchPendingReservationBytes -= canceled;
+    hot.batchCacheBytes = hot.batchCacheBytes > canceled
+        ? hot.batchCacheBytes - canceled
         : 0;
+    hot.batchCacheGlobalCredit += canceled;
+    brixTrimGCThreadBatchCacheCredit(hot);
 }
 
 static bool
@@ -2628,7 +2814,7 @@ brixGCHardCapReached(size_t upcomingSize) {
     if (hardCap == 0) {
         return false;
     }
-    size_t live = gcLiveBytes.load(std::memory_order_relaxed);
+    size_t live = brixGCLoadLiveBytes();
     return brixGCBytesReachThreshold(live, upcomingSize, hardCap);
 }
 
@@ -2794,6 +2980,7 @@ brixRefillCachedGCAllocationBatch(
     if (!brixGCBatchCacheCapAllows(reserveBytes)) {
         gcBatchCachePressureFlushCount.fetch_add(1, std::memory_order_relaxed);
         brixFlushGCAllocationBatches();
+        brixPublishGCThreadBatchConsumption();
         while (preferredCount > 1 &&
                 !brixGCBatchCacheCapAllows(reserveBytes)) {
             preferredCount /= 2;
@@ -3051,8 +3238,19 @@ brixRecordGCPublicAllocations(size_t count, size_t requestedSize, size_t allocat
 
 static void
 brixRecordGCHeapAllocation(size_t count, size_t allocatedSize) {
-    gcLiveObjects.fetch_add(count, std::memory_order_relaxed);
-    gcLiveBytes.fetch_add(count * allocatedSize, std::memory_order_relaxed);
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    hot.pendingLiveObjects += count;
+    hot.pendingLiveBytes += count * allocatedSize;
+    if (!brixGCActiveTaskCanUseFastAllocation() ||
+            brixGCVerificationSlowPathsEnabled()) {
+        brixPublishGCThreadLiveBytes();
+        return;
+    }
+    size_t goal = gcHeapGoal.load(std::memory_order_relaxed);
+    size_t threshold = std::min<size_t>(kBrixGCLiveBytesFlushThreshold, goal / 64);
+    if (hot.pendingLiveBytes >= threshold) {
+        brixPublishGCThreadLiveBytes();
+    }
 }
 
 static void
@@ -3096,7 +3294,7 @@ brixGCShouldStartAutomaticCycle(size_t upcomingSize) {
         gcHeapGoal.store(goal, std::memory_order_release);
     }
 
-    size_t live = gcLiveBytes.load(std::memory_order_relaxed);
+    size_t live = brixGCLoadLiveBytes();
     return brixGCBytesReachThreshold(live, upcomingSize, brixGCAutomaticSoftGoal(goal));
 }
 
@@ -3115,7 +3313,7 @@ brixGCHardTriggerReached(size_t upcomingSize) {
         gcHeapGoal.store(goal, std::memory_order_release);
     }
 
-    size_t live = gcLiveBytes.load(std::memory_order_relaxed);
+    size_t live = brixGCLoadLiveBytes();
     return brixGCBytesReachThreshold(live, upcomingSize, brixGCAutomaticHardGoal(goal));
 }
 
@@ -3297,7 +3495,7 @@ enum BrixGCIdleSettle {
 
 static BrixGCIdleSettle
 brixGCIdleSettleState(uint64_t nowNanos) {
-    size_t live = gcLiveBytes.load(std::memory_order_relaxed);
+    size_t live = brixGCLoadLiveBytes();
     size_t settled = gcIdleSettledLiveBytes.load(std::memory_order_acquire);
     size_t slack = std::max(settled / 4, kBrixGCIdleSettleMinimumBytes);
     if (live <= settled || live - settled < slack) {
@@ -3520,7 +3718,7 @@ brixGCAccrueAssistDebt(size_t allocatedBytes) {
     if (!queueDepth || !allocatedBytes) {
         return brixGCGetActiveTaskAssistDebt();
     }
-    size_t heapBytes = gcLiveBytes.load(std::memory_order_relaxed);
+    size_t heapBytes = brixGCLoadLiveBytes();
     size_t heapGoal = gcHeapGoal.load(std::memory_order_acquire);
     size_t allocationRoom = heapGoal > heapBytes ? heapGoal - heapBytes : 1;
     size_t accrued = brixGCMultiplyDivideSaturating(
@@ -3809,6 +4007,7 @@ brixGCCollectForAllocationIfNeeded(size_t upcomingSize) {
         return;
     }
 
+    brixPublishGCThreadLiveBytes();
     brixGCAllocationAssistIfNeeded(upcomingSize);
 
     if (brixGCLoadPublicPhase() != kBrixGCPhaseIdle) {
@@ -3821,6 +4020,10 @@ brixGCCollectForAllocationIfNeeded(size_t upcomingSize) {
     }
 
     if (!brixGCShouldStartAutomaticCycle(upcomingSize)) {
+        return;
+    }
+
+    if (gcCollectionActive.load(std::memory_order_acquire)) {
         return;
     }
 
@@ -3846,7 +4049,8 @@ brixGCCollectForAllocationIfNeeded(size_t upcomingSize) {
         ? BrixGCPacerTriggerHardGoal
         : BrixGCPacerTriggerSoftGoal;
     if (brixGCStartAutomaticCycle(true, triggerReason)) {
-        brixGCAllocationAssistIfNeeded(upcomingSize);
+        brixPublishGCThreadLiveBytes();
+    brixGCAllocationAssistIfNeeded(upcomingSize);
     }
 }
 
@@ -4100,6 +4304,7 @@ brixTryFastGCAllocationInThreadRange(
                 kBrixGCAdaptiveAllocationBatchMaxCount));
         range.abiVersion = BrixGCAllocationABIVersion;
         range.structSize = sizeof(BrixGCRuntimeAllocationBuffer);
+        brixMarkGCThreadRangeActive(hot, index);
         refilled = true;
     }
 
@@ -4246,7 +4451,7 @@ brixGCRuntimeCycleStart(size_t cycle) {
         gcPendingCycleTriggerReason.exchange(0, std::memory_order_acq_rel),
         std::memory_order_release);
     gcCurrentCycleHeapAtTrigger.store(
-        gcLiveBytes.load(std::memory_order_relaxed),
+        brixGCLoadLiveBytes(),
         std::memory_order_release);
     gcCurrentCycleHeapGoal.store(
         gcHeapGoal.load(std::memory_order_acquire),
@@ -4276,7 +4481,7 @@ brixGCRuntimeCycleEnd() {
         gcCurrentCycleTriggerReason.load(std::memory_order_acquire),
         gcCurrentCycleHeapAtTrigger.load(std::memory_order_acquire),
         gcCurrentCycleHeapGoal.load(std::memory_order_acquire),
-        gcLiveBytes.load(std::memory_order_relaxed),
+        brixGCLoadLiveBytes(),
         gcCurrentCycleMarkDurationNanos.load(std::memory_order_acquire),
         markWork,
         assistWork,
@@ -4570,30 +4775,31 @@ brixGCRuntimeRecordZeroedBytes(size_t byteSize) {
 
 extern "C" void
 brixGCRuntimeRecordBatchReservation(size_t count, size_t allocatedSize) {
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
     size_t bytes = count * allocatedSize;
-    gcBatchReservedBytes.fetch_add(bytes, std::memory_order_relaxed);
-    size_t reservedBytes = gcHotAllocationState.batchPendingReservationBytes;
+    hot.stats.batchReservedBytes += bytes;
+    size_t reservedBytes = hot.batchPendingReservationBytes;
     if (reservedBytes >= bytes) {
         size_t surplusBytes = reservedBytes - bytes;
-        gcHotAllocationState.batchPendingReservationBytes = 0;
+        hot.batchPendingReservationBytes = 0;
         if (surplusBytes) {
-            brixGCSubtractAtomicSaturating(gcBatchCacheBytes, surplusBytes);
-            gcHotAllocationState.batchCacheBytes = gcHotAllocationState.batchCacheBytes > surplusBytes
-                ? gcHotAllocationState.batchCacheBytes - surplusBytes
+            hot.batchCacheBytes = hot.batchCacheBytes > surplusBytes
+                ? hot.batchCacheBytes - surplusBytes
                 : 0;
+            hot.batchCacheGlobalCredit += surplusBytes;
+            brixTrimGCThreadBatchCacheCredit(hot);
         }
     } else {
         size_t extraBytes = bytes - reservedBytes;
-        gcHotAllocationState.batchPendingReservationBytes = 0;
+        hot.batchPendingReservationBytes = 0;
         if (extraBytes) {
             if (brixGCBatchCacheReserve(extraBytes)) {
-                gcHotAllocationState.batchPendingReservationBytes = gcHotAllocationState.batchPendingReservationBytes >
-                        extraBytes
-                    ? gcHotAllocationState.batchPendingReservationBytes - extraBytes
+                hot.batchPendingReservationBytes = hot.batchPendingReservationBytes > extraBytes
+                    ? hot.batchPendingReservationBytes - extraBytes
                     : 0;
             } else {
                 gcBatchCacheBytes.fetch_add(extraBytes, std::memory_order_relaxed);
-                gcHotAllocationState.batchCacheBytes += extraBytes;
+                hot.batchCacheBytes += extraBytes;
             }
         }
     }
@@ -4615,43 +4821,43 @@ brixGCRuntimeCancelBatchCacheReservation(size_t bytes) {
 
 extern "C" void
 brixGCRuntimeRecordBatchRelease(size_t count, size_t allocatedSize) {
-    brixPublishGCThreadBatchConsumption();
     size_t bytes = count * allocatedSize;
-    gcBatchReleasedBytes.fetch_add(bytes, std::memory_order_relaxed);
-    brixGCSubtractAtomicSaturating(gcBatchCacheBytes, bytes);
-    gcHotAllocationState.batchCacheBytes = gcHotAllocationState.batchCacheBytes > bytes ? gcHotAllocationState.batchCacheBytes - bytes : 0;
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    hot.stats.batchReleasedBytes += bytes;
+    hot.batchCacheBytes = hot.batchCacheBytes > bytes ? hot.batchCacheBytes - bytes : 0;
+    hot.batchCacheGlobalCredit += bytes;
+    if (!gcAllocationBufferFlushInProgress) {
+        brixTrimGCThreadBatchCacheCredit(hot);
+    }
 }
 
 extern "C" void
 brixGCRuntimeRecordBatchDiscard(size_t count, size_t allocatedSize) {
-    brixPublishGCThreadBatchConsumption();
     size_t bytes = count * allocatedSize;
     brixGCRecordBatchDiscard(bytes);
 }
 
 extern "C" void
 brixGCRuntimeRecordSweep(size_t freedObjects, size_t freedBytes) {
-    size_t liveObjects = gcLiveObjects.load(std::memory_order_relaxed);
-    while (
-        liveObjects &&
-        !gcLiveObjects.compare_exchange_weak(
-            liveObjects,
-            liveObjects > freedObjects ? liveObjects - freedObjects : 0,
-            std::memory_order_relaxed,
-            std::memory_order_relaxed
-        )
-    ) {}
-
-    size_t liveBytes = gcLiveBytes.load(std::memory_order_relaxed);
-    while (
-        liveBytes &&
-        !gcLiveBytes.compare_exchange_weak(
-            liveBytes,
-            liveBytes > freedBytes ? liveBytes - freedBytes : 0,
-            std::memory_order_relaxed,
-            std::memory_order_relaxed
-        )
-    ) {}
+    BrixGCHotAllocationState& hot = gcHotAllocationState;
+    if (hot.pendingLiveObjects >= freedObjects && hot.pendingLiveBytes >= freedBytes) {
+        hot.pendingLiveObjects -= freedObjects;
+        hot.pendingLiveBytes -= freedBytes;
+        return;
+    }
+    if (hot.pendingLiveObjects || hot.pendingLiveBytes) {
+        brixPublishGCThreadLiveBytes();
+    }
+    if (freedObjects) {
+        gcLiveObjects.fetch_sub(
+            static_cast<int64_t>(freedObjects),
+            std::memory_order_relaxed);
+    }
+    if (freedBytes) {
+        gcLiveBytes.fetch_sub(
+            static_cast<int64_t>(freedBytes),
+            std::memory_order_relaxed);
+    }
 }
 
 extern "C" void
@@ -4791,7 +4997,7 @@ brixGCLimitGrowthToAvailableMemory(size_t growth) {
 extern "C" void
 brixGCRuntimeFinishCollection() {
     gcMetadataTrimPending.store(true, std::memory_order_release);
-    size_t live = gcLiveBytes.load(std::memory_order_relaxed);
+    size_t live = brixGCLoadLiveBytes();
     if (gcCurrentCycleTriggerReason.load(std::memory_order_acquire) == BrixGCPacerTriggerIdle) {
         gcIdleSettledLiveBytes.store(live, std::memory_order_release);
     }
@@ -5006,7 +5212,8 @@ brixGCRuntimeAllocatedByteCount() {
 
 extern "C" size_t
 brixGCRuntimeLiveByteCount() {
-    return gcLiveBytes.load(std::memory_order_relaxed);
+    brixPublishGCThreadLiveBytes();
+    return brixGCLoadLiveBytes();
 }
 
 extern "C" size_t
@@ -5334,7 +5541,8 @@ brixGCRuntimeThreadPendingAllocatedObjectCount() {
 extern "C" size_t
 brixGCRuntimeThreadPendingBatchConsumedBytes() {
     size_t objectCount = 0;
-    size_t consumedBytes = gcHotAllocationState.stats.batchConsumedBytes;
+    size_t consumedBytes = gcHotAllocationState.stats.batchConsumedBytes +
+        gcHotAllocationState.stats.batchConsumedToReport;
     if (gcActiveAllocationBufferStorage) {
         brixGCAddPendingCompilerAllocationBufferStats(
             *gcActiveAllocationBufferStorage,
@@ -5358,6 +5566,7 @@ brixGCRuntimeThreadPendingBatchConsumedBytes() {
 
 extern "C" size_t
 brixGCRuntimeStaleBatchDropCount() {
+    brixPublishGCThreadBatchConsumption();
     return gcStaleBatchDropCount.load(std::memory_order_relaxed);
 }
 
@@ -5516,8 +5725,9 @@ brixGCObservationSampleCountForKind(size_t observation) {
     if (!brixGCValidSubphase(observation)) {
         return 0;
     }
-    std::lock_guard<std::mutex> lock(gcObservabilityMutex);
-    return gcSubphaseSamples[observation].durations.size();
+    BrixGCSubphaseSamples& samples = gcSubphaseSamples[observation];
+    std::lock_guard<std::mutex> lock(samples.mutex);
+    return samples.durations.size();
 }
 
 static size_t
@@ -5525,8 +5735,9 @@ brixGCObservationMaxNanosForKind(size_t observation) {
     if (!brixGCValidSubphase(observation)) {
         return 0;
     }
-    std::lock_guard<std::mutex> lock(gcObservabilityMutex);
-    return gcSubphaseSamples[observation].maxDurationNanos;
+    BrixGCSubphaseSamples& samples = gcSubphaseSamples[observation];
+    std::lock_guard<std::mutex> lock(samples.mutex);
+    return samples.maxDurationNanos;
 }
 
 #define BX_GC_NAMED_OBSERVATION_COUNT(name, observation) \
@@ -5759,7 +5970,9 @@ brixGCSetActiveThreadCache(BrixGCThreadCache* cache) {
         std::abort();
     }
     brixGCActiveThreadCache = cache;
-    // Register observability storage at thread/task attachment, not on the first hot barrier.
+    if (hasOwner) {
+        brixMarkAllGCThreadRangesActive(gcHotAllocationState);
+    }
     brixGCEnsureThreadBarrierStats();
     cache->ownerEpoch += 1;
     gcActiveAllocationBufferStorage = hasOwner ? &cache->activeBuffer : nullptr;
@@ -7128,7 +7341,17 @@ brixGCReleaseUnusedBatch(char*, char*, size_t, size_t) {
 }
 
 extern "C" bool
+brixGCReleaseUnusedBatchForRunningTask(char*, char*, size_t, size_t) {
+    return false;
+}
+
+extern "C" bool
 brixGCDiscardUnusedBatch(char*, char*, size_t, size_t) {
+    return false;
+}
+
+extern "C" bool
+brixGCDiscardUnusedBatchForRunningTask(char*, char*, size_t, size_t) {
     return false;
 }
 

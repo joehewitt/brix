@@ -6,9 +6,25 @@
 
 namespace BxGC {
 
-static const size_t kSpanStoreLaneCount = 16;
+static const size_t kSpanStoreLaneCount = 32;
 static const size_t kStealablePartialSpanCount = 2;
 static const size_t kInheritStoreLane = std::numeric_limits<size_t>::max();
+static const size_t kSweepRegistryChunkShift = 10;
+static const size_t kSweepRegistryChunkSize = size_t {1} << kSweepRegistryChunkShift;
+static const size_t kSweepRegistryChunkMask = kSweepRegistryChunkSize - 1;
+static const size_t kSweepRegistryMaxChunks = 2048;
+
+size_t currentStoreLane();
+
+struct GCSpanSweepChunk {
+    std::array<std::atomic<GCSpan*>, kSweepRegistryChunkSize> entries {};
+
+    GCSpanSweepChunk() {
+        for (std::atomic<GCSpan*>& entry : entries) {
+            entry.store(nullptr, std::memory_order_relaxed);
+        }
+    }
+};
 
 struct alignas(128) GCSpanStoreLane {
     GCSpanList partialSpans;
@@ -20,9 +36,8 @@ struct alignas(128) GCSpanStoreLane {
 struct GCSpanStore {
     SizeClass sizeClass {};
     GCSpanStoreLane* lanes = nullptr;
-    // Registry ordinals are stable across partial/full re-homing. The quiescent retirement drain
-    // may swap-fill an ordinal before metadata destruction, so no slot points at freed metadata.
-    std::vector<GCSpan*> sweepSpans;
+    std::array<std::atomic<GCSpanSweepChunk*>, kSweepRegistryMaxChunks> sweepChunks {};
+    size_t sweepSpansSize = 0;
     std::atomic<size_t> sweepSpanCount {0};
     std::atomic<size_t> sweepCursor {0};
     std::atomic<size_t> sweepLimit {0};
@@ -33,7 +48,7 @@ struct GCSpanStore {
 
     void registerSpan(GCSpan* span);
 
-    char* allocObject(size_t objectSize, void* descriptor);
+    char* allocObject(size_t objectSize, void* descriptor, bool allocateBlack = false);
     size_t allocBatch(
         size_t objectSize,
         void* descriptor,
@@ -55,6 +70,8 @@ struct GCSpanStore {
     bool verifyLifecycle();
 
 private:
+    GCSpan* sweepSpanAt(size_t index) const;
+    void setSweepSpanLocked(size_t index, GCSpan* span);
     void registerSpanLocked(GCSpan* span);
     GCSpanStoreLane& lockSpanLane(GCSpan* span, size_t targetLane, GCStoreLockPair& locks);
     template<typename Allocate>

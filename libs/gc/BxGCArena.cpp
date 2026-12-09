@@ -147,19 +147,7 @@ GCArena::markCommittedRange(char* pointer, size_t byteSize) {
 }
 
 char*
-GCArena::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
-    if (!pageCount || allocatedPageCount + pageCount > pageCapacity) {
-        return nullptr;
-    }
-
-    size_t offset = 0;
-    bool found = bestFit
-        ? pageBitmap.findBestFitConsecutive(pageCount, false, offset)
-        : pageBitmap.findFirstConsecutive(pageCount, false, firstFreePage, offset);
-    if (!found) {
-        return nullptr;
-    }
-
+GCArena::commitAllocatedRun(size_t offset, size_t pageCount, bool* zeroed) {
     size_t dirtyBefore = dirtyPagesInRange(offset, offset + pageCount);
     for (size_t index = offset; index < offset + pageCount; ++index) {
         pageBitmap.set(index);
@@ -187,8 +175,6 @@ GCArena::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
         }
     }
 
-    // A fresh arena mapping is already readable, writable, and zero-filled. Only pages that
-    // scavenging actually protected need the syscall and explicit zeroing on reuse.
     if (needsRecommit) {
         if (!brixGCRuntimeRecommitPages(
                 reinterpret_cast<void*>(protectStart),
@@ -200,9 +186,6 @@ GCArena::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
             std::fprintf(stderr, "Brix GC arena recommit failed; allocation will return null\n");
             return nullptr;
         }
-        // MADV_FREE contents are not guaranteed to be discarded immediately. Zero every
-        // protected GC page before its span can publish, including a native-page neighbour
-        // brought back by alignment.
         for (size_t index = protectFirstPage; index < protectLastPage; ++index) {
             if (protectedBitmap.get(index)) {
                 std::memset(memory + index * kPageSize, 0, kPageSize);
@@ -231,6 +214,53 @@ GCArena::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
     allocatedPageCount += pageCount;
     dirtyPages += dirtyPagesInRange(offset, offset + pageCount);
     dirtyPages -= dirtyBefore;
+    return pointer;
+}
+
+char*
+GCArena::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
+    if (!pageCount || allocatedPageCount + pageCount > pageCapacity) {
+        return nullptr;
+    }
+
+    size_t offset = 0;
+    bool found = bestFit
+        ? pageBitmap.findBestFitConsecutive(pageCount, false, offset)
+        : pageBitmap.findFirstConsecutive(pageCount, false, firstFreePage, offset);
+    if (!found) {
+        return nullptr;
+    }
+
+    return commitAllocatedRun(offset, pageCount, zeroed);
+}
+
+char*
+GCArena::allocPagesUpTo(
+    size_t minPages,
+    size_t maxPages,
+    size_t& allocatedPages,
+    bool* zeroed
+) {
+    allocatedPages = 0;
+    if (!minPages || maxPages < minPages || allocatedPageCount + minPages > pageCapacity) {
+        return nullptr;
+    }
+
+    size_t offset = 0;
+    if (!pageBitmap.findFirstConsecutive(minPages, false, firstFreePage, offset)) {
+        return nullptr;
+    }
+
+    size_t limit = std::min(maxPages, pageCapacity - offset);
+    size_t pageCount = minPages;
+    while (pageCount < limit && !pageBitmap.get(offset + pageCount)) {
+        ++pageCount;
+    }
+
+    char* pointer = commitAllocatedRun(offset, pageCount, zeroed);
+    if (pointer) {
+        allocatedPages = pageCount;
+    }
     return pointer;
 }
 
@@ -376,7 +406,7 @@ GCArena::publishSpanPages(GCSpan* span, bool publish) {
         return false;
     }
     size_t endPage = firstPage + span->pageCount;
-    size_t dirtyBefore = dirtyPagesInRange(firstPage, endPage);
+    size_t dirtyBefore = publish ? 0 : dirtyPagesInRange(firstPage, endPage);
     for (size_t page = firstPage; page < endPage;) {
         size_t slot = page / kArenaAddressPageCount;
         size_t slotEndPage = std::min(endPage, (slot + 1) * kArenaAddressPageCount);
@@ -392,8 +422,10 @@ GCArena::publishSpanPages(GCSpan* span, bool publish) {
         }
         page = slotEndPage;
     }
-    dirtyPages += dirtyPagesInRange(firstPage, endPage);
-    dirtyPages -= dirtyBefore;
+    if (!publish) {
+        dirtyPages += dirtyPagesInRange(firstPage, endPage);
+        dirtyPages -= dirtyBefore;
+    }
     return true;
 }
 

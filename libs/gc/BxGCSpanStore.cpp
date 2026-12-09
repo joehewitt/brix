@@ -11,14 +11,6 @@ namespace {
 std::atomic<size_t> gNextStoreLane {0};
 thread_local size_t tStoreLane = kInheritStoreLane;
 
-size_t
-currentStoreLane() {
-    if (tStoreLane == kInheritStoreLane) {
-        tStoreLane = gNextStoreLane.fetch_add(1, std::memory_order_relaxed) % kSpanStoreLaneCount;
-    }
-    return tStoreLane;
-}
-
 void
 publishPartialCount(GCSpanStoreLane& lane) {
     lane.partialCount.store(lane.partialSpans.length, std::memory_order_relaxed);
@@ -36,8 +28,19 @@ pushLocked(GCSpanStoreLane& lane, GCSpan* span) {
 
 } // namespace
 
+size_t
+currentStoreLane() {
+    if (tStoreLane == kInheritStoreLane) {
+        tStoreLane = gNextStoreLane.fetch_add(1, std::memory_order_relaxed) % kSpanStoreLaneCount;
+    }
+    return tStoreLane;
+}
+
 GCSpanStore::GCSpanStore(SizeClass sizeClass)
     : sizeClass(sizeClass) {
+    for (std::atomic<GCSpanSweepChunk*>& chunk : sweepChunks) {
+        chunk.store(nullptr, std::memory_order_relaxed);
+    }
     void* memory = nullptr;
     if (posix_memalign(
             &memory,
@@ -49,6 +52,36 @@ GCSpanStore::GCSpanStore(SizeClass sizeClass)
     for (size_t index = 0; index < kSpanStoreLaneCount; ++index) {
         new (&lanes[index]) GCSpanStoreLane();
     }
+}
+
+GCSpan*
+GCSpanStore::sweepSpanAt(size_t index) const {
+    size_t chunkIndex = index >> kSweepRegistryChunkShift;
+    if (chunkIndex >= kSweepRegistryMaxChunks) {
+        return nullptr;
+    }
+    GCSpanSweepChunk* chunk = sweepChunks[chunkIndex].load(std::memory_order_acquire);
+    if (!chunk) {
+        return nullptr;
+    }
+    return chunk->entries[index & kSweepRegistryChunkMask].load(std::memory_order_acquire);
+}
+
+void
+GCSpanStore::setSweepSpanLocked(size_t index, GCSpan* span) {
+    size_t chunkIndex = index >> kSweepRegistryChunkShift;
+    if (chunkIndex >= kSweepRegistryMaxChunks) {
+        abortGC("GC sweep registry capacity exceeded");
+    }
+    GCSpanSweepChunk* chunk = sweepChunks[chunkIndex].load(std::memory_order_relaxed);
+    if (!chunk) {
+        chunk = new (std::nothrow) GCSpanSweepChunk();
+        if (!chunk) {
+            abortGC("GC sweep registry chunk allocation failed");
+        }
+        sweepChunks[chunkIndex].store(chunk, std::memory_order_release);
+    }
+    chunk->entries[index & kSweepRegistryChunkMask].store(span, std::memory_order_release);
 }
 
 void
@@ -64,19 +97,16 @@ GCSpanStore::registerSpanLocked(GCSpan* span) {
     }
     if (span->sweepRegistryIndex != kInvalidSweepRegistryIndex) {
         size_t index = span->sweepRegistryIndex;
-        if (index >= sweepSpans.size() || sweepSpans[index] != span) {
+        if (index >= sweepSpansSize || sweepSpanAt(index) != span) {
             abortGC("GC span sweep-registry ordinal mismatch");
         }
         return;
     }
-    try {
-        span->sweepRegistryIndex = sweepSpans.size();
-        sweepSpans.push_back(span);
-    } catch (...) {
-        span->sweepRegistryIndex = kInvalidSweepRegistryIndex;
-        abortGC("GC sweep registry allocation failed");
-    }
-    sweepSpanCount.store(sweepSpans.size(), std::memory_order_release);
+    size_t index = sweepSpansSize;
+    setSweepSpanLocked(index, span);
+    span->sweepRegistryIndex = index;
+    ++sweepSpansSize;
+    sweepSpanCount.store(sweepSpansSize, std::memory_order_release);
 }
 
 GCSpanStoreLane&
@@ -115,13 +145,14 @@ GCSpanStore::selectPartialLocked(GCSpanStoreLane& lane, bool packingOnly) {
         if (!span->isRetirementActive() || span->isFull()) {
             continue;
         }
-        if (!lowest || span->objectsUsed < lowest->objectsUsed) {
+        size_t spanUsed = span->usedObjects();
+        if (!lowest || spanUsed < lowest->usedObjects()) {
             lowest = span;
         }
         bool packed = span->objectsCapacity != 0 &&
-            span->objectsUsed * 100 >=
+            spanUsed * 100 >=
                 span->objectsCapacity * kSpanPackingOccupancyPercent;
-        if (packed && (!highest || span->objectsUsed > highest->objectsUsed)) {
+        if (packed && (!highest || spanUsed > highest->usedObjects())) {
             highest = span;
         }
     }
@@ -220,18 +251,28 @@ bool
 GCSpanStore::allocate(Allocate allocateFromSpan) {
     size_t laneIndex = currentStoreLane();
     GCSpanStoreLane& lane = lanes[laneIndex];
-    if (allocateFromLane(lane, true, allocateFromSpan)) {
-        return true;
-    }
-    bool swept = sweepOneClaimable(laneIndex);
-    if (allocateFromLane(lane, false, allocateFromSpan)) {
-        return true;
-    }
-    if (!swept && stealPartial(laneIndex, allocateFromSpan)) {
-        return true;
+    bool canSweep = publicCollectorPhase() == kPhaseSweep && !sweepComplete();
+    if (!canSweep) {
+        if (allocateFromLane(lane, false, allocateFromSpan)) {
+            return true;
+        }
+        if (stealPartial(laneIndex, allocateFromSpan)) {
+            return true;
+        }
+    } else {
+        if (allocateFromLane(lane, true, allocateFromSpan)) {
+            return true;
+        }
+        bool swept = sweepOneClaimable(laneIndex);
+        if (allocateFromLane(lane, false, allocateFromSpan)) {
+            return true;
+        }
+        if (!swept && stealPartial(laneIndex, allocateFromSpan)) {
+            return true;
+        }
     }
 
-    GCSpan* span = heap().createSpan(sizeClass);
+    GCSpan* span = heap().createSpan(sizeClass, laneIndex);
     if (!span) {
         return false;
     }
@@ -243,10 +284,10 @@ GCSpanStore::allocate(Allocate allocateFromSpan) {
 }
 
 char*
-GCSpanStore::allocObject(size_t objectSize, void* descriptor) {
+GCSpanStore::allocObject(size_t objectSize, void* descriptor, bool allocateBlack) {
     char* pointer = nullptr;
     bool allocated = allocate([&](GCSpan* span) {
-        pointer = span->allocNext(objectSize, descriptor);
+        pointer = span->allocNext(objectSize, descriptor, allocateBlack);
         if (!pointer) {
             abortGC("GC span-store object allocation failed");
         }
@@ -370,21 +411,15 @@ GCSpanStore::sweepClaimable(size_t budget, size_t targetLane) {
     size_t sweptPages = 0;
     size_t limit = sweepLimit.load(std::memory_order_acquire);
     while (sweptPages < budget) {
+        if (sweepCursor.load(std::memory_order_acquire) >= limit) {
+            break;
+        }
         size_t index = sweepCursor.fetch_add(1, std::memory_order_acq_rel);
         if (index >= limit) {
             break;
         }
-        GCSpan* span = nullptr;
-        {
-            GCStoreLockGuard lock(registryMutex);
-            if (index < sweepSpans.size()) {
-                span = sweepSpans[index];
-            }
-            if (!span || !span->tryClaimSweep()) {
-                span = nullptr;
-            }
-        }
-        if (!span) {
+        GCSpan* span = sweepSpanAt(index);
+        if (!span || !span->tryClaimSweep()) {
             continue;
         }
         size_t pages = span->pageCount;
@@ -407,7 +442,8 @@ size_t
 GCSpanStore::sweepDebt() {
     GCStoreLockGuard lock(registryMutex);
     size_t debtPages = 0;
-    for (GCSpan* span : sweepSpans) {
+    for (size_t index = 0; index < sweepSpansSize; ++index) {
+        GCSpan* span = sweepSpanAt(index);
         if (span && span->isRetirementActive() && span->needsSweepNow()) {
             debtPages += span->pageCount;
         }
@@ -418,7 +454,7 @@ GCSpanStore::sweepDebt() {
 bool
 GCSpanStore::hasSweepDebt() {
     GCStoreLockGuard lock(registryMutex);
-    size_t count = sweepSpans.size();
+    size_t count = sweepSpansSize;
     size_t start = sweepCursor.load(std::memory_order_acquire);
     if (start >= count) {
         start = 0;
@@ -428,7 +464,7 @@ GCSpanStore::hasSweepDebt() {
         if (index >= count) {
             index -= count;
         }
-        GCSpan* span = sweepSpans[index];
+        GCSpan* span = sweepSpanAt(index);
         if (span && span->isRetirementActive() && span->needsSweepNow()) {
             return true;
         }
@@ -460,25 +496,23 @@ GCSpanStore::retireSpan(GCSpan* span) {
     GCStoreLockGuard lock(registryMutex);
     size_t index = span ? span->sweepRegistryIndex : kInvalidSweepRegistryIndex;
     if (index == kInvalidSweepRegistryIndex ||
-            index >= sweepSpans.size() || sweepSpans[index] != span) {
+            index >= sweepSpansSize || sweepSpanAt(index) != span) {
         abortGC("GC retiring span missing from sweep registry");
     }
-    size_t lastIndex = sweepSpans.size() - 1;
+    size_t lastIndex = sweepSpansSize - 1;
     if (index != lastIndex) {
-        GCSpan* moved = sweepSpans.back();
+        GCSpan* moved = sweepSpanAt(lastIndex);
         if (!moved) {
             abortGC("GC sweep registry compaction selected a tombstone");
         }
-        sweepSpans[index] = moved;
+        setSweepSpanLocked(index, moved);
         moved->sweepRegistryIndex = index;
     }
-    sweepSpans.pop_back();
+    setSweepSpanLocked(lastIndex, nullptr);
+    --sweepSpansSize;
     span->sweepRegistryIndex = kInvalidSweepRegistryIndex;
-    size_t compactedSize = sweepSpans.size();
+    size_t compactedSize = sweepSpansSize;
     sweepSpanCount.store(compactedSize, std::memory_order_release);
-    // Retirement runs only at a quiescent drain after current-generation debt is clear. A stale
-    // cursor may therefore skip or revisit the moved span harmlessly: tryClaimSweep rejects work
-    // already completed for the generation. Clamp the completed traversal to the compacted size.
     sweepLimit.store(
         std::min(sweepLimit.load(std::memory_order_relaxed), compactedSize),
         std::memory_order_relaxed);
@@ -500,7 +534,7 @@ GCSpanStore::fragmentationBytes() {
             if (!span->isRetirementActive()) {
                 continue;
             }
-            size_t used = span->objectsUsed * span->sizeClass.size;
+            size_t used = span->usedObjects() * span->sizeClass.size;
             size_t capacity = span->objectsCapacity * span->sizeClass.size;
             if (capacity > used) {
                 bytes += capacity - used;
@@ -526,7 +560,7 @@ GCSpanStore::occupancyBucketCount(size_t bucket) {
             }
             size_t occupancy = std::min<size_t>(
                 100,
-                span->objectsUsed * 100 / span->objectsCapacity);
+                span->usedObjects() * 100 / span->objectsCapacity);
             size_t spanBucket = std::min<size_t>(
                 kSpanOccupancyBucketCount - 1,
                 occupancy / 10);
@@ -568,8 +602,8 @@ GCSpanStore::verifyLifecycle() {
         }
     }
     GCStoreLockGuard lock(registryMutex);
-    for (size_t index = 0; index < sweepSpans.size(); ++index) {
-        GCSpan* span = sweepSpans[index];
+    for (size_t index = 0; index < sweepSpansSize; ++index) {
+        GCSpan* span = sweepSpanAt(index);
         if (!span || span->sizeClass.index != sizeClass.index ||
                 span->sweepRegistryIndex != index) {
             return false;

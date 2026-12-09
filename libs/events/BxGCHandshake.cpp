@@ -465,16 +465,8 @@ brixGCEnterBlockingContext(
 
 static void
 brixGCResumeFromBlockingContext(BxTask* task, uint64_t entryControl) {
-    bool allocationRangesRevoked = false;
-    if (brixGCPublicControlSnapshot() != entryControl) {
-        brixGCRuntimeFlushThreadAllocationBatches();
-        allocationRangesRevoked = true;
-    }
-
-    // This may wait for a handshake that began after the comparison above. Recheck before
-    // returning to Brix so an Idle-issued range can never be consumed in a later phase.
     brixGCPrepareTaskResume(task);
-    if (!allocationRangesRevoked && brixGCPublicControlSnapshot() != entryControl) {
+    if (brixGCPublicControlSnapshot() != entryControl) {
         brixGCRuntimeFlushThreadAllocationBatches();
     }
 }

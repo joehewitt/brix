@@ -127,6 +127,8 @@ private:
     bool tryNextTask(BxTask** task);
     bool takeNextTaskLocked(BxTask** task);
     bool hasRunnableTasksLocked();
+    bool hasActiveWork();
+    bool hasActiveChildWorkLocked();
     void enqueueTaskLocked(BxTask* task);
     void requeueTaskLocked(BxTask* task);
     void addLiveTask(BxTask* task);
@@ -166,9 +168,10 @@ private:
     int liveShardCount;
     std::atomic<int> activeCount;
     std::vector<BxTaskQueue*> childQueues;
+    std::atomic<size_t> childQueueCount;
     int consecutivePriorityTasks;
     int threadCount;
-    int sleepingThreads;
+    std::atomic<int> sleepingThreads;
     std::atomic<bool> isFinished;
     std::atomic<bool> stopRequested;
     BxMutex stopLock;

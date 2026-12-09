@@ -7,6 +7,8 @@ namespace BxGC {
 static std::atomic<size_t> gRetainedMarkWorkQueueBytes {0};
 static thread_local GCMarkParticipant* gCurrentMarkParticipant = nullptr;
 static thread_local BrixGCThreadCache* gCurrentMarkParticipantCache = nullptr;
+static thread_local BrixGCThreadCache* gCachedMarkParticipantCache = nullptr;
+static thread_local GCMarkParticipant* gCachedMarkParticipant = nullptr;
 static thread_local GCMarkWorkBuffer* gFallbackMarkPopBuffer = nullptr;
 static thread_local bool gFallbackMarkParticipant = false;
 static thread_local size_t gMarkParticipantDepth = 0;
@@ -77,8 +79,16 @@ GCMarkWork::~GCMarkWork() {
 
 void
 GCMarkWork::lockQueue() const {
+    size_t spins = 0;
     while (queueLock.test_and_set(std::memory_order_acquire)) {
-        std::this_thread::yield();
+        if (spins < 64) {
+            ++spins;
+#if defined(__aarch64__)
+            __asm__ __volatile__("yield");
+#endif
+        } else {
+            std::this_thread::yield();
+        }
     }
 }
 
@@ -154,36 +164,28 @@ GCMarkWork::takeFullLocked() {
     return buffer;
 }
 
-bool
-GCMarkWork::provisionOneBufferLocked() {
-    GCMarkWorkBuffer* fresh = new (std::nothrow) GCMarkWorkBuffer();
-    if (!fresh) {
-        std::fprintf(stderr, "Brix GC WorkBuf reserve allocation failed\n");
-        return false;
-    }
-    try {
-        ownedBuffers.push_back(fresh);
-    } catch (...) {
-        delete fresh;
-        std::fprintf(stderr, "Brix GC WorkBuf reserve bookkeeping allocation failed\n");
-        return false;
-    }
-    retainedQueueBytes += sizeof(GCMarkWorkBuffer);
-    lockQueue();
-    returnEmptyLocked(fresh);
-    unlockQueue();
-    return true;
-}
-
 size_t
 GCMarkWork::requiredBufferCountLocked() const {
-    size_t slotBuffers = activeSlotCapacity / kGCMarkWorkBufferSlots +
-        (activeSlotCapacity % kGCMarkWorkBufferSlots != 0 ? 1 : 0);
+    size_t capacity = activeSlotCapacity.load(std::memory_order_seq_cst);
+    size_t slotBuffers = capacity / kGCMarkWorkBufferSlots +
+        (capacity % kGCMarkWorkBufferSlots != 0 ? 1 : 0);
     if (ownedParticipants.size() >
             (std::numeric_limits<size_t>::max() - slotBuffers - 1) / 2) {
         return std::numeric_limits<size_t>::max();
     }
     return slotBuffers + ownedParticipants.size() * 2 + 1;
+}
+
+void
+GCMarkWork::updateProvisionedSlotCapacityLocked() {
+    size_t participantReserve = ownedParticipants.size() * 2 + 1;
+    size_t slotBuffers = ownedBuffers.size() > participantReserve
+        ? ownedBuffers.size() - participantReserve
+        : 0;
+    size_t cap = slotBuffers <= std::numeric_limits<size_t>::max() / kGCMarkWorkBufferSlots
+        ? slotBuffers * kGCMarkWorkBufferSlots
+        : std::numeric_limits<size_t>::max();
+    provisionedSlotCapacity.store(cap, std::memory_order_release);
 }
 
 bool
@@ -193,12 +195,66 @@ GCMarkWork::provisionRequiredBuffersLocked() {
         std::fprintf(stderr, "Brix GC WorkBuf participant reserve overflow\n");
         return false;
     }
-    while (ownedBuffers.size() < required) {
-        if (!provisionOneBufferLocked()) {
-            return false;
+    if (ownedBuffers.size() < required) {
+        size_t missing = required - ownedBuffers.size();
+        size_t batchCount = ownedBuffers.size() >= 64
+            ? std::max<size_t>(missing, 32)
+            : missing;
+        GCMarkWorkBuffer* batchHead = nullptr;
+        GCMarkWorkBuffer* batchTail = nullptr;
+        size_t added = 0;
+        for (size_t index = 0; index < batchCount; ++index) {
+            GCMarkWorkBuffer* fresh = new (std::nothrow) GCMarkWorkBuffer();
+            if (!fresh) {
+                if (added >= missing) {
+                    break;
+                }
+                if (batchHead) {
+                    lockQueue();
+                    batchTail->next = emptyHead;
+                    emptyHead = batchHead;
+                    unlockQueue();
+                    gRetainedMarkWorkQueueBytes.store(retainedQueueBytes, std::memory_order_release);
+                    updateProvisionedSlotCapacityLocked();
+                }
+                std::fprintf(stderr, "Brix GC WorkBuf reserve allocation failed\n");
+                return false;
+            }
+            try {
+                ownedBuffers.push_back(fresh);
+            } catch (...) {
+                delete fresh;
+                if (added >= missing) {
+                    break;
+                }
+                if (batchHead) {
+                    lockQueue();
+                    batchTail->next = emptyHead;
+                    emptyHead = batchHead;
+                    unlockQueue();
+                    gRetainedMarkWorkQueueBytes.store(retainedQueueBytes, std::memory_order_release);
+                    updateProvisionedSlotCapacityLocked();
+                }
+                std::fprintf(stderr, "Brix GC WorkBuf reserve bookkeeping allocation failed\n");
+                return false;
+            }
+            retainedQueueBytes += sizeof(GCMarkWorkBuffer);
+            fresh->next = batchHead;
+            if (!batchTail) {
+                batchTail = fresh;
+            }
+            batchHead = fresh;
+            ++added;
+        }
+        if (batchHead) {
+            lockQueue();
+            batchTail->next = emptyHead;
+            emptyHead = batchHead;
+            unlockQueue();
         }
     }
     gRetainedMarkWorkQueueBytes.store(retainedQueueBytes, std::memory_order_release);
+    updateProvisionedSlotCapacityLocked();
     return true;
 }
 
@@ -207,15 +263,27 @@ GCMarkWork::registerSpanCapacity(size_t slots) {
     if (!slots) {
         return true;
     }
-    std::lock_guard<std::mutex> lock(provisionMutex);
-    if (slots > std::numeric_limits<size_t>::max() - activeSlotCapacity) {
-        std::fprintf(stderr, "Brix GC mark-work active capacity overflow\n");
-        return false;
+    size_t current = activeSlotCapacity.load(std::memory_order_relaxed);
+    while (true) {
+        if (slots > std::numeric_limits<size_t>::max() - current) {
+            std::fprintf(stderr, "Brix GC mark-work active capacity overflow\n");
+            return false;
+        }
+        if (activeSlotCapacity.compare_exchange_weak(
+                current,
+                current + slots,
+                std::memory_order_seq_cst,
+                std::memory_order_relaxed)) {
+            break;
+        }
     }
-    size_t previousCapacity = activeSlotCapacity;
-    activeSlotCapacity += slots;
+    size_t newCapacity = current + slots;
+    if (newCapacity <= provisionedSlotCapacity.load(std::memory_order_seq_cst)) {
+        return true;
+    }
+    std::lock_guard<std::mutex> lock(provisionMutex);
     if (!provisionRequiredBuffersLocked()) {
-        activeSlotCapacity = previousCapacity;
+        activeSlotCapacity.fetch_sub(slots, std::memory_order_acq_rel);
         return false;
     }
     return true;
@@ -224,8 +292,10 @@ GCMarkWork::registerSpanCapacity(size_t slots) {
 size_t
 GCMarkWork::trimSurplusBuffers() {
     std::lock_guard<std::mutex> lock(provisionMutex);
+    provisionedSlotCapacity.store(0, std::memory_order_seq_cst);
     size_t required = requiredBufferCountLocked();
     if (ownedBuffers.size() <= required) {
+        updateProvisionedSlotCapacityLocked();
         return 0;
     }
     size_t surplus = ownedBuffers.size() - required;
@@ -233,6 +303,7 @@ GCMarkWork::trimSurplusBuffers() {
     try {
         released.reserve(surplus);
     } catch (...) {
+        updateProvisionedSlotCapacityLocked();
         return 0;
     }
     lockQueue();
@@ -254,6 +325,7 @@ GCMarkWork::trimSurplusBuffers() {
     }
     retainedQueueBytes -= released.size() * sizeof(GCMarkWorkBuffer);
     gRetainedMarkWorkQueueBytes.store(retainedQueueBytes, std::memory_order_release);
+    updateProvisionedSlotCapacityLocked();
     return released.size() * sizeof(GCMarkWorkBuffer);
 }
 
@@ -262,11 +334,10 @@ GCMarkWork::unregisterSpanCapacity(size_t slots) {
     if (!slots) {
         return;
     }
-    std::lock_guard<std::mutex> lock(provisionMutex);
-    if (slots > activeSlotCapacity) {
+    size_t previous = activeSlotCapacity.fetch_sub(slots, std::memory_order_acq_rel);
+    if (previous < slots) {
         abortGC("GC mark-work active capacity underflow");
     }
-    activeSlotCapacity -= slots;
 }
 
 void
@@ -281,9 +352,16 @@ GCMarkWork::ensureParticipantPairLocked(GCMarkParticipant* participant) {
 
 GCMarkParticipant*
 GCMarkWork::participantFor(BrixGCThreadCache* cache) {
+    if (cache && gCachedMarkParticipantCache == cache && gCachedMarkParticipant) {
+        return gCachedMarkParticipant;
+    }
     std::lock_guard<std::mutex> lock(provisionMutex);
     auto found = cacheParticipants.find(cache);
     if (found != cacheParticipants.end()) {
+        if (cache) {
+            gCachedMarkParticipantCache = cache;
+            gCachedMarkParticipant = found->second;
+        }
         return found->second;
     }
 
@@ -294,6 +372,7 @@ GCMarkWork::participantFor(BrixGCThreadCache* cache) {
             "Brix GC mark participant allocation failed; using shared queue fallback\n");
         return nullptr;
     }
+    provisionedSlotCapacity.store(0, std::memory_order_seq_cst);
     try {
         ownedParticipants.push_back(participant);
         cacheParticipants.emplace(cache, participant);
@@ -303,6 +382,7 @@ GCMarkWork::participantFor(BrixGCThreadCache* cache) {
         }
         cacheParticipants.erase(cache);
         delete participant;
+        updateProvisionedSlotCapacityLocked();
         std::fprintf(
             stderr,
             "Brix GC mark participant bookkeeping failed; using shared queue fallback\n");
@@ -312,6 +392,7 @@ GCMarkWork::participantFor(BrixGCThreadCache* cache) {
         cacheParticipants.erase(cache);
         ownedParticipants.pop_back();
         delete participant;
+        updateProvisionedSlotCapacityLocked();
         std::fprintf(
             stderr,
             "Brix GC mark participant reserve provisioning failed; "
@@ -323,6 +404,10 @@ GCMarkWork::participantFor(BrixGCThreadCache* cache) {
     ensureParticipantPairLocked(participant);
     unlockQueue();
     gRetainedMarkWorkQueueBytes.store(retainedQueueBytes, std::memory_order_release);
+    if (cache) {
+        gCachedMarkParticipantCache = cache;
+        gCachedMarkParticipant = participant;
+    }
     return participant;
 }
 
@@ -456,14 +541,32 @@ GCMarkWork::flushParticipantLocked(GCMarkParticipant* participant) {
         return;
     }
     foldParticipantCounts(participant);
-    donateParticipantBufferLocked(participant->pushBuffer);
-    donateParticipantBufferLocked(participant->popBuffer);
+    if (participant->pushBuffer && !participant->pushBuffer->empty()) {
+        donateParticipantBufferLocked(participant->pushBuffer);
+    }
+    if (participant->popBuffer && !participant->popBuffer->empty()) {
+        donateParticipantBufferLocked(participant->popBuffer);
+    }
     ensureParticipantPairLocked(participant);
 }
 
 void
 GCMarkWork::flushCurrentParticipant() {
     if (!gCurrentMarkParticipant && !gFallbackMarkParticipant) {
+        return;
+    }
+    if (gCurrentMarkParticipant) {
+        bool empty =
+            gCurrentMarkParticipant->pendingOutstanding == 0 &&
+            gCurrentMarkParticipant->pendingPushes == 0 &&
+            (!gCurrentMarkParticipant->pushBuffer ||
+                gCurrentMarkParticipant->pushBuffer->empty()) &&
+            (!gCurrentMarkParticipant->popBuffer ||
+                gCurrentMarkParticipant->popBuffer->empty());
+        if (empty) {
+            return;
+        }
+    } else if (!gFallbackMarkPopBuffer) {
         return;
     }
     lockQueue();

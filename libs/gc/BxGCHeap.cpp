@@ -38,12 +38,31 @@ heap() {
 }
 
 GCHeap::GCHeap() {
+    void* shardMemory = nullptr;
+    if (posix_memalign(
+            &shardMemory,
+            alignof(GCSpanTrackShard),
+            sizeof(GCSpanTrackShard) * kSpanTrackShardCount) != 0) {
+        abortGC("GC span-track shard allocation failed");
+    }
+    spanTrackShards = static_cast<GCSpanTrackShard*>(shardMemory);
+    for (size_t index = 0; index < kSpanTrackShardCount; ++index) {
+        new (&spanTrackShards[index]) GCSpanTrackShard();
+    }
+    void* cacheMemory = nullptr;
+    if (posix_memalign(
+            &cacheMemory,
+            alignof(GCPageCacheLane),
+            sizeof(GCPageCacheLane) * kPageCacheLaneCount) != 0) {
+        abortGC("GC page-cache lane allocation failed");
+    }
+    pageCacheLanes = static_cast<GCPageCacheLane*>(cacheMemory);
+    for (size_t index = 0; index < kPageCacheLaneCount; ++index) {
+        new (&pageCacheLanes[index]) GCPageCacheLane();
+    }
     for (size_t index = 0; index < spanStores.size(); ++index) {
         spanStores[index] = new GCSpanStore(sizeClassForIndex(index));
     }
-    // Reserve one virtual arena before mutator pressure begins. It is address-space backed and
-    // committed by page on demand, giving allocation/collector metadata progress a bounded
-    // fallback even if a later arena reservation fails.
     reserveArena = allocArena();
 }
 
@@ -67,10 +86,13 @@ GCHeap::advanceSweepGeneration() {
 
 void
 GCHeap::clearMarkBits() {
-    GCPageHeapLockGuard lock(pageHeapMutex);
-    for (GCSpan* span : allSpans) {
-        if (span) {
-            span->clearMarkBits();
+    for (size_t shardIndex = 0; shardIndex < kSpanTrackShardCount; ++shardIndex) {
+        GCSpanTrackShard& shard = spanTrackShards[shardIndex];
+        GCStoreLockGuard lock(shard.mutex);
+        for (GCSpan* span : shard.spans) {
+            if (span) {
+                span->clearMarkBits();
+            }
         }
     }
 }
@@ -109,6 +131,9 @@ GCHeap::allocArena(size_t dedicatedPageCount) {
 void
 GCHeap::freeArenaPagesLocked(GCArena* arena, char* pages, size_t pageCount) {
     arena->freePages(pages, pageCount);
+    totalAllocatedPages = totalAllocatedPages > pageCount
+        ? totalAllocatedPages - pageCount
+        : 0;
     if (arena->dedicated) {
         retireDedicatedArenaLocked(arena);
     }
@@ -165,10 +190,7 @@ GCHeap::objectDescriptor(char* pointer) {
 
 void
 GCHeap::recordPageDemandLocked() {
-    size_t pages = 0;
-    for (GCArena* arena : arenas) {
-        pages += arena ? arena->allocatedPageCount : 0;
-    }
+    size_t pages = totalAllocatedPages;
     size_t high = demandHighWaterPages.load(std::memory_order_relaxed);
     while (pages > high && !demandHighWaterPages.compare_exchange_weak(
             high,
@@ -180,10 +202,7 @@ GCHeap::recordPageDemandLocked() {
 
 void
 GCHeap::updatePeakDemandLocked() {
-    size_t currentDemand = 0;
-    for (GCArena* arena : arenas) {
-        currentDemand += arena ? arena->allocatedPageCount : 0;
-    }
+    size_t currentDemand = totalAllocatedPages;
     size_t sample = std::max(
         currentDemand,
         demandHighWaterPages.exchange(currentDemand, std::memory_order_acq_rel));
@@ -222,72 +241,339 @@ GCHeap::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
     if (!pageCount) {
         return nullptr;
     }
-    GCPageHeapLockGuard lock(pageHeapMutex);
+    auto tryExistingArenasLocked = [&]() -> char* {
+        for (GCArena* candidate : arenas) {
+            if (candidate == reserveArena || candidate->dedicated) {
+                continue;
+            }
+            char* page = candidate->allocPages(pageCount, bestFit, zeroed);
+            if (page) {
+                totalAllocatedPages += pageCount;
+                recordPageDemandLocked();
+                return page;
+            }
+        }
+        return nullptr;
+    };
+
     if (pageCount > kArenaPageCapacity) {
+        GCPageHeapLockGuard lock(pageHeapMutex);
         GCArena* arena = allocArena(pageCount);
         char* page = arena ? arena->allocPages(pageCount, false, zeroed) : nullptr;
         if (page) {
+            totalAllocatedPages += pageCount;
             recordPageDemandLocked();
         }
         return page;
     }
-    for (GCArena* candidate : arenas) {
-        if (candidate == reserveArena || candidate->dedicated) {
-            continue;
+
+    {
+        GCPageHeapLockGuard lock(pageHeapMutex);
+        if (char* page = tryExistingArenasLocked()) {
+            return page;
         }
-        char* page = candidate->allocPages(pageCount, bestFit, zeroed);
-        if (page) {
-            recordPageDemandLocked();
+        if (cachedPageCount.load(std::memory_order_acquire) == 0) {
+            GCArena* arena = allocArena();
+            if (!arena) {
+                if (!reserveArena) {
+                    return nullptr;
+                }
+                char* page = reserveArena->allocPages(pageCount, bestFit, zeroed);
+                if (page) {
+                    reserveArena = nullptr;
+                    totalAllocatedPages += pageCount;
+                    recordPageDemandLocked();
+                }
+                return page;
+            }
+            char* page = arena->allocPages(pageCount, bestFit, zeroed);
+            if (page) {
+                totalAllocatedPages += pageCount;
+                recordPageDemandLocked();
+            }
             return page;
         }
     }
-    GCArena* arena = allocArena();
-    if (!arena) {
-        // Keep the startup reserve out of ordinary use until acquiring a new arena fails.
-        // Once consumed it becomes a normal arena and is eligible for later scavenging.
-        if (!reserveArena) {
-            return nullptr;
+
+    flushPageCaches();
+    {
+        GCPageHeapLockGuard lock(pageHeapMutex);
+        if (char* page = tryExistingArenasLocked()) {
+            return page;
         }
-        char* page = reserveArena->allocPages(pageCount, bestFit, zeroed);
+        GCArena* arena = allocArena();
+        if (!arena) {
+            if (!reserveArena) {
+                return nullptr;
+            }
+            char* page = reserveArena->allocPages(pageCount, bestFit, zeroed);
+            if (page) {
+                reserveArena = nullptr;
+                totalAllocatedPages += pageCount;
+                recordPageDemandLocked();
+            }
+            return page;
+        }
+        char* page = arena->allocPages(pageCount, bestFit, zeroed);
         if (page) {
-            reserveArena = nullptr;
+            totalAllocatedPages += pageCount;
             recordPageDemandLocked();
         }
         return page;
     }
-    char* page = arena->allocPages(pageCount, bestFit, zeroed);
-    if (page) {
-        recordPageDemandLocked();
+}
+
+char*
+GCHeap::allocPagesUpTo(
+    size_t minPages,
+    size_t maxPages,
+    size_t& allocatedPages,
+    bool* zeroed
+) {
+    allocatedPages = 0;
+    if (!minPages || maxPages < minPages) {
+        return nullptr;
     }
-    return page;
+    if (minPages > kArenaPageCapacity) {
+        char* page = allocPages(minPages, false, zeroed);
+        if (page) {
+            allocatedPages = minPages;
+        }
+        return page;
+    }
+    auto tryExistingArenasLocked = [&]() -> char* {
+        for (GCArena* candidate : arenas) {
+            if (candidate == reserveArena || candidate->dedicated) {
+                continue;
+            }
+            char* page = candidate->allocPagesUpTo(minPages, maxPages, allocatedPages, zeroed);
+            if (page) {
+                totalAllocatedPages += allocatedPages;
+                recordPageDemandLocked();
+                return page;
+            }
+        }
+        return nullptr;
+    };
+
+    {
+        GCPageHeapLockGuard lock(pageHeapMutex);
+        if (char* page = tryExistingArenasLocked()) {
+            return page;
+        }
+        if (cachedPageCount.load(std::memory_order_acquire) == 0) {
+            GCArena* arena = allocArena();
+            if (!arena) {
+                if (!reserveArena) {
+                    return nullptr;
+                }
+                char* page = reserveArena->allocPagesUpTo(
+                    minPages, maxPages, allocatedPages, zeroed);
+                if (page) {
+                    reserveArena = nullptr;
+                    totalAllocatedPages += allocatedPages;
+                    recordPageDemandLocked();
+                }
+                return page;
+            }
+            char* page = arena->allocPagesUpTo(minPages, maxPages, allocatedPages, zeroed);
+            if (page) {
+                totalAllocatedPages += allocatedPages;
+                recordPageDemandLocked();
+            }
+            return page;
+        }
+    }
+
+    flushPageCaches();
+    {
+        GCPageHeapLockGuard lock(pageHeapMutex);
+        if (char* page = tryExistingArenasLocked()) {
+            return page;
+        }
+        GCArena* arena = allocArena();
+        if (!arena) {
+            if (!reserveArena) {
+                return nullptr;
+            }
+            char* page = reserveArena->allocPagesUpTo(minPages, maxPages, allocatedPages, zeroed);
+            if (page) {
+                reserveArena = nullptr;
+                totalAllocatedPages += allocatedPages;
+                recordPageDemandLocked();
+            }
+            return page;
+        }
+        char* page = arena->allocPagesUpTo(minPages, maxPages, allocatedPages, zeroed);
+        if (page) {
+            totalAllocatedPages += allocatedPages;
+            recordPageDemandLocked();
+        }
+        return page;
+    }
+}
+
+char*
+GCHeap::allocSpanPages(size_t pageCount, size_t laneIndex, bool* zeroed) {
+    if (!pageCount || pageCount > kMaxCachedSmallSpanPages) {
+        return allocPages(pageCount, false, zeroed);
+    }
+    size_t heapGoal = brixGCRuntimeHeapGoal();
+    size_t chunkPages = pageCount;
+    if (heapGoal >= 8ull * 1024ull * 1024ull) {
+        size_t scaled = heapGoal / (kPageSize * 512);
+        chunkPages = std::max(pageCount, std::min<size_t>(kMaxPageCacheChunkPages, scaled));
+    }
+    if (chunkPages <= pageCount) {
+        return allocPages(pageCount, false, zeroed);
+    }
+
+    GCPageCacheLane& lane = pageCacheLanes[laneIndex % kPageCacheLaneCount];
+    {
+        std::lock_guard<std::mutex> lock(lane.mutex);
+        if (lane.remainingPages >= pageCount) {
+            char* pages = lane.cursor;
+            lane.cursor += pageCount * kPageSize;
+            lane.remainingPages -= pageCount;
+            if (zeroed) {
+                *zeroed = lane.zeroed;
+            }
+            if (lane.remainingPages == 0) {
+                lane.arena = nullptr;
+                lane.cursor = nullptr;
+            }
+            cachedPageCount.fetch_sub(pageCount, std::memory_order_relaxed);
+            return pages;
+        }
+    }
+
+    bool chunkZeroed = false;
+    size_t actualPages = 0;
+    char* chunk = allocPagesUpTo(pageCount, chunkPages, actualPages, &chunkZeroed);
+    if (!chunk) {
+        return nullptr;
+    }
+    if (zeroed) {
+        *zeroed = chunkZeroed;
+    }
+    size_t tailPages = actualPages > pageCount ? actualPages - pageCount : 0;
+    if (!tailPages) {
+        return chunk;
+    }
+    GCArena* chunkArena = findArena(chunk);
+    char* tail = chunk + pageCount * kPageSize;
+    GCArena* oldArena = nullptr;
+    char* oldCursor = nullptr;
+    size_t oldRemaining = 0;
+    {
+        std::lock_guard<std::mutex> lock(lane.mutex);
+        oldArena = lane.arena;
+        oldCursor = lane.cursor;
+        oldRemaining = lane.remainingPages;
+        lane.arena = chunkArena;
+        lane.cursor = tail;
+        lane.remainingPages = tailPages;
+        lane.zeroed = chunkZeroed;
+        if (tailPages > oldRemaining) {
+            cachedPageCount.fetch_add(tailPages - oldRemaining, std::memory_order_relaxed);
+        } else if (oldRemaining > tailPages) {
+            cachedPageCount.fetch_sub(oldRemaining - tailPages, std::memory_order_relaxed);
+        }
+    }
+    if (oldRemaining && oldArena && oldCursor) {
+        GCPageHeapLockGuard pageHeapLock(pageHeapMutex);
+        freeArenaPagesLocked(oldArena, oldCursor, oldRemaining);
+    }
+    return chunk;
 }
 
 void
-GCHeap::trackSpan(GCSpan* span) {
-    // The caller holds pageHeapMutex and publishes allSpans with the address index.
-    span->heapSpanIndex = allSpans.size();
-    allSpans.push_back(span);
+GCHeap::flushPageCaches() {
+    if (cachedPageCount.load(std::memory_order_acquire) == 0) {
+        return;
+    }
+    struct CachedRun {
+        GCArena* arena;
+        char* cursor;
+        size_t pages;
+    };
+    CachedRun drained[kPageCacheLaneCount];
+    size_t drainedCount = 0;
+    for (size_t index = 0; index < kPageCacheLaneCount; ++index) {
+        GCPageCacheLane& lane = pageCacheLanes[index];
+        std::lock_guard<std::mutex> lock(lane.mutex);
+        if (lane.remainingPages && lane.arena && lane.cursor) {
+            size_t pages = lane.remainingPages;
+            drained[drainedCount++] = CachedRun {
+                lane.arena,
+                lane.cursor,
+                pages
+            };
+            lane.arena = nullptr;
+            lane.cursor = nullptr;
+            lane.remainingPages = 0;
+            lane.zeroed = false;
+            cachedPageCount.fetch_sub(pages, std::memory_order_relaxed);
+        }
+    }
+    if (drainedCount) {
+        GCPageHeapLockGuard pageHeapLock(pageHeapMutex);
+        for (size_t index = 0; index < drainedCount; ++index) {
+            freeArenaPagesLocked(
+                drained[index].arena,
+                drained[index].cursor,
+                drained[index].pages);
+        }
+    }
+}
+
+void
+GCHeap::trackSpan(GCSpan* span, size_t shardIndex) {
+    size_t shardId = shardIndex % kSpanTrackShardCount;
+    GCSpanTrackShard& shard = spanTrackShards[shardId];
+    GCStoreLockGuard lock(shard.mutex);
+    span->heapSpanShard = shardId;
+    span->heapSpanIndex = shard.spans.size();
+    shard.spans.push_back(span);
 }
 
 void
 GCHeap::untrackSpan(GCSpan* span) {
-    // The caller holds pageHeapMutex after marker quiescence.
+    size_t shardId = span->heapSpanShard;
+    if (shardId >= kSpanTrackShardCount) {
+        abortGC("GC span shard out of range");
+    }
+    GCSpanTrackShard& shard = spanTrackShards[shardId];
+    GCStoreLockGuard lock(shard.mutex);
     size_t index = span->heapSpanIndex;
-    if (index >= allSpans.size() || allSpans[index] != span) {
+    if (index >= shard.spans.size() || shard.spans[index] != span) {
         abortGC("GC span not tracked");
     }
-    GCSpan* moved = allSpans.back();
-    allSpans[index] = moved;
+    GCSpan* moved = shard.spans.back();
+    shard.spans[index] = moved;
     moved->heapSpanIndex = index;
-    allSpans.pop_back();
+    shard.spans.pop_back();
     span->heapSpanIndex = kInvalidHeapSpanIndex;
 }
 
+void
+GCHeap::snapshotAllSpans(std::vector<GCSpan*>& out) {
+    out.clear();
+    for (size_t shardIndex = 0; shardIndex < kSpanTrackShardCount; ++shardIndex) {
+        GCSpanTrackShard& shard = spanTrackShards[shardIndex];
+        GCStoreLockGuard lock(shard.mutex);
+        out.insert(out.end(), shard.spans.begin(), shard.spans.end());
+    }
+}
+
 GCSpan*
-GCHeap::createSpan(SizeClass sizeClass) {
+GCHeap::createSpan(SizeClass sizeClass, size_t laneIndex) {
+    if (laneIndex == kInheritStoreLane) {
+        laneIndex = currentStoreLane();
+    }
     size_t pageCount = sizeClassPageCount(sizeClass.index);
     bool zeroed = false;
-    char* pages = allocPages(pageCount, false, &zeroed);
+    char* pages = allocSpanPages(pageCount, laneIndex, &zeroed);
     if (!pages) {
         return nullptr;
     }
@@ -295,19 +581,14 @@ GCHeap::createSpan(SizeClass sizeClass) {
     GCSpan* span = constructGCSpan(arena, pages, pageCount, sizeClass);
     if (!span) {
         GCPageHeapLockGuard pageHeapLock(pageHeapMutex);
-        arena->freePages(pages, pageCount);
+        freeArenaPagesLocked(arena, pages, pageCount);
         return nullptr;
     }
     if (zeroed) {
         span->needsZero.store(false, std::memory_order_relaxed);
     }
-    {
-        // Page-table publication and active-span ownership change under the page-heap lock.
-        // The record and all of its flat metadata are immutable/stable before this release edge.
-        GCPageHeapLockGuard pageHeapLock(pageHeapMutex);
-        arena->registerSpan(span);
-        trackSpan(span);
-    }
+    arena->registerSpan(span);
+    trackSpan(span, laneIndex);
     brixGCRuntimeRecordSpanAllocation();
     spanStores[sizeClass.index]->registerSpan(span);
     return span;
@@ -345,10 +626,9 @@ GCHeap::publishLargeSpan(GCSpan* span) {
     if (span->isEmpty() || span->listOwner) {
         abortGC("GC invalid large span state");
     }
-    GCPageHeapLockGuard pageHeapLock(pageHeapMutex);
-    GCStoreLockGuard largeLock(largeSpanMutex);
     span->arena->registerSpan(span);
-    trackSpan(span);
+    trackSpan(span, currentStoreLane());
+    GCStoreLockGuard largeLock(largeSpanMutex);
     brixGCRuntimeRecordSpanAllocation();
     largeSpans.push(span);
     try {
@@ -390,7 +670,7 @@ GCHeap::findLargeSpanForAllocationLocked(SizeClass sizeClass) {
         if (canReuse && !span->isFull()) {
             // Exact slot geometry is required, then highest occupancy is the best fit: it
             // consumes the least remaining capacity and packs survivors before sparse spans.
-            if (!best || span->objectsUsed > best->objectsUsed) {
+            if (!best || span->usedObjects() > best->usedObjects()) {
                 best = span;
             }
         }
@@ -407,10 +687,15 @@ GCHeap::sweepOneLargeClaimable() {
 }
 
 char*
-GCHeap::allocObject(SizeClass sizeClass, size_t objectSize, void* descriptor) {
+GCHeap::allocObject(
+    SizeClass sizeClass,
+    size_t objectSize,
+    void* descriptor,
+    bool allocateBlack
+) {
     if (!sizeClass.isLarge()) {
         GCSpanStore* store = spanStores[sizeClass.index];
-        return store ? store->allocObject(objectSize, descriptor) : nullptr;
+        return store ? store->allocObject(objectSize, descriptor, allocateBlack) : nullptr;
     }
 
     char* pointer = nullptr;
@@ -418,7 +703,7 @@ GCHeap::allocObject(SizeClass sizeClass, size_t objectSize, void* descriptor) {
         GCStoreLockGuard lock(largeSpanMutex);
         GCSpan* span = findLargeSpanForAllocationLocked(sizeClass);
         if (span) {
-            pointer = span->allocNext(objectSize, descriptor);
+            pointer = span->allocNext(objectSize, descriptor, allocateBlack);
             if (!pointer && !span->isFull() && span->canAllocateNow()) {
                 abortGC("GC large object allocation failed");
             }
@@ -428,12 +713,11 @@ GCHeap::allocObject(SizeClass sizeClass, size_t objectSize, void* descriptor) {
         return pointer;
     }
 
-    sweepOneLargeClaimable();
-    {
+    if (sweepOneLargeClaimable()) {
         GCStoreLockGuard lock(largeSpanMutex);
         GCSpan* swept = findLargeSpanForAllocationLocked(sizeClass);
         if (swept) {
-            pointer = swept->allocNext(objectSize, descriptor);
+            pointer = swept->allocNext(objectSize, descriptor, allocateBlack);
         }
     }
     if (pointer) {
@@ -444,7 +728,7 @@ GCHeap::allocObject(SizeClass sizeClass, size_t objectSize, void* descriptor) {
     if (!span) {
         return nullptr;
     }
-    pointer = span->allocNext(objectSize, descriptor);
+    pointer = span->allocNext(objectSize, descriptor, allocateBlack);
     if (!pointer) {
         releaseLargeSpanUnpublished(span);
         return nullptr;
@@ -490,8 +774,7 @@ GCHeap::allocBatch(
         return count;
     }
 
-    sweepOneLargeClaimable();
-    {
+    if (sweepOneLargeClaimable()) {
         GCStoreLockGuard lock(largeSpanMutex);
         GCSpan* swept = findLargeSpanForAllocationLocked(sizeClass);
         if (swept) {
@@ -648,24 +931,24 @@ GCHeap::retireQueuedSpansAtSafepoint() {
     // Queue publication is a release-CAS performed by a stopped mutator or by the coordinator.
     // Stabilize the head/count pair before reclaiming so an observed count can never be left
     // behind merely because its producer had not yet completed the head CAS.
+    bool retiredAny = false;
     while (retiredSpanQueueCount.load(std::memory_order_acquire) != 0) {
         GCSpan* spans = retiredSpanHead.exchange(nullptr, std::memory_order_acq_rel);
         if (!spans) {
             abortGC("GC deferred span queue publication incomplete at safepoint");
         }
         while (spans) {
+            retiredAny = true;
             GCSpan* span = spans;
             spans = span->retirementNext;
             span->retirementNext = nullptr;
             if (!span->isEmpty() || span->listOwner) {
                 abortGC("GC invalid deferred span retirement state");
             }
-            // The stable sweep registry is detached under its store lock before page-heap
-            // ownership changes. No store lock is ever nested beneath the page-heap lock.
             unregisterRetiringSpan(span);
+            untrackSpan(span);
             {
                 GCPageHeapLockGuard pageHeapLock(pageHeapMutex);
-                untrackSpan(span);
                 span->arena->unregisterSpan(span);
                 freeArenaPagesLocked(span->arena, span->memory, span->pageCount);
             }
@@ -676,6 +959,9 @@ GCHeap::retireQueuedSpansAtSafepoint() {
             retiredSpanQueueCount.fetch_sub(1, std::memory_order_relaxed);
             retiredSpanDestroyCount.fetch_add(1, std::memory_order_relaxed);
         }
+    }
+    if (retiredAny) {
+        flushPageCaches();
     }
 
     for (GCArena* arena : arenasToDestroy) {
@@ -734,6 +1020,9 @@ GCHeap::sweepLargeSpansStep(size_t budget) {
     size_t sweptPages = 0;
     size_t limit = largeSweepLimit.load(std::memory_order_acquire);
     while (sweptPages < budget) {
+        if (largeSweepCursor.load(std::memory_order_acquire) >= limit) {
+            break;
+        }
         size_t index = largeSweepCursor.fetch_add(1, std::memory_order_acq_rel);
         if (index >= limit) {
             break;
@@ -857,6 +1146,7 @@ GCHeap::scavengeStep(
     if (!pageBudget) {
         return 0;
     }
+    flushPageCaches();
     size_t released = 0;
     size_t remaining = pageBudget;
     size_t arenaCount = 0;
@@ -904,6 +1194,7 @@ GCHeap::scavengeStep(
 
 size_t
 GCHeap::scavengeDebtPageCount(bool respectRetentionTarget) {
+    flushPageCaches();
     GCPageHeapLockGuard lock(pageHeapMutex);
     updatePeakDemandLocked();
     size_t committed = 0;
@@ -926,6 +1217,7 @@ GCHeap::scavengeDebtPageCount(bool respectRetentionTarget) {
 
 GCPageStats
 GCHeap::pageStats() {
+    flushPageCaches();
     GCPageHeapLockGuard lock(pageHeapMutex);
     GCPageStats stats;
     for (GCArena* arena : arenas) {
@@ -965,6 +1257,7 @@ GCHeap::pageStats() {
 
 size_t
 GCHeap::releaseEmptyArenas(size_t budget) {
+    flushPageCaches();
     size_t released = 0;
     GCPageHeapLockGuard lock(pageHeapMutex);
     size_t index = 0;
@@ -998,6 +1291,7 @@ GCHeap::releaseEmptyArenas(size_t budget) {
 
 size_t
 GCHeap::committedPageCount() {
+    flushPageCaches();
     GCPageHeapLockGuard lock(pageHeapMutex);
     size_t count = 0;
     for (GCArena* arena : arenas) {
@@ -1008,6 +1302,7 @@ GCHeap::committedPageCount() {
 
 size_t
 GCHeap::decommittedPageCount() {
+    flushPageCaches();
     GCPageHeapLockGuard lock(pageHeapMutex);
     size_t count = 0;
     for (GCArena* arena : arenas) {
@@ -1018,6 +1313,7 @@ GCHeap::decommittedPageCount() {
 
 size_t
 GCHeap::dirtyPageCount() {
+    flushPageCaches();
     GCPageHeapLockGuard lock(pageHeapMutex);
     size_t count = 0;
     for (GCArena* arena : arenas) {
@@ -1028,6 +1324,7 @@ GCHeap::dirtyPageCount() {
 
 size_t
 GCHeap::freePageCount() {
+    flushPageCaches();
     GCPageHeapLockGuard lock(pageHeapMutex);
     size_t count = 0;
     for (GCArena* arena : arenas) {
@@ -1053,7 +1350,7 @@ GCHeap::largeSpanFragmentationBytes() {
     void* large = largeSpans.head;
     while (large) {
         GCSpan* span = static_cast<GCSpan*>(large);
-        size_t used = span->objectsUsed * span->sizeClass.size;
+        size_t used = span->usedObjects() * span->sizeClass.size;
         size_t capacity = span->pageCount * kPageSize;
         if (capacity > used) {
             bytes += capacity - used;

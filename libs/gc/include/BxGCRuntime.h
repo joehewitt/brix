@@ -63,7 +63,17 @@ bool brixGCDiscardUnusedBatch(
     char* limit,
     size_t slotSize,
     size_t generation);
+bool brixGCDiscardUnusedBatchForRunningTask(
+    char* cursor,
+    char* limit,
+    size_t slotSize,
+    size_t generation);
 bool brixGCReleaseUnusedBatch(
+    char* cursor,
+    char* limit,
+    size_t slotSize,
+    size_t generation);
+bool brixGCReleaseUnusedBatchForRunningTask(
     char* cursor,
     char* limit,
     size_t slotSize,

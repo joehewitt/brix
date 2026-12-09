@@ -1103,6 +1103,7 @@ validateSweepPublicationPointer(char* pointer) {
     if (!span) {
         return;
     }
+    GCSpanSweepFlipGuard flipLock(*span);
     char* object = span->objectBase(pointer);
     if (!object) {
         return;
@@ -1334,10 +1335,7 @@ verifyMarkedGraphDescriptor(char* object, void* descriptor, size_t actualSize) {
 static size_t
 verifyMarkedHeapGraph() {
     std::vector<GCSpan*> spans;
-    {
-        GCPageHeapLockGuard lock(heap().pageHeapMutex);
-        spans = heap().allSpans;
-    }
+    heap().snapshotAllSpans(spans);
 
     size_t edgeCount = 0;
     for (GCSpan* span : spans) {
@@ -2229,9 +2227,10 @@ static void
 verifyCheckmark() {
     CheckmarkState state;
     {
-        GCPageHeapLockGuard spanLock(heap().pageHeapMutex);
-        state.spans.reserve(heap().allSpans.size());
-        for (GCSpan* span : heap().allSpans) {
+        std::vector<GCSpan*> allSpans;
+        heap().snapshotAllSpans(allSpans);
+        state.spans.reserve(allSpans.size());
+        for (GCSpan* span : allSpans) {
             if (!span) {
                 continue;
             }
@@ -2293,28 +2292,23 @@ drainLimitUnmeasured(size_t workLimit) {
     char* batch[kCollectorStepWork];
     while (drained < workLimit) {
         size_t batchCount = 0;
-        {
-            std::lock_guard<std::recursive_mutex> lock(gCollectorMutex);
-            if (!phaseNeedsMarkBarrier(gPhase)) {
-                setMarkQueueDepth();
-                // A marker becomes quiescent only after its mutator buffer has donated every
-                // edge and its local gcWork pair is force-published by the participant scope.
-                brixGCRuntimeFlushWriteBarrierBuffer();
-                return drained;
-            }
-            size_t batchLimit = std::min(kCollectorStepWork, workLimit - drained);
-            while (batchCount < batchLimit) {
-                char* pointer = gMarkWork.tryPop();
-                if (!pointer) {
-                    break;
-                }
-                batch[batchCount++] = pointer;
-            }
-            if (batchCount) {
-                brixGCRuntimeRecordMarkQueuePopBatch(batchCount, gMarkWork.depth());
-            }
+        if (!phaseNeedsMarkBarrier(publicCollectorPhase())) {
             setMarkQueueDepth();
+            brixGCRuntimeFlushWriteBarrierBuffer();
+            return drained;
         }
+        size_t batchLimit = std::min(kCollectorStepWork, workLimit - drained);
+        while (batchCount < batchLimit) {
+            char* pointer = gMarkWork.tryPop();
+            if (!pointer) {
+                break;
+            }
+            batch[batchCount++] = pointer;
+        }
+        if (batchCount) {
+            brixGCRuntimeRecordMarkQueuePopBatch(batchCount, gMarkWork.depth());
+        }
+        setMarkQueueDepth();
 
         // A producer may have won a mark but not yet release-published its WorkBuf slot.
         // Do not spin inside one bounded drain request; publisher accounting keeps
@@ -2486,8 +2480,7 @@ beginSweepAtSafepoint() {
     // initialized. Store locks are deliberately taken only after releasing gCollectorMutex.
     std::vector<GCSpan*> cleanupSideSpans;
     if (objectSideCleanupPayloadCount() != 0) {
-        GCPageHeapLockGuard spanLock(heap().pageHeapMutex);
-        cleanupSideSpans = heap().allSpans;
+        heap().snapshotAllSpans(cleanupSideSpans);
     }
     while (true) {
         bool drainLateWork = false;
@@ -2967,6 +2960,8 @@ sweepIncrementalStep(size_t workLimit) {
     }
 }
 
+extern "C" bool brixGCActiveTaskCanUseFastAllocation(void) __attribute__((weak));
+
 static char*
 allocDescribed(size_t size, void* descriptor, bool recordAllocation) {
     ensureInitialized();
@@ -2976,11 +2971,26 @@ allocDescribed(size_t size, void* descriptor, bool recordAllocation) {
     size_t allocSize = objectAllocationSize(size);
     SizeClass sizeClass = sizeClassForSize(allocSize);
     size_t metadataSize = descriptor ? size : sizeClass.size;
+    if (brixGCActiveTaskCanUseFastAllocation && brixGCActiveTaskCanUseFastAllocation()) {
+        uint64_t control = __atomic_load_n(&brixGCPublicControlWord, __ATOMIC_ACQUIRE);
+        unsigned char phase = brixGCControlWordPhase(control);
+        if (!brixGCControlWordHandshakeRequested(control) && phase != kPhaseMarkSetup) {
+            bool allocateBlack = phaseNeedsMarkBarrier(phase);
+            brixGCDebugAllocationAfterAdmission();
+            char* pointer = heap().allocObject(sizeClass, metadataSize, descriptor, allocateBlack);
+            if (pointer && allocateBlack) {
+                brixGCRuntimeRecordAllocatedDuringMark();
+            }
+            brixGCRuntimeRecordZeroedBytes(sizeClass.size);
+            if (recordAllocation) {
+                brixGCRuntimeRecordAllocation(size, sizeClass.size);
+            }
+            return pointer;
+        }
+    }
     beginAllocation();
     brixGCDebugAllocationAfterAdmission();
     char* pointer = heap().allocObject(sizeClass, metadataSize, descriptor);
-    // GCSpan zeroes the slot before release-publishing its allocation bit. Record that
-    // work here once, without rewriting the already-zeroed object after publication.
     brixGCRuntimeRecordZeroedBytes(sizeClass.size);
     if (recordAllocation) {
         brixGCRuntimeRecordAllocation(size, sizeClass.size);
@@ -3257,15 +3267,9 @@ brixGCMutatorAssist(size_t workLimit) {
     if (!workLimit) {
         return 0;
     }
-    bool marking = false;
-    {
-        std::lock_guard<std::recursive_mutex> lock(gCollectorMutex);
-        marking = phaseNeedsMarkBarrier(gPhase);
-        if (marking) {
-            brixGCRuntimeRecordAssist();
-        }
-    }
+    bool marking = phaseNeedsMarkBarrier(publicCollectorPhase());
     if (marking) {
+        brixGCRuntimeRecordAssist();
         brixGCRuntimeSubphaseStart(BrixGCObservationAssist, gCycle, 0);
         size_t drained = drainLimit(workLimit);
         if (drained) {
@@ -3445,6 +3449,28 @@ brixGCAllocBatchForRunningTask(
     return allocBatch(size, descriptor, preferredCount, batch, true);
 }
 
+static bool
+releaseUnusedBatchInternal(
+    char* cursor,
+    char* limit,
+    size_t slotSize,
+    size_t generation,
+    bool runningTask
+) {
+    ensureInitialized();
+    if (generation != brixGCPublicSweepGeneration() || publicCollectorPhase() != kPhaseIdle) {
+        return false;
+    }
+    if (!runningTask && !beginBatchReservation()) {
+        return false;
+    }
+    bool released = heap().releaseBatch(cursor, limit, slotSize);
+    if (!runningTask) {
+        finishBatchReservation();
+    }
+    return released;
+}
+
 extern "C" bool
 brixGCReleaseUnusedBatch(
     char* cursor,
@@ -3452,38 +3478,77 @@ brixGCReleaseUnusedBatch(
     size_t slotSize,
     size_t generation
 ) {
+    return releaseUnusedBatchInternal(cursor, limit, slotSize, generation, false);
+}
+
+extern "C" bool
+brixGCReleaseUnusedBatchForRunningTask(
+    char* cursor,
+    char* limit,
+    size_t slotSize,
+    size_t generation
+) {
+    return releaseUnusedBatchInternal(cursor, limit, slotSize, generation, true);
+}
+
+static bool
+discardUnusedBatchInternal(
+    char* cursor,
+    char* limit,
+    size_t slotSize,
+    size_t generation,
+    bool runningTask
+) {
     ensureInitialized();
-    if (generation != brixGCPublicSweepGeneration()) {
+    if (!cursor || !limit || !slotSize || limit <= cursor) {
         return false;
     }
-    if (!beginBatchReservation()) {
+    size_t byteCount = static_cast<size_t>(limit - cursor);
+    if (byteCount % slotSize != 0) {
         return false;
     }
-    bool released = heap().releaseBatch(cursor, limit, slotSize);
-    finishBatchReservation();
-    return released;
+    unsigned char quickPhase = publicCollectorPhase();
+    if (quickPhase == kPhaseIdle && generation != brixGCPublicSweepGeneration()) {
+        brixGCRuntimeRecordBatchDiscard(byteCount / slotSize, slotSize);
+        return true;
+    }
+    if (!runningTask && !beginBatchReservation()) {
+        return false;
+    }
+    unsigned char phase = publicCollectorPhase();
+    GCSpan* span = GCHeap::pointerToSpan(cursor);
+    if (phase != kPhaseIdle && span) {
+        GCSpanSweepFlipGuard flipLock(*span);
+        if (publicCollectorPhase() != kPhaseIdle && span->sweepGeneration() == generation) {
+            (void)span->deferDiscardedBatch(cursor, limit, slotSize);
+        }
+    }
+    bool discarded = false;
+    if (phase == kPhaseIdle) {
+        discarded = heap().discardBatch(cursor, limit, slotSize, generation);
+    } else {
+        brixGCRuntimeRecordBatchDiscard(byteCount / slotSize, slotSize);
+        discarded = true;
+    }
+    if (!runningTask) {
+        finishBatchReservation();
+    }
+    return discarded;
 }
 
 extern "C" bool
 brixGCDiscardUnusedBatch(char* cursor, char* limit, size_t slotSize, size_t generation) {
-    ensureInitialized();
-    if (!beginBatchReservation()) {
-        return false;
-    }
-    {
-        // Sweep takes this same lock around each bitmap flip. Classify the unused tail before
-        // its old-generation span flips, or observe the new sweep generation and leave the
-        // already-completed flip untouched. Do not hold the collector lock while entering the
-        // p-cache/store locks below; sweep uses the opposite nesting order.
-        std::lock_guard<std::recursive_mutex> lock(gCollectorMutex);
-        GCSpan* span = GCHeap::pointerToSpan(cursor);
-        if (gPhase != kPhaseIdle && span && span->sweepGeneration() == generation) {
-            (void)span->deferDiscardedBatch(cursor, limit, slotSize);
-        }
-    }
-    bool discarded = heap().discardBatch(cursor, limit, slotSize, generation);
-    finishBatchReservation();
-    return discarded;
+    return discardUnusedBatchInternal(cursor, limit, slotSize, generation, false);
+}
+
+extern "C" bool
+brixGCDiscardUnusedBatchForRunningTask(
+    char* cursor,
+    char* limit,
+    size_t slotSize,
+    size_t generation
+) {
+    return discardUnusedBatchInternal(cursor, limit, slotSize, generation, true);
 }
 
 extern "C" bool
