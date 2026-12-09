@@ -328,6 +328,9 @@
     (case (: end AIPartEndEvent)
       (str "end:" (call part-summary (. end part)))
     )
+    (case (: quota AIQuotaEvent)
+      (call quota-summary (. quota quota))
+    )
     (case (: done AIDoneEvent)
       (str "done:" (call finish-summary (. done finish-reason)) ":" (call usage-summary (!! (. done usage))))
     )
@@ -408,6 +411,11 @@
   (str (?? (. usage input-tokens) 0) ":" (?? (. usage output-tokens) 0) ":" (?? (. usage reasoning-tokens) 0))
 )
 
+(fn-expr _ quota-summary String
+  (param quota AIQuota)
+  (str "quota:" (call ai-quota-status-name (. quota status)) ":" (?? (?. (. quota governing) id) "none") ":" (?? (?. (. quota governing) resets-at) 0))
+)
+
 (fn-expr _ text-turn-lines _
   (paragraph
     "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"brix-1\",\"response\":{\"commands\":[],\"pid\":1}}}"
@@ -442,6 +450,7 @@
     "delta:msg_01:1:po"
     "delta:msg_01:1:ng"
     "end:text:msg_01:1:pong"
+    "quota:allowed:five_hour:1791325800"
     "done:stop:19141:50:12"
   )
 )
