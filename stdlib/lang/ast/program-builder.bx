@@ -63,16 +63,21 @@
     (if shared
       (= atom-lock shared)
     )
+    (let view (. syntax view))
     (let hosts (call SlotHosts))
     (= (. hosts builtin-paths) (. syntax builtin-paths))
     (for (in parsed-module (. syntax modules))
-      (call (. hosts scan) (. parsed-module tree) (. parsed-module path))
+      (if view
+        (call (. view scan-slot-hosts) hosts (. parsed-module path) (. parsed-module tree))
+        (else
+          (call (. hosts scan) (. parsed-module tree) (. parsed-module path))
+        )
+      )
     )
     (for (in edge (. syntax edges))
       (call (. hosts add-import) (. edge from) (. edge to) (. edge is-export))
     )
     (call (. hosts settle))
-    (let view (. syntax view))
     (= borrows (!= view null))
     (let jobs (list ModuleJob))
     (let reused (list (? Module)))

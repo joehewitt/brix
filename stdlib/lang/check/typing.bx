@@ -40,6 +40,7 @@
   (let instances (. session instances))
   (let witnesses (call WitnessTables session))
   (let tables (call ClassTables session))
+  (call seed-query-targets session)
   (while true
     (while (< (. instances worklist-next) (. instances worklist length))
       (let id ([] (. instances worklist) (. instances worklist-next)))
@@ -499,6 +500,18 @@
   )
   (call (. waiting clear))
   (return typed)
+)
+
+(fn-do + seed-query-targets _
+  (param session Session)
+  (if (. session facts query-targets-found)
+    (return)
+  )
+  (let checker (call checker-for session (call seed-main session (. session program entry-module))))
+  (call (. checker prepare))
+  (call (. checker find-query-targets))
+  (call (. checker close))
+  (call (. checker retire))
 )
 
 (fn-do _ expand-tables _

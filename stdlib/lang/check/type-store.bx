@@ -237,6 +237,7 @@
   (blank)
   (prop _ arena Arena)
   (prop _ sealed Bool)
+  (prop _ ranked-once Bool)
   (prop _ reach-pending (list TypeId))
   (prop _ reach-visited (list Bool))
   (prop _ making (list TypeId))
@@ -347,9 +348,10 @@
     (+= reach-pending id)
   )
   (fn-do + seal _
-    ; Completes every reached type and everything a completed type refers to, including the types
-    ; completion itself interns on the way, and then refuses to intern or complete anything more,
-    ; so the store can outlive the syntax trees and the typing scratch that completion reads.
+    (if (and (== (. reach-pending length) 0) ranked-once)
+      (= sealed true)
+      (return)
+    )
     (while (!= (. reach-pending length) 0)
       (let last (- (. reach-pending length) 1))
       (let id ([] reach-pending last))
@@ -358,6 +360,7 @@
       (call reach-children id)
     )
     (call rank)
+    (= ranked-once true)
     (= sealed true)
   )
   (fn-do + forget-module _
