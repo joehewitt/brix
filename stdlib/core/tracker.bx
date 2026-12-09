@@ -689,6 +689,50 @@
   (return false)
 )
 
+(fn-do + attach-owner-action _
+  (param owner Pointer)
+  (param action LiveAction)
+  (let found (call (of gc-object-side-payload (of List LiveAction)) owner live-actions-lane))
+  (let actions (?? found (call gc-publish-object-side-payload owner live-actions-lane (call (of List LiveAction)))))
+  (+= actions action)
+)
+
+(fn-do + register-memo-action _
+  (param initial-trackers (list Tracker))
+  (param action-callback SubscriberCallback)
+  (param owner Pointer)
+  (param flag-offset Size)
+  (param name String)
+  (let action (call MemoAction initial-trackers action-callback owner flag-offset name))
+  (call attach-owner-action owner action)
+)
+
+(fn-do + track-object-property Tracker
+  (param previous (list Tracker))
+  (param next (list Tracker))
+  (param name String)
+  (param property-id Size)
+  (param owner Pointer)
+  (let found (call (of gc-object-side-payload (of List PropertySubscriber)) owner property-subscribers-lane))
+  (let subscribers (?? found (call gc-publish-object-side-payload owner property-subscribers-lane (call (of List PropertySubscriber)))))
+  (return (call track-property-key previous next name property-id subscribers owner false))
+)
+
+(fn-do + track-active-object-property _
+  (param name String)
+  (param property-id Size)
+  (param owner Pointer)
+  (return-if (if (not tracker-action-next)))
+  (blank)
+  (let found (call (of gc-object-side-payload (of List PropertySubscriber)) owner property-subscribers-lane))
+  (let subscribers (?? found (call gc-publish-object-side-payload owner property-subscribers-lane (call (of List PropertySubscriber)))))
+  (let previous (!! tracker-action-previous))
+  (let next (!! tracker-action-next))
+  (do
+    (inline (call track-property-key previous next name property-id subscribers owner false))
+  )
+)
+
 (fn-do + track-property-dependency Tracker
   (param previous (list Tracker))
   (param next (list Tracker))

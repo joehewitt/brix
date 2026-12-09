@@ -237,19 +237,9 @@
     (param op Operator)
     (param lhs SyntaxId)
     (param rhs SyntaxId)
-    ; Stores a value in a local or a global: the one written, or for an assigning operator what its
-    ; operator gives for the place and the value, in the way the type pass planned it. The value takes
-    ; the conversion recorded for the store, and the store answers it with the value given
-    ; (`Assignment`). A lazy global assigned is marked as having its value, which is then never
-    ; evaluated. An assigning operator that a function of its own name answers stores nothing, unless
-    ; the type pass planned its answer to be stored. A field is assigned in its own way, and so are the
-    ; locals a tuple is taken apart into, the flag of a domain of styles, and a name of an object that
-    ; declares a style for it. A local of no size, as a `Void` is, keeps nothing: its value is evaluated
-    ; and goes nowhere. An array stored over an array where the value or the place is a link of an
-    ; optional chain has no shape here: the runtime is told of no replaced storage there. A store to a
-    ; local some read tracks runs the actions that read it where its bits change, as `watches` says,
-    ; those of a struct against a copy taken before the store: a lazy one only where it had its value,
-    ; since no action can read it before.
+    (if fresh-object
+      (= fresh-object false)
+    )
     (let chains
       (scope (or chained-rhs (and (call is-link lhs) (not (call is-pinned (call receiver-of lhs)))))
         (lazy chained-rhs (and (call (. tree is-chained) rhs) (not (call is-pinned rhs))))
@@ -1417,6 +1407,7 @@
     )
     (call clear-fills)
     (call clear-checks)
+    (= fresh-object false)
     (= filling (= (. filling storing) true))
     (for (in position (..< 0 (. range count)))
       (if (or (== ([] (. filling filled) position) 0) (== ([] (. filling filled) position) 4))
@@ -1470,11 +1461,14 @@
     )
     (call clear-fills)
     (call clear-checks)
+    (= fresh-object true)
+    (= fresh-self (. unit self))
     (= filling (= (. filling storing) true))
     (for (in position (..< 0 (. range count)))
       (call store-property position declared)
     )
     (= filling (= (. filling storing) false))
+    (= fresh-object false)
     (call subscribe-values declared)
     (= filling (= (. filling count) 0))
   )
@@ -1564,8 +1558,10 @@
     (param field LayoutField)
     (param property TypeProperty)
     (param syntax SyntaxId)
-    ; Stores in a property of the object being made what is held there before its first value: no
-    ; bits set, but for the empty text wherever a text is held.
+    (if (and fresh-object (. filling storing) (== (. unit self) fresh-self))
+      (call empty-object-texts (. unit self) (. field offset) (. property type) (. field layout) syntax)
+      (return)
+    )
     (let value
       (match (. property type)
         (case= (. types string-type)
@@ -1824,6 +1820,46 @@
         (lazy live-unit (. ([] (. instances rows) unit-id) is-live))
       )
     )
+    (if (and fresh-object (. filling storing) (== object fresh-self) (== (. unit deferred-type) no-type) (not live))
+      (let default (call (. tables default-of) owner place))
+      (if (== (. default value) 0)
+        (if (!= (. default decl) 0)
+          (match? ([] (. ([] (. program modules) (. default module)) decls) (. default decl))
+            (case (call .decl-property written)
+              (if (or (!= (. written element) 0) (and (!= (. written line) 0) (== (call intrinsic (. property type)) .class)))
+                (return)
+              )
+            )
+          )
+        )
+        (if (and (!= (. property type) (. types string-type)) (!= (call intrinsic (. property type)) .class))
+          (if (call (. tables layouts is-struct) (. field layout))
+            (if (or (not (call is-aggregate (. property type))) (call (. types is-plain-tuple) (. property type)))
+              (call empty-object-texts object (. field offset) (. property type) (. field layout) syntax)
+              (return)
+            )
+            (let fact (call default-construction owner default))
+            (let constructs (!= fact no-fact))
+            (let trivial
+              (scope (or (and constructs frame-zero) (and (not constructs) (not (call (. tables writes-constructor) (. property type)))))
+                (lazy callee (. ([] (. facts calls) fact) callee))
+                (lazy frame-zero (and (call (. tables builds-in-frame) callee) (== (. ([] (. instances signatures) callee) args count) 0)))
+              )
+            )
+            (if (and trivial (call is-zero-aggregate (. property type) (. field layout) 0))
+              (return)
+            )
+            (else
+              (return)
+            )
+          )
+        )
+        (else-if (and (call (. tables layouts is-struct) (. field layout)) (!= unit-id no-instance) (call is-null-optional-default property default unit-id))
+          (call empty-object-texts object (. field offset) (. property type) (. field layout) syntax)
+          (return)
+        )
+      )
+    )
     (let opened
       (block
         (case? (and (!= (. filling count) 0) (>= place (. filling start)) (< (- place (. filling start)) (. filling count)))
@@ -1849,7 +1885,9 @@
         (call store-struct object field (. value operand) syntax)
       )
       (else-if (!= (. field layout) void-layout)
-        (call store object (. field offset) (. value operand) (call is-managed-pointer (. field layout)) syntax)
+        (if (not (and fresh-object (. filling storing) (== object fresh-self) (call is-zero-operand (. value operand))))
+          (call store object (. field offset) (. value operand) (call is-managed-pointer (. field layout)) syntax)
+        )
       )
     )
     (if (and live (or (== opened no-local) (not (call keeps-trackers place))))
@@ -1862,12 +1900,9 @@
     (param lhs SyntaxId)
     (param rhs SyntaxId)
     (param wanted Bool)
-    ; An assignment whose value is written after `?`. The value is evaluated first. Where the flow
-    ; knows it to hold a value, it is assigned as any value is. Otherwise it is an optional, tested
-    ; once: where it holds a value, what it holds is assigned, and where it holds nothing the place
-    ; is read and nothing is stored. The assignment then gives what the place holds: `wanted` says
-    ; its value is used. Only a place that names storage has a shape here, and none that is a link
-    ; of an optional chain. Nor has a name alone that holds an optional, tested so.
+    (if fresh-object
+      (= fresh-object false)
+    )
     (let nothing (call make-operand .operand-void 0))
     (let written 0u32)
     (match? ([] (. tree nodes) rhs)

@@ -83,15 +83,15 @@
   (fn-do + This _
     (param size Size)
     (constraint = Backing GCBacking)
-    (throw (call Panic "Array size overflow") (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))))
-    (blank)
     (= storage (call (of (. Backing allocate) Value) (call Void) size))
     (= storage-size size)
   )
   (fn-do + This _
     (param context (. Backing Context))
     (param size Size)
-    (throw (call Panic "Array size overflow") (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))))
+    (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))
+      (call fail-array-overflow)
+    )
     (blank)
     (= storage (call (of (. Backing allocate) Value) context size))
     (= storage-size size)
@@ -101,7 +101,9 @@
     (param size Size)
     (constraint is Provider ArrayStorageProvider)
     (constraint = Backing (. Provider (of Backing Value)))
-    (throw (call Panic "Array size overflow") (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))))
+    (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))
+      (call fail-array-overflow)
+    )
     (blank)
     (let context (as provider (. Backing Context)))
     (= storage (call (of (. Backing allocate) Value) context size))
@@ -137,7 +139,9 @@
     (constraint is Provider ArrayStorageProvider)
     (constraint = Backing (. Provider (of Backing Value)))
     (param with (fn-type Value (param index Index)))
-    (throw (call Panic "Array size overflow") (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))))
+    (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))
+      (call fail-array-overflow)
+    )
     (blank)
     (let context (as provider (. Backing Context)))
     (= storage (call (of (. Backing allocate) Value) context size))
@@ -197,7 +201,9 @@
     (= ([] this (call (. pos normalize) this)) item)
   )
   (fn-do + (index-set this (param index Index) (param item Value)) _ @inline
-    (throw (call OutOfBoundsError (str "Set out of bounds (" index " / " size ")")) (if (>= (as index UInt) (as size UInt))))
+    (if (>= (as index UInt) (as size UInt))
+      (call fail-set-out-of-bounds index size)
+    )
     (blank)
     (call (of (. Backing store) Value) storage item index)
   )
@@ -590,15 +596,21 @@
   (fn-do + grow This
     (param amount Size)
     (param context (. Backing Context) (= (call Void)))
-    (throw (call Panic "Array size overflow") (if (> amount (- (. Size max) size))))
+    (if (> amount (- (. Size max) size))
+      (call fail-array-overflow)
+    )
     (blank)
     (return (call resize (+ size amount) context))
   )
   (fn-do + resize This
     (param new-size Size)
     (param context (. Backing Context) (= (call Void)))
-    (throw (call Panic "Array size overflow") (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))))
-    (throw (call Panic "Array size overflow") (if (and (!= new-size 0) (> new-size (/ (. Size max) (. Value size))))))
+    (if (and (!= size 0) (> size (/ (. Size max) (. Value size))))
+      (call fail-array-overflow)
+    )
+    (if (and (!= new-size 0) (> new-size (/ (. Size max) (. Value size))))
+      (call fail-array-overflow)
+    )
     (blank)
     (let replacement (call This context new-size))
     (let kept (if-expr (< new-size size) new-size size))
@@ -902,13 +914,7 @@
     size
   )
   (fn-expr + byte-size _ :get
-    (before
-      (throw (call Panic "ImmutableArray size overflow") (if (and (!= size 0) (> size (/ (. Size max) item-size)))))
-    )
-    (* size item-size)
-    (where
-      (lazy item-size (. Item size))
-    )
+    (call checked-byte-size size (. Item size))
   )
   (fn-expr + item-size _ :get
     (. Item size)
@@ -949,19 +955,20 @@
   (fn-expr + (index-get this (param range (of Range Position))) _
     ([] this (call (. range normalize) this))
   )
-  (fn-expr + (index-get this (param range (of Range Index))) _
-    (before
-      (throw (call Panic "Only increments of 1 are currently supported") (if (!= (. normal increment) 1)))
-      (throw (call OutOfBoundsError (str "Range out of bounds (" out-index " / " size ")")) (if (or (> (as start UInt) (as size UInt)) (> end size) (< end start))))
+  (fn-do + (index-get this (param range (of Range Index))) _
+    (if (!= (. normal increment) 1)
+      (call fail-array-increment)
     )
-    (call This (if-expr (== start end) base (+ base start)) (- end start))
-    (where
-      (lazy normal (call (. range forward)))
-      (lazy start (. normal start))
-      (lazy end (. normal end))
-      (lazy out-index (if-expr (> end 0) (- end 1) end))
-      (lazy base (as storage (of CPointer Item)))
+    (if (or (> (as start UInt) (as size UInt)) (> end size) (< end start))
+      (call fail-array-range out-index size)
     )
+    (return (call This (if-expr (== start end) base (+ base start)) (- end start)))
+    (blank)
+    (lazy normal (call (. range forward)))
+    (lazy start (. normal start))
+    (lazy end (. normal end))
+    (lazy out-index (if-expr (> end 0) (- end 1) end))
+    (lazy base (as storage (of CPointer Item)))
   )
   (fn-expr + (prefix ! this) _
     (== length 0)
@@ -1022,7 +1029,7 @@
   )
   (fn-do _ absent Item
     (param index Index)
-    (throw (call OutOfBoundsError (str "Index out of bounds (" index " / " size ")")))
+    (throw (call index-out-of-bounds-error index size))
   )
 )
 
@@ -1057,4 +1064,37 @@
   (default
     47
   )
+)
+
+(fn-do _ fail-set-out-of-bounds _
+  (param index Index)
+  (param size Size)
+  (throw (call OutOfBoundsError (str "Set out of bounds (" index " / " size ")")))
+)
+
+(fn-do _ fail-array-overflow _
+  (throw (call Panic "Array size overflow"))
+)
+
+(fn-do _ fail-array-increment _
+  (throw (call Panic "Only increments of 1 are currently supported"))
+)
+
+(fn-do _ fail-array-range _
+  (param index Index)
+  (param size Size)
+  (throw (call OutOfBoundsError (str "Range out of bounds (" index " / " size ")")))
+)
+
+(fn-expr _ index-out-of-bounds-error OutOfBoundsError
+  (param index Index)
+  (param size Size)
+  (call OutOfBoundsError (str "Index out of bounds (" index " / " size ")"))
+)
+
+(fn-do _ checked-byte-size Size
+  (param size Size)
+  (param item-size Size)
+  (throw (call Panic "ImmutableArray size overflow") (if (and (!= size 0) (> size (/ (. Size max) item-size)))))
+  (return (* size item-size))
 )

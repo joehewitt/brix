@@ -3642,3 +3642,105 @@ Exception: Default of part never finishes: Part.owner builds Owner, and Owner.pa
 iri
 (4, 2)
 ```
+
+### A property initializer exposing `this` preserves later zero defaults
+
+```brix
+(main
+  (let item (call ViaClosure))
+  (print (tuple (. item first) (. item last) (. item nested value) (if-expr (. item opt) 1 0)))
+)
+
+(type + Boxed (is Struct)
+  (prop + value Int (= 0))
+)
+
+(type + ViaClosure
+  (prop + first Int
+    (=
+      (call
+        (=> () :do
+          (block
+            (= proxy 7)
+            (= nested-proxy 9)
+            (= opt-proxy 4)
+            (return 1)
+          )
+        )
+      )
+    )
+  )
+  (prop + last Int (= 0))
+  (prop + nested Boxed)
+  (prop + opt (? Boxed) (= null))
+  (fn-do + proxy _ :set
+    (param value Int)
+    (= last value)
+  )
+  (fn-do + nested-proxy _ :set
+    (param value Int)
+    (= nested (call Boxed value))
+  )
+  (fn-do + opt-proxy _ :set
+    (param value Int)
+    (= opt (call Boxed value))
+  )
+)
+```
+
+```output
+(1, 0, 0, 0)
+```
+
+### Shadowed `false` and `null` in struct and optional defaults are evaluated
+
+```brix
+(prop + false Bool (= true))
+(prop + null (? Tag) (= (call Tag 5)))
+
+(main
+  (let holder (call Holder))
+  (print (tuple (. holder flag value) (. (!! (. holder flag tag)) id)))
+)
+
+(type + Tag
+  (prop + id Int (= 0))
+  (fn-do + This _
+    (param id Int)
+  )
+)
+
+(type + Flag (is Struct)
+  (prop + value Bool (= false))
+  (prop + tag (? Tag) (= null))
+)
+
+(type + Holder
+  (prop + flag Flag)
+)
+```
+
+```output
+(true, 5)
+```
+
+```brix
+(prop + null (? Boxed) (= (call Boxed 6)))
+
+(main
+  (let holder (call Holder))
+  (print (. (!! (. holder boxed)) value))
+)
+
+(type + Boxed (is Struct)
+  (prop + value Int (= 0))
+)
+
+(type + Holder
+  (prop + boxed (? Boxed) (= null))
+)
+```
+
+```output
+6
+```

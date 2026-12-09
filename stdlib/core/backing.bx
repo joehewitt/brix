@@ -33,11 +33,14 @@
   (fn-do + (of allocate Item) (of CPointer Item) :static
     (param context Void)
     (param capacity Size)
-    (throw (call Panic "Array size overflow") (if (and (!= capacity 0) (> capacity (/ (. Size max) (. Item size))))))
-    (throw (call Panic "Array allocation failed") (if (and (!= capacity 0) (== (. storage address) 0))))
+    (if (and (!= capacity 0) (> capacity (/ (. Size max) (. Item size))))
+      (call fail-buffer-overflow)
+    )
+    (let storage (call C:brixAllocBuffer (. Item size) capacity))
+    (if (and (!= capacity 0) (== (. storage address) 0))
+      (call fail-buffer-allocation)
+    )
     (return (as storage (of CPointer Item)))
-    (blank)
-    (lazy storage (call C:brixAllocBuffer (. Item size) capacity))
   )
   (fn-expr + (of load Item) Item :static @inline
     (param storage (of CPointer Item))
@@ -50,4 +53,12 @@
     (param index Index)
     (= ([] storage index) item)
   )
+)
+
+(fn-do _ fail-buffer-overflow _
+  (throw (call Panic "Array size overflow"))
+)
+
+(fn-do _ fail-buffer-allocation _
+  (throw (call Panic "Array allocation failed"))
 )

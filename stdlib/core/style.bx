@@ -1927,36 +1927,22 @@
 
 (type _ StyleDynamicActionBase (is MarkupBatchAction)
   (fn-do + refresh _
-    ; Mount-time re-derivation: evaluates the declaration expression once against the current tree.
-    (blank)
     (call refresh-markup-batch-action)
   )
-)
-
-(type _ (of StyleDynamicAction Subject) (is StyleDynamicActionBase)
-  ; A markup batch action for one dynamic authored declaration. The traced subject reference keeps
-  ; tracker-retained actions from dereferencing a collected object; the batch root is resolved from
-  ; the subject's current mount when trackers fire, so the action follows the object across remounts.
-  ; When the subject is unmounted the update is dropped and the mount path re-runs the action instead.
-  (blank)
-  (prop + subject Subject)
-  (prop + accepts-run _ (=> (!= (call style-live-attachment (as subject Pointer)) null)))
-  (fn-do + This _
-    (param subject _)
-    (param initial-trackers (list Tracker))
+  (fn-do _ initialize-dynamic-action _
     (param action-callback SubscriberCallback)
-    (lazy trackers initial-trackers)
     (= callback action-callback)
-    (blank)
     (for (in tracker trackers)
       (call (. tracker attach) this)
     )
   )
-  (fn-do + schedule _
-    ; Tracker fire: resolve the batch root from the subject's current mount, then enqueue like
-    ; MarkupBatchAction. Unmounted subjects drop the update; mounting re-runs the action instead.
-    (blank)
-    (let attachment (call style-live-attachment (as subject Pointer)))
+  (fn-expr _ accepts-dynamic-run Bool
+    (param subject-pointer Pointer)
+    (!= (call style-live-attachment subject-pointer) null)
+  )
+  (fn-do _ schedule-dynamic-action _
+    (param subject-pointer Pointer)
+    (let attachment (call style-live-attachment subject-pointer))
     (if (not attachment)
       (probe-count style.dynamic.dropped)
     )
@@ -1966,6 +1952,21 @@
     (= batch-root (. (call style-store-batch-queue live-store) root))
     (probe-count style.dynamic.enqueues)
     (call enqueue-markup-batch-action)
+  )
+)
+
+(type _ (of StyleDynamicAction Subject) (is StyleDynamicActionBase)
+  (prop + subject Subject)
+  (prop + accepts-run _ (=> (call accepts-dynamic-run (as subject Pointer))))
+  (fn-do + This _
+    (param subject _)
+    (param initial-trackers (list Tracker))
+    (param action-callback SubscriberCallback)
+    (lazy trackers initial-trackers)
+    (call initialize-dynamic-action action-callback)
+  )
+  (fn-do + schedule _
+    (call schedule-dynamic-action (as subject Pointer))
   )
 )
 
@@ -2706,13 +2707,11 @@
 
 (fn-do _ style-site-declaration _
   (param site Size)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
-  ; Shared-template registration entry: construction code re-runs for every instance of the site,
-  ; so the first construction allocates the declaration and later ones find it recorded and skip.
-  (blank)
+  (let style (call style-info-required style-index))
   (let template (call style-site-template site))
   (let block (. template current-block))
   (if (not (call (. template has-declaration) style offset layer order block))
@@ -2730,13 +2729,13 @@
 
 (fn-do _ style-template-site-static _
   (param site Size)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
   (param bits I64)
   (param is-none Bool)
-  (let declaration (call style-site-declaration site style offset layer order))
+  (let declaration (call style-site-declaration site style-index offset layer order))
   (return-if (if (not declaration)))
   (blank)
   (let fresh declaration)
@@ -2750,18 +2749,27 @@
   (not (. (call style-site-template site) recorded))
 )
 
-(fn-do _ style-site-recorded _
+(fn-do _ style-site-finish _
+  (param object-pointer Pointer)
   (param site Size)
-  (= (. (call style-site-template site) recorded) true)
+  (param associate Bool)
+  (if associate
+    (call style-associate object-pointer site)
+  )
+  (let template (call style-site-template site))
+  (if (not (. template recorded))
+    (= (. template recorded) true)
+  )
+  (call style-site-ready object-pointer)
 )
 
 (fn-do _ style-template-site-inherit _
   (param site Size)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
-  (let declaration (call style-site-declaration site style offset layer order))
+  (let declaration (call style-site-declaration site style-index offset layer order))
   (if declaration
     (= (. declaration kind) (. StyleValueKind inherit))
   )
@@ -2769,35 +2777,35 @@
 
 (fn-do _ style-template-site-style-sheet _
   (param site Size)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
-  (param style-sheet StyleSheetInfo)
+  (param style-sheet-index Index)
   (param sheet-offset Size)
-  (let declaration (call style-site-declaration site style offset layer order))
+  (let declaration (call style-site-declaration site style-index offset layer order))
   (return-if (if (not declaration)))
   (blank)
   (let fresh declaration)
   (= (. fresh kind) (. StyleValueKind style-sheet))
-  (= (. fresh style-sheet) style-sheet)
+  (= (. fresh style-sheet) (call style-sheet-info-required style-sheet-index))
   (= (. fresh sheet-offset) sheet-offset)
 )
 
 (fn-do _ style-template-site-style-sheet-projected _
   (param site Size)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
-  (param style-sheet StyleSheetInfo)
+  (param style-sheet-index Index)
   (param sheet-offset Size)
   (param projection-kind U32)
   (param projection-tag I64)
   (param projection-map-site Size)
   (param preserves-none Bool)
   (param remap-target-tags (? (of ConstArray U8)))
-  (let declaration (call style-site-declaration site style offset layer order))
+  (let declaration (call style-site-declaration site style-index offset layer order))
   (return-if (if (not declaration)))
   (blank)
   (if (== projection-kind (. StyleProjectionKind union-remap))
@@ -2808,7 +2816,7 @@
   (blank)
   (let fresh declaration)
   (= (. fresh kind) (. StyleValueKind style-sheet-projected))
-  (= (. fresh style-sheet) style-sheet)
+  (= (. fresh style-sheet) (call style-sheet-info-required style-sheet-index))
   (= (. fresh sheet-offset) sheet-offset)
   (= (. fresh projection-kind) projection-kind)
   (= (. fresh projection-tag) projection-tag)
@@ -2818,10 +2826,10 @@
 
 (fn-do _ style-template-site-family _
   (param site Size)
-  (param family StyleSheetInfo)
+  (param family-index Index)
   (param members U64)
   (let template (call style-site-template site))
-  (= (. template current-family) family)
+  (= (. template current-family) (call style-sheet-info-required family-index))
   (= (. template current-members) members)
 )
 
@@ -2834,19 +2842,19 @@
 
 (fn-do _ style-template-site-themed _
   (param site Size)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
-  (param style-sheet StyleSheetInfo)
+  (param style-sheet-index Index)
   (param themed-site Size)
   (param make StyleThemedMaker)
-  (let declaration (call style-site-declaration site style offset layer order))
+  (let declaration (call style-site-declaration site style-index offset layer order))
   (return-if (if (not declaration)))
   (blank)
   (let fresh declaration)
   (= (. fresh kind) (. StyleValueKind themed))
-  (= (. fresh style-sheet) style-sheet)
+  (= (. fresh style-sheet) (call style-sheet-info-required style-sheet-index))
   (= (. fresh themed-site) themed-site)
   (= (. fresh themed) make)
 )
@@ -2881,7 +2889,7 @@
 
 (fn-do _ style-template-site-static-cached _
   (param template-site Size)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
@@ -2900,7 +2908,7 @@
   (call style-template-site-static
     (block
       (arg template-site)
-      (arg style)
+      (arg style-index)
       (arg offset)
       (arg layer)
       (arg order)
@@ -3459,13 +3467,13 @@
 
 (fn-do _ style-template-static _
   (param assoc StyleSiteAssociation)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
   (param bits I64)
   (param is-none Bool)
-  (let declaration (call AuthoredDeclaration style))
+  (let declaration (call AuthoredDeclaration (call style-info-required style-index)))
   (= (. declaration offset) offset)
   (= (. declaration layer) layer)
   (= (. declaration order) order)
@@ -3478,7 +3486,7 @@
 
 (fn-do _ style-template-object _
   (param assoc StyleSiteAssociation)
-  (param style StyleInfo)
+  (param style-index Index)
   (param offset Size)
   (param layer U32)
   (param order U32)
@@ -3486,12 +3494,7 @@
   (param holder (? StyleObjectHolder) (= null))
   (param value-shift U32 (= 0))
   (param value-tag I64 (= 0))
-  ; A non-static holder-backed declaration (its expression reads enclosing scope, so the value is
-  ; per markup instance). The association keeps the descriptor or boxed wide value alive through the
-  ; traced holder; each mount's record copy carries that ownership while its computed bits are live.
-  ; value-shift and value-tag carry the encoded union case framing; plain descriptors pass zero.
-  (blank)
-  (let declaration (call AuthoredDeclaration style))
+  (let declaration (call AuthoredDeclaration (call style-info-required style-index)))
   (= (. declaration offset) offset)
   (= (. declaration layer) layer)
   (= (. declaration order) order)

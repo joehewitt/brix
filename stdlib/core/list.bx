@@ -114,7 +114,9 @@
     )
   )
   (fn-do + (index-set this (param index Index) (param item Item)) _ @inline
-    (throw (call OutOfBoundsError (str "List index " index " out of range")) (if (>= (as index UInt) (as size UInt))))
+    (if (>= (as index UInt) (as size UInt))
+      (call fail-list-index index)
+    )
     (blank)
     (= ([] items index) item)
     (blank)
@@ -522,21 +524,26 @@
   )
   (fn-do _ absent Item
     (param index Index)
-    (throw (call OutOfBoundsError (str "List index " index " out of range")))
+    (throw (call list-index-error index))
   )
   (fn-do _ check-insert-index _
     (param index Index)
-    (throw (call OutOfBoundsError (str "List index " index " out of range")) (if (> (as index UInt) (as size UInt))))
+    (if (> (as index UInt) (as size UInt))
+      (call fail-list-index index)
+    )
   )
   (fn-do _ check-range _
     (param index Index)
     (param count Size)
-    (throw (call OutOfBoundsError (str "List range at index " index " with count " count " out of range")) (if (> (as index UInt) (as size UInt))))
-    (throw (call OutOfBoundsError (str "List range at index " index " with count " count " out of range")) (if (> (as count UInt) (as (- size index) UInt))))
+    (if (or (> (as index UInt) (as size UInt)) (> (as count UInt) (as (- size index) UInt)))
+      (call fail-list-range-count index count)
+    )
   )
   (fn-do _ slice-raw This @inline
     (param normal (of Range Index))
-    (throw (call OutOfBoundsError (str "Range out of bounds (" out-index " / " size ")")) (if (and (== (. normal increment) 1) (> (. normal end) size))))
+    (if (and (== (. normal increment) 1) (> (. normal end) size))
+      (call fail-list-range out-index size)
+    )
     (blank)
     (let list (call This context 0))
     (= (. list items) ([] items normal))
@@ -549,7 +556,9 @@
   )
   (fn-do _ append-raw _ @inline
     (param item Item)
-    (throw (call Panic "List size overflow") (if (== size (. Size max))))
+    (if (== size (. Size max))
+      (call fail-list-overflow)
+    )
     (blank)
     (if (== size (. items size))
       (call grow (+ size 1))
@@ -605,7 +614,7 @@
   (fn-do _ grow _
     (param min-size Size)
     (if (> min-size (. items size))
-      (call replace-storage (call (. items resize) (call next-list-capacity (. items size) min-size) context))
+      (call replace-storage (call (. items resize) (call next-list-capacity-for (. Item size) (. items size) min-size) context))
     )
   )
   (fn-do _ replace-storage _
@@ -620,49 +629,6 @@
     (param capacity Size)
     (= (. this context) context)
     (= items (call (of Array Item Backing) context capacity))
-  )
-  (fn-expr _ initial-list-capacity Size
-    (case? (== (. Item size) 1)
-      8
-    )
-    (case? (<= (. Item size) 1024)
-      4
-    )
-    (default
-      1
-    )
-  )
-  (fn-do _ next-list-capacity Size
-    (param current Size)
-    (param needed Size)
-    (let new-size (call grown-list-capacity current))
-    (if (== current 0)
-      (= new-size (call initial-list-capacity))
-      (else-if (< current 1024)
-        (= new-size (call doubled-list-capacity current))
-      )
-    )
-    (if (< new-size needed)
-      (= new-size needed)
-    )
-    (return new-size)
-  )
-  (fn-expr _ doubled-list-capacity Size
-    (param current Size)
-    (before
-      (throw (call Panic "List size overflow") (if (> current (/ (. Size max) 2))))
-    )
-    (* current 2)
-  )
-  (fn-expr _ grown-list-capacity Size
-    (param current Size)
-    (before
-      (throw (call Panic "List size overflow") (if (> current (- (. Size max) half))))
-    )
-    (+ current half)
-    (where
-      (lazy half (/ current 2))
-    )
   )
   (fn-expr _ normalize-index _
     (param index Index)
@@ -683,4 +649,65 @@
 (fn-expr _ (of first Item) _
   (param stream (of Iterable Item))
   (<- stream)
+)
+
+(fn-do _ fail-list-overflow _
+  (throw (call Panic "List size overflow"))
+)
+
+(fn-expr _ list-index-error OutOfBoundsError
+  (param index Index)
+  (call OutOfBoundsError (str "List index " index " out of range"))
+)
+
+(fn-do _ fail-list-index _
+  (param index Index)
+  (throw (call list-index-error index))
+)
+
+(fn-do _ fail-list-range _
+  (param out-index Index)
+  (param size Size)
+  (throw (call OutOfBoundsError (str "Range out of bounds (" out-index " / " size ")")))
+)
+
+(fn-do _ fail-list-range-count _
+  (param index Index)
+  (param count Size)
+  (throw (call OutOfBoundsError (str "List range at index " index " with count " count " out of range")))
+)
+
+(fn-do _ next-list-capacity-for Size
+  (param item-size Size)
+  (param current Size)
+  (param needed Size)
+  (let new-size Size 0)
+  (if (== current 0)
+    (if (== item-size 1)
+      (= new-size 8)
+      (else-if (<= item-size 1024)
+        (= new-size 4)
+      )
+      (else
+        (= new-size 1)
+      )
+    )
+    (else-if (< current 1024)
+      (if (> current (/ (. Size max) 2))
+        (call fail-list-overflow)
+      )
+      (= new-size (* current 2))
+    )
+    (else
+      (let half (/ current 2))
+      (if (> current (- (. Size max) half))
+        (call fail-list-overflow)
+      )
+      (= new-size (+ current half))
+    )
+  )
+  (if (< new-size needed)
+    (= new-size needed)
+  )
+  (return new-size)
 )
