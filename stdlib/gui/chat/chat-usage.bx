@@ -224,6 +224,8 @@
 (type + ChatUsageRing (is Box)
   (prop + usage AIContextUsage)
   (prop + autocompact (? Bool) (= null))
+  (prop + autocompact-percent (? Size) (= null))
+  (prop + supports-autocompact-threshold _ (= false))
   (prop + is-openable _ (= false))
   (prop + tip _ (= (call chat-usage-tip #usage)))
   (event + compactions-wanted Bool)
@@ -247,6 +249,8 @@
         (<> ChatUsageBreakdown
           (= usage #usage)
           (= autocompact #autocompact)
+          (= autocompact-percent #autocompact-percent)
+          (= supports-autocompact-threshold #supports-autocompact-threshold)
           (= is-openable #is-openable)
           (for (on _ compactions-chosen)
             (call open-compactions)
@@ -321,9 +325,11 @@
   (prop + notes _ (= (call chat-usage-notes #usage)))
   (prop + spare _ (= (call chat-usage-spare #usage)))
   (prop + autocompact (? Bool) (= null))
+  (prop + autocompact-percent (? Size) (= null))
+  (prop + supports-autocompact-threshold _ (= false))
   (prop + is-openable _ (= false))
-  (prop + shows-compactions _ (= (or (> (. #usage compactions) 0) (!= #autocompact null))))
-  (prop + autocompact-text _ (= (call chat-usage-autocompact-text #autocompact)))
+  (prop + shows-compactions _ (= (or (> (. #usage compactions) 0) (!= #autocompact null) #supports-autocompact-threshold)))
+  (prop + autocompact-text _ (= (call chat-usage-autocompact-text #autocompact #autocompact-percent)))
   (event + compactions-chosen Bool)
   (content
     (<> This (• chat-usage-breakdown) (• flex-col)
@@ -596,13 +602,17 @@
 
 (fn-expr + chat-usage-autocompact-text String
   (param autocompact (? Bool))
-  (case? (== autocompact null)
-    ""
+  (param percent (? Size) (= null))
+  (case? (== autocompact false)
+    "Auto-compact off"
+  )
+  (case? (!= percent null)
+    (str "Compacts at " percent "%")
   )
   (case? (== autocompact true)
     "Auto-compact on"
   )
   (default
-    "Auto-compact off"
+    ""
   )
 )
