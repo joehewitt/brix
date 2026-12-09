@@ -145,6 +145,24 @@
   )
 )
 
+(fn-expr + ai-quota-status-from AIQuotaStatus
+  (param text (? String))
+  (match text
+    (case= "allowed"
+      (. AIQuotaStatus allowed)
+    )
+    (case= "warning"
+      (. AIQuotaStatus warning)
+    )
+    (case= "limited"
+      (. AIQuotaStatus limited)
+    )
+    (default
+      (. AIQuotaStatus unknown)
+    )
+  )
+)
+
 (fn-expr + ai-quota-source-name String
   (param source AIQuotaSource)
   (match source
@@ -153,6 +171,18 @@
     )
     (case (. AIQuotaSource stream)
       "stream"
+    )
+  )
+)
+
+(fn-expr + ai-quota-source-from AIQuotaSource
+  (param text (? String))
+  (match text
+    (case= "stream"
+      (. AIQuotaSource stream)
+    )
+    (default
+      (. AIQuotaSource poll)
     )
   )
 )
@@ -168,6 +198,140 @@
     )
     (case (. AIQuotaWindowKind other)
       "other"
+    )
+  )
+)
+
+(fn-expr + ai-quota-window-kind-from AIQuotaWindowKind
+  (param text (? String))
+  (match text
+    (case= "five-hour"
+      (. AIQuotaWindowKind five-hour)
+    )
+    (case= "weekly"
+      (. AIQuotaWindowKind weekly)
+    )
+    (default
+      (. AIQuotaWindowKind other)
+    )
+  )
+)
+
+(fn-expr + ai-quota-window-json JSON
+  (param window AIQuotaWindow)
+  (call (of Map String JSON)
+    (block
+      (entry "kind" (call ai-quota-window-kind-name (. window kind)))
+      (entry "id" (. window id))
+      (entry "label" (. window label))
+      (entry? "usedPercent" (. window used-percent))
+      (entry? "resetsAt" (. window resets-at))
+      (entry "status" (call ai-quota-status-name (. window status)))
+      (entry? "durationMinutes" (. window duration-minutes))
+      (entry? "scope" (. window scope))
+      (entry? "description" (. window description))
+      (entry? "active" (only-if true (if (. window is-active))))
+    )
+  )
+)
+
+(fn-do + ai-quota-window-from (? AIQuotaWindow)
+  (param value (? JSON))
+  (let fields (call json-object value))
+  (return-if null (if (not fields)))
+  (let id (call json-string ([] fields "id")))
+  (let label (call json-string ([] fields "label")))
+  (return-if null (if (or (not id) (not label))))
+  (let kind (call ai-quota-window-kind-from (call json-string ([] fields "kind"))))
+  (let used (call json-number ([] fields "usedPercent")))
+  (let resets-at (call json-int ([] fields "resetsAt")))
+  (let raw-status (call json-string ([] fields "status")))
+  (let status (if-expr raw-status (call ai-quota-status-from raw-status) (call ai-quota-status-for-percent used)))
+  (let duration-minutes (call json-int ([] fields "durationMinutes")))
+  (let scope (call json-string ([] fields "scope")))
+  (let description (call json-string ([] fields "description")))
+  (let is-active (?? (call json-bool ([] fields "active")) false))
+  (return
+    (call AIQuotaWindow
+      (block
+        (:kind kind)
+        (:id id)
+        (:label label)
+        (:used-percent (only-if (call ai-quota-clamp-percent used) (if (!= used null))))
+        (:resets-at resets-at)
+        (:status status)
+        (:duration-minutes duration-minutes)
+        (:scope scope)
+        (:description description)
+        (:is-active is-active)
+      )
+    )
+  )
+)
+
+(fn-do + ai-quota-json JSON
+  (param quota AIQuota)
+  (let encoded-windows (call (of List JSON)))
+  (for (in window (. quota windows))
+    (+= encoded-windows (call ai-quota-window-json window))
+  )
+  (return
+    (call (of Map String JSON)
+      (block
+        (entry "windows" encoded-windows)
+        (entry "status" (call ai-quota-status-name (. quota status)))
+        (entry "source" (call ai-quota-source-name (. quota source)))
+        (entry "updatedAt" (. quota updated-at))
+        (entry? "plan" (. quota plan))
+        (entry? "hasExtraUsage" (. quota has-extra-usage))
+        (entry? "isUsingExtraUsage" (only-if true (if (. quota is-using-extra-usage))))
+        (entry? "creditsBalance" (. quota credits-balance))
+        (entry? "hasUnlimitedCredits" (only-if true (if (. quota has-unlimited-credits))))
+        (entry? "summary" (. quota summary))
+      )
+    )
+  )
+)
+
+(fn-do + ai-quota-from (? AIQuota)
+  (param value (? JSON))
+  (let fields (call json-object value))
+  (return-if null (if (not fields)))
+  (let raw-windows (call json-array ([] fields "windows")))
+  (let windows (call (of List AIQuotaWindow)))
+  (if raw-windows
+    (for (in item raw-windows)
+      (let decoded (call ai-quota-window-from item))
+      (if decoded
+        (+= windows decoded)
+      )
+    )
+  )
+  (let raw-status (call json-string ([] fields "status")))
+  (let status (if-expr raw-status (call ai-quota-status-from raw-status) (call ai-quota-overall-status windows)))
+  (let source (call ai-quota-source-from (call json-string ([] fields "source"))))
+  (let updated-at (?? (call json-int ([] fields "updatedAt")) 0))
+  (let plan (call json-string ([] fields "plan")))
+  (let has-extra (call json-bool ([] fields "hasExtraUsage")))
+  (let using-extra (?? (call json-bool ([] fields "isUsingExtraUsage")) false))
+  (let credits-balance (call json-string ([] fields "creditsBalance")))
+  (let unlimited (?? (call json-bool ([] fields "hasUnlimitedCredits")) false))
+  (let summary (call json-string ([] fields "summary")))
+  (return-if null (if (and (== (. windows length) 0) (== status (. AIQuotaStatus unknown)) (== plan null) (== summary null) (== updated-at 0))))
+  (return
+    (call AIQuota
+      (block
+        (:windows (call ai-quota-order-windows windows))
+        (:status status)
+        (:source source)
+        (:updated-at updated-at)
+        (:plan plan)
+        (:has-extra-usage has-extra)
+        (:is-using-extra-usage using-extra)
+        (:credits-balance credits-balance)
+        (:has-unlimited-credits unlimited)
+        (:summary summary)
+      )
     )
   )
 )

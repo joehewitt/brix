@@ -73,8 +73,9 @@
     (param account-accesses (list AIAccess) (= (call (of List AIAccess))))
   )
   (subscribe-for (on update (. provider quota-updated))
-    (if access
-      (call (. access note-quota) update)
+    (let target access)
+    (if (and target (or (not (. target is-shared-profile)) (. target is-active-login) (and (== (. target email) null) (== (. target account) null))))
+      (call (. target note-quota) update)
     )
   )
   (fn-expr + supports-autocompact Bool :get
@@ -87,9 +88,13 @@
     (param changes AIAccountChanges)
     (param read-accounts (fn-type (list AIAccess)))
     (param read-tools (fn-type (list AIAccess)))
+    (param read-access (? (fn-type (? AIAccess))) (= null))
     (for (on _ (. changes changed))
       (= account-accesses (call read-accounts))
       (= tool-accesses (call read-tools))
+      (if read-access
+        (= access (call read-access))
+      )
     )
   )
   (fn-do + check-choice _ (?! AIError)
