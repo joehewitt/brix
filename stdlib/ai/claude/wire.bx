@@ -8,6 +8,7 @@
 (blank)
 (prop + claude-provider-id _ (= "claude-code"))
 (prop _ claude-session-part _ (= "session"))
+(prop _ claude-read-only-tools (list String) (= (list "WebSearch" "WebFetch")))
 
 (type + ClaudePoint (is Tuple)
   (prop + session String)
@@ -332,7 +333,7 @@
   (spread (call claude-flag "--json-schema" schema))
   (spread (call claude-flag "--tools" offered))
   (spread (call claude-flag "--allowedTools" approved))
-  (spread (call claude-flag "--permission-mode" (call claude-chosen-mode (. request choice) permission-mode)))
+  (spread (call claude-flag "--permission-mode" mode))
   (spread (call claude-flag "--mcp-config" (only-if (call claude-mcp-config mcp-servers) (if (. mcp-servers length)))))
   (spread (call claude-flag "--resume" (?. point session)))
   (spread (call claude-flag "--resume-session-at" (?. point entry)))
@@ -343,10 +344,12 @@
   (where
     (lazy schema (only-if (call to-json (. request response-schema)) (if (. request response-schema))))
     (lazy offered (only-if (call (. "," join) tools) (if tools)))
+    (lazy mode (call claude-chosen-mode (. request choice) permission-mode))
     (lazy approved (only-if (call (. "," join) permitted) (if (. permitted length))))
     (lazy permitted (list String)
       (block
         (spread? allowed-tools)
+        (spread (call claude-read-only-allowed mode request tools allowed-tools))
         (spread (call claude-mcp-tools mcp-servers))
       )
     )
@@ -1066,6 +1069,38 @@
       )
     )
   )
+)
+
+(fn-do _ claude-read-only-allowed (stream String)
+  (param mode (? String))
+  (param request AIRequest)
+  (param tools (? (list String)))
+  (param allowed-tools (? (list String)))
+  (return-if (if (or (!= mode "dontAsk") (== (. request tool-choice) (. AIToolChoice none)))))
+  (blank)
+  (for (in tool claude-read-only-tools)
+    (if (and (call claude-offers-tool tools tool) (not (call claude-allows-tool allowed-tools tool)))
+      (yield tool)
+    )
+  )
+)
+
+(fn-expr _ claude-offers-tool Bool
+  (param tools (? (list String)))
+  (param tool String)
+  (or (not tools) (has tools "default") (has tools tool))
+)
+
+(fn-do _ claude-allows-tool Bool
+  (param allowed-tools (? (list String)))
+  (param tool String)
+  (return-if false (if (not allowed-tools)))
+  (blank)
+  (let prefix (str tool "("))
+  (for (in entry allowed-tools)
+    (return-if true (if (or (== entry tool) (call (. entry starts-with) prefix))))
+  )
+  (return false)
 )
 
 (fn-do _ claude-mcp-tools (stream String)
