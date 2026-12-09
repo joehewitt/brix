@@ -2898,3 +2898,71 @@ checkpoint: level 3 knob 3
 model 2: level 2 knob 3
 checkpoint: level 2 knob 2
 ```
+
+### A child element that implements both MarkupElement and MarkupRootElement follows its enclosing batch root rather than queuing reactive bindings on its own batch queue.
+
+```brix
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let standalone (call NestedBatchCard))
+  (= (. standalone open) true)
+  (print (str "standalone:" (. standalone inner is-open) ":" (. standalone inner markup-batch-queue actions length)))
+  (<> NestedBatchOuter (id: root))
+  (call (. root markup-batch-queue checkpoint))
+  (= (. root open) true)
+  (call (. root markup-batch-queue checkpoint))
+  (print (str "mounted:" (. root card inner is-open) ":" (. root card inner markup-batch-queue actions length)))
+  (print (str "direct:" (. root direct is-open) ":" (. root direct markup-batch-queue actions length)))
+  (= (. root card open) false)
+  (print (str "before:" (. root card inner is-open) ":" (. root card inner markup-batch-queue actions length)))
+  (call (. root markup-batch-queue checkpoint))
+  (print (str "after:" (. root card inner is-open) ":" (. root card inner markup-batch-queue actions length)))
+)
+
+(type + NestedBatchInner (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue (as this MarkupRootElement))))
+  (prop + is-open Bool (= false))
+)
+
+(type + NestedBatchCard (is Box)
+  (prop + open Bool (= false))
+  (content
+    (<> This
+      (<> NestedBatchInner (id: inner)
+        (= is-open #open)
+      )
+    )
+  )
+)
+
+(type + NestedBatchOuter (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue (as this MarkupRootElement))))
+  (prop + open Bool (= false))
+  (fn-do + This _
+    (call markup-mount-root this this)
+  )
+  (content
+    (<> This
+      (<> NestedBatchCard (id: card)
+        (= open #open)
+      )
+      (<> NestedBatchInner (id: direct)
+        (= is-open #open)
+      )
+    )
+  )
+)
+```
+
+```output
+standalone:true:0
+mounted:true:0
+direct:true:0
+before:true:0
+after:false:0
+```
