@@ -17,14 +17,17 @@
   (variant edge-answer (= 2))
   (variant edge-made (= 3))
   (variant edge-value (= 4))
+  (variant edge-content (= 5))
 )
 
 (type + CallEdge (is Tuple)
   ; How one instance reaches another, at a node of the one that reaches it: a call, with the fact
   ; that records it; a conversion that runs a function, with its fact; the answer an interface's
   ; function or a method a class declares again is given by a function that answers for it, at no
-  ; node; a nested function, where the function it is written in makes it; or a function that
-  ; becomes a value of a function type, where it becomes one.
+  ; node; a nested function, where the function it is written in makes it; a function that
+  ; becomes a value of a function type, where it becomes one; or the function that builds content
+  ; a style rule generates under `when`s, at the markup element where enabling it raises what the
+  ; function raises.
   (blank)
   (prop + caller InstanceId)
   (prop + callee InstanceId)
@@ -267,6 +270,11 @@
     (for (in fact (. facts conversion-parts))
       (if (and (!= (. fact instance) (. instances dead)) (!= (. fact runs) no-instance))
         (+= found (call CallEdge (. fact instance) (. fact runs) (. fact syntax) .edge-value))
+      )
+    )
+    (for (in content (. facts style-contents))
+      (if (and (. content raises) (!= (. content instance) (. instances dead)))
+        (+= found (call CallEdge (. content instance) (. content builder) (. content site) .edge-content))
       )
     )
     (for (in position (..< 0 (. instances length)))

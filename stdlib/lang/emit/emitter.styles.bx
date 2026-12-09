@@ -386,7 +386,7 @@
       (+= style-order 1)
       (let record (call call-instance (. facts style-runtime template-content) line mark))
       (if (!= conditions (. U32 max))
-        (call enable-content conditions (. record operand) made type associated line)
+        (call enable-content conditions (. record operand) made type associated line (. row raises))
       )
     )
     (return associated)
@@ -521,12 +521,14 @@
     (param type TypeId)
     (param association Operand)
     (param site SyntaxId)
+    (param raises Bool)
     ; Enables the record of generated content as the conditions it is made under hold: they are
     ; evaluated once in a live action of their own, which gathers what they read, and the record is
     ; enabled or disabled there; then the association is given an action with those trackers that
     ; runs the function of the row of `style-gates` for the content (`emit-style-gate`) with what it
     ; keeps: the object, the record and what `gate-locals` holds. An error enabling it raises leaves
-    ; the function.
+    ; the function where the content's builder `raises`, and is otherwise given to the global
+    ; `unhandled-error`.
     (let whens (call gate-whens conditions))
     (let row (call (. facts gate-of) type whens true))
     (if (== row (. U32 max))
@@ -547,8 +549,13 @@
     (let mark (. pending length))
     (+= pending (call load-local kept-record site))
     (+= pending enabled)
-    (do
-      (inline (call raising-call site (. runtime content-enabled) mark))
+    (if raises
+      (do
+        (inline (call raising-call site (. runtime content-enabled) mark))
+      )
+      (else
+        (call reporting-call site (. runtime content-enabled) mark)
+      )
     )
     (call (. live-actions pop))
     (let layout ([] (. tables gate-layouts) row))

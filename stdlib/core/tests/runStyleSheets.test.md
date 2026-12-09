@@ -1991,6 +1991,48 @@ node TextStyle.ink layer=2 order=0 kind=static bits=21
 true
 ```
 
+### Generated style content inside a "when" state branch raises only what its markup raises: a function that makes an element the rule reaches, generating content that raises nothing, becomes a function type that carries no error.
+
+```brix
+(main
+  (let build (fn-type Page) make)
+  (let card (as (!! (. (call build) %first-child)) Part))
+  (print (. card label))
+  (print (. (as (!! (. card %first-child)) Part) label))
+)
+
+(fn-expr _ make Page
+  (<> Page
+    (<> Part (text: "card") (• framed))
+  )
+)
+
+(style PageSheet
+  (rule framed
+    (when-style #is-marked
+      (<> Part (slot: first-child) (text: "made"))
+    )
+  )
+)
+
+(type + Part (is MarkupNode)
+  (prop + label String)
+  (prop + is-marked _ (= true))
+  (fn-do + This _
+    (param label _)
+  )
+)
+
+(type + Page (is MarkupRoot)
+  (using PageSheet)
+)
+```
+
+```output
+card
+made
+```
+
 ### Nested rules inside "when" state branches of a type-matched StyleSheet rule follow the matched element's state, including the negated branch.
 
 ```brix
