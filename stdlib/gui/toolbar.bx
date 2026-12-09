@@ -10,6 +10,7 @@
 (import ./styles)
 (import ./tab-bar)
 (import ./theme)
+(import ./tooltip)
 (import ./window)
 (import /core/markup)
 (import /graphics/color)
@@ -52,17 +53,65 @@
     )
   )
   (prop + gui-toolbar-slider-inset Length (= 10))
+  (prop + gui-toolbar-text-pad Length (= 12))
+  (prop + gui-toolbar-icon-pad Length (= 10))
+  (prop + gui-toolbar-icon-gap Length (= 6))
+  (prop + gui-toolbar-divider-space Length (= 2))
+  (prop + gui-toolbar-divider-width Length (= 1))
+  (prop + gui-toolbar-divider-height Length (= 14))
+  (prop + gui-toolbar-text-inset Length
+    (=
+      (block
+        (- gui-toolbar-text-pad gui-toolbar-icon-pad)
+      )
+    )
+  )
+  (prop + gui-toolbar-content-gap Length
+    (=
+      (block
+        (- gui-toolbar-icon-gap gui-toolbar-text-inset)
+      )
+    )
+  )
+  (prop + gui-toolbar-divider-gap Length
+    (=
+      (block
+        (+ (* gui-toolbar-divider-space 2) gui-toolbar-divider-width)
+      )
+    )
+  )
+  (prop + gui-toolbar-divider-offset Length
+    (=
+      (block
+        (- 0 (+ gui-toolbar-divider-space gui-toolbar-divider-width))
+      )
+    )
+  )
   (blank)
   (style-domains gui-toolbar-item-height (domain layout))
   (style-domains gui-toolbar-group-pad (domain layout))
   (style-domains gui-toolbar-group-height (domain layout))
   (style-domains gui-toolbar-slider-inset (domain layout))
+  (style-domains gui-toolbar-text-pad (domain layout))
+  (style-domains gui-toolbar-icon-pad (domain layout))
+  (style-domains gui-toolbar-icon-gap (domain layout))
+  (style-domains gui-toolbar-divider-space (domain layout))
+  (style-domains gui-toolbar-divider-width (domain layout))
+  (style-domains gui-toolbar-divider-height (domain layout))
+  (style-domains gui-toolbar-text-inset (domain layout))
+  (style-domains gui-toolbar-content-gap (domain layout))
+  (style-domains gui-toolbar-divider-gap (domain layout))
+  (style-domains gui-toolbar-divider-offset (domain layout))
 )
 
 (style GUICompactToolbarMetrics (is GUIToolbarMetrics) (for compact)
   (prop + gui-toolbar-item-height _ (= 24))
   (prop + gui-toolbar-group-pad _ (= 2))
   (prop + gui-toolbar-slider-inset _ (= 8))
+  (prop + gui-toolbar-text-pad _ (= 8))
+  (prop + gui-toolbar-icon-pad _ (= 6))
+  (prop + gui-toolbar-divider-space _ (= 1))
+  (prop + gui-toolbar-divider-height _ (= 12))
 )
 
 (style-extend GUIDefaultTheme
@@ -107,6 +156,25 @@
     (= corner-radius (/ gui-toolbar-group-height 2))
     (= window-draggable false)
     (blank)
+    (when-style #is-divided
+      (= gap gui-toolbar-divider-gap)
+    )
+    (blank)
+    (rule toolbar-divider (• absolute) (• w gui-toolbar-divider-width) (• h gui-toolbar-divider-height) (• bg gui-tray-divider-color)
+      (= align-y (. Alignment center))
+      (= left (call (. PositionOffset coord) gui-toolbar-divider-offset))
+    )
+    (blank)
+    (rule Button
+      (when-style #has-divider
+        (<> Box (slot: first-child) (• toolbar-divider))
+      )
+      (blank)
+      (when-style #is-beside-lit
+        (rule toolbar-divider (• bg transparent))
+      )
+    )
+    (blank)
     (rule Slider (• mx gui-toolbar-slider-inset)
       (= align-y (. Alignment center))
     )
@@ -114,16 +182,28 @@
     (rule SegmentedControl (• bg transparent) (• p 0)
       (= corner-radius (/ gui-toolbar-item-height 2))
       (blank)
-      (rule Segment (• h gui-toolbar-item-height) (• px 12)
+      (rule Segment (• h gui-toolbar-item-height) (• px gui-toolbar-text-pad)
         (= min-height gui-toolbar-item-height)
         (= max-height gui-toolbar-item-height)
         (= corner-radius (/ gui-toolbar-item-height 2))
       )
     )
     (blank)
-    (rule MenuButton (• bg transparent) (• text gui-glass-icon-color) (• h gui-toolbar-item-height) (• pl 12) (• pr 10)
+    (rule MenuButton (• toolbar-item) (• bg transparent) (• text gui-glass-icon-color) (• h gui-toolbar-item-height)
       (= corner-radius (/ gui-toolbar-item-height 2))
       (= shadow null)
+      (blank)
+      (rule button-content
+        (rule Icon (• w gui-toolbar-icon) (• h gui-toolbar-icon) (• mr 0))
+      )
+      (blank)
+      (rule menu-button-arrow (• w 10) (• h 10)
+        (= margin-left gui-toolbar-text-inset)
+      )
+      (blank)
+      (when-style #shows-arrow
+        (• pr gui-toolbar-icon-pad)
+      )
       (blank)
       (when-style #is-hover-within
         (• bg gui-hover-color)
@@ -147,27 +227,53 @@
         (blank)
         (rule button-title (• flex 0))
         (blank)
-        (rule Icon (• w gui-toolbar-icon) (• h gui-toolbar-icon) (• mr 0))
-        (blank)
         (rule menu-button-arrow
           (= display (. Display hidden))
         )
       )
     )
+    (blank)
+    (rule toolbar-split-main (• shrink 1))
+    (blank)
+    (rule toolbar-split-arrow
+      (when-style #is-untitled
+        (rule menu-button-arrow
+          (= display (. Display visible))
+        )
+      )
+    )
   )
   (blank)
-  (rule ToolbarButton (• bg transparent) (• text gui-glass-icon-color) (• h gui-toolbar-item-height) (• px 12)
+  (rule toolbar-item (• pl gui-toolbar-icon-pad) (• pr gui-toolbar-text-pad)
+    (rule button-content
+      (= gap gui-toolbar-content-gap)
+    )
+    (blank)
+    (rule button-title
+      (= margin-left gui-toolbar-text-inset)
+    )
+    (blank)
+    (rule button-trailing
+      (= margin-left gui-toolbar-text-inset)
+    )
+    (blank)
+    (when-style (not #has-title)
+      (rule button-title
+        (= display (. Display hidden))
+      )
+    )
+  )
+  (blank)
+  (rule ToolbarButton (• toolbar-item) (• bg transparent) (• text gui-glass-icon-color) (• h gui-toolbar-item-height)
     (= corner-radius (/ gui-toolbar-item-height 2))
     (= shadow null)
     (= motion gui-motion-quick)
     (blank)
-    (rule Icon (• w gui-toolbar-icon) (• h gui-toolbar-icon) (• mr 6))
+    (rule Icon (• w gui-toolbar-icon) (• h gui-toolbar-icon) (• mr 0))
     (blank)
     (when-style #is-untitled
       (• px 0)
       (• w gui-toolbar-item-height)
-      (blank)
-      (rule Icon (• mr 0))
     )
     (blank)
     (when-style #is-hover-within
@@ -223,7 +329,28 @@
   )
 )
 
-(type + ToolbarGroup (is Box))
+(type + ToolbarGroup (is ButtonGroup))
+
+(type + ToolbarSplitButton (is ToolbarGroup)
+  (prop + title _ (= ""))
+  (prop + action (? Doer))
+  (content
+    (<> This
+      (= is-divided true)
+      (<> ToolbarButton (• toolbar-split-main)
+        (= title #title)
+        (= action #action)
+        (<+ leading)
+        (+<> Tooltip (id: tip))
+        (+<> ContextMenu (id: actions))
+      )
+      (<> MenuButton (• toolbar-split-arrow)
+        (+<> Menu (id: menu))
+        (+<> Tooltip (id: menu-tip))
+      )
+    )
+  )
+)
 
 (type + ToolbarButton (is Button)
   (fn-do + This _

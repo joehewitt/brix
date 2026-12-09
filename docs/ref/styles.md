@@ -680,7 +680,8 @@ after plain normal
   slot `(slot: …)` names: `before`, `after`, `first-child` or `last-child`. In rows it is
   `<Part (first-child) "rule"`{.rows}. Markup without a slot is refused, and so is any other slot
   name: `Unknown style content slot "middle"; expected before, after, first-child, or last-child`.
-  Generated content can be inside a state, so it comes and goes with it. The content a rule
+  Generated content can be inside a state, so it comes and goes with it, and building an element
+  the rule reaches raises only an error that the content's own markup can raise. The content a rule
   generates does not take generated content from that rule again.
 
 ## Rules on any class

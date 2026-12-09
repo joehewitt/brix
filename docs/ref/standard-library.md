@@ -263,6 +263,26 @@ content as a flex column, as a `Window` does with `(• flex-col)`. `ImageTile` 
 and as tall as its picture's aspect, and its `fit` shows the picture whole (`contain`, the default),
 fills the tile and crops it (`cover`) or stretches it (`fill`).
 
+A toolbar gathers its controls in `ToolbarGroup`s, glass capsules whose `ToolbarButton`s,
+`MenuButton`s, sliders and segmented controls take the toolbar's sizes. A button with no title is a
+round icon button. A titled one leaves `gui-toolbar-icon-pad` beside an icon, a menu button's
+chevron, or whatever fills its `leading` slot, and the larger `gui-toolbar-text-pad` beside its
+title or its `trailing` slot. `gui-toolbar-icon-gap` separates them, so an icon or avatar sits
+optically as far from the edge as a label does, and a button whose title is empty, as `has-title`
+says, gives it no room. `GUIToolbarMetrics` holds these sizes with the item and group heights, and
+`GUICompactToolbarMetrics`, applied under the `compact` theme tag, makes them smaller:
+`(for: compact)` on an element sizes the toolbar parts beneath it.
+
+`is-divided` on a `ToolbarGroup` draws a divider before each button that is one of its children,
+after the first. A divider hides while the button on either side of it is lit, as its `is-lit`
+says: hovered, pressed, on, or, for a menu button, open. `gui-toolbar-divider-space`,
+`gui-toolbar-divider-width` and `gui-toolbar-divider-height` size it. `ButtonGroup`, its base, does
+the tracking: it gives each of its buttons after the first `has-divider` and `is-beside-lit`, for a
+style sheet to draw dividers from in other groups.
+`ToolbarSplitButton` is a divided group of a primary button and a round chevron that opens a menu.
+It takes the primary's `title` and `action`, and slots for the primary's `leading` content, `tip`
+and `actions` (its tooltip and context menu) and for the chevron's `menu` and `menu-tip`.
+
 A `/gui/chat` workspace supports three presentation modes through `ChatMode`: `coding` (the default
 document transcript with tool groups and prompt folds), `chat` (conversational speech bubbles with
 typing indicators and buffered replies), and `floating`. Set its `mode` to
