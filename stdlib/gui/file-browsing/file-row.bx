@@ -29,6 +29,7 @@
   (prop + is-renaming _ (= (== (?. (?. #view #renaming) key) (. #item key))))
   (prop + marks _ (= (?[] (?. #view #marks) (. #item relative-path))))
   (prop + shows-chevron _ (= (and (. #item is-directory) #is-row-hovered (== (?? (?. #tree-row #chevron-width) 1) 0))))
+  (prop + look _ (= (call file-row-look #view #item (. #item #name))))
   (blank)
   (prop _ view (of Ancestor FileView))
   (prop _ tree-row (of Ancestor (of TreeBoxItem FileNode)))
@@ -39,6 +40,12 @@
         (<> DisclosureChevron (• file-icon) (• file-glyph-icon) (• mr 6)
           (= align-y (. Alignment center))
           (= is-open (?? (?. #tree-row #is-expanded) false))
+        )
+        (else-if (= (| (: shown FileRowLook)) #look)
+          (<> Box (• flex-row) (• mr 6)
+            (= align-y (. Alignment center))
+            (call (. shown icon))
+          )
         )
         (else
           (<> FileIcon (• mr 6)
@@ -55,7 +62,7 @@
         )
         (else
           (<> Label (• flex 1)
-            (= text (. #item #name))
+            (= text (?? (?. #look title) (. #item #name)))
             (= align-y (. Alignment center))
           )
         )
@@ -68,6 +75,13 @@
       )
     )
   )
+)
+
+(fn-expr _ file-row-look (? FileRowLook)
+  (param view (? FileView))
+  (param node FileNode)
+  (param name String)
+  (call (?. view row-look) node)
 )
 
 (type + FileMarkView (is Box)
