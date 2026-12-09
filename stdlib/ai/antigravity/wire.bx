@@ -761,6 +761,44 @@
   (or (== permission null) (== permission (. AIPermission full)))
 )
 
+(fn-do + antigravity-permission-allowed Bool
+  (param params JSON)
+  (param permission (? AIPermission))
+  (param servers (list CLIMCPServer))
+  (param state (? AntigravityToolState) (= null))
+  (return-if true (if (call antigravity-allows permission)))
+  (return-if true (if (and (== permission (. AIPermission read-only)) (call antigravity-sandboxed-command params state))))
+  (return (call antigravity-mcp-permission-allowed params servers state))
+)
+
+(fn-do _ antigravity-sandboxed-command Bool
+  (param params JSON)
+  (param state (? AntigravityToolState) (= null))
+  (let tool-call (call json-object (?[] (call json-object params) "toolCall")))
+  (let call-name (call antigravity-nonempty (call json-string (?[] tool-call "name"))))
+  (let state-name (call antigravity-nonempty (?. state name)))
+  (return-if false (if (and call-name state-name (!= call-name state-name))))
+  (return-if false (if (!= (?? call-name state-name) "run_command")))
+  (blank)
+  (let call-input (?[] tool-call "rawInput"))
+  (let state-input (?. state input))
+  (return-if false (if (or (call antigravity-bypasses-sandbox call-input) (call antigravity-bypasses-sandbox state-input))))
+  (return (!= (?? (call antigravity-command-line call-input) (call antigravity-command-line state-input)) null))
+)
+
+(fn-expr _ antigravity-bypasses-sandbox Bool
+  (param raw (? JSON))
+  (and (!= flag null) (!= (call json-bool flag) false))
+  (where
+    (lazy flag (?[] (call json-object raw) "BypassSandbox"))
+  )
+)
+
+(fn-expr _ antigravity-command-line (? String)
+  (param raw (? JSON))
+  (call antigravity-nonempty (call json-string (?[] (call json-object raw) "CommandLine")))
+)
+
 (fn-expr + antigravity-permission-call-id (? String)
   (param params JSON)
   (?? (call json-string (?[] tool-call "toolCallId")) (call json-string (?[] fields "toolCallId")))
@@ -792,10 +830,6 @@
   (blank)
   (let fields (call json-object params))
   (let tool-call (call json-object (?[] fields "toolCall")))
-  (let call-kind (call json-string (?[] tool-call "kind")))
-  (let state-kind (?. state kind))
-  (return-if false (if (or (call antigravity-non-mcp-kind call-kind) (call antigravity-non-mcp-kind state-kind))))
-  (blank)
   (let call-input (?[] tool-call "rawInput"))
   (let state-input (?. state input))
   (return-if false (if (or (call antigravity-non-mcp-input call-input) (call antigravity-non-mcp-input state-input))))
@@ -892,9 +926,8 @@
   (param state AntigravityToolState)
   (let name (call antigravity-nonempty (. state name)))
   (let title (call antigravity-nonempty (. state title)))
-  (let kind (. state kind))
   (let input (. state input))
-  (return-if null (if (or (call antigravity-non-mcp-kind kind) (call antigravity-non-mcp-input input))))
+  (return-if null (if (call antigravity-non-mcp-input input)))
   (return-if null (if (or (call antigravity-builtin-tool-name name) (and (not name) (call antigravity-builtin-tool-name title)))))
   (return-if null (if (or (call antigravity-mcp-resource-tool-name name) (call antigravity-mcp-resource-tool-name title))))
   (blank)
@@ -923,7 +956,7 @@
   (if target
     (let fields (call json-object (. state input)))
     (let inner (only-if (?? ([] fields "Arguments") ([] fields "arguments")) (if fields)))
-    (return (call AIToolCallPart (. state id) (. state id) (str "mcp_" (. target server) "_" (. target tool)) (call antigravity-tool-arguments inner (. state title) (. state kind) target)))
+    (return (call AIToolCallPart (. state id) (. state id) (str "mcp_" (. target server) "_" (. target tool)) (call antigravity-tool-arguments inner (. state title) null target)))
   )
   (return (call AIToolCallPart (. state id) (. state id) (. state display-name) (call antigravity-tool-arguments (. state input) (. state title) (. state kind))))
 )
@@ -1124,11 +1157,6 @@
     )
   )
   (return false)
-)
-
-(fn-expr + antigravity-non-mcp-kind Bool
-  (param kind (? String))
-  (and (!= kind null) (is-in (. kind lowercased) (list "execute" "edit" "delete" "move" "read" "search" "fetch" "think" "switch_mode")))
 )
 
 (fn-expr + antigravity-non-mcp-input Bool
