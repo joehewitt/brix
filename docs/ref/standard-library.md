@@ -272,8 +272,8 @@ the composer, and clicks elsewhere reach the canvas. `ChatBubbles` shows the sam
 an agent places one with a fenced `card` block that holds the card's ID. `ChatWorkspace` also offers
 an `aside` slot beside the transcript that clears the composer dock and hides in `floating` mode.
 
-`ChatServiceIcon` shows the icon of a chat service's `brand`, which it looks up in
-`chat-brand-icons`. An app adds an entry there to give a service of its own an icon.
+`ChatServiceIcon` shows the icon of a chat service's `brand`: `antigravity`, `claude`, `codex`,
+`fal` or `openai`. It shows nothing for any other brand, and its icon fills it at any size.
 
 ### tui
 
