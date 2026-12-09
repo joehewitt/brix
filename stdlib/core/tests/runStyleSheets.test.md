@@ -7304,3 +7304,134 @@ at 1 = 0
 ```output
 0
 ```
+
+### Style-sheet extensions in separate modules that call or read distinct module-visible extension members on the same imported receiver keep each module's resolution when applied across components.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(import ./lib/shared-palette)
+(import ./lib/theme-a)
+(import ./lib/theme-b)
+(blank)
+
+(main
+  (<> Demo (id: demo)
+    (<> Panel (id: p1) (• alpha))
+    (<> Panel (id: p2) (• beta))
+    (<> Panel (id: p3) (• alpha-get))
+    (<> Panel (id: p4) (• beta-get))
+  )
+  (call (. demo markup-batch-queue checkpoint))
+  (print (call style-computed-snapshot (!! (. p1 %first-child))))
+  (print (call style-computed-snapshot (!! (. p2 %first-child))))
+  (print (call style-computed-snapshot (!! (. p3 %first-child))))
+  (print (call style-computed-snapshot (!! (. p4 %first-child))))
+)
+
+(type + Demo (is Box)
+  (implements MarkupRootElement)
+  (using ToneStyle)
+  (using SharedTheme)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+```
+
+```brix file=lib/shared-palette.bx
+(import /core/style)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(type + Palette
+  (prop + base I64 (= 10))
+)
+
+(prop + palette _ (= (call Palette)))
+
+(type + ToneStyle (is Style)
+  (prop + ink I64 (= 0))
+  (blank)
+  (style-domains ink (domain paint))
+)
+
+(type + Leaf (is Box)
+  (using ToneStyle)
+)
+
+(type + Panel (is Box)
+  (content
+    (<> This
+      (<> Leaf)
+    )
+  )
+)
+
+(style SharedTheme)
+```
+
+```brix file=lib/theme-a.bx
+(import ./shared-palette)
+(blank)
+
+(extend + Palette
+  (fn-expr + tone I64
+    (+ (. this base) 1)
+  )
+  (fn-expr + shade I64 :get
+    (+ (. this base) 2)
+  )
+)
+
+(style-extend SharedTheme
+  (rule alpha
+    (rule Leaf
+      (= ink (call (. palette tone)))
+    )
+  )
+  (rule alpha-get
+    (rule Leaf
+      (= ink (. palette shade))
+    )
+  )
+)
+```
+
+```brix file=lib/theme-b.bx
+(import ./shared-palette)
+(blank)
+
+(extend + Palette
+  (fn-expr + tone I64
+    (+ (. this base) 100)
+  )
+  (fn-expr + shade I64 :get
+    (+ (. this base) 200)
+  )
+)
+
+(style-extend SharedTheme
+  (rule beta
+    (rule Leaf
+      (= ink (call (. palette tone)))
+    )
+  )
+  (rule beta-get
+    (rule Leaf
+      (= ink (. palette shade))
+    )
+  )
+)
+```
+
+```output
+node ToneStyle seg=owned gen=1 mask=1 ink=11
+node ToneStyle seg=owned gen=1 mask=1 ink=110
+node ToneStyle seg=owned gen=1 mask=1 ink=12
+node ToneStyle seg=owned gen=1 mask=1 ink=210
+```

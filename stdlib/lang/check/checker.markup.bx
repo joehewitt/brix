@@ -434,6 +434,10 @@
     (let valued (list U32))
     (let value-types (list TypeId))
     (let rows (list U32))
+    (let kept-uses (list ScopeUse))
+    (let keep-styles (list TypeId))
+    (let keep-sheets (list TypeId))
+    (let keep-levels (list U32))
     (if content
       (if (and (not (call scopes-known)) (call nested-any))
         (call decline id)
@@ -441,8 +445,15 @@
       )
       (let seen (. rule-scopes length))
       (call push-scopes id)
-      (let next U32)
+      (let known true)
       (for (in use rule-scopes)
+        (if (== (. use values) (- (. U32 max) 1))
+          (= known false)
+        )
+      )
+      (call prune-element-context class id true styles sheets levels kept-uses keep-styles keep-sheets keep-levels)
+      (let next U32)
+      (for (in use kept-uses)
         (+= scopes (. use scope))
         (let count (call use-cells use))
         (+= cells count)
@@ -452,13 +463,19 @@
           (+= next count)
         )
       )
-      (let known (call place-values next valued value-types rows))
+      (= known (and known (call place-values-for kept-uses next valued value-types rows)))
       (while (> (. rule-scopes length) seen)
         (call (. rule-scopes pop))
       )
       (if (not known)
         (call decline id)
         (return (- (. U32 max) 1))
+      )
+      (else
+        (call prune-element-context class id false styles sheets levels kept-uses keep-styles keep-sheets keep-levels)
+        (if (== (. keep-sheets length) 0)
+          (return (. U32 max))
+        )
       )
     )
     (let recorded false)
@@ -476,9 +493,11 @@
         (+= (. facts carried-values) (call CarriedValues instance id row))
       )
     )
-    (return (call (. instances intern-context) styles sheets levels scopes cells no-type 0 valued value-types))
+    (return (call (. instances intern-context) keep-styles keep-sheets keep-levels scopes cells no-type 0 valued value-types))
   )
   (fn-do + content-context U32
+    (param base TypeId)
+    (param site SyntaxId)
     ; The context the function that fills an object with its class's markup is made under, as
     ; `load-context` took it, which it hands the function of the class above: with the rules
     ; written in rules of the markup that made the object as it was given them, but not those its own
@@ -505,27 +524,54 @@
         (+= value-types ([] (. instances context-value-types) position))
       )
     )
-    (let made (if-expr (!= context (. U32 max)) (. ([] (. instances contexts) context) made) no-type))
-    (if (and (== made no-type) (call scoping-named (call (. program store-atom) "This")))
-      (= made (. frame self-type))
+    (let candidate-made (if-expr (!= context (. U32 max)) (. ([] (. instances contexts) context) made) no-type))
+    (if (and (== candidate-made no-type) (call scoping-named (call (. program store-atom) "This")))
+      (= candidate-made (. frame self-type))
     )
-    (return
-      (call (. instances intern-context)
+    (let keep-styles (list TypeId))
+    (let keep-sheets (list TypeId))
+    (let keep-levels (list U32))
+    (let keep-scopes (list RuleScope))
+    (let keep-cells (list U32))
+    (let keep-valued (list U32))
+    (let made
+      (call prune-base-context
         (block
+          (arg base)
+          (arg site)
+          (arg candidate-made)
           (arg styles)
           (arg markup-sheets)
           (arg sheet-levels)
           (arg scopes)
           (arg cells)
+          (arg valued)
+          (arg keep-styles)
+          (arg keep-sheets)
+          (arg keep-levels)
+          (arg keep-scopes)
+          (arg keep-cells)
+          (arg keep-valued)
+        )
+      )
+    )
+    (return
+      (call (. instances intern-context)
+        (block
+          (arg keep-styles)
+          (arg keep-sheets)
+          (arg keep-levels)
+          (arg keep-scopes)
+          (arg keep-cells)
           (arg made)
           (arg 0)
-          (arg valued)
+          (arg keep-valued)
           (arg value-types)
         )
       )
     )
   )
-  (fn-expr _ use-cells U32
+  (fn-expr + use-cells U32
     (param use ScopeUse)
     ; How many state cells of the `when`s around a rule written in a rule seen are carried with it:
     ; none where it is under none, or under one not carried.
@@ -5445,7 +5491,7 @@
       )
     )
     (if above
-      (let call (call (. calls filler-call) base site slots builders (call content-context)))
+      (let call (call (. calls filler-call) base site slots builders (call content-context base site)))
       (if (== call no-fact)
         (call decline site)
         (else
@@ -6234,7 +6280,7 @@
     (+= (. facts scope-values) (call ScopeValues instance 0 module frame place))
     (return (as (- (. facts scope-values length) 1) U32))
   )
-  (fn-do _ valued-frame U32
+  (fn-do + valued-frame U32
     (param frames U32)
     ; The frame of a rule that takes values among the rules applied around a rule written in a rule,
     ; or none.

@@ -5323,3 +5323,218 @@ node TextStyle seg=owned gen=1 mask=2 ink=7 weight=10
 12
 true
 ```
+
+### A rule applied to an element whose nested rule names the element's class or a base class matches the root `<This>` and scopes its inner rules into the component's children.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> Demo (id: demo)
+    (<> Panel (id: exact) (• theme-exact))
+    (<> Panel (id: inherited) (• theme-base))
+  )
+  (call (. demo markup-batch-queue checkpoint))
+  (let exact-leaf (!! (. exact %first-child)))
+  (let base-leaf (!! (. inherited %first-child)))
+  (print (call style-computed-snapshot exact-leaf))
+  (print (call style-computed-snapshot base-leaf))
+)
+
+(type + Demo (is Box)
+  (implements MarkupRootElement)
+  (using TextStyle)
+  (using Theme)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TextStyle (is Style)
+  (prop + ink I64 (= 1))
+  (blank)
+  (style-domains ink (domain paint))
+)
+
+(type + Leaf (is Box)
+  (using TextStyle)
+)
+
+(type + BasePanel (is Box))
+
+(type + Panel (is BasePanel)
+  (content
+    (<> This
+      (<> Leaf)
+    )
+  )
+)
+
+(style Theme
+  (rule theme-exact
+    (rule Panel
+      (rule Leaf
+        (= ink 7)
+      )
+    )
+  )
+  (rule theme-base
+    (rule BasePanel
+      (rule Leaf
+        (= ink 9)
+      )
+    )
+  )
+)
+```
+
+```output
+node TextStyle seg=owned gen=1 mask=1 ink=7
+node TextStyle seg=owned gen=1 mask=1 ink=9
+```
+
+### Distinct rule applications with identical nested bodies each run in order and preserve every authored declaration, whether applied on `<This>`, from an enclosing element, or split between an outer element and `<This>`.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(prop _ counter _ (= 0))
+
+(fn-do _ next-ink I64
+  (+= counter 10)
+  (return counter)
+)
+
+(main
+  (<> Demo (id: demo)
+    (<> BothRoot (id: both-root))
+    (<> PlainPanel (id: both-outer) (• primary) (• secondary))
+    (<> Box (• later-rule)
+      (<> EarlyRoot (id: split-root))
+    )
+    (<> SubSlotPanel (id: base-slot))
+  )
+  (call (. demo markup-batch-queue checkpoint))
+  (let root-leaf (!! (. both-root %first-child)))
+  (let outer-leaf (!! (. both-outer %first-child)))
+  (let split-leaf (!! (. split-root %first-child)))
+  (let base-leaf (!! (. base-slot %first-child)))
+  (print counter)
+  (print (call style-authored-snapshot root-leaf))
+  (print (call style-computed-snapshot root-leaf))
+  (print (call style-authored-snapshot outer-leaf))
+  (print (call style-computed-snapshot outer-leaf))
+  (print (call style-authored-snapshot split-leaf))
+  (print (call style-computed-snapshot split-leaf))
+  (print (call style-authored-snapshot base-leaf))
+  (print (call style-computed-snapshot base-leaf))
+)
+
+(type + Demo (is Box)
+  (implements MarkupRootElement)
+  (using TextStyle)
+  (using Theme)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TextStyle (is Style)
+  (prop + ink I64 (= 1))
+  (blank)
+  (style-domains ink (domain paint))
+)
+
+(type + Leaf (is Box)
+  (using TextStyle)
+)
+
+(type + BothRoot (is Box)
+  (content
+    (<> This (• primary) (• secondary)
+      (<> Leaf)
+    )
+  )
+)
+
+(type + PlainPanel (is Box)
+  (content
+    (<> This
+      (<> Leaf)
+    )
+  )
+)
+
+(type + EarlyRoot (is Box)
+  (content
+    (<> This (• earlier-rule)
+      (<> Leaf)
+    )
+  )
+)
+
+(type + BaseSlotPanel (is Box)
+  (content
+    (<> This (• primary) (• secondary)
+      (+<> Box)
+    )
+  )
+)
+
+(type + SubSlotPanel (is BaseSlotPanel)
+  (content
+    (<> This
+      (<> Leaf)
+    )
+  )
+)
+
+(style Theme
+  (rule earlier-rule
+    (rule Leaf
+      (= ink (call next-ink))
+    )
+  )
+  (rule primary
+    (rule Leaf
+      (= ink (call next-ink))
+    )
+  )
+  (rule secondary
+    (rule Leaf
+      (= ink (call next-ink))
+    )
+  )
+  (rule later-rule
+    (rule Leaf
+      (= ink (call next-ink))
+    )
+  )
+)
+```
+
+```output
+80
+node TextStyle.ink layer=2 order=0 kind=static bits=10
+node TextStyle.ink layer=2 order=1 kind=static bits=20
+node TextStyle seg=owned gen=1 mask=1 ink=20
+node TextStyle.ink layer=2 order=0 kind=static bits=30
+node TextStyle.ink layer=2 order=1 kind=static bits=40
+node TextStyle seg=owned gen=1 mask=1 ink=40
+node TextStyle.ink layer=2 order=0 kind=static bits=50
+node TextStyle.ink layer=2 order=1 kind=static bits=60
+node TextStyle seg=owned gen=1 mask=1 ink=60
+node TextStyle.ink layer=2 order=0 kind=static bits=70
+node TextStyle.ink layer=2 order=1 kind=static bits=80
+node TextStyle seg=owned gen=1 mask=1 ink=80
+```
