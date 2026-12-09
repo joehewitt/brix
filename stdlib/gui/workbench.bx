@@ -172,6 +172,10 @@
         (= shadow gui-control-shadow)
       )
     )
+    (blank)
+    (when-style #is-drop-target
+      (rule IconButton (• bg gui-pressed-color) (• text gui-strong-text-color))
+    )
   )
   (blank)
   (rule workbench-title-spacer (• h workbench-title-height)
@@ -2874,8 +2878,7 @@
   )
 )
 
-(type + PaneDrawerToggle (is Box)
-  (prop _ bench Workbench)
+(type + PaneDrawerToggle (is PaneDockTarget)
   (prop + is-lit _ (= (and (. bench #has-primary) (. bench #is-drawer-open))))
   (content
     (<> This (• flex-row)
@@ -2886,6 +2889,16 @@
           (= text (if-expr (not (. bench #has-primary)) "Drawer" (if-expr (. bench #is-drawer-open) "Hide Drawer" "Show Drawer")))
         )
       )
+    )
+  )
+  (fn-expr + target-at (? PaneTarget)
+    (param drag PaneDrag)
+    (param point Point)
+    (only-if target (if (and (. bench has-primary) target (call (. bench model validate) drag target))))
+    (where
+      (lazy root (. (call (. bench model layout)) workspace root))
+      (lazy stack (only-if (call first (call (. root stacks))) (if root)))
+      (lazy target (only-if (call pane-stack-target (. PaneScope workspace) (. stack id) (. PaneZone center)) (if stack)))
     )
   )
 )
