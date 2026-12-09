@@ -2686,3 +2686,31 @@ Exception: C cannot implement A, which is not an interface; a type is built on o
       (implements A)
                   ^
 ```
+
+### A generic class deriving from its type parameter dispatches its uniquely named method to the outer specialization.
+
+```brix
+(main
+  (let two (call TwoLayers))
+  (print (call read-layer two))
+)
+
+(type + Root)
+
+(type + (of Layer T) (is T)
+  (fn-expr + layer-origin String
+    (. T name)
+  )
+)
+
+(type + TwoLayers (is (of Layer (of Layer Root))))
+
+(fn-expr + read-layer String
+  (param item (of Layer Root))
+  (call (. item layer-origin))
+)
+```
+
+```output
+Layer'Root
+```

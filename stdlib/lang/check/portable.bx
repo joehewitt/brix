@@ -173,7 +173,44 @@
 (fn-do + import-class TypeId
   (param types Types)
   (param item PortableClass)
-  ; Interns a class another pass wrote out.
+  (return (call (. (call PortableReader types (. item words) (. item names)) type)))
+)
+
+(fn-do + export-witness-pair (? PortableWitnessPair)
+  (param types Types)
+  (param value TypeId)
+  (param interface TypeId)
+  (param key StableKey)
+  (let words (list U32))
+  (let names (list Atom))
+  (return-if null (if (or (not (call put-type types value words names)) (not (call put-type types interface words names)))))
+  (return (call PortableWitnessPair key words names))
+)
+
+(fn-do + import-witness-pair (tuple TypeId TypeId)
+  (param types Types)
+  (param item PortableWitnessPair)
+  (let reader (call PortableReader types (. item words) (. item names)))
+  (let value (call (. reader type)))
+  (let interface (call (. reader type)))
+  (return (tuple value interface))
+)
+
+(fn-do + export-witness-func (? PortableWitnessFunc)
+  (param types Types)
+  (param interface TypeId)
+  (param module ModuleId)
+  (param decl DeclId)
+  (param key StableKey)
+  (let words (list U32))
+  (let names (list Atom))
+  (return-if null (if (not (call put-type types interface words names))))
+  (return (call PortableWitnessFunc key module decl words names))
+)
+
+(fn-do + import-witness-func TypeId
+  (param types Types)
+  (param item PortableWitnessFunc)
   (return (call (. (call PortableReader types (. item words) (. item names)) type)))
 )
 

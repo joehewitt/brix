@@ -49,6 +49,7 @@
   (prop _ outlined-actions (list SyntaxId))
   (prop _ outlined-bodies (list SyntaxId))
   (prop _ cleared-generators (list InstanceId))
+  (prop _ c-modules (list Bool))
   (fn-do + This _
     (param types Types)
     (param program Program)
@@ -391,10 +392,25 @@
       )
       (+= position 1)
     )
+    (call ensure-c-modules)
+    (let tracked-types ([] U8 (. types rows length)))
     (let index 0u32)
     (for (in row (. instances rows))
-      (if (call constructs-tracked row)
+      (if (call constructs-tracked row tracked-types)
         (call (. instances mark-may-panic) index)
+      )
+      (+= index 1)
+    )
+    (let callee-follows ([] Bool (. instances rows length)))
+    (= index 0)
+    (for (in row (. instances rows))
+      (if (and (not ([] c-modules (. row module))) (not (call is-table-intrinsic (. row module) (. row decl))))
+        (if (or (== (. row self-type) no-type) (== (. row self-type) invalid-type))
+          (= ([] callee-follows index) true)
+          (else-if (!= (call (. types intrinsic-of) (. row self-type)) .interface)
+            (= ([] callee-follows index) true)
+          )
+        )
       )
       (+= index 1)
     )
@@ -447,7 +463,7 @@
       (if (or (. caller is-generator) ([] owned listed) (call is-init-fact caller (. fact syntax)))
         (continue)
       )
-      (if (call follows-callee fact)
+      (if (and (!= (. fact callee) no-instance) (not (call spawns-task (. fact form))) ([] callee-follows (. fact callee)))
         (= ([] links listed) ([] heads (. fact callee)))
         (= ([] heads (. fact callee)) (as (+ listed 1) U32))
         (else-if (and (not (. caller may-panic)) (call panic-capable-call fact))
@@ -461,7 +477,7 @@
       (+= position 1)
       (let fact ([] (. facts calls) listed))
       (= ([] callers listed) unit)
-      (if (call follows-callee fact)
+      (if (and (!= (. fact callee) no-instance) (not (call spawns-task (. fact form))) ([] callee-follows (. fact callee)))
         (= ([] links listed) ([] heads (. fact callee)))
         (= ([] heads (. fact callee)) (+ listed 1))
         (else-if (call panic-capable-call fact)
@@ -561,10 +577,19 @@
       )
     )
   )
+  (fn-do _ ensure-c-modules _
+    (let count (. program modules length))
+    (if (== (. c-modules length) count)
+      (return)
+    )
+    (call (. c-modules reserve) count)
+    (for (in position (..< (. c-modules length) count))
+      (+= c-modules (call (. ([] (. program modules) position) name ends-with) ".h"))
+    )
+  )
   (fn-do _ constructs-tracked Bool
     (param row Instance)
-    ; Whether an instance is a constructor of a class with a property some read tracks, whose
-    ; stores run the actions that read it.
+    (param cache ([] U8))
     (let kind (. DeclKind function-decl))
     (match? ([] (. ([] (. program modules) (. row module)) decls) (. row decl))
       (case (call .decl-function fn)
@@ -577,12 +602,18 @@
     (if (or (== (. row self-type) no-type) (== (. row self-type) invalid-type))
       (return false)
     )
+    (let cached ([] cache (. row self-type)))
+    (if (!= cached 0)
+      (return (== cached 2))
+    )
     (for (in property (call (. types properties-of) (. row self-type)))
       (let ref (call class-ref types (call (. types tracked-root) (. property owner) (. property name))))
       (if (call is-tracked (. ref module) (. ref decl) (. property name))
+        (= ([] cache (. row self-type)) 2)
         (return true)
       )
     )
+    (= ([] cache (. row self-type)) 1)
     (return false)
   )
   (fn-do _ is-tracked Bool
@@ -595,44 +626,17 @@
     (let found (call (. keys find) (. key-scratch data) 3))
     (return (if-expr found ([] tracked found) false))
   )
-  (fn-expr _ follows-callee Bool
-    (param fact CallFact)
-    ; Whether a call can raise exactly when its callee is one that may: every case of
-    ; `panic-capable-call` that does not answer before it reads the callee's mark, and whose
-    ; answer after it is no.
-    (case? (or (== (. fact callee) no-instance) (call spawns-task (. fact form)))
-      false
-    )
-    (case? (call (. ([] (. program modules) (. callee module)) name ends-with) ".h")
-      false
-    )
-    (case? (call is-table-intrinsic (. callee module) (. callee decl))
-      false
-    )
-    (case? (or (== (. callee self-type) no-type) (== (. callee self-type) invalid-type))
-      true
-    )
-    (default
-      (!= (call (. types intrinsic-of) (. callee self-type)) .interface)
-    )
-    (where
-      (lazy callee ([] (. instances rows) (. fact callee)))
-    )
-  )
   (fn-do + panic-capable-call Bool
     (param fact CallFact)
-    ; Whether a call may raise a panic. A C function that suspends the task may: the task is checked
-    ; for being terminated after it, which raises the termination panic, and the callers of the
-    ; function that calls it must take it. One that leaves a termination to its caller does not
-    ; (`leaves-termination`).
     (if (and (== (. fact form) .call-closure) (== (. fact callee) no-instance))
       (return true)
     )
     (if (or (== (. fact callee) no-instance) (call spawns-task (. fact form)))
       (return false)
     )
+    (call ensure-c-modules)
     (let callee ([] (. instances rows) (. fact callee)))
-    (if (call (. ([] (. program modules) (. callee module)) name ends-with) ".h")
+    (if ([] c-modules (. callee module))
       (let name (call c-function-name (. callee module) (. callee decl)))
       (if (or (call is-elided-c-function (. callee module) (. callee decl)) (call leaves-termination name))
         (return false)
