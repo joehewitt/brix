@@ -1,0 +1,220 @@
+(import /ai/media)
+(import /ai/model)
+(import /data/json)
+(import /stream/aggregate)
+(blank)
+
+(type + AIImagePixels (is Tuple)
+  (prop + width Size)
+  (prop + height Size)
+)
+
+(fn-expr + ai-image-request-turn (? AIMessage)
+  (param messages (list AIMessage))
+  (call last (in each messages (when (== (. each role) (. AIMessageRole user)))))
+)
+
+(fn-expr + ai-image-request-prompt String
+  (param request AIRequest)
+  (param options (? AIImageOptions) (= null))
+  (case? (and given (> (. (call (. given trim)) length) 0))
+    given
+  )
+  (case? turn
+    (call ai-parts-text (. turn parts))
+  )
+  (default
+    ""
+  )
+  (where
+    (lazy effective (?? options (. request image-output)))
+    (lazy given (?. effective prompt))
+    (lazy turn (call ai-image-request-turn (. request messages)))
+  )
+)
+
+(fn-do + ai-image-request-inputs (list AIImage)
+  (param request AIRequest)
+  (param options (? AIImageOptions) (= null))
+  (let inputs (call (of List AIImage)))
+  (let effective (?? options (. request image-output)))
+  (if effective
+    (++= inputs (. effective reference-images))
+  )
+  (let turn (call ai-image-request-turn (. request messages)))
+  (if turn
+    (for (in part (. turn parts))
+      (if (is part AIImagePart)
+        (+= inputs (. (as part AIImagePart) image))
+      )
+    )
+  )
+  (return inputs)
+)
+
+(fn-do + ai-image-request-pixels (? AIImagePixels) (?! AIError)
+  (param options AIImageOptions)
+  (param missing-message String (= "Image size requires both width and height"))
+  (let width (. options width))
+  (let height (. options height))
+  (throw (call AIError (. AIErrorKind invalid-request) missing-message) (if (or (and (!= width null) (== height null)) (and (== width null) (!= height null)))))
+  (return-if null (if (or (== width null) (== height null))))
+  (throw (call AIError (. AIErrorKind invalid-request) "Image width and height must be positive") (if (or (<= width 0) (<= height 0))))
+  (return (call AIImagePixels width height))
+)
+
+(fn-expr + ai-image-format-token (? String)
+  (param mime-type String)
+  (match? mime-type
+    (case= ai-format-png
+      "png"
+    )
+    (case= ai-format-jpeg
+      "jpeg"
+    )
+    (case= ai-format-webp
+      "webp"
+    )
+    (case= ai-format-gif
+      "gif"
+    )
+  )
+)
+
+(fn-expr + ai-image-mime-from-token String
+  (param token String)
+  (match (. token lowercased)
+    (case "jpeg"
+      ai-format-jpeg
+    )
+    (case "jpg"
+      ai-format-jpeg
+    )
+    (case "webp"
+      ai-format-webp
+    )
+    (case "gif"
+      ai-format-gif
+    )
+    (default
+      ai-format-png
+    )
+  )
+)
+
+(fn-do + ai-image-clean-mime (? String)
+  (param value (? String))
+  (return-if null (if (not value)))
+  (blank)
+  (let semi (call (. value find) ";"))
+  (let head (if-expr semi ([] value (..< 0 semi)) value))
+  (let cleaned (. (call (. head trim)) lowercased))
+  (return (only-if cleaned (if (call (. cleaned starts-with) "image/"))))
+)
+
+(fn-do + ai-image-require-mime (? String) (?! AIError)
+  (param provider-name String)
+  (param value (? String))
+  (param allow-octet-stream Bool (= false))
+  (return-if null (if (not value)))
+  (let semi (call (. value find) ";"))
+  (let head (if-expr semi ([] value (..< 0 semi)) value))
+  (let cleaned (. (call (. head trim)) lowercased))
+  (return-if null (if (not (. cleaned length))))
+  (return-if cleaned (if (call (. cleaned starts-with) "image/")))
+  (if (and allow-octet-stream (or (== cleaned "application/octet-stream") (== cleaned "binary/octet-stream")))
+    (return null)
+  )
+  (throw (call AIError (. AIErrorKind invalid-response) (str provider-name " returned non-image content type: " cleaned)))
+)
+
+(fn-do + ai-image-sniff-mime (? String)
+  (param bytes ([] Byte))
+  (let count (. bytes size))
+  (if (and (>= count 8) (== ([] bytes 0) 0x89u8) (== ([] bytes 1) 0x50u8) (== ([] bytes 2) 0x4Eu8) (== ([] bytes 3) 0x47u8) (== ([] bytes 4) 0x0Du8) (== ([] bytes 5) 0x0Au8) (== ([] bytes 6) 0x1Au8) (== ([] bytes 7) 0x0Au8))
+    (return ai-format-png)
+  )
+  (if (and (>= count 3) (== ([] bytes 0) 0xFFu8) (== ([] bytes 1) 0xD8u8) (== ([] bytes 2) 0xFFu8))
+    (return ai-format-jpeg)
+  )
+  (if (and (>= count 12) (== ([] bytes 0) 0x52u8) (== ([] bytes 1) 0x49u8) (== ([] bytes 2) 0x46u8) (== ([] bytes 3) 0x46u8) (== ([] bytes 8) 0x57u8) (== ([] bytes 9) 0x45u8) (== ([] bytes 10) 0x42u8) (== ([] bytes 11) 0x50u8))
+    (return ai-format-webp)
+  )
+  (if (and (>= count 6) (== ([] bytes 0) 0x47u8) (== ([] bytes 1) 0x49u8) (== ([] bytes 2) 0x46u8) (== ([] bytes 3) 0x38u8) (or (== ([] bytes 4) 0x37u8) (== ([] bytes 4) 0x39u8)) (== ([] bytes 5) 0x61u8))
+    (return ai-format-gif)
+  )
+  (return null)
+)
+
+(fn-expr + ai-image-mime-supports-alpha Bool
+  (param mime-type String)
+  (or (== mime-type ai-format-png) (== mime-type ai-format-webp) (== mime-type ai-format-gif))
+)
+
+(fn-do + ai-image-validate-transparent-format (? String) (?! AIError)
+  (param title String)
+  (param format-mime (? String))
+  (param alpha-formats (list String))
+  (return-if null (if (not (. alpha-formats length))))
+  (if format-mime
+    (let token (call ai-image-format-token format-mime))
+    (if (or (not token) (has-not alpha-formats token))
+      (throw (call AIError (. AIErrorKind invalid-request) (call ai-image-transparent-format-error title alpha-formats)))
+    )
+    (return null)
+  )
+  (return ([] alpha-formats 0))
+)
+
+(fn-do + ai-image-validate-transparent-token _ (?! AIError)
+  (param title String)
+  (param token (? String))
+  (param alpha-formats (list String))
+  (return-if (if (not (. alpha-formats length))))
+  (if (or (not token) (has-not alpha-formats (. token lowercased)))
+    (throw (call AIError (. AIErrorKind invalid-request) (call ai-image-transparent-format-error title alpha-formats)))
+  )
+)
+
+(fn-expr + ai-image-transparent-format-error String
+  (param title String)
+  (param alpha-formats (list String))
+  (case? (and (== (. alpha-formats length) 1) (== ([] alpha-formats 0) "png"))
+    (str title " requires PNG output for transparent backgrounds")
+  )
+  (default
+    (str title " requires " (call (. " or " join) (in (call ai-format-label each) alpha-formats)) " output for transparent backgrounds")
+  )
+)
+
+(fn-expr _ ai-format-label String
+  (param token String)
+  (match token
+    (case "png"
+      "PNG"
+    )
+    (case "webp"
+      "WebP"
+    )
+    (case "jpeg"
+      "JPEG"
+    )
+    (default
+      (. token uppercased)
+    )
+  )
+)
+
+(fn-do + ai-image-check-returned-mime _ (?! AIError)
+  (param provider-name String)
+  (param options (? AIImageOptions))
+  (param mime-type String)
+  (param allowed-formats (list String) (= (call (of List String))))
+  (return-if (if (or (not options) (!= (. options background) (. AIImageBackground transparent)))))
+  (if (> (. allowed-formats length) 0)
+    (let token (call ai-image-format-token mime-type))
+    (throw (call AIError (. AIErrorKind invalid-response) (str provider-name " returned " mime-type " for a transparent background request")) (if (or (not token) (has-not allowed-formats token))))
+    (return)
+  )
+  (throw (call AIError (. AIErrorKind invalid-response) (str provider-name " returned " mime-type " for a transparent background request")) (if (not (call ai-image-mime-supports-alpha mime-type))))
+)

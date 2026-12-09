@@ -36,6 +36,7 @@
   (prop + backdrop (? AIImageBackground) (= null))
   (prop + style (? AIImageStyle) (= null))
   (prop + recipe (? AIRecipe) (= null))
+  (prop + service (? String) (= null))
 )
 
 (type + AIEnlarged (is Tuple)
@@ -47,6 +48,7 @@
   (prop + prompt String (= ""))
   (prop + sources (list String) (= (call (of List String))))
   (prop + recipe (? AIRecipe) (= null))
+  (prop + service (? String) (= null))
 )
 
 (type + AIImageToolkit
@@ -62,6 +64,7 @@
   (prop + has-sessions _ (= false))
   (prop + scope (? AIImageScope) (= null))
   (prop + host (? AIImageHost) (= null))
+  (prop + fixed-pick (? AIImagePick) (= null))
   (prop + observers (list AIImageObserver) (= (call (of List AIImageObserver))))
   (fn-do + This _
     (param services _)
@@ -120,6 +123,7 @@
           (block
             (:image (?? (call (. images id) (. made image)) ""))
             (:replaces (. made draft))
+            (:service? (. made service))
             (:model? (. made model))
             (:quality? (. made quality))
           )
@@ -130,7 +134,7 @@
         (= ([] output "style") (call ai-style-json style))
       )
       (call ai-image-check-canceled)
-      (call ai-image-merge-output output (call (. job enlarged) (. made draft) (. made image) style))
+      (call ai-image-merge-output output (call (. job enlarged) made))
       (for (in observer observers)
         (call ai-image-merge-output output (call (. observer image-enlarged) request call made))
       )
@@ -260,7 +264,7 @@
         )
       )
     )
-    (let pick (call painting ([] fields "quality") (?. resolved model) (?. resolved quality)))
+    (let pick (call painting ([] fields "quality") (?. resolved model) (?. resolved quality) (?. resolved service)))
     (blank)
     (let sources (call (of List AIImage)))
     (let ids (call (of List String)))
@@ -319,6 +323,7 @@
       (= (. sheet sources) ids)
       (= (. sheet directions) directions)
       (= (. sheet backdrop) sheet-backdrop)
+      (= (. sheet service) (. pick service id))
       (= (. sheet model) (. pick model id))
       (= (. sheet quality) (?. (. pick tier) id))
       (= (. sheet prompt) prompt)
@@ -347,20 +352,41 @@
     (= (. drawing sources) ids)
     (= (. drawing directions) directions)
     (= (. drawing backdrop) backdrop)
+    (= (. drawing service) (. pick service id))
     (= (. drawing model) (. pick model id))
     (= (. drawing quality) (?. (. pick tier) id))
     (= (. drawing prompt) prompt)
     (= (. drawing recipe) resolved)
+    (let first-error (? Error) null)
+    (let auth-error (? Error) null)
     (for (in result painted)
       (let image (. result image))
       (if image
         (+= (. drawing images) (call (. images save) image))
         (else
+          (let err (. result error))
+          (if err
+            (if (not first-error)
+              (= first-error err)
+            )
+            (if (and (not auth-error) (call ai-image-rejected-generation err))
+              (= auth-error err)
+            )
+            (call ai-image-note-auth-failure (. pick service access) err)
+          )
           (+= (. drawing failures) (?? (. result failure) "The image service returned no image"))
         )
       )
     )
-    (throw (call AIError (. AIErrorKind invalid-response) ([] (. drawing failures) 0)) (if (not (. drawing images))))
+    (if (not (. drawing images))
+      (if auth-error
+        (throw auth-error)
+      )
+      (if first-error
+        (throw first-error)
+      )
+      (throw (call AIError (. AIErrorKind invalid-response) ([] (. drawing failures) 0)))
+    )
     (return drawing)
   )
   (fn-do _ enlarge AIEnlarged (?! Error)
@@ -375,7 +401,8 @@
     (throw (call AIError (. AIErrorKind invalid-request) (str draft " is not a quick draft")) (if (not origin)))
     (blank)
     (let origin-recipe (. origin recipe))
-    (let pick (call painting null (?. origin-recipe model) (?. origin-recipe quality)))
+    (let origin-service (?? (?. origin-recipe service) (. origin service)))
+    (let pick (call painting null (?. origin-recipe model) (?. origin-recipe quality) origin-service))
     (let references (call (of List AIImage)))
     (+= references rough)
     (for (in id (. origin sources))
@@ -394,9 +421,9 @@
     (let ratio (?? fixed-ratio (. origin ratio)))
     (let backdrop (call ai-effective-backdrop (?? fixed-bg (. origin backdrop)) (. pick model) (> (. references length) 0)))
     (let made
-      (call ai-paint
+      (call paint-image
         (block
-          (arg (. pick service provider))
+          (arg pick)
           (arg
             (call paint-request
               (block
@@ -425,6 +452,7 @@
           (arg full-prompt)
           (arg (. origin sources))
           (arg origin-recipe)
+          (arg (. pick service id))
         )
       )
     )
@@ -453,7 +481,7 @@
         )
       )
     )
-    (let painted (use (call ai-decode-painted (call ai-paint (. pick service provider) request))))
+    (let painted (use (call ai-decode-painted (call paint-image pick request))))
     (call ai-image-check-canceled)
     (let drawing
       (call AIDrawing
@@ -469,6 +497,16 @@
       (+= (. drawing images) (call (. images save) slice))
     )
     (return drawing)
+  )
+  (fn-do _ paint-image AIImage (?! Error)
+    (param pick AIImagePick)
+    (param request AIRequest)
+    (let outcome (catch (call ai-paint (. pick service provider) request)))
+    (if (= (| (: failure Error)) outcome)
+      (call ai-image-note-auth-failure (. pick service access) failure)
+      (throw failure)
+    )
+    (return (as outcome AIImage))
   )
   (fn-do _ paint-request AIRequest
     (param prompt String)
@@ -490,14 +528,25 @@
     (param asked (? JSON))
     (param recipe-model (? String) (= null))
     (param recipe-quality (? String) (= null))
+    (param recipe-service (? String) (= null))
+    (let locked fixed-pick)
+    (if locked
+      (call ai-image-unlock (. locked service access))
+      (return locked)
+    )
     (let named (call ai-image-text asked))
     (let explicit (only-if named (if (and (. named length) (!= named ai-image-default)))))
     (let wanted (?? explicit (only-if recipe-quality (if (and recipe-quality (> (. recipe-quality length) 0))))))
     (let base-choice (?? (call (?. defaults default-choice)) (call AIImageChoice)))
     (let pick (? AIImagePick) null)
     (if (and recipe-model (> (. recipe-model length) 0))
-      (= pick (call ai-image-pick-model services recipe-model wanted (. base-choice tier)))
+      (= pick (call ai-image-pick-model services recipe-model wanted (. base-choice tier) recipe-service))
       (throw (call AIError (. AIErrorKind invalid-request) (str "There is no image model named " recipe-model)) (if (not pick)))
+      (else-if (and recipe-service (> (. (call (. recipe-service trim)) length) 0))
+        (let wanted-service (call (. recipe-service trim)))
+        (= pick (call ai-image-pick-service services wanted-service base-choice wanted))
+        (throw (call AIError (. AIErrorKind invalid-request) (str "There is no image service named " wanted-service)) (if (not pick)))
+      )
       (else
         (= pick (call ai-image-pick services base-choice wanted))
         (throw (call AIError (. AIErrorKind invalid-request) "There is no image model to draw with") (if (not pick)))
@@ -605,9 +654,7 @@
     (return null)
   )
   (fn-do + enlarged (? (map String JSON)) (?! Error)
-    (param draft String)
-    (param image AIImage)
-    (param style (? AIImageStyle))
+    (param enlarged AIEnlarged)
     (return null)
   )
 )
@@ -621,6 +668,7 @@
   (prop + sources (list String) (= (call (of List String))))
   (prop + directions (list String) (= (call (of List String))))
   (prop + backdrop (? AIImageBackground) (= null))
+  (prop + service (? String) (= null))
   (prop + model (? String) (= null))
   (prop + quality (? String) (= null))
   (prop + prompt String (= ""))
@@ -639,15 +687,61 @@
   (let needed access)
   (return-if (if (or (not needed) (. needed is-granted))))
   (blank)
-  (if (not (call (. needed ask) (str "Generating images needs an " (. needed name) " API key.") ai-image-key-patience))
+  (let article (call ai-indefinite-article (. needed name)))
+  (if (not (call (. needed ask) (str "Generating images needs " article " " (. needed name) " API key.") ai-image-key-patience))
     (throw
       (call AIError
         (block
           (arg (. AIErrorKind cancellation))
-          (arg (str "No image was made, because the user did not provide an " (. needed name) " API key."))
+          (arg (str "No image was made, because the user did not provide " article " " (. needed name) " API key."))
         )
       )
     )
+  )
+)
+
+(fn-expr _ ai-indefinite-article String
+  (param word String)
+  (case? (not (. trimmed length))
+    "a"
+  )
+  (case? (or (call (. lower starts-with) "a") (call (. lower starts-with) "e") (call (. lower starts-with) "i") (call (. lower starts-with) "o") (call (. lower starts-with) "u"))
+    "an"
+  )
+  (default
+    "a"
+  )
+  (where
+    (lazy trimmed (call (. word trim)))
+    (lazy lower (. trimmed lowercased))
+  )
+)
+
+(fn-expr _ ai-image-rejection String
+  (param access AIAccess)
+  (param failure Error)
+  (str (. access name) " turned down the API key: " (. failure message))
+)
+
+(fn-expr _ ai-image-rejected-generation (? U64)
+  (param failure Error)
+  (match failure
+    (case (: known AIError)
+      (if-expr (== (. known kind) (. AIErrorKind authentication)) (. known key-generation) null)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-do _ ai-image-note-auth-failure _
+  (param access (? AIAccess))
+  (param failure Error)
+  (let needed access)
+  (let failed (call ai-image-rejected-generation failure))
+  (if (and needed failed)
+    (call (. needed reject) (call ai-image-rejection needed failure) failed)
   )
 )
 
@@ -1030,6 +1124,8 @@
     )
   )
   (let shape (call ai-image-shape (?? (?[] made "shape") ([] fields "shape"))))
+  (let raw-service (call ai-image-text (?[] made "service")))
+  (let service (only-if raw-service (if (> (. raw-service length) 0))))
   (return
     (call AIDraftOrigin
       (block
@@ -1040,6 +1136,7 @@
         (arg (call ai-image-backdrop ([] fields "background")))
         (arg (call ai-output-style output))
         (arg (call ai-recipe-from-sidecar (?[] made "recipe")))
+        (arg service)
       )
     )
   )
@@ -1080,6 +1177,10 @@
   (let style (. drawing style))
   (if style
     (= ([] output "style") (call ai-style-json style))
+  )
+  (let service (. drawing service))
+  (if service
+    (= ([] output "service") service)
   )
   (let model (. drawing model))
   (if model

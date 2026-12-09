@@ -1,6 +1,8 @@
 (import ./client)
 (import ./files)
 (import /ai/imaging/catalog)
+(import /ai/imaging/models)
+(import /ai/imaging/request)
 (import /ai/media)
 (import /ai/model)
 (import /data/json)
@@ -35,11 +37,13 @@
   (variant none)
   (variant rendering-speed)
   (variant resolution)
+  (variant resolution-8k)
+  (variant gpt-quality)
 )
 
 (type + FalImageDialect (is Tuple)
   (prop + background-field (? String) (= null))
-  (prop + transparent-requires-png _ (= false))
+  (prop + transparent-formats (list String) (= (call (of List String))))
   (prop + output-formats (list String) (= (call (of List String))))
   (prop + quality-style FalImageQualityStyle (= (. FalImageQualityStyle none)))
 )
@@ -59,11 +63,13 @@
   (prop + default-tier (? String) (= null))
   (prop + dialect FalImageDialect (= (call FalImageDialect)))
   (prop + routes (list FalImageRoute) (= (call (of List FalImageRoute))))
+  (prop + spec (? AIImageModelSpec) (= null))
 )
 
 (type + FalImagePlan (is Tuple)
   (prop + endpoint String)
   (prop + input (map String JSON))
+  (prop + transparent-formats (list String) (= (call (of List String))))
 )
 
 (type _ FalFetchedImage (is Tuple)
@@ -71,52 +77,76 @@
   (prop + mime-type (? String) (= null))
 )
 
+(fn-expr _ fal-nano-banana-model FalImageModel
+  (param spec AIImageModelSpec)
+  (param version String)
+  (param stem String)
+  (param extra-aliases (list String))
+  (param supports-transparent Bool)
+  (param supports-8k Bool)
+  (call FalImageModel
+    (block
+      (arg (call AIModel (. spec id) "Nano Banana" "Nano Banana" version (. spec full-name) (++ extra-aliases (list stem (str stem "/edit")))))
+      (:tiers (. spec tiers))
+      (:default-tier (. spec default-tier))
+      (:dialect
+        (call FalImageDialect
+          (block
+            (:background-field (only-if "background" (if supports-transparent)))
+            (:transparent-formats (if-expr supports-transparent (list "png") (call (of List String))))
+            (:output-formats (list "png" "jpeg" "webp"))
+            (:quality-style (if-expr supports-8k (. FalImageQualityStyle resolution-8k) (. FalImageQualityStyle resolution)))
+          )
+        )
+      )
+      (:routes
+        (list
+          (call FalImageRoute (. FalImageMode text) stem (:size-style (. FalImageSizeStyle aspect-ratio)))
+          (call FalImageRoute (. FalImageMode edit) (str stem "/edit") "image_urls" (. FalImageInputStyle multiple) 14 (. FalImageSizeStyle aspect-ratio))
+        )
+      )
+      (:spec spec)
+    )
+  )
+)
+
+(fn-expr _ fal-gpt-image-model FalImageModel
+  (param spec AIImageModelSpec)
+  (param version String)
+  (param variant String)
+  (param stem String)
+  (call FalImageModel
+    (block
+      (arg (call AIModel (. spec id) "GPT Image" variant version (. spec full-name) (list (str stem "/text-to-image") (str stem "/edit"))))
+      (:tiers (. spec tiers))
+      (:default-tier (. spec default-tier))
+      (:dialect
+        (call FalImageDialect
+          (block
+            (:background-field "background")
+            (:transparent-formats (list "png" "webp"))
+            (:output-formats (list "png" "jpeg" "webp"))
+            (:quality-style (. FalImageQualityStyle gpt-quality))
+          )
+        )
+      )
+      (:routes
+        (list
+          (call FalImageRoute (. FalImageMode text) (str stem "/text-to-image"))
+          (call FalImageRoute (. FalImageMode edit) (str stem "/edit") "image_urls" (. FalImageInputStyle multiple) 16)
+        )
+      )
+      (:spec spec)
+    )
+  )
+)
+
 (prop + fal-image-catalog (list FalImageModel)
   (=
     (call (of List FalImageModel)
       (block
-        (item
-          (call FalImageModel
-            (block
-              (arg
-                (call AIModel
-                  (block
-                    (arg "nano-banana-2.1")
-                    (arg "Nano Banana")
-                    (arg "Nano Banana")
-                    (arg "2.1")
-                    (arg "Nano Banana 2.1")
-                    (arg (list "nano-banana" "nano-banana-2" "google/nano-banana-2.1" "google/nano-banana-2.1/edit"))
-                  )
-                )
-              )
-              (:tiers
-                (call (of List AIImageTier)
-                  (block
-                    (item (call AIImageTier "1k" "1K" (. AIQuality low)))
-                    (item (call AIImageTier "2k" "2K" (. AIQuality medium)))
-                    (item (call AIImageTier "4k" "4K" (. AIQuality high)))
-                  )
-                )
-              )
-              (:default-tier "1k")
-              (:dialect
-                (call FalImageDialect
-                  (block
-                    (:output-formats (list "png" "jpeg" "webp"))
-                    (:quality-style (. FalImageQualityStyle resolution))
-                  )
-                )
-              )
-              (:routes
-                (list
-                  (call FalImageRoute (. FalImageMode text) "google/nano-banana-2.1" (:size-style (. FalImageSizeStyle aspect-ratio)))
-                  (call FalImageRoute (. FalImageMode edit) "google/nano-banana-2.1/edit" "image_urls" (. FalImageInputStyle multiple) 14 (. FalImageSizeStyle aspect-ratio))
-                )
-              )
-            )
-          )
-        )
+        (item (call fal-nano-banana-model ai-model-nano-banana-3 "3" "google/nano-banana-3" (list "nano-banana" "gemini-nano-banana-3") true true))
+        (item (call fal-nano-banana-model ai-model-nano-banana-2-1 "2.1" "google/nano-banana-2.1" (list "nano-banana-2") false false))
         (item
           (call FalImageModel
             (block
@@ -167,7 +197,7 @@
                 (call FalImageDialect
                   (block
                     (:background-field "background")
-                    (:transparent-requires-png true)
+                    (:transparent-formats (list "png"))
                     (:output-formats (list "png" "jpeg"))
                   )
                 )
@@ -248,6 +278,10 @@
             )
           )
         )
+        (item (call fal-gpt-image-model ai-model-gpt-image-2-5-flare "2.5" "Flare" "openai/gpt-image-2.5/flare"))
+        (item (call fal-gpt-image-model ai-model-gpt-image-2-5-sunburst "2.5" "Sunburst" "openai/gpt-image-2.5/sunburst"))
+        (item (call fal-gpt-image-model ai-model-gpt-image-2-6-flare "2.6" "Flare" "openai/gpt-image-2.6/flare"))
+        (item (call fal-gpt-image-model ai-model-gpt-image-2-6-sunburst "2.6" "Sunburst" "openai/gpt-image-2.6/sunburst"))
       )
     )
   )
@@ -282,7 +316,7 @@
     (let plan (call fal-image-plan catalog request))
     (let active (call client))
     (let ticket (call (. active submit) (. plan endpoint) (. plan input)))
-    (yield-all (call fal-image-events active ticket))
+    (yield-all (call fal-image-events active ticket (. request image-output) (. plan transparent-formats)))
   )
   (fn-expr _ client FalClient
     (call FalClient api-key base-url first-pause longest-pause key-generation)
@@ -291,7 +325,15 @@
 
 (fn-expr + fal-image-choices (list AIImageModel)
   (param catalog (list FalImageModel) (= fal-image-catalog))
-  (call (of List AIImageModel) (in (call AIImageModel (. each model id) (. each model title) (. each tiers) (. each default-tier) (call fal-image-transparency each)) catalog))
+  (call (of List AIImageModel) (in (call fal-image-choice each) catalog))
+)
+
+(fn-expr _ fal-image-choice AIImageModel
+  (param offered FalImageModel)
+  (if-expr (. offered spec)
+    (call (. (. offered spec) image-model) (call fal-image-transparency offered) true)
+    (call AIImageModel (. offered model id) (. offered model title) (. offered tiers) (. offered default-tier) (call fal-image-transparency offered) (str (. offered model family) " " (. offered model version)))
+  )
 )
 
 (fn-expr _ fal-image-transparency AIImageTransparency
@@ -321,10 +363,10 @@
   (throw (call AIError (. AIErrorKind invalid-request) "fal images do not make video") (if (. request video-output)))
   (blank)
   (let options (?? (. request image-output) (call AIImageOptions)))
-  (let prompt (call fal-image-prompt request options))
+  (let prompt (call ai-image-request-prompt request options))
   (throw (call AIError (. AIErrorKind invalid-request) "fal images require a prompt") (if (not (. (call (. prompt trim)) length))))
   (blank)
-  (let inputs (call fal-image-inputs request options))
+  (let inputs (call ai-image-request-inputs request options))
   (let chosen (call fal-image-model catalog (. request model)))
   (if (and (not chosen) (not (call (. (. request model) find) "/")))
     (throw (call AIError (. AIErrorKind invalid-request) (str "Unknown fal image model: " (. request model))))
@@ -338,16 +380,17 @@
   (call fal-apply-size input route title options)
   (call fal-apply-quality input dialect title (. options quality))
   (call fal-apply-format-and-background input dialect title options)
-  (let extra (. request provider-json))
-  (if extra
-    (let fields (call json-object extra))
-    (throw (call AIError (. AIErrorKind invalid-request) "AIRequest.provider-json must be a JSON object") (if (not fields)))
-    (blank)
-    (for (in (tuple key value) fields)
-      (= ([] input key) value)
+  (call ai-merge-provider-json input (. request provider-json))
+  (let bg-field (. dialect background-field))
+  (let eff-bg (only-if (call json-string ([] input bg-field)) (if bg-field)))
+  (let eff-transparent (or (== (. options background) (. AIImageBackground transparent)) (and eff-bg (== (. eff-bg lowercased) "transparent"))))
+  (if (and eff-transparent (> (. dialect transparent-formats length) 0))
+    (let eff-fmt-raw ([] input "output_format"))
+    (if (!= eff-fmt-raw null)
+      (call ai-image-validate-transparent-token title (call json-string eff-fmt-raw) (. dialect transparent-formats))
     )
   )
-  (return (call FalImagePlan (. route endpoint) input))
+  (return (call FalImagePlan (. route endpoint) input (. dialect transparent-formats)))
 )
 
 (fn-expr + fal-image-size-preset (? String)
@@ -361,21 +404,6 @@
     )
     (case (. AIAspectRatio portrait)
       "portrait_4_3"
-    )
-  )
-)
-
-(fn-expr _ fal-image-ratio-name (? String)
-  (param ratio AIAspectRatio)
-  (match? ratio
-    (case (. AIAspectRatio square)
-      "1:1"
-    )
-    (case (. AIAspectRatio landscape)
-      "4:3"
-    )
-    (case (. AIAspectRatio portrait)
-      "3:4"
     )
   )
 )
@@ -466,20 +494,15 @@
   (param route FalImageRoute)
   (param title String)
   (param options AIImageOptions)
-  (let width (. options width))
-  (let height (. options height))
-  (throw (call AIError (. AIErrorKind invalid-request) "Image size requires both width and height") (if (or (and (!= width null) (== height null)) (and (== width null) (!= height null)))))
-  (if (and width height)
-    (throw (call AIError (. AIErrorKind invalid-request) "Image width and height must be positive") (if (or (<= width 0) (<= height 0))))
-  )
+  (let pixels (call ai-image-request-pixels options))
   (match (. route size-style)
     (case (. FalImageSizeStyle image-size)
-      (if (and width height)
+      (if pixels
         (= ([] input "image_size")
           (call (of Map String JSON)
             (block
-              (:width (as width Int))
-              (:height (as height Int))
+              (:width (as (. pixels width) Int))
+              (:height (as (. pixels height) Int))
             )
           )
         )
@@ -492,19 +515,19 @@
       )
     )
     (case (. FalImageSizeStyle aspect-ratio)
-      (if (and width height)
+      (if pixels
         (if (== (. route mode) (. FalImageMode transparent))
           (throw (call AIError (. AIErrorKind invalid-request) (str title " does not support custom pixel dimensions with a transparent background")))
         )
         (throw (call AIError (. AIErrorKind invalid-request) (str title " does not support custom pixel dimensions")))
       )
-      (let ratio (call fal-image-ratio-name (. options aspect-ratio)))
+      (let ratio (call ai-image-aspect-ratio-token (. options aspect-ratio)))
       (if ratio
         (= ([] input "aspect_ratio") ratio)
       )
     )
     (case (. FalImageSizeStyle none)
-      (if (and width height)
+      (if pixels
         (throw (call AIError (. AIErrorKind invalid-request) (str title " cannot set custom pixel dimensions when editing an image")))
       )
     )
@@ -526,7 +549,22 @@
       (= ([] input "rendering_speed") (call fal-rendering-speed quality))
     )
     (case (. FalImageQualityStyle resolution)
-      (= ([] input "resolution") (call fal-resolution-tier quality))
+      (let tier (call ai-nano-banana-resolution quality false))
+      (if tier
+        (= ([] input "resolution") tier)
+      )
+    )
+    (case (. FalImageQualityStyle resolution-8k)
+      (let tier (call ai-nano-banana-resolution quality true))
+      (if tier
+        (= ([] input "resolution") tier)
+      )
+    )
+    (case (. FalImageQualityStyle gpt-quality)
+      (let token (call ai-gpt-image-quality quality))
+      (if token
+        (= ([] input "quality") token)
+      )
     )
   )
 )
@@ -546,21 +584,6 @@
   )
 )
 
-(fn-expr _ fal-resolution-tier String
-  (param quality AIQuality)
-  (match quality
-    (case (. AIQuality low)
-      "1K"
-    )
-    (case (. AIQuality medium)
-      "2K"
-    )
-    (default
-      "4K"
-    )
-  )
-)
-
 (fn-do _ fal-apply-format-and-background _ (?! AIError)
   (param input (map String JSON))
   (param dialect FalImageDialect)
@@ -570,7 +593,7 @@
   (if format
     (throw (call AIError (. AIErrorKind invalid-request) (str title " does not support choosing an output format")) (if (not (. dialect output-formats length))))
     (blank)
-    (let token (call fal-output-format format))
+    (let token (call ai-image-format-token format))
     (throw (call AIError (. AIErrorKind invalid-request) (str title " only supports " (call (. ", " join) (. dialect output-formats)) " output")) (if (or (not token) (has-not (. dialect output-formats) token))))
     (blank)
     (= ([] input "output_format") token)
@@ -581,12 +604,10 @@
   (blank)
   (match background
     (case (. AIImageBackground transparent)
-      (if (and (. dialect transparent-requires-png) format (!= format ai-format-png))
-        (throw (call AIError (. AIErrorKind invalid-request) (str title " requires PNG output for transparent backgrounds")))
-      )
+      (let default-format (call ai-image-validate-transparent-format title format (. dialect transparent-formats)))
       (= ([] input field) "transparent")
-      (if (and (. dialect transparent-requires-png) (not format))
-        (= ([] input "output_format") "png")
+      (if default-format
+        (= ([] input "output_format") default-format)
       )
     )
     (case (. AIImageBackground opaque)
@@ -595,67 +616,15 @@
   )
 )
 
-(fn-expr _ fal-output-format (? String)
-  (param mime-type String)
-  (match? mime-type
-    (case= ai-format-png
-      "png"
-    )
-    (case= ai-format-jpeg
-      "jpeg"
-    )
-    (case= ai-format-webp
-      "webp"
-    )
-  )
-)
-
-(fn-expr _ fal-image-prompt String
-  (param request AIRequest)
-  (param options AIImageOptions)
-  (case? (and given (> (. (call (. given trim)) length) 0))
-    given
-  )
-  (case? turn
-    (call ai-parts-text (. turn parts))
-  )
-  (default
-    ""
-  )
-  (where
-    (lazy given (. options prompt))
-    (lazy turn (call fal-image-turn (. request messages)))
-  )
-)
-
-(fn-do _ fal-image-inputs (list AIImage)
-  (param request AIRequest)
-  (param options AIImageOptions)
-  (let inputs (call (of List AIImage)))
-  (++= inputs (. options reference-images))
-  (let turn (call fal-image-turn (. request messages)))
-  (if turn
-    (for (in part (. turn parts))
-      (if (is part AIImagePart)
-        (+= inputs (. (as part AIImagePart) image))
-      )
-    )
-  )
-  (return inputs)
-)
-
-(fn-expr _ fal-image-turn (? AIMessage)
-  (param messages (list AIMessage))
-  (call last (in each messages (when (== (. each role) (. AIMessageRole user)))))
-)
-
 (fn-do _ fal-image-events (stream AIEvent) (?! AIError)
   (param client FalClient)
   (param ticket FalTicket)
+  (param options (? AIImageOptions))
+  (param transparent-formats (list String))
   (for (in status (call (. client watch) ticket))
     (throw (call fal-image-status-failure status) (if (. status error)))
   )
-  (let images (call fal-output-images (call (. client result) ticket) ticket))
+  (let images (call fal-output-images (call (. client result) ticket) ticket options transparent-formats))
   (for (in index (..< 0 (. images length)))
     (let image ([] images index))
     (let part-id (str "image-" index))
@@ -668,6 +637,8 @@
 (fn-do _ fal-output-images (list AIImage) (?! AIError)
   (param output JSON)
   (param ticket FalTicket)
+  (param options (? AIImageOptions))
+  (param transparent-formats (list String))
   (let root (call json-object output))
   (throw (call AIError (. AIErrorKind invalid-response) "fal finished the request without an image") (if (not root)))
   (blank)
@@ -695,7 +666,9 @@
     (throw (call AIError (. AIErrorKind invalid-response) "fal returned an image without a URL") (if (or (not url) (not (. url length)))))
     (blank)
     (let fetched (if-expr (call (. url starts-with) fal-data-prefix) (call fal-decode-data-image url) (call fal-download-image url)))
-    (let mime-type (?? (call fal-clean-mime (call json-string ([] entry "content_type"))) (. fetched mime-type) (call fal-url-mime url) ai-format-png))
+    (let declared-mime (call ai-image-require-mime "fal" (call json-string ([] entry "content_type")) true))
+    (let mime-type (?? (call ai-image-sniff-mime (. fetched data)) (. fetched mime-type) declared-mime (call fal-url-mime url) ai-format-png))
+    (call ai-image-check-returned-mime "fal" options mime-type transparent-formats)
     (let file (call AIFile (call AIBytesSource (. fetched data)) mime-type (call json-string ([] entry "file_name"))))
     (+= made
       (call AIImage
@@ -719,7 +692,7 @@
   (let header ([] text (..< (. fal-data-prefix length) comma)))
   (throw (call AIError (. AIErrorKind invalid-response) "fal returned a non-base64 data URL") (if (not (call (. (. header lowercased) ends-with) fal-base64-suffix))))
   (blank)
-  (let mime (call fal-clean-mime ([] header (..< 0 (- (. header length) (. fal-base64-suffix length))))))
+  (let mime (call ai-image-require-mime "fal" ([] header (..< 0 (- (. header length) (. fal-base64-suffix length))))))
   (let payload ([] text (... (+ comma 1))))
   (let data (call fal-decode-base64 payload))
   (return (call FalFetchedImage data mime))
@@ -750,7 +723,7 @@
       (throw (call AIError (. AIErrorKind server) (str "The image could not be downloaded: HTTP " status) status retryable))
     )
     (let data (call fal-read-image-bytes response))
-    (return (call FalFetchedImage data (call fal-clean-mime (call (. response header) "Content-Type"))))
+    (return (call FalFetchedImage data (call ai-image-require-mime "fal" (call (. response header) "Content-Type") true)))
   )
   (throw (call AIError (. AIErrorKind server) (str "Too many redirects downloading " text)))
 )
@@ -804,16 +777,6 @@
   (return-if null (if (not candidate)))
   (let scheme (. candidate scheme lowercased))
   (return (only-if candidate (if (or (== scheme "http") (== scheme "https")))))
-)
-
-(fn-do _ fal-clean-mime (? String)
-  (param value (? String))
-  (return-if null (if (not value)))
-  (blank)
-  (let semi (call (. value find) ";"))
-  (let head (if-expr semi ([] value (..< 0 semi)) value))
-  (let cleaned (. (call (. head trim)) lowercased))
-  (return (only-if cleaned (if (call (. cleaned starts-with) "image/"))))
 )
 
 (fn-do _ fal-url-mime (? String)

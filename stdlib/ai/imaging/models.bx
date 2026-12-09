@@ -1,0 +1,162 @@
+(import ./catalog)
+(import /ai/media)
+(blank)
+
+(type + AIImageModelSpec (is Tuple)
+  (prop + id String)
+  (prop + short-name String)
+  (prop + full-name String)
+  (prop + tiers (list AIImageTier) (= (call (of List AIImageTier))))
+  (prop + default-tier (? String) (= null))
+  (prop + family (? String) (= null))
+  (fn-expr + image-model AIImageModel
+    (param transparency AIImageTransparency (= (. AIImageTransparency none)))
+    (param use-full-name Bool (= false))
+    (call AIImageModel id (if-expr use-full-name full-name short-name) tiers default-tier transparency family)
+  )
+)
+
+(prop + ai-gpt-image-flare-tiers (list AIImageTier)
+  (=
+    (call (of List AIImageTier)
+      (block
+        (item (call AIImageTier "draft" "Draft" (. AIQuality low)))
+        (item (call AIImageTier "standard" "Standard" (. AIQuality medium)))
+        (item (call AIImageTier "fine" "Fine" (. AIQuality extra-high)))
+      )
+    )
+  )
+)
+
+(prop + ai-gpt-image-sunburst-tiers (list AIImageTier)
+  (=
+    (call (of List AIImageTier)
+      (block
+        (item (call AIImageTier "high" "High" (. AIQuality high)))
+        (item (call AIImageTier "max" "Max" (. AIQuality ultra)))
+      )
+    )
+  )
+)
+
+(prop + ai-nano-banana-2-tiers (list AIImageTier)
+  (=
+    (call (of List AIImageTier)
+      (block
+        (item (call AIImageTier "1k" "1K" (. AIQuality low)))
+        (item (call AIImageTier "2k" "2K" (. AIQuality medium)))
+        (item (call AIImageTier "4k" "4K" (. AIQuality high)))
+      )
+    )
+  )
+)
+
+(prop + ai-nano-banana-3-tiers (list AIImageTier)
+  (=
+    (call (of List AIImageTier)
+      (block
+        (item (call AIImageTier "1k" "1K" (. AIQuality low)))
+        (item (call AIImageTier "2k" "2K" (. AIQuality medium)))
+        (item (call AIImageTier "4k" "4K" (. AIQuality high)))
+        (item (call AIImageTier "8k" "8K" (. AIQuality ultra)))
+      )
+    )
+  )
+)
+
+(prop + ai-model-gpt-image-2-5-flare AIImageModelSpec
+  (= (call AIImageModelSpec "gpt-image-2.5-flare" "2.5 Flare" "GPT Image 2.5 Flare" ai-gpt-image-flare-tiers "fine" "gpt-image-2.5"))
+)
+
+(prop + ai-model-gpt-image-2-5-sunburst AIImageModelSpec
+  (= (call AIImageModelSpec "gpt-image-2.5-sunburst" "2.5 Sunburst" "GPT Image 2.5 Sunburst" ai-gpt-image-sunburst-tiers "high" "gpt-image-2.5"))
+)
+
+(prop + ai-model-gpt-image-2-6-flare AIImageModelSpec
+  (= (call AIImageModelSpec "gpt-image-2.6-flare" "2.6 Flare" "GPT Image 2.6 Flare" ai-gpt-image-flare-tiers "fine" "gpt-image-2.6"))
+)
+
+(prop + ai-model-gpt-image-2-6-sunburst AIImageModelSpec
+  (= (call AIImageModelSpec "gpt-image-2.6-sunburst" "2.6 Sunburst" "GPT Image 2.6 Sunburst" ai-gpt-image-sunburst-tiers "high" "gpt-image-2.6"))
+)
+
+(prop + ai-model-nano-banana-3 AIImageModelSpec
+  (= (call AIImageModelSpec "nano-banana-3" "Nano Banana 3" "Nano Banana 3" ai-nano-banana-3-tiers "1k"))
+)
+
+(prop + ai-model-nano-banana-2-1 AIImageModelSpec
+  (= (call AIImageModelSpec "nano-banana-2.1" "Nano Banana 2.1" "Nano Banana 2.1" ai-nano-banana-2-tiers "1k"))
+)
+
+(fn-expr + ai-gpt-image-quality (? String)
+  (param quality AIQuality)
+  (match? quality
+    (case (. AIQuality low)
+      "low"
+    )
+    (case (. AIQuality medium)
+      "medium"
+    )
+    (case (. AIQuality high)
+      "high"
+    )
+    (case (. AIQuality extra-high)
+      "xhigh"
+    )
+    (case (. AIQuality ultra)
+      "max"
+    )
+  )
+)
+
+(fn-expr + ai-gpt-image-aspect-size (? String)
+  (param ratio AIAspectRatio)
+  (match? ratio
+    (case (. AIAspectRatio square)
+      "1024x1024"
+    )
+    (case (. AIAspectRatio portrait)
+      "1024x1536"
+    )
+    (case (. AIAspectRatio landscape)
+      "1536x1024"
+    )
+  )
+)
+
+(fn-expr + ai-nano-banana-resolution (? String)
+  (param quality AIQuality)
+  (param supports-8k Bool (= true))
+  (match? quality
+    (case (. AIQuality low)
+      "1K"
+    )
+    (case (. AIQuality medium)
+      "2K"
+    )
+    (case (. AIQuality high)
+      "4K"
+    )
+    (case (. AIQuality extra-high)
+      (if-expr supports-8k "8K" "4K")
+    )
+    (case (. AIQuality ultra)
+      (if-expr supports-8k "8K" "4K")
+    )
+  )
+)
+
+(fn-expr + ai-image-aspect-ratio-token (? String)
+  (param ratio AIAspectRatio)
+  (match? ratio
+    (case (. AIAspectRatio square)
+      "1:1"
+    )
+    (case (. AIAspectRatio landscape)
+      "4:3"
+    )
+    (case (. AIAspectRatio portrait)
+      "3:4"
+    )
+  )
+)

@@ -15,7 +15,7 @@
 (prop _ http-transfer-size Size (= 65536))
 (prop _ http-line-limit Size (= 4096))
 (prop _ http-redirect-limit Size (= 8))
-(prop _ http-credential-headers _ (= (list "authorization" "cookie" "proxy-authorization")))
+(prop _ http-credential-headers _ (= (list "authorization" "cookie" "proxy-authorization" "x-api-key" "x-goog-api-key")))
 
 (type + HTTPMethod (is Union)
   (variant get)
@@ -508,7 +508,7 @@
   (probe-log (: request network.http.request.start) (items: "" (str (. request method)) (str url) (. url host) (. url port) (. request target)))
   (probe-log (: request network.http.request.headers) (items: request-headers)
     (block
-      (lazy request-headers (call (. "\n" join) (in (str each) outgoing-headers)))
+      (lazy request-headers (call (. "\n" join) (in (call http-redacted-header each) outgoing-headers)))
     )
   )
   (probe-log (: request network.http.request.body) (items: content-type size (call network-preview preview) (call network-is-truncated size))
@@ -529,7 +529,7 @@
   (probe-log (: request network.http.response.start) (items: (. response version) (. response status) ""))
   (probe-log (: request network.http.response.headers) (items: response-headers)
     (block
-      (lazy response-headers (call (. "\n" join) (in (str each) (. response headers))))
+      (lazy response-headers (call (. "\n" join) (in (call http-redacted-header each) (. response headers))))
     )
   )
   (blank)
@@ -575,6 +575,16 @@
 (fn-expr + http-is-credential Bool
   (param name String)
   (has http-credential-headers (. name lowercased))
+)
+
+(fn-expr _ http-is-sensitive-header Bool
+  (param name String)
+  (or (call http-is-credential name) (== (. name lowercased) "set-cookie"))
+)
+
+(fn-expr _ http-redacted-header String
+  (param header HTTPHeader)
+  (if-expr (call http-is-sensitive-header (. header name)) (str (. header name) ": <redacted>") (str header))
 )
 
 (fn-expr + http-get HTTPResponse (?! Error)

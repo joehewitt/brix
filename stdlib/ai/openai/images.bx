@@ -1,5 +1,7 @@
 (import ./client)
 (import /ai/imaging/catalog)
+(import /ai/imaging/models)
+(import /ai/imaging/request)
 (import /ai/media)
 (import /ai/model)
 (import /data)
@@ -10,43 +12,10 @@
   (=
     (call (of List AIImageModel)
       (block
-        (item
-          (call AIImageModel
-            (block
-              (arg "gpt-image-2.5-flare")
-              (arg "2.5 Flare")
-              (arg
-                (call (of List AIImageTier)
-                  (block
-                    (item (call AIImageTier "draft" "Draft" (. AIQuality low)))
-                    (item (call AIImageTier "standard" "Standard" (. AIQuality medium)))
-                    (item (call AIImageTier "fine" "Fine" (. AIQuality extra-high)))
-                  )
-                )
-              )
-              (arg "fine")
-              (:transparency (. AIImageTransparency full))
-            )
-          )
-        )
-        (item
-          (call AIImageModel
-            (block
-              (arg "gpt-image-2.5-sunburst")
-              (arg "2.5 Sunburst")
-              (arg
-                (call (of List AIImageTier)
-                  (block
-                    (item (call AIImageTier "high" "High" (. AIQuality high)))
-                    (item (call AIImageTier "max" "Max" (. AIQuality ultra)))
-                  )
-                )
-              )
-              (arg "high")
-              (:transparency (. AIImageTransparency full))
-            )
-          )
-        )
+        (item (call (. ai-model-gpt-image-2-5-flare image-model) (. AIImageTransparency full)))
+        (item (call (. ai-model-gpt-image-2-5-sunburst image-model) (. AIImageTransparency full)))
+        (item (call (. ai-model-gpt-image-2-6-flare image-model) (. AIImageTransparency full)))
+        (item (call (. ai-model-gpt-image-2-6-sunburst image-model) (. AIImageTransparency full)))
       )
     )
   )
@@ -56,23 +25,26 @@
   (prop + api-key String)
   (prop + base-url URL)
   (prop + partial-images Size)
+  (prop + key-generation U64)
   (fn-do + This _
     (param api-key _)
     (param base-url _ (= openai-api-base))
     (param partial-images Size (= 0))
+    (param key-generation U64 (= 0u))
     (call super)
   )
   (fn-do + stream (stream AIEvent)
     (param request AIRequest)
     (let body (call to-json (call openai-image-request-value request partial-images)))
     (let endpoint (/ base-url (call openai-image-path request)))
-    (yield-all (call openai-events endpoint api-key body openai-image-stream-events))
+    (let options (. request image-output))
+    (yield-all (call openai-events endpoint api-key body (=> (stream-body) (call openai-image-stream-events stream-body options)) key-generation))
   )
 )
 
 (fn-expr + openai-image-path _
   (param request AIRequest)
-  (if-expr (call openai-image-inputs request) "images/edits" "images/generations")
+  (if-expr (call ai-image-request-inputs request) "images/edits" "images/generations")
 )
 
 (fn-do + openai-image-request-value JSON (?! AIError)
@@ -82,12 +54,12 @@
   (throw (call AIError (. AIErrorKind invalid-request) "OpenAI Images does not support audio output") (if (. request audio-output)))
   (throw (call AIError (. AIErrorKind invalid-request) "OpenAI Images does not support video output") (if (. request video-output)))
   (blank)
-  (let prompt (call openai-image-prompt request))
-  (throw (call AIError (. AIErrorKind invalid-request) "OpenAI Images requires a prompt") (if (not prompt)))
-  (blank)
   (let options (?? (. request image-output) (call AIImageOptions)))
+  (let prompt (call ai-image-request-prompt request options))
+  (throw (call AIError (. AIErrorKind invalid-request) "OpenAI Images requires a prompt") (if (not (. (call (. prompt trim)) length))))
+  (blank)
   (let size (call openai-image-size options))
-  (let inputs (call openai-image-inputs request))
+  (let inputs (call ai-image-request-inputs request options))
   (let root
     (call (of Map String JSON)
       (block
@@ -95,16 +67,23 @@
         (:prompt prompt)
         (:stream true)
         (:size? size)
-        (:quality? (call openai-image-quality (. options quality)))
+        (:quality? (call ai-gpt-image-quality (. options quality)))
       )
     )
   )
   (blank)
-  (if (. options format)
-    (= ([] root "output_format") (call openai-image-format (. options format)))
+  (let format (. options format))
+  (if format
+    (let token (call ai-image-format-token format))
+    (throw (call AIError (. AIErrorKind invalid-request) "OpenAI image output requires PNG, JPEG, or WebP") (if (not token)))
+    (= ([] root "output_format") token)
   )
-  (if (. options background)
-    (= ([] root "background") (. options background name))
+  (let background (. options background))
+  (if background
+    (if (== background (. AIImageBackground transparent))
+      (call ai-image-validate-transparent-format (. request model) format (list "png" "webp"))
+    )
+    (= ([] root "background") (. background name))
   )
   (if partial-images
     (= ([] root "partial_images") (as partial-images Int))
@@ -112,123 +91,25 @@
   (if inputs
     (= ([] root "images") (call openai-image-references inputs))
   )
-  (if (. request provider-json)
-    (call merge-openai-object root (. request provider-json) "AIRequest.provider-json")
+  (call ai-merge-provider-json root (. request provider-json))
+  (let eff-bg (call json-string ([] root "background")))
+  (let eff-transparent (or (== background (. AIImageBackground transparent)) (and eff-bg (== (. eff-bg lowercased) "transparent"))))
+  (if eff-transparent
+    (let eff-fmt-raw ([] root "output_format"))
+    (if (!= eff-fmt-raw null)
+      (call ai-image-validate-transparent-token (. request model) (call json-string eff-fmt-raw) (list "png" "webp"))
+    )
   )
   (return root)
 )
 
-(fn-expr _ openai-image-prompt String
-  (param request AIRequest)
-  (case? (and options (. options prompt))
-    (. options prompt)
-  )
-  (case? turn
-    (call ai-parts-text (. turn parts))
-  )
-  (default
-    ""
-  )
-  (where
-    (lazy options (. request image-output))
-    (lazy turn (call openai-image-turn (. request messages)))
-  )
-)
-
-(fn-do _ openai-image-inputs (list AIImage)
-  (param request AIRequest)
-  (let inputs (list AIImage))
-  (let options (. request image-output))
-  (if options
-    (++= inputs (. options reference-images))
-  )
-  (let turn (call openai-image-turn (. request messages)))
-  (if turn
-    (for (in part (. turn parts))
-      (if (is part AIImagePart)
-        (+= inputs (. (as part AIImagePart) image))
-      )
-    )
-  )
-  (return inputs)
-)
-
-(fn-do _ openai-image-turn (? AIMessage)
-  (param messages (list AIMessage))
-  (let turn (? AIMessage))
-  (for (in message messages)
-    (if (== (. message role) (. AIMessageRole user))
-      (= turn message)
-    )
-  )
-  (return turn)
-)
-
-(fn-expr _ openai-image-size (? String) (?! AIError)
+(fn-do _ openai-image-size (? String) (?! AIError)
   (param options AIImageOptions)
-  (case? (and width height)
-    (str width "x" height)
+  (let pixels (call ai-image-request-pixels options "OpenAI image size requires both width and height"))
+  (if pixels
+    (return (str (. pixels width) "x" (. pixels height)))
   )
-  (throw (call AIError (. AIErrorKind invalid-request) "OpenAI image size requires both width and height") (if (or width height)))
-  (default
-    (call openai-aspect-size (. options aspect-ratio))
-  )
-  (where
-    (lazy width (?? (. options width) 0))
-    (lazy height (?? (. options height) 0))
-  )
-)
-
-(fn-expr _ openai-aspect-size (? String)
-  (param ratio AIAspectRatio)
-  (match? ratio
-    (case (. AIAspectRatio square)
-      "1024x1024"
-    )
-    (case (. AIAspectRatio portrait)
-      "1024x1536"
-    )
-    (case (. AIAspectRatio landscape)
-      "1536x1024"
-    )
-  )
-)
-
-(fn-expr _ openai-image-quality (? String)
-  (param quality AIQuality)
-  (match? quality
-    (case (. AIQuality low)
-      "low"
-    )
-    (case (. AIQuality medium)
-      "medium"
-    )
-    (case (. AIQuality high)
-      "high"
-    )
-    (case (. AIQuality extra-high)
-      "xhigh"
-    )
-    (case (. AIQuality ultra)
-      "max"
-    )
-  )
-)
-
-(fn-expr _ openai-image-format _ (?! AIError)
-  (param mime-type String)
-  (match mime-type
-    (case= ai-format-png
-      "png"
-    )
-    (case= ai-format-jpeg
-      "jpeg"
-    )
-    (case= ai-format-webp
-      "webp"
-    )
-    (throw (call AIError (. AIErrorKind invalid-request) "OpenAI image output requires PNG, JPEG, or WebP"))
-  )
+  (return (call ai-gpt-image-aspect-size (. options aspect-ratio)))
 )
 
 (fn-expr _ openai-image-references JSON (?! AIError)
@@ -261,10 +142,11 @@
 
 (fn-do + openai-image-stream-events (stream AIEvent)
   (param body (of ReadableData Byte))
+  (param options (? AIImageOptions) (= null))
   (let state (call OpenAIImageStreamState))
   (let reader (call OpenAIEventReader body "OpenAI returned invalid image stream JSON"))
   (for (in value (call (. reader values)))
-    (yield-all (call consume-openai-image-event state value))
+    (yield-all (call consume-openai-image-event state value options))
   )
   (yield-all (call finish-openai-image-stream state))
 )
@@ -278,6 +160,7 @@
 (fn-do _ consume-openai-image-event (stream AIEvent)
   (param state OpenAIImageStreamState)
   (param value JSON)
+  (param options (? AIImageOptions))
   (throw (call AIError (. AIErrorKind invalid-response) "OpenAI image stream event was not an object") (if (is-not value (map String JSON))))
   (blank)
   (let root (as value (map String JSON)))
@@ -288,7 +171,7 @@
   (let is-complete (or (== kind "image_generation.completed") (== kind "image_edit.completed")))
   (return-if (if (and (not is-partial) (not is-complete))))
   (blank)
-  (let image (call openai-stream-image root))
+  (let image (call openai-stream-image root options))
   (let part-id (str "image-" (. state image-count)))
   (if (not (. state image-started))
     (= (. state image-started) true)
@@ -317,17 +200,24 @@
   (yield (call AIDoneEvent (. AIFinishReason stop) (. state usage)))
 )
 
-(fn-expr _ openai-stream-image AIImage (?! AIError)
+(fn-do _ openai-stream-image AIImage (?! AIError)
   (param root (map String JSON))
-  (throw (call AIError (. AIErrorKind invalid-response) "OpenAI returned invalid base64 image data") (on-error SyntaxError))
+  (param options (? AIImageOptions))
+  (let data (call json-string ([] root "b64_json")))
   (throw (call AIError (. AIErrorKind invalid-response) "OpenAI image event omitted its image data") (if (not data)))
+  (let format (?? (call json-string ([] root "output_format")) "png"))
+  (let decoded (call openai-decode-base64 data))
+  (let mime-type (?? (call ai-image-sniff-mime decoded) (call ai-image-mime-from-token format)))
+  (call ai-image-check-returned-mime "OpenAI" options mime-type (list "png" "webp"))
+  (let file (call AIFile (call AIBytesSource decoded) mime-type))
+  (return (call openai-sized-image file (?? (call json-string ([] root "size")) "")))
+)
+
+(fn-expr _ openai-decode-base64 ([] Byte) (?! AIError)
+  (param data String)
+  (throw (call AIError (. AIErrorKind invalid-response) "OpenAI returned invalid base64 image data") (on-error SyntaxError))
   (blank)
-  (call openai-sized-image file (?? (call json-string ([] root "size")) ""))
-  (where
-    (lazy data (call json-string ([] root "b64_json")))
-    (lazy format (?? (call json-string ([] root "output_format")) "png"))
-    (lazy file (call AIFile (call AIBytesSource (call decode-base64 data)) (call openai-image-mime-type format)))
-  )
+  (call decode-base64 data)
 )
 
 (fn-expr _ openai-sized-image AIImage
@@ -346,21 +236,6 @@
 (fn-expr _ openai-blank-image _
   (param image AIImage)
   (call AIImage (call AIFile (call AIBytesSource ([] Byte 0)) (. image file mime-type)) (. image width) (. image height))
-)
-
-(fn-expr _ openai-image-mime-type _
-  (param format String)
-  (match format
-    (case "jpeg"
-      ai-format-jpeg
-    )
-    (case "webp"
-      ai-format-webp
-    )
-    (default
-      ai-format-png
-    )
-  )
 )
 
 (fn-expr _ openai-image-usage _

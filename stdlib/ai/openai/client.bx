@@ -5,8 +5,6 @@
 (import /net/http)
 (import /net/sse)
 (import /net/url)
-(import /os/file)
-(import /os/path)
 (blank)
 (prop + openai-api-base URL (= "https://api.openai.com/v1"))
 
@@ -47,12 +45,13 @@
   (param api-key String)
   (param body String)
   (param decode _)
+  (param key-generation (? U64) (= null))
   (let lease (call OpenAIResponseLease (call openai-send endpoint api-key body)))
   (finally
     (inline (catch (call (. lease close))))
   )
   (let response (. lease response))
-  (throw (call openai-response-error response (. response text)) (if (!= (. response status) (. HTTPStatus ok))))
+  (throw (call openai-response-error response (. response text) key-generation) (if (!= (. response status) (. HTTPStatus ok))))
   (blank)
   (finally
     (inline (call (. lease close)))
@@ -139,6 +138,7 @@
 (fn-do _ openai-response-error _
   (param response HTTPResponse)
   (param body String)
+  (param key-generation (? U64) (= null))
   (let decoded (catch? (call parse-json body)))
   (let service-message body)
   (if decoded
@@ -154,7 +154,8 @@
   (let status (as (. response status) Int))
   (let kind (call openai-error-kind status decoded))
   (let retryable (or (== status 408) (== status 409) (== status 429) (>= status 500)))
-  (return (call AIError kind service-message status retryable (call (. response header) "Retry-After")))
+  (let generation (only-if key-generation (if (== kind (. AIErrorKind authentication)))))
+  (return (call AIError kind service-message status retryable (call (. response header) "Retry-After") generation))
 )
 
 (fn-expr _ openai-error-kind _
@@ -186,41 +187,14 @@
   )
 )
 
-(fn-do + merge-openai-object _ (?! AIError)
-  (param target (map String JSON))
-  (param value JSON)
-  (param label String)
-  (throw (call AIError (. AIErrorKind invalid-request) (str label " must be a JSON object")) (if (is-not value (map String JSON))))
-  (blank)
-  (for (in (tuple key item) (as value (map String JSON)))
-    (= ([] target key) item)
-  )
-)
-
-(fn-do + openai-file-url _ (?! AIError)
+(fn-do + openai-file-url String (?! AIError)
   (param file AIFile)
-  (if (is (. file source) AIURLSource)
-    (return (. (as (. file source) AIURLSource) url))
-  )
-  (if (is (. file source) AIBase64Source)
-    (return (str "data:" (. file mime-type) ";base64," (. (as (. file source) AIBase64Source) data)))
-  )
-  (if (is (. file source) AIBytesSource)
-    (return (str "data:" (. file mime-type) ";base64," (as (. (as (. file source) AIBytesSource) data) Base64)))
-  )
-  (if (is (. file source) AIPathSource)
-    (let bytes (call openai-path-bytes (. (as (. file source) AIPathSource) path)))
-    (return (str "data:" (. file mime-type) ";base64," (as bytes Base64)))
-  )
-  (blank)
-  (throw (call AIError (. AIErrorKind invalid-request) "OpenAI cannot use a remote provider file as a media URL"))
+  (return (call ai-file-url file null "OpenAI" "Unable to read AI media path" "OpenAI cannot use a remote provider file as a media URL"))
 )
 
 (fn-do + openai-path-bytes ([] Byte) (?! AIError)
   (param path String)
-  (throw (call AIError (. AIErrorKind invalid-request) "Unable to read AI media path") (on-error Error))
-  (blank)
-  (return (call read-file-bytes (call Path path 0)))
+  (return (call ai-file-path-bytes path "Unable to read AI media path"))
 )
 
 (fn-expr + openai-part-kind String
