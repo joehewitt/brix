@@ -592,12 +592,17 @@ nothing imports is not merged.
   (<> Page (id: page)
     (<> Card (text: "Card") (• framed)
       (<> Part (text: "body"))
+      (call made-part)
     )
     (<> Part (text: "after"))
   )
   (for (in part (of (. page children-of) Part))
     (call (. part show) "")
   )
+)
+
+(fn-do _ made-part Part
+  (return (<> Part (text: "made")))
 )
 
 (type + Look (is Style)
@@ -655,13 +660,20 @@ Card plain normal
   rule framed bold
   heading framed bold
   body framed normal
+  made plain normal
 after plain normal
 ```
 
-- **A nested rule** reaches every matching element beneath the element its rule is applied to: the
-  content its class declares, the content written in its body, slot content, content inside loops
-  and branches, and generated content. `(rule Part …)` in `framed` reaches `heading` and `body`,
-  not `after`, and not the card.
+- **A nested rule** reaches every matching element written beneath the element its rule is applied
+  to: the content its class declares, the content written in its body, slot content, content inside
+  loops and branches, and generated content. `(rule Part …)` in `framed` reaches `heading` and
+  `body`, not `after`, and not the card.
+- **An element a function makes** is styled by the markup that makes it, wherever it is placed:
+  `made` is in the card's body but is made in `made-part`, so `framed` does not reach it. The same
+  holds for an element a closure or a constructor call makes. To style elements by where they are
+  placed rather than where they are made, read slots of a sheet that has a variant for a theme tag,
+  and turn the tag on for the place, as [Themes](#themes) says: a slot is read from the sheet in
+  force at the element.
 - **`(own-rule …)`**, in rows `• own Part`{.rows}, reaches only the markup the element's own class
   and its bases declare, and the content its rules generate: `heading` and `rule`, not `body`.
 - **Generated content.** Markup in a rule adds elements next to the element or inside it, in the
