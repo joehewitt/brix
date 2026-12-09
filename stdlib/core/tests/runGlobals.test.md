@@ -1317,6 +1317,31 @@ woof
 meow
 ```
 
+### A global list built from a feed comprehension is read by the module.
+
+```brix
+(fn-expr + doubled Int
+  (param value Int)
+  (* value 2)
+)
+
+(prop + seeds (list Int) (= (list 1 2 3)))
+(prop + values (list Int) (= (call (of List Int) (in (call doubled each) seeds))))
+(blank)
+
+(main
+  (for (in value values)
+    (print value)
+  )
+)
+```
+
+```output
+2
+4
+6
+```
+
 ### Globals initialized from case constants of the same module read the constants' values.
 
 ```brix

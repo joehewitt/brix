@@ -6184,7 +6184,7 @@
       (call fold-conversions into syntax conversion types)
       (let force ([] node-forces slot))
       (= ([] node-forces slot) no-fact)
-      (call fold-forces into syntax force)
+      (call fold-forces into syntax force types)
     )
     (= (. ([] (. instances rows) from) node-start) (. U32 max))
   )
@@ -6258,6 +6258,7 @@
     (param into InstanceId)
     (param syntax SyntaxId)
     (param first FactId)
+    (param types Types)
     ; Gives a main the forces its initializer recorded at a node, as it is given the calls.
     (let own (list FactId))
     (let slot (call node-slot into syntax))
@@ -6277,8 +6278,8 @@
         (let held ([] own position))
         (if (and (not repeated) (!= held no-fact))
           (let alike
-            (scope (and same-operand (== (. ([] forces held) result) (. ([] forces force) result)))
-              (lazy same-operand (== (. ([] forces held) operand) (. ([] forces force) operand)))
+            (scope (and same-operand (call (. types same-but-closures) (. ([] forces held) result) (. ([] forces force) result)))
+              (lazy same-operand (call (. types same-but-closures) (. ([] forces held) operand) (. ([] forces force) operand)))
             )
           )
           (if (and alike (== (. ([] forces held) is-narrowed) (. ([] forces force) is-narrowed)))
@@ -6298,11 +6299,14 @@
     (param other CallFact)
     ; Whether two calls recorded at one node are the same call: of one callee, in one form, with
     ; its parameters filled alike.
-    (if (or (!= (. first callee) (. other callee)) (!= (. first form) (. other form)) fills-differ)
+    (if (or (!= (. first form) (. other form)) (!= (. first role) (. other role)) fills-differ)
       (return false)
     )
     (lazy fills-differ (!= (. first fills count) (. other fills count)))
     (if (or (!= (. first is-partial) (. other is-partial)) (!= (. first is-swapped) (. other is-swapped)))
+      (return false)
+    )
+    (if (not (call (. instances same-but-closures) (. first callee) (. other callee)))
       (return false)
     )
     (for (in position (..< 0 (. first fills count)))
@@ -6317,7 +6321,7 @@
     (param first ConversionFact)
     (param other ConversionFact)
     ; Whether two conversions recorded at one site are the same conversion.
-    (and same-kind (== (. first callee) (. other callee)) (== (. first ratio) (. other ratio)))
+    (and same-kind (call (. instances same-but-closures) (. first callee) (. other callee)) (== (. first ratio) (. other ratio)))
     (where
       (lazy same-kind (and same-types (== (. first kind) (. other kind)) (== (. first reason) (. other reason))))
       (lazy same-types (and (call (. types same-but-closures) (. first from) (. other from)) (call (. types same-but-closures) (. first to) (. other to))))
