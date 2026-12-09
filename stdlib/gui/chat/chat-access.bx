@@ -74,11 +74,11 @@
   (content
     (<> This (• chat-access) (• flex-col) (• px 20) (• pt 16) (• pb 16)
       (<> Label (• chat-access-title) (• h 22)
-        (= text (str (. #access name) " API Key Needed"))
+        (= text (call chat-access-request-title #access))
       )
       (<> Text (• chat-access-text) (• mt 6)
         (<> Span
-          (= text (call chat-access-request #access (. #access #asking) (. #access #has-found-key)))
+          (= text (call chat-access-request #access (. #access #asking) (. #access #account) (. #access #is-checking) (. #access #has-found-key)))
         )
       )
       (if (!= (. #access #problem) null)
@@ -88,13 +88,58 @@
           )
         )
       )
-      (<> ChatAccessKeyPrompt (• mt 14)
-        (= access #access)
-        (= can-decline true)
-        (for (on _ declined)
-          (call (. access decline))
+      (if (== (. #access kind) (. AIAccessKind api-key))
+        (<> ChatAccessKeyPrompt (• mt 14)
+          (= access #access)
+          (= can-decline true)
+          (for (on _ declined)
+            (call (. access decline))
+          )
+        )
+        (else
+          (<> Box (• flex-row) (• mt 14)
+            (<> Box (• flex 1))
+            (<> Button (• mr 8)
+              (= title "Cancel")
+              (= role (. ButtonRole cancel))
+              (= action (=> () :do (call (. access decline))))
+            )
+            (if (or (== (. #access checker) null) (!= (. #access #account) null) (not (. #access #is-checking)))
+              (<> Button
+                (= title (call chat-access-request-action #access (. #access #account)))
+                (= role (. ButtonRole default))
+                (= is-enabled (not (. #access #is-checking)))
+                (= action (=> () :do (call act)))
+              )
+            )
+          )
         )
       )
+    )
+  )
+  (whenever-rule #access
+    (call inspect false)
+  )
+  (fn-do + mounted _
+    (call (. super mounted))
+    (call inspect false)
+  )
+  (fn-do _ act _
+    (if (or (== (. access checker) null) (call ai-access-can-approve (. access account)))
+      (call (. access approve))
+      (else
+        (call inspect true)
+      )
+    )
+  )
+  (fn-do _ inspect _
+    (param is-forced Bool)
+    (let provider (. access checker))
+    (return-if (if (or (not provider) (!= (. access kind) (. AIAccessKind approval)) (. access is-checking))))
+    (return-if (if (and (not is-forced) (!= (. access account) null))))
+    (blank)
+    (do-new @detached
+      (call (. access check) provider)
     )
   )
 )
@@ -231,10 +276,38 @@
   )
 )
 
+(fn-expr _ chat-access-request-title String
+  (param access AIAccess)
+  (if-expr (== (. access kind) (. AIAccessKind approval)) (str "Connect " (. access name)) (str (. access name) " API Key Needed"))
+)
+
+(fn-expr _ chat-access-request-action String
+  (param access AIAccess)
+  (param account (? AIAccount))
+  (if-expr (or (== (. access checker) null) (call ai-access-can-approve account)) (str "Use " (. access name)) "Check Again")
+)
+
 (fn-expr _ chat-access-request String
   (param access AIAccess)
   (param asking (? String))
+  (param account (? AIAccount))
+  (param is-checking Bool)
   (param has-found-key Bool)
+  (case? (== (. access kind) (. AIAccessKind approval))
+    (case? (== (. access checker) null)
+      (str lead "Allow this app to use your " (. access name) " subscription.")
+    )
+    (default
+      (match account
+        (case= null
+          (if-expr is-checking (str lead "Checking your " (. access name) " sign-in…") (str lead (. access name) " did not report an account."))
+        )
+        (case (: known AIAccount)
+          (str lead (call chat-access-approval-status access known))
+        )
+      )
+    )
+  )
   (case? has-found-key
     (str lead "Found your " (. access name) " API key in the " (?? (. access variable) "") " environment variable. Use it, or use another key. Usage is billed to the key's " (. access name) " account.")
   )
@@ -243,6 +316,33 @@
   )
   (where
     (lazy lead (if-expr asking (str asking " ") ""))
+  )
+)
+
+(fn-expr _ chat-access-approval-status String
+  (param access AIAccess)
+  (param account AIAccount)
+  (match (. account status)
+    (case (. AIAccountStatus missing)
+      (str name " is not installed on this Mac.")
+    )
+    (case (. AIAccountStatus signed-out)
+      (str name " is not signed in. To connect, " sign-in " in Terminal, then check again.")
+    )
+    (case (. AIAccountStatus signed-in)
+      (case? (== (. account billing) (. AIAccountBilling api))
+        (str name " is " who " with an API key, which bills per use instead of your subscription. To use your subscription, " sign-in " in Terminal, then check again.")
+      )
+      (default
+        (str "This will run " name " on this Mac, " who ". Usage counts toward your subscription" plan ". This app never sees your password or tokens.")
+      )
+    )
+  )
+  (where
+    (lazy name (. access name))
+    (lazy who (if-expr (. account email) (str "signed in as " (. account email)) "signed in"))
+    (lazy plan (if-expr (. account plan) (str " (" (. account plan) ")") ""))
+    (lazy sign-in (if-expr (. access sign-in) (str "run `" (. access sign-in) "`") (str "sign in to " (. access name))))
   )
 )
 

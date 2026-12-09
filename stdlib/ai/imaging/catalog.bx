@@ -23,6 +23,9 @@
   (prop + default-tier (? String) (= null))
   (prop + transparency AIImageTransparency (= (. AIImageTransparency none)))
   (prop + family (? String) (= null))
+  (prop + brand (? String) (= null))
+  (prop + provider (? AIProvider) (= null))
+  (prop + access (? AIAccess) (= null))
   (fn-expr + supports-transparent Bool
     (param has-inputs Bool (= false))
     (match transparency
@@ -46,6 +49,7 @@
   (prop + models (list AIImageModel))
   (prop + brand (? String))
   (prop + access (? AIAccess))
+  (prop + default-model (? String))
   (fn-do + This _
     (param id _)
     (param title _)
@@ -53,6 +57,7 @@
     (param models _)
     (param brand (? String) (= null))
     (param access (? AIAccess) (= null))
+    (param default-model (? String) (= null))
   )
 )
 
@@ -72,6 +77,15 @@
   (fn-expr + quality AIQuality :get
     (?? (?. tier quality) (. AIQuality automatic))
   )
+  (fn-expr + provider AIProvider :get
+    (?? (. model provider) (. service provider))
+  )
+  (fn-expr + access (? AIAccess) :get
+    (?? (. model access) (. service access))
+  )
+  (fn-expr + brand (? String) :get
+    (?? (. model brand) (. service brand))
+  )
 )
 
 (fn-do + ai-image-pick (? AIImagePick)
@@ -82,7 +96,7 @@
   (return-if null (if (not service)))
   (blank)
   (let named (call ai-image-model-of service (. choice model)))
-  (let model (?? named (call first (. service models))))
+  (let model (?? named (call ai-image-default-model service)))
   (return-if null (if (not model)))
   (blank)
   (let answered (call ai-image-tier-pick service model asked true))
@@ -189,6 +203,21 @@
   (return ids)
 )
 
+(fn-do + ai-image-pick-tier-ids (list String)
+  (param pick AIImagePick)
+  (let ids (call (of List String)))
+  (for (in model (. pick service models))
+    (if (call ai-image-same-backend (. pick service) (. pick model) model)
+      (for (in tier (. model tiers))
+        (if (has-not ids (. tier id))
+          (+= ids (. tier id))
+        )
+      )
+    )
+  )
+  (return ids)
+)
+
 (fn-do + ai-image-service-of (? AIImageService)
   (param services (list AIImageService))
   (param id (? String))
@@ -220,9 +249,24 @@
   (return null)
 )
 
+(fn-expr _ ai-image-default-model (? AIImageModel)
+  (param service AIImageService)
+  (?? (call ai-image-model-of service (. service default-model)) (call first (. service models)))
+)
+
 (fn-expr _ ai-image-default-tier (? AIImageTier)
   (param model AIImageModel)
   (?? (call ai-image-tier-of model (. model default-tier)) (call first (. model tiers)))
+)
+
+(fn-expr _ ai-image-same-backend Bool
+  (param service AIImageService)
+  (param first AIImageModel)
+  (param second AIImageModel)
+  (and
+    (== (?? (. first provider) (. service provider)) (?? (. second provider) (. service provider)))
+    (== (?? (. first access) (. service access)) (?? (. second access) (. service access)))
+  )
 )
 
 (fn-do _ ai-image-tier-pick (? AIImagePick)
@@ -239,15 +283,17 @@
   (let family (. model family))
   (if family
     (for (in other (. service models))
-      (if (== (. other family) family)
+      (if (and (== (. other family) family) (call ai-image-same-backend service model other))
         (let found (call ai-image-tier-of other id))
         (return-if (call AIImagePick service other found) (if found))
       )
     )
   )
   (for (in other (. service models))
-    (let found (call ai-image-tier-of other id))
-    (return-if (call AIImagePick service other found) (if found))
+    (if (call ai-image-same-backend service model other)
+      (let found (call ai-image-tier-of other id))
+      (return-if (call AIImagePick service other found) (if found))
+    )
   )
   (return null)
 )

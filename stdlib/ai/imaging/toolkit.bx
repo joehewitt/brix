@@ -37,6 +37,7 @@
   (prop + style (? AIImageStyle) (= null))
   (prop + recipe (? AIRecipe) (= null))
   (prop + service (? String) (= null))
+  (prop + model (? String) (= null))
 )
 
 (type + AIEnlarged (is Tuple)
@@ -179,7 +180,7 @@
       (+= parts (str "quality " (. tier id)))
     )
     (return-if null (if (not parts)))
-    (let service-tiers (if-expr pick (call ai-image-tier-ids (list (. pick service))) (call (of List String))))
+    (let service-tiers (if-expr pick (call ai-image-pick-tier-ids pick) (call (of List String))))
     (let tiers-note (if-expr (> (. service-tiers length) 0) (str " Available quality tiers: " (call (. ", " join) service-tiers) ".") ""))
     (return
       (paragraph
@@ -346,7 +347,7 @@
         )
       )
     )
-    (let painted (call ai-paint-all (. pick service provider) requests))
+    (let painted (call ai-paint-all (. pick provider) requests))
     (call ai-image-check-canceled)
     (let drawing (call AIDrawing (call (of List AIImage)) (call (of List String)) false ratio style))
     (= (. drawing sources) ids)
@@ -372,7 +373,7 @@
             (if (and (not auth-error) (call ai-image-rejected-generation err))
               (= auth-error err)
             )
-            (call ai-image-note-auth-failure (. pick service access) err)
+            (call ai-image-note-auth-failure (. pick access) err)
           )
           (+= (. drawing failures) (?? (. result failure) "The image service returned no image"))
         )
@@ -402,7 +403,8 @@
     (blank)
     (let origin-recipe (. origin recipe))
     (let origin-service (?? (?. origin-recipe service) (. origin service)))
-    (let pick (call painting null (?. origin-recipe model) (?. origin-recipe quality) origin-service))
+    (let origin-model (?? (?. origin-recipe model) (. origin model)))
+    (let pick (call painting null origin-model (?. origin-recipe quality) origin-service))
     (let references (call (of List AIImage)))
     (+= references rough)
     (for (in id (. origin sources))
@@ -501,9 +503,9 @@
   (fn-do _ paint-image AIImage (?! Error)
     (param pick AIImagePick)
     (param request AIRequest)
-    (let outcome (catch (call ai-paint (. pick service provider) request)))
+    (let outcome (catch (call ai-paint (. pick provider) request)))
     (if (= (| (: failure Error)) outcome)
-      (call ai-image-note-auth-failure (. pick service access) failure)
+      (call ai-image-note-auth-failure (. pick access) failure)
       (throw failure)
     )
     (return (as outcome AIImage))
@@ -531,7 +533,7 @@
     (param recipe-service (? String) (= null))
     (let locked fixed-pick)
     (if locked
-      (call ai-image-unlock (. locked service access))
+      (call ai-image-unlock (. locked access))
       (return locked)
     )
     (let named (call ai-image-text asked))
@@ -553,7 +555,7 @@
       )
     )
     (blank)
-    (call ai-image-unlock (. (!! pick) service access))
+    (call ai-image-unlock (. (!! pick) access))
     (return (!! pick))
   )
   (fn-do _ chosen-style (? AIImageStyle) (?! AIError)
@@ -688,12 +690,24 @@
   (return-if (if (or (not needed) (. needed is-granted))))
   (blank)
   (let article (call ai-indefinite-article (. needed name)))
-  (if (not (call (. needed ask) (str "Generating images needs " article " " (. needed name) " API key.") ai-image-key-patience))
+  (let reason
+    (if-expr (== (. needed kind) (. AIAccessKind approval))
+      (str "Generating images with " (. needed name) " needs permission to use your " (. needed name) " subscription.")
+      (str "Generating images needs " article " " (. needed name) " API key.")
+    )
+  )
+  (let declined
+    (if-expr (== (. needed kind) (. AIAccessKind approval))
+      (str "No image was made, because the user did not approve " (. needed name) " access.")
+      (str "No image was made, because the user did not provide " article " " (. needed name) " API key.")
+    )
+  )
+  (if (not (call (. needed ask) reason ai-image-key-patience))
     (throw
       (call AIError
         (block
           (arg (. AIErrorKind cancellation))
-          (arg (str "No image was made, because the user did not provide " article " " (. needed name) " API key."))
+          (arg declined)
         )
       )
     )
@@ -1126,6 +1140,8 @@
   (let shape (call ai-image-shape (?? (?[] made "shape") ([] fields "shape"))))
   (let raw-service (call ai-image-text (?[] made "service")))
   (let service (only-if raw-service (if (> (. raw-service length) 0))))
+  (let raw-model (call ai-image-text (?[] made "model")))
+  (let model (only-if raw-model (if (> (. raw-model length) 0))))
   (return
     (call AIDraftOrigin
       (block
@@ -1137,6 +1153,7 @@
         (arg (call ai-output-style output))
         (arg (call ai-recipe-from-sidecar (?[] made "recipe")))
         (arg service)
+        (arg model)
       )
     )
   )

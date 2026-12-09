@@ -3,6 +3,8 @@
 (import /ai/media)
 (import /ai/model)
 (import /data/json)
+(import /os/file)
+(import /os/path)
 (import /stream/aggregate)
 (blank)
 (prop + codex-provider-id _ (= "codex"))
@@ -1178,7 +1180,7 @@
   (case? (!= (call json-string ([] item "status")) "completed")
     null
   )
-  (case? saved
+  (case? (and saved (call codex-saved-image-readable saved))
     (call AIImage (call AIFile (call AIPathSource saved) "image/png") width height)
   )
   (case? (or (not bytes) (not (. bytes length)))
@@ -1191,9 +1193,24 @@
     (lazy data (?? (call json-string ([] item "result")) ""))
     (lazy width (call codex-png-side data 16))
     (lazy height (call codex-png-side data 20))
-    (lazy saved (call json-string ([] item "savedPath")))
+    (lazy raw-saved (call json-string ([] item "savedPath")))
+    (lazy saved (only-if raw-saved (if (and raw-saved (> (. raw-saved length) 0)))))
     (lazy bytes (catch? (call decode-base64 data)))
   )
+)
+
+(fn-do _ codex-saved-image-readable Bool
+  (param raw-path String)
+  (let path (call Path raw-path 0))
+  (return-if false (if (or (. path is-link) (not (. path is-file)))))
+  (let size (catch? (. path size)))
+  (return-if false (if (or (== size null) (<= size 0) (> size 33554432))))
+  (let opened (catch (call (of File Byte) path (. FileFlags read-mode))))
+  (if (= (| (: file (of File Byte))) opened)
+    (catch (call (. file close)))
+    (return true)
+  )
+  (return false)
 )
 
 (fn-do _ codex-png-side Size
