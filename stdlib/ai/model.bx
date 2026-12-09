@@ -745,6 +745,7 @@
   (prop + version String)
   (prop + title String)
   (prop + aliases (list String) (= (call (of List String))))
+  (prop + context-window (? Size) (= null))
 )
 
 (type + AIRequest
@@ -809,6 +810,16 @@
   (prop + reasoning-tokens (? Size) (= null))
   (prop + thought-tokens (? Size) (= null))
   (prop + tool-prompt-tokens (? Size) (= null))
+  (prop + context-tokens (? Size) (= null))
+  (prop + context-window (? Size) (= null))
+)
+
+(fn-expr + ai-usage-context-tokens (? Size)
+  (param usage AIUsage)
+  (only-if found (if (and found (> found 0))))
+  (where
+    (lazy found (?? (. usage context-tokens) (. usage total-tokens) (call ai-usage-sum (. usage input-tokens) (. usage output-tokens))))
+  )
 )
 
 (fn-expr _ ai-usage-sum (? Size)
@@ -1511,13 +1522,19 @@
       (:input-tokens (?? (. update input-tokens) (. target input-tokens)))
       (:output-tokens (?? (. update output-tokens) (. target output-tokens)))
       (:total-tokens (?? (. update total-tokens) (. target total-tokens)))
-      (:cached-input-tokens (?? (. update cached-input-tokens) (. target cached-input-tokens)))
-      (:cache-creation-tokens (?? (. update cache-creation-tokens) (. target cache-creation-tokens)))
-      (:cache-read-tokens (?? (. update cache-read-tokens) (. target cache-read-tokens)))
-      (:reasoning-tokens (?? (. update reasoning-tokens) (. target reasoning-tokens)))
-      (:thought-tokens (?? (. update thought-tokens) (. target thought-tokens)))
-      (:tool-prompt-tokens (?? (. update tool-prompt-tokens) (. target tool-prompt-tokens)))
+      (:cached-input-tokens (if-expr replaces-input (. update cached-input-tokens) (?? (. update cached-input-tokens) (. target cached-input-tokens))))
+      (:cache-creation-tokens (if-expr replaces-input (. update cache-creation-tokens) (?? (. update cache-creation-tokens) (. target cache-creation-tokens))))
+      (:cache-read-tokens (if-expr replaces-input (. update cache-read-tokens) (?? (. update cache-read-tokens) (. target cache-read-tokens))))
+      (:reasoning-tokens (if-expr replaces-output (. update reasoning-tokens) (?? (. update reasoning-tokens) (. target reasoning-tokens))))
+      (:thought-tokens (if-expr replaces-output (. update thought-tokens) (?? (. update thought-tokens) (. target thought-tokens))))
+      (:tool-prompt-tokens (if-expr replaces-input (. update tool-prompt-tokens) (?? (. update tool-prompt-tokens) (. target tool-prompt-tokens))))
+      (:context-tokens (?? (. update context-tokens) (. target context-tokens)))
+      (:context-window (?? (. update context-window) (. target context-window)))
     )
+  )
+  (where
+    (lazy replaces-input (and (!= (. target input-tokens) null) (!= (. update input-tokens) null)))
+    (lazy replaces-output (and (!= (. target output-tokens) null) (!= (. update output-tokens) null)))
   )
 )
 
