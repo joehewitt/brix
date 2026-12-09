@@ -146,7 +146,9 @@ Two modules may import each other, directly or through others, and the compiler 
 it. Each can call the other's functions. A cycle matters only to the values the modules set as
 they start: the module reached second starts first, so its values cannot read the other's eager
 values. Such a read panics, `Global 'a-value' is read before it is initialized`. A lazy value or a
-literal value breaks the dependency; see [Order of initialization](#order-of-initialization).
+literal value breaks the dependency; see [Order of initialization](#order-of-initialization). The
+slot values of a style sheet derived in another module than its base are made the first time an
+element reads one, so a cycle between the two modules does not reach them until then; see Styles.
 
 ## Exports
 

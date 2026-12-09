@@ -290,6 +290,11 @@
   (prop + slot-versions (list U32))
   (prop + providers (list Size))
   (prop + themed (list (? StyleOptionalBits)))
+  (prop _ maker (? StyleSheetMaker) (= null))
+  (prop _ maker-task I64 (= -1))
+  (prop _ is-made _ (= false))
+  (prop _ is-failed _ (= false))
+  (prop _ made StyleSheetRecord (:= (call make)))
   (fn-do + This _
     (param info _)
     (+= next-style-sheet-record-id 1)
@@ -303,6 +308,18 @@
       (= ([] values (. slot offset)) (. slot initial-bits))
       (= ([] nones (. slot offset)) (. slot initial-none))
     )
+  )
+  (fn-do _ make StyleSheetRecord
+    (throw (call StyleSheetPanic (str "StyleSheet \"" name "\" has no values: making them panicked")) (if is-failed))
+    (blank)
+    (= maker-task (as (call get-current-task-id) I64))
+    (finally
+      (= maker-task -1)
+      (= is-failed (not is-made))
+    )
+    (call (!! maker) this)
+    (= is-made true)
+    (return this)
   )
   (fn-expr + value-bits _
     (param offset Size)
@@ -1384,7 +1401,13 @@
   (return null)
 )
 
-(fn-do + style-effective-style-sheet _
+(fn-expr + style-effective-style-sheet StyleSheetRecord
+  (param attachment MarkupAttachment)
+  (param info StyleSheetInfo)
+  (call style-sheet-made (call style-effective-member attachment info))
+)
+
+(fn-do _ style-effective-member StyleSheetRecord
   (param attachment MarkupAttachment)
   (param info StyleSheetInfo)
   (let selected (? StyleSheetRecord) null)
@@ -1773,6 +1796,8 @@
 
 (type _ StyleThemedMaker (is (fn-type StyleOptionalBits (param record StyleSheetRecord))))
 
+(type _ StyleSheetMaker (is (fn-type Void (param record StyleSheetRecord))))
+
 (type _ StyleProjectionRemap
   (prop + target-tags (list U8))
 )
@@ -1811,10 +1836,11 @@
     (param info _)
     (param before _)
     (param after _)
+    (let unmade (or (not (call style-sheet-is-made before)) (not (call style-sheet-is-made after))))
     (let offset Size 0)
     (while (< offset (. info slot-count))
       (let changed
-        (scope (or bits-differ (!= (call (. before value-none) offset) (call (. after value-none) offset)))
+        (scope (or unmade bits-differ (!= (call (. before value-none) offset) (call (. after value-none) offset)))
           (lazy bits-differ (!= (call (. before value-bits) offset) (call (. after value-bits) offset)))
         )
       )
@@ -2199,7 +2225,7 @@
   (param key String)
   (for (in record style-sheet-members)
     (if (== (. record key) key)
-      (return record)
+      (return (call style-sheet-made record))
     )
   )
   (for (in info style-sheet-infos)
@@ -2993,6 +3019,27 @@
   (param bits I64)
   (param is-none Bool)
   (call (. record set-slot) offset bits is-none)
+)
+
+(fn-do _ style-sheet-member-maker _
+  (param record StyleSheetRecord)
+  (param maker StyleSheetMaker)
+  (= (. record maker) maker)
+)
+
+(fn-do _ style-sheet-made StyleSheetRecord
+  (param record StyleSheetRecord)
+  (return-if record (if (not (. record maker))))
+  (blank)
+  (let reads-own (== (. record maker-task) (as (call get-current-task-id) I64)))
+  (throw (call StyleSheetPanic (str "StyleSheet \"" (. record name) "\" is read while its values are made")) (if reads-own))
+  (blank)
+  (return (. record made))
+)
+
+(fn-expr _ style-sheet-is-made Bool
+  (param record StyleSheetRecord)
+  (or (not (. record maker)) (and (. record is-made) (== (. record made) record)))
 )
 
 (fn-do _ style-sheet-default-record StyleSheetRecord
@@ -5019,11 +5066,11 @@
   (param attachment MarkupAttachment)
   (param family StyleSheetInfo)
   (param members U64)
-  (let member (. (call style-settle-sheet store attachment family) member))
+  (let member (. (call style-settle-member store attachment family) member))
   (return (!= (/and/ members (/lshift/ 1u64 (as member Size))) 0))
 )
 
-(fn-do _ style-settle-sheet StyleSheetRecord
+(fn-do _ style-settle-member StyleSheetRecord
   (param store RootStyleStore)
   (param attachment MarkupAttachment)
   (param info StyleSheetInfo)
@@ -5032,10 +5079,17 @@
       (return ([] (. store scratch-sheets) position))
     )
   )
-  (let record (call style-effective-style-sheet attachment info))
+  (let record (call style-effective-member attachment info))
   (+= (. store scratch-families) info)
   (+= (. store scratch-sheets) record)
   (return record)
+)
+
+(fn-expr _ style-settle-sheet StyleSheetRecord
+  (param store RootStyleStore)
+  (param attachment MarkupAttachment)
+  (param info StyleSheetInfo)
+  (call style-sheet-made (call style-settle-member store attachment info))
 )
 
 (fn-do _ style-settle-style _

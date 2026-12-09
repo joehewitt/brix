@@ -554,6 +554,7 @@ name, as `text-color` above.
   value; read a slot as "$name" to compute with one`.
 - **Alone as an argument.** A slot passed to a rule is passed alone, as `(• ink-of dim)`, not in an
   expression.
+- **No waiting.** A slot's value must not wait or suspend its task.
 
 ### Themes
 
@@ -573,6 +574,17 @@ derived from it, at any depth, are a **family**.
   not combine: one of them applies. To combine looks, such as a shape and a color scheme, give each
   its own family.
 - **A tag only** names a sheet. `(style Dark (for dark) …)` without `is` is refused.
+- **Another module** may derive from a sheet it imports, as a library derives a variant of another
+  library's sheet for a place it lays out. A sheet derived in its base's module makes its slot
+  values as that module starts. One derived in another module, or from such a sheet, makes them
+  once, the first time one of them is read:
+  - A value may read an eager value of any module after that value's initializer has run. Read
+    sooner, as by an element styled before the deriving module starts, it panics as it would
+    anywhere. The panic ends the task and the values are never made again: each later read of the
+    sheet panics too, `StyleSheet "Wide" has no values: making them panicked`.
+  - Turning a tag on makes no values; the first element beneath it that reads the family does.
+    Using the sheet by name with `style-use-theme`, or writing one of its slots with
+    `style-set-theme-slot`, makes its values at once.
 
 ### Extending a sheet
 

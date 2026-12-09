@@ -4854,6 +4854,151 @@ Exception: StyleSheet tag "dark" is repeated
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+### A style sheet derived in another module than its base sheet makes its slots' values the first time one of them is read, so a slot may read an eager value of that module, which has started by then.
+
+```brix
+(import ./metrics)
+(import ./wide)
+
+(main
+  (<> Scene (id: plain))
+  (<> Scene (id: wide) (for: wide))
+  (print (str (. plain $height) " " (. wide $height)))
+)
+```
+
+```brix file=metrics.bx
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+
+(style Metrics
+  (prop + height I64 (= 24))
+)
+
+(type + Scene (is Box)
+  (implements MarkupRootElement)
+  (using Metrics)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+```
+
+```brix file=wide.bx
+(import ./metrics)
+(prop _ steps _ (= (list 8)))
+
+(style WideMetrics (is Metrics) (for wide)
+  (prop + height _ (= (+ 24 ([] steps 0))))
+)
+```
+
+```output
+24 32
+```
+
+### A style sheet derived in a module that its base sheet's module imports, in a cycle, takes effect: registering the family runs nothing of the deriving module, which starts first.
+
+```brix
+(import ./metrics)
+
+(main
+  (<> Scene (id: plain))
+  (<> Scene (id: wide) (for: wide))
+  (print (str (. plain $height) " " (. wide $height)))
+)
+```
+
+```brix file=metrics.bx
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(import ./wide)
+
+(style Metrics
+  (prop + height I64 (= 24))
+)
+
+(type + Scene (is Box)
+  (implements MarkupRootElement)
+  (using Metrics)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+```
+
+```brix file=wide.bx
+(import ./metrics)
+(prop _ steps _ (= (list 8)))
+
+(style WideMetrics (is Metrics) (for wide)
+  (prop + height _ (= (+ 24 ([] steps 0))))
+)
+```
+
+```output
+24 32
+```
+
+### A module that derives a style sheet from another module's may also have a main and a class with a live event handler.
+
+```brix
+(import ./metrics)
+(import ./wide)
+
+(main
+  (<> Scene (id: wide) (for: wide))
+  (print (. wide $height))
+)
+```
+
+```brix file=metrics.bx
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+
+(style Metrics
+  (prop + height I64 (= 24))
+)
+
+(type + Scene (is Box)
+  (implements MarkupRootElement)
+  (using Metrics)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+```
+
+```brix file=wide.bx
+(import ./metrics)
+
+(main
+  (call (. (call Bell) ring))
+)
+
+(style WideMetrics (is Metrics) (for wide)
+  (prop + height _ (= 32))
+)
+
+(type + Bell
+  (event + rang Int)
+  (fn-do + ring _
+    (<- rang 7)
+  )
+  (subscribe-for (on value rang)
+    (print (str "rang " value))
+  )
+)
+```
+
+```output
+rang 7
+32
+```
+
 ### A style value that reads StyleSheet slots inside an expression, a slot given alone to a rule that declares what it takes, and a line of a sheet's rule that computes with the sheet's slots all take their values from the subtree's effective record of the sheet, each worked out once per record and kept until a slot of the record is written. A derived sheet holds every slot whose value reads another, so `doubled` follows `bright` in DarkTheme.
 
 ```brix
