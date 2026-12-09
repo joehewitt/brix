@@ -129,6 +129,11 @@ rows belong to the body around the element, so the names given there do too, whi
   its body starts, each time the body runs, so any row of the body reads it, even one above it.
   The element's value and attributes read the names the arm's pattern binds, but not a `let` of
   the same body, which is not declared yet when it is made.
+- **Filling slots.** An element whose rows fill slots of its class, as in [Slots](#slots), is made
+  where its row runs instead, after the elements made where the body starts. Those elements, the
+  rows above it, and the arms of an `if` or `match` or the body of a `for` written above it are
+  built before it, so reading its name there is `Named markup element "t" is read before its
+  markup constructs it`; a function written there reads it when it runs.
 - **Elsewhere**, the element is made where its row runs. A statement above the element that reads
   the name makes the element there, once. A function written above the element, or as one of its
   own attributes, reads the name when it runs, and panics if it runs before the element is made;

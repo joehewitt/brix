@@ -6045,6 +6045,53 @@ Exception: Named markup element "shelf" is read before its markup constructs it
                         ^^^^^
 ```
 
+### Class content cannot read a slot host in an `if` arm written above it: the arm is built where its row runs, before the host is made.
+
+```brix compile-error
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> Demo (id: demo))
+)
+
+(type + Holder (is Box)
+  (prop + value _ (= false))
+)
+
+(type + Shelf (is Box)
+  (prop + value _ (= true))
+  (content
+    (<> This
+      (+<> Box)
+    )
+  )
+)
+
+(type + Demo (is Box)
+  (prop + shown _ (= true))
+  (content
+    (<> This
+      (if #shown
+        (<> Holder
+          (= value (. shelf value))
+        )
+      )
+      (<> Shelf (id: shelf)
+        (<> Box)
+      )
+    )
+  )
+)
+```
+
+```output
+Exception: Named markup element "shelf" is read before its markup constructs it
+<no file:28>
+              (= value (. shelf value))
+                          ^^^^^
+```
+
 ### Repeated slot content may call a closure in the condition of an `if` line, as other content may.
 
 ```brix

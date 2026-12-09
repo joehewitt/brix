@@ -8749,7 +8749,16 @@
   (fn-expr + reads-before-made Bool
     (param read SyntaxId)
     (param slot SlotId)
-    (or (call reads-before-placing read slot) (and (not (and outer (call (. frame is-captured) slot))) (== (call (. frame slot-type) slot) no-type)))
+    (or (call reads-before-placing read slot) (and (call reads-in-place slot) (== (call (. frame slot-type) slot) no-type)))
+  )
+  (fn-expr + reads-in-place Bool
+    (param slot SlotId)
+    (case? (or (not outer) (not (call (. frame is-captured) slot)))
+      true
+    )
+    (default
+      (and (call builds-in-place) outer (call (. outer reads-in-place) slot))
+    )
   )
   (fn-expr _ reads-before-placing Bool
     (param read SyntaxId)
