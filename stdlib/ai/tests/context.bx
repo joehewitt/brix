@@ -240,10 +240,9 @@
   (call (. t expect) "codex step 2 updates cached input tokens" 15000 (!! (. reply usage cached-input-tokens)))
   (let found-summary "")
   (for (in part (. reply parts))
-    (if (= (| (: ext AIExtensionPart)) part)
-      (if (== (. ext part-type) ai-compaction-part)
-        (= found-summary (?? (call json-string (. ext data)) ""))
-      )
+    (let comp (call ai-part-compaction part))
+    (if comp
+      (= found-summary (?? (. comp summary) ""))
     )
   )
   (call (. t expect) "codex compaction preserves summary text" "Earlier files were summarized." found-summary)

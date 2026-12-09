@@ -559,23 +559,18 @@
   (return (and (not active-id) (not active-model)))
 )
 
-(fn-do _ ai-estimate-compaction-tokens Size
+(fn-do + ai-compaction-estimated-tokens Size
+  (param compaction AICompaction)
+  (let direct (. compaction summary-tokens))
+  (return-if direct (if (and direct (> direct 0))))
+  (let summary (. compaction summary))
+  (return-if (call ai-estimate-text-tokens summary) (if summary))
+  (return 0)
+)
+
+(fn-expr _ ai-estimate-compaction-tokens Size
   (param data JSON)
-  (match data
-    (case (: text String)
-      (return (call ai-estimate-text-tokens text))
-    )
-    (case (: fields (map String JSON))
-      (let direct (?? (call json-size ([] fields "summary_tokens")) (call json-size ([] fields "summaryTokens"))))
-      (return-if direct (if (and direct (> direct 0))))
-      (let text (?? (call json-string ([] fields "summary")) (call json-string ([] fields "text")) (call json-string ([] fields "content"))))
-      (return-if (call ai-estimate-text-tokens text) (if text))
-      (return 0)
-    )
-    (default
-      (return 0)
-    )
-  )
+  (call ai-compaction-estimated-tokens (call ai-compaction-from data))
 )
 
 (fn-expr _ ai-estimate-json-tokens Size

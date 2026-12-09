@@ -10,7 +10,7 @@
 (import /os/path)
 (import /time/duration)
 (blank)
-(prop _ ai-database-version _ (= 11))
+(prop _ ai-database-version _ (= 12))
 (prop _ ai-database-name _ (= "chats.db"))
 (prop _ ai-snippet-open _ (= "\x01"))
 (prop _ ai-snippet-close _ (= "\x02"))
@@ -21,7 +21,7 @@
 (prop _ ai-database-columns _
   (=
     (paragraph
-      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at, model, effort, done_kind, backburner_at, speed, permission, persona, persona_id, account_id"
+      "id, title, service, owner, project, sent_at, replied_at, active_at, outcome, seen_at, done_at, archived_at, model, effort, done_kind, backburner_at, speed, permission, persona, persona_id, account_id, autocompact"
     )
   )
 )
@@ -61,6 +61,7 @@
   (prop + persona (? String) (= null))
   (prop + persona-id (? String) (= null))
   (prop + account-id (? String) (= null))
+  (prop + autocompact (? Bool) (= null))
 )
 
 (type + AIChatSnippet (is Tuple)
@@ -190,7 +191,7 @@
     (let found
       (call (. database query-first)
         (block
-          (arg "select root_branch, title, is_kept, model, effort, instructions, persona, speed, permission, persona_id, account_id from chats where id = ?")
+          (arg "select root_branch, title, is_kept, model, effort, instructions, persona, speed, permission, persona_id, account_id, autocompact from chats where id = ?")
           (arg (=> (row) (call saved-chat row id)))
           (arg id)
         )
@@ -571,7 +572,7 @@
     (let keys (call (of List Int)))
     (while (call (. rows step))
       (+= summaries (call summary-row (. rows row) branches))
-      (+= keys (?? (call (. rows row optional-int) 21) 0))
+      (+= keys (?? (call (. rows row optional-int) 22) 0))
     )
     (let snippets
       (block
@@ -725,6 +726,7 @@
         (arg (only-if (call ai-permission-name permission) (if permission)))
         (arg (. chat persona-id))
         (arg (. chat account-id))
+        (arg (. chat autocompact))
       )
     )
     (call (. database execute) "delete from branches where chat = ?" (. chat id))
@@ -891,6 +893,9 @@
   )
   (if (and (> version 0) (< version 11))
     (call (. database execute-script) (call ai-database-add-account-id))
+  )
+  (if (and (> version 0) (< version 12))
+    (call (. database execute-script) (call ai-database-add-autocompact))
   )
   (call (. database execute-script) "pragma synchronous = normal")
   (return (or (== version 1) (== version 2)))
@@ -1068,6 +1073,7 @@
       (arg (call (. row optional-string) 18))
       (arg (call (. row optional-string) 19))
       (arg (call (. row optional-string) 20))
+      (arg (call (. row optional-bool) 21))
     )
   )
   (where
@@ -1232,7 +1238,8 @@
     "    speed text,"
     "    permission text,"
     "    persona_id text,"
-    "    account_id text"
+    "    account_id text,"
+    "    autocompact integer"
     ") strict;"
     "create table if not exists branches ("
     "    chat text not null,"
@@ -1276,7 +1283,7 @@
     "    unique (chat, message, position)"
     ") strict;"
     (str (call ai-database-indexes))
-    "pragma user_version = 11;"
+    "pragma user_version = 12;"
     "commit;"
   )
 )
@@ -1384,6 +1391,15 @@
   )
 )
 
+(fn-expr _ ai-database-add-autocompact _
+  (paragraph
+    "begin immediate;"
+    "alter table chats add column autocompact integer;"
+    "pragma user_version = 12;"
+    "commit;"
+  )
+)
+
 (fn-expr _ ai-database-indexes _
   (paragraph
     "create index if not exists chats_by_owner on chats (owner, archived_at);"
@@ -1402,8 +1418,8 @@
 
 (fn-expr _ ai-database-put-chat _
   (paragraph
-    "insert into chats (id, listed, owner, service, title, root_branch, is_kept, project, sent_at, replied_at, active_at, outcome, model, effort, instructions, persona, speed, permission, persona_id, account_id)"
-    "values (?1, case when ?2 then (select coalesce(max(listed), 0) + 1 from chats) end, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)"
+    "insert into chats (id, listed, owner, service, title, root_branch, is_kept, project, sent_at, replied_at, active_at, outcome, model, effort, instructions, persona, speed, permission, persona_id, account_id, autocompact)"
+    "values (?1, case when ?2 then (select coalesce(max(listed), 0) + 1 from chats) end, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)"
     "on conflict (id) do update set"
     "    listed = coalesce(chats.listed, excluded.listed),"
     "    owner = iif(chats.listed is null, excluded.owner, chats.owner),"
@@ -1422,6 +1438,7 @@
     "    persona = excluded.persona,"
     "    persona_id = excluded.persona_id,"
     "    account_id = coalesce(excluded.account_id, chats.account_id),"
+    "    autocompact = excluded.autocompact,"
     "    speed = excluded.speed,"
     "    permission = excluded.permission,"
     "    done_at = iif(excluded.sent_at > chats.done_at, null, chats.done_at),"

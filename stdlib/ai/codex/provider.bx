@@ -27,6 +27,7 @@
   (prop + mcp-servers (list CLIMCPServer))
   (prop + toolkits (list AIToolkit))
   (prop + extra-arguments (list String))
+  (prop + auto-compact-token-limit (? Size))
   (blank)
   (prop _ links _ (= (call (of CLILinks CodexLink))))
   (fn-do + This _
@@ -42,6 +43,7 @@
     (param mcp-servers _ (= (call (of List CLIMCPServer))))
     (param toolkits _ (= (call (of List AIToolkit))))
     (param extra-arguments _ (= (call (of List String))))
+    (param auto-compact-token-limit (? Size) (= null))
     (call super)
   )
   (fn-expr + running Size :get
@@ -211,7 +213,8 @@
       )
     )
     (let offered (call codex-dynamic-tools used-toolkits request))
-    (let key (str (call to-json (as settings JSON)) "\n" (call (. "\n" join) (call codex-mcp-arguments servers)) "\n" (call (. "\n" join) extra-arguments) "\n" (call to-json (as offered JSON))))
+    (let config-args (call codex-config-arguments servers auto-compact-token-limit))
+    (let key (str (call to-json (as settings JSON)) "\n" (call (. "\n" join) config-args) "\n" (call (. "\n" join) extra-arguments) "\n" (call to-json (as offered JSON))))
     (let turning (call codex-turn-settings (?? (. choice effort) effort) reasoning-summary (. request response-schema) (. choice speed)))
     (let asked (call ai-request-permitted request (if-expr no-tools (. AIPermission read-only) (?? permission (call default-permission)))))
     (let live (call reusable plan key))
@@ -223,7 +226,7 @@
     (blank)
     (let arguments (list "app-server"))
     (++= arguments extra-arguments)
-    (++= arguments (call codex-mcp-arguments servers))
+    (++= arguments config-args)
     (let process (call cli-process "Codex" program arguments working-directory (call cli-environment base codex-scrubs-variable)))
     (let link
       (call CodexLink

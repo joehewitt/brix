@@ -6,6 +6,7 @@
 (import /os/file)
 (import /os/path)
 (import /stream/aggregate)
+(import /time/timestamp)
 (import /units)
 (blank)
 (prop + ai-compaction-part _ (= "compaction"))
@@ -429,6 +430,172 @@
   (return found)
 )
 
+(type + AICompactionTrigger (is Union)
+  (variant auto)
+  (variant manual)
+  (variant unknown)
+)
+
+(type + AICompaction (is Tuple)
+  (prop + id String (= ""))
+  (prop + message-id String (= ""))
+  (prop + provider-id String (= ""))
+  (prop + created-at (? Timestamp) (= null))
+  (prop + trigger AICompactionTrigger (= (. AICompactionTrigger unknown)))
+  (prop + pre-tokens (? Size) (= null))
+  (prop + post-tokens (? Size) (= null))
+  (prop + summary (? String) (= null))
+  (prop + summary-tokens (? Size) (= null))
+  (prop + boundary-id (? String) (= null))
+  (fn-expr + is-summary-available Bool :get
+    (and (!= text null) (> (. (call (. text trim)) length) 0))
+    (where
+      (lazy text summary)
+    )
+  )
+  (fn-expr + saved-tokens (? Size) :get
+    (only-if (if-expr (> pre post) (- pre post) 0) (if (and pre post)))
+    (where
+      (lazy pre pre-tokens)
+      (lazy post post-tokens)
+    )
+  )
+)
+
+(fn-expr + ai-compaction-trigger-name String
+  (param trigger AICompactionTrigger)
+  (match trigger
+    (case (. AICompactionTrigger auto)
+      "auto"
+    )
+    (case (. AICompactionTrigger manual)
+      "manual"
+    )
+    (case (. AICompactionTrigger unknown)
+      "unknown"
+    )
+  )
+)
+
+(fn-expr + ai-compaction-trigger-named AICompactionTrigger
+  (param name (? String))
+  (case? (not name)
+    (. AICompactionTrigger unknown)
+  )
+  (case? (or (== lower "auto") (== lower "automatic"))
+    (. AICompactionTrigger auto)
+  )
+  (case? (== lower "manual")
+    (. AICompactionTrigger manual)
+  )
+  (default
+    (. AICompactionTrigger unknown)
+  )
+  (where
+    (lazy lower (if-expr name (. (call (. name trim)) lowercased) ""))
+  )
+)
+
+(fn-expr + ai-compaction-json JSON
+  (param compaction AICompaction)
+  (call (of Map String JSON)
+    (block
+      (entry? "trigger" (only-if (call ai-compaction-trigger-name (. compaction trigger)) (if (!= (. compaction trigger) (. AICompactionTrigger unknown)))))
+      (entry? "preTokens" (only-if (as pre Int) (if (!= pre null))))
+      (entry? "postTokens" (only-if (as post Int) (if (!= post null))))
+      (entry? "summary" (only-if text (if (and text (> (. (call (. text trim)) length) 0)))))
+      (entry? "summaryTokens" (only-if (as sum-tok Int) (if (and sum-tok (> sum-tok 0)))))
+      (entry? "timestamp" (only-if (as ts String) (if (and ts (> (. (as ts String) length) 0)))))
+      (entry? "boundaryId" (only-if bid (if (and bid (> (. bid length) 0)))))
+    )
+  )
+  (where
+    (lazy pre (. compaction pre-tokens))
+    (lazy post (. compaction post-tokens))
+    (lazy text (. compaction summary))
+    (lazy sum-tok (. compaction summary-tokens))
+    (lazy ts (. compaction created-at))
+    (lazy bid (. compaction boundary-id))
+  )
+)
+
+(fn-do + ai-compaction-from AICompaction
+  (param data JSON)
+  (param id String (= ""))
+  (param message-id String (= ""))
+  (param provider-id String (= ""))
+  (param fallback-created-at (? Timestamp) (= null))
+  (match data
+    (case (: text String)
+      (let cleaned (only-if text (if (> (. (call (. text trim)) length) 0))))
+      (return (call AICompaction id message-id provider-id fallback-created-at (. AICompactionTrigger unknown) null null cleaned))
+    )
+    (case (: fields (map String JSON))
+      (let meta (?? (call json-object ([] fields "compact_metadata")) (call json-object ([] fields "compactMetadata"))))
+      (let trigger (call ai-compaction-trigger-named (?? (call json-string ([] fields "trigger")) (call json-string (?[] meta "trigger")) (call json-string ([] fields "reason")))))
+      (let pre-tokens (?? (call json-size ([] fields "preTokens")) (call json-size ([] fields "pre_tokens")) (call json-size (?[] meta "preTokens")) (call json-size (?[] meta "pre_tokens"))))
+      (let post-tokens (?? (call json-size ([] fields "postTokens")) (call json-size ([] fields "post_tokens")) (call json-size (?[] meta "postTokens")) (call json-size (?[] meta "post_tokens"))))
+      (let raw-summary (?? (call json-string ([] fields "summary")) (call json-string ([] fields "text")) (call json-string ([] fields "content")) (call json-string ([] fields "message"))))
+      (let summary (only-if raw-summary (if (and raw-summary (> (. (call (. raw-summary trim)) length) 0)))))
+      (let raw-sum-tok (?? (call json-size ([] fields "summaryTokens")) (call json-size ([] fields "summary_tokens"))))
+      (let summary-tokens (only-if raw-sum-tok (if (and raw-sum-tok (> raw-sum-tok 0)))))
+      (let raw-ts (?? (call json-string ([] fields "timestamp")) (call json-string ([] fields "createdAt")) (call json-string ([] fields "created_at")) (call json-string (?[] meta "timestamp"))))
+      (let created-at (if-expr (and raw-ts (> (. raw-ts length) 0)) (as raw-ts Timestamp) fallback-created-at))
+      (let raw-bid (?? (call json-string ([] fields "boundaryId")) (call json-string ([] fields "boundary_id")) (call json-string ([] fields "uuid")) (call json-string ([] fields "id"))))
+      (let boundary-id (only-if raw-bid (if (and raw-bid (> (. raw-bid length) 0)))))
+      (return (call AICompaction id message-id provider-id created-at trigger pre-tokens post-tokens summary summary-tokens boundary-id))
+    )
+    (default
+      (return (call AICompaction id message-id provider-id fallback-created-at))
+    )
+  )
+)
+
+(fn-expr + ai-compaction-part-of AIExtensionPart
+  (param id String)
+  (param provider-id String)
+  (param compaction AICompaction)
+  (call AIExtensionPart id provider-id ai-compaction-part (call ai-compaction-json compaction))
+)
+
+(fn-expr + ai-compaction-record-id String
+  (param message-id String)
+  (param part-id String)
+  (case? (== (. message-id length) 0)
+    part-id
+  )
+  (case? (call (. part-id starts-with) (str message-id ":"))
+    part-id
+  )
+  (default
+    (str message-id ":" part-id)
+  )
+)
+
+(fn-do + ai-part-compaction (? AICompaction)
+  (param part AIMessagePart)
+  (param message-id String (= ""))
+  (param fallback-created-at (? Timestamp) (= null))
+  (return-if null (if (is-not part AIExtensionPart)))
+  (let extension (as part AIExtensionPart))
+  (return-if null (if (!= (. extension part-type) ai-compaction-part)))
+  (return (call ai-compaction-from (. extension data) (call ai-compaction-record-id message-id (. extension id)) message-id (. extension provider-id) fallback-created-at))
+)
+
+(fn-do + ai-reply-compactions (list AICompaction)
+  (param parts (list AIMessagePart))
+  (param message-id String (= ""))
+  (param fallback-created-at (? Timestamp) (= null))
+  (let found (call (of List AICompaction)))
+  (for (in part parts)
+    (let compaction (call ai-part-compaction part message-id fallback-created-at))
+    (if compaction
+      (+= found compaction)
+    )
+  )
+  (return found)
+)
+
 (type + AIMessageRole (is Union)
   (variant developer)
   (variant system)
@@ -764,6 +931,7 @@
   (prop + forks _ (= false))
   (prop + chat-id (? String))
   (prop + account-id (? String) (= null))
+  (prop + autocompact (? Bool) (= null))
   (fn-do + This _
     (param model _)
     (param messages (list AIMessage) (= (call (of List AIMessage))))
@@ -785,6 +953,7 @@
     (= (. made forks) forks)
     (= (. made chat-id) chat-id)
     (= (. made account-id) account-id)
+    (= (. made autocompact) autocompact)
     (return made)
   )
 )
@@ -1119,6 +1288,12 @@
   )
   (fn-expr + default-permission (? AIPermission)
     null
+  )
+  (fn-expr + supports-autocompact Bool
+    false
+  )
+  (fn-expr + default-autocompact Bool
+    true
   )
   (fn-do + account (? AIAccount) (?! AIError)
     (return null)

@@ -96,6 +96,7 @@
   (prop + persona (? String) (= null))
   (prop + persona-id (? String) (= null))
   (prop + account-id (? String) (= null))
+  (prop + autocompact (? Bool) (= null))
   (fn-do + This _
     (param id _)
     (param root-branch-id _ (= "root"))
@@ -117,7 +118,11 @@
     (= persona (. chat persona))
     (= persona-id (. chat persona-id))
     (= account-id (. chat account-id))
+    (= autocompact (. chat autocompact))
     (lazy branches (in (call AIChatBranch each) (. chat branches)))
+  )
+  (fn-expr + compactions (list AICompaction) :get
+    (?? (catch? (call chat-compactions this)) (call (of List AICompaction)))
   )
 )
 
@@ -972,6 +977,23 @@
     (return-if (+ index 1) (if (call chat-message-compacts ([] transcript index))))
   )
   (return 0)
+)
+
+(fn-do + ai-compactions (list AICompaction)
+  (param messages (list AIChatMessage))
+  (let found (call (of List AICompaction)))
+  (for (in message messages)
+    (++= found (call ai-reply-compactions (. message parts) (. message id) (. message created-at)))
+  )
+  (return found)
+)
+
+(fn-do + chat-compactions (list AICompaction) (?! AIError)
+  (param chat AIChat)
+  (param branch-id (? String) (= null))
+  (let resolved-branch (?? branch-id (. chat root-branch-id)))
+  (let transcript (call chat-transcript chat resolved-branch))
+  (return (call ai-compactions transcript))
 )
 
 (fn-expr _ chat-unfold-index (? Index)
