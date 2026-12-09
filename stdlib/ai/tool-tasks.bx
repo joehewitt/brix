@@ -44,6 +44,7 @@
   (blank)
   (prop _ tasks _ (= (call (of Map String AIToolTask))))
   (prop _ calls _ (= (call (of Map String AIToolTask))))
+  (prop _ behind _ (= (call (of Map String AIToolTask))))
   (fn-expr + task (? AIToolTask)
     (param id String)
     ([] tasks id)
@@ -58,6 +59,7 @@
     (if (. task call-id)
       (= ([] calls (. task call-id)) task)
     )
+    (call index task)
     (+= revision 1)
   )
   (fn-do + settle _
@@ -71,6 +73,7 @@
     (if summary
       (= (. task summary) summary)
     )
+    (call index task)
     (+= revision 1)
   )
   (fn-do + note _
@@ -86,12 +89,28 @@
     (if (!= is-backgrounded null)
       (= (. task is-backgrounded) is-backgrounded)
     )
+    (call index task)
     (+= revision 1)
+  )
+  (fn-expr + is-working-behind Bool :get
+    (> (. behind length) 0)
   )
   (fn-expr + working-behind (list AIToolTask)
     (param call-ids (map String Bool))
-    (case-each (in (tuple id task) calls (when (and (. task is-working-behind) (has call-ids id))))
+    (case-each (in (tuple id task) behind (when (has call-ids id)))
       task
+    )
+  )
+  (fn-do _ index _
+    (param task AIToolTask)
+    (let call-id (. task call-id))
+    (return-if (if (not call-id)))
+    (blank)
+    (if (. task is-working-behind)
+      (= ([] behind call-id) task)
+      (else-if (has behind call-id)
+        (-= ([] behind call-id))
+      )
     )
   )
 )

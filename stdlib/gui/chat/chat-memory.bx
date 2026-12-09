@@ -17,12 +17,13 @@
 (type + ChatDraft (is Tuple)
   (prop + text String)
   (prop + images (list AIImage))
-  (prop + addressee (? ChatAddressee) (= null))
+  (prop + recipients (list ChatAddressee))
+  (prop + is-explicit Bool)
   (fn-expr + is-empty _ :get
     (and (not (. (call (. text trim)) length)) (not (. images length)))
   )
   (fn-expr + has-content Bool :get
-    (or (> (. text length) 0) (> (. images length) 0) (!= addressee null))
+    (or (> (. text length) 0) (> (. images length) 0) (> (. recipients length) 0))
   )
 )
 
@@ -30,7 +31,13 @@
   (prop + text String)
   (prop + images (list AIImage) (= (call (of List AIImage))))
   (prop + context (? String) (= null))
+  (prop + recipients (list ChatAddressee) (= (call (of List ChatAddressee))))
+  (prop + is-explicit Bool (= false))
+)
+
+(type + ChatSticky (is Tuple)
   (prop + addressee (? ChatAddressee) (= null))
+  (prop + serial U64 (= 0))
 )
 
 (type + ChatBranchDraft (is Tuple)
@@ -55,6 +62,7 @@
   (prop _ scrolls _ (= (call (of Map String ChatScrollMark))))
   (prop _ drafts _ (= (call (of Map String ChatDraft))))
   (prop _ composers _ (= (call (of Map String ChatComposerMark))))
+  (prop _ stickies _ (= (call (of Map String U64))))
   (fn-do + prompt-for ChatPromptState
     (param id String)
     (let found ([] prompts id))
@@ -85,6 +93,15 @@
   (fn-expr + draft-for ChatDraft
     (param branch-id String)
     (?? ([] drafts branch-id) (call ChatDraft ""))
+  )
+  (fn-expr + sticky-serial-for U64
+    (param branch-id String)
+    (?? ([] stickies branch-id) 0)
+  )
+  (fn-do + keep-sticky-serial _
+    (param branch-id String)
+    (param serial U64)
+    (= ([] stickies branch-id) serial)
   )
   (fn-expr + composer-for (? ChatComposerMark)
     (param branch-id String)
@@ -120,6 +137,7 @@
     (param branch-id String)
     (-= ([] scrolls branch-id))
     (-= ([] composers branch-id))
+    (-= ([] stickies branch-id))
     (call keep-draft branch-id (call ChatDraft ""))
   )
 )
