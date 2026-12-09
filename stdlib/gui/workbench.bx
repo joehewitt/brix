@@ -80,6 +80,7 @@
 (prop + workbench-float-border Length (= 1))
 (prop + workbench-float-margin Length (= 24))
 (prop + workbench-gap Length (= 6))
+(prop _ workbench-dock-row-inset Length (:= (- gui-sidebar-edge-inset workbench-gap)))
 (prop + workbench-pane-radius Length (= 6))
 (prop + workbench-hint-border Length (= 2))
 (prop + workbench-slot-gap Length (= 4))
@@ -126,6 +127,10 @@
 (type-line + PaneLanding (is (tuple (: body Rect) (: tab Rect) (: reflow PaneReflow))))
 (type-line + PaneCell (is (tuple (: node PaneNode) (: index Index) (: size Float) (: is-collapsed Bool))))
 (type-line + PaneFloatSides (is (tuple (: left Bool) (: top Bool) (: right Bool) (: bottom Bool))))
+
+(style GUIDockedSidebarMetrics (is GUISidebarMetrics) (for docked)
+  (prop + gui-sidebar-row-inset _ (= workbench-dock-row-inset))
+)
 
 (style-extend GUIDefaultTheme
   (using GUIBoxTransform)
@@ -446,6 +451,10 @@
     (blank)
     (when-style #is-trayed
       (rule tab-tray (• bg gui-tab-tray-color))
+    )
+    (blank)
+    (when-style #is-docked
+      (rule pane-header-actions (• pr gui-tab-tray-pad))
     )
   )
   (blank)
@@ -1119,7 +1128,7 @@
         (= left (call (. PositionOffset coord) 0))
         (= top (call (. PositionOffset coord) workbench-chrome-drop))
         (= padding-left #stoplight-inset)
-        (= min-width (call (. SizeSpec coord) (call max 0.0 (- #left-dock-edge #stoplight-inset (/ workbench-gap 2)))))
+        (= min-width (call (. SizeSpec coord) (call max 0.0 (- #left-dock-edge #stoplight-inset (/ workbench-gap 2) (- workbench-dock-row-inset workbench-chrome-spacing)))))
         (<> PaneDockToggle
           (= bench this)
           (= side (. PaneSide left))
@@ -1872,7 +1881,7 @@
     (let tab-top (+ (. frame y) (. fit bar-top) (/ (- (. fit bar-height) gui-tab-height) 2)))
     (let edge (+ (call workbench-header-inset kind (. region side)) gui-tab-tray-pad))
     (let left (+ (. frame x) (. fit bar-left) edge))
-    (let right (- (. frame right) (. fit bar-right) edge workbench-header-action-pad))
+    (let right (- (. frame right) (. fit bar-right) edge (call workbench-header-action-inset kind)))
     (return
       (call PaneLanding
         (block
@@ -3212,7 +3221,7 @@
                 (= is-live (. #state is-open))
               )
             )
-            (<> PaneNodeView (• flex 1) (• mx (/ workbench-gap 2))
+            (<> PaneNodeView (• flex 1) (• mx (/ workbench-gap 2)) (for: docked)
               (= margin-bottom (if-expr (call workbench-dock-boxed bench #side #state) workbench-gap 0))
               (= bench bench)
               (= node (. (!! (. #state current)) root))
@@ -4803,7 +4812,12 @@
 (fn-expr _ workbench-header-inset Length
   (param place PaneRegionKind)
   (param side PaneSide)
-  (if-expr (== place (. PaneRegionKind dock)) (- gui-sidebar-row-inset gui-tab-tray-pad) 4)
+  (if-expr (== place (. PaneRegionKind dock)) (- workbench-dock-row-inset gui-tab-tray-pad) 4)
+)
+
+(fn-expr _ workbench-header-action-inset Length
+  (param place PaneRegionKind)
+  (if-expr (== place (. PaneRegionKind dock)) gui-tab-tray-pad workbench-header-action-pad)
 )
 
 (fn-expr _ workbench-header-fit PaneHeaderFit
