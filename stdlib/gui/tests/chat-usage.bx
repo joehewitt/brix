@@ -1,0 +1,96 @@
+(import /ai)
+(import /gui/chat)
+(import /test)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-expr + tests TestRender
+  (header (call test "Context Token Text"))
+  (tuple "0" (call chat-usage-tokens-text 0))
+  (tuple "950" (call chat-usage-tokens-text 950))
+  (tuple "1.2k" (call chat-usage-tokens-text 1234))
+  (tuple "84.2k" (call chat-usage-tokens-text 84213))
+  (tuple "200k" (call chat-usage-tokens-text 200000))
+  (tuple "999.6k" (call chat-usage-tokens-text 999600))
+  (tuple "1M" (call chat-usage-tokens-text 999960))
+  (tuple "1.2M" (call chat-usage-tokens-text 1234567))
+  (tuple "9.4k" (call chat-usage-tokens-text 9400 true))
+  (tuple "84k" (call chat-usage-tokens-text 84213 true))
+  (tuple "1M" (call chat-usage-tokens-text 999600 true))
+  (header (call test "Context Percent Text"))
+  (tuple "0%" (call chat-usage-percent-text 0.0))
+  (tuple "<1%" (call chat-usage-percent-text 0.4))
+  (tuple "42%" (call chat-usage-percent-text 42.1))
+  (tuple "99%" (call chat-usage-percent-text 99.6))
+  (tuple "100%" (call chat-usage-percent-text 100.0))
+  (header (call test "Context Summary Text"))
+  (tuple "42% · 84k / 200k tokens" (call chat-usage-tip (call mid-usage)))
+  (tuple "42%" (call chat-usage-figure-text (call mid-usage)))
+  (tuple "of context used" (call chat-usage-caption-text (call mid-usage)))
+  (tuple "84.2k / 200k tokens" (call chat-usage-amount-text (call mid-usage)))
+  (tuple "115.8k left" (call chat-usage-left-text (call mid-usage)))
+  (tuple 115787 (call chat-usage-spare (call mid-usage)))
+  (and (> (call chat-usage-fraction (call mid-usage)) 0.42) (< (call chat-usage-fraction (call mid-usage)) 0.43))
+  (tuple "0% · 0 / 200k tokens" (call chat-usage-tip (call empty-usage)))
+  (tuple "200k left" (call chat-usage-left-text (call empty-usage)))
+  (tuple 1.0 (call chat-usage-fraction (call full-usage)))
+  (tuple "0 left" (call chat-usage-left-text (call full-usage)))
+  (tuple 0 (call chat-usage-spare (call full-usage)))
+  (header (call test "Context Unknown Limit"))
+  (tuple "48k tokens used" (call chat-usage-tip (call unknown-usage)))
+  (tuple "47.5k" (call chat-usage-figure-text (call unknown-usage)))
+  (tuple "tokens used" (call chat-usage-caption-text (call unknown-usage)))
+  (tuple "Context limit unknown" (call chat-usage-amount-text (call unknown-usage)))
+  (tuple "" (call chat-usage-left-text (call unknown-usage)))
+  (tuple 0.0 (call chat-usage-fraction (call unknown-usage)))
+  (tuple 0 (call chat-usage-spare (call unknown-usage)))
+  (header (call test "Context Notes"))
+  (tuple
+    (list
+      (call ChatUsageNote "Cache read" "60.1k · 73% hit")
+      (call ChatUsageNote "Cache write" "2.3k")
+      (call ChatUsageNote "Compacted 2×")
+    )
+    (call chat-usage-notes (call cached-usage))
+  )
+  (tuple (list (call ChatUsageNote "Cache read" "12k")) (call chat-usage-notes (call AIContextUsage (:used-tokens 0) (:cache-read-tokens 12000))))
+  (tuple 0 (. (call chat-usage-notes (call mid-usage)) length))
+  (header (call test "Context Slice Inks"))
+  (tuple 0 (call chat-usage-ink-index (. AIContextSliceKind system)))
+  (tuple 3 (call chat-usage-ink-index (. AIContextSliceKind user)))
+  (tuple 5 (call chat-usage-ink-index (. AIContextSliceKind tools)))
+  (tuple 7 (call chat-usage-ink-index (. AIContextSliceKind media)))
+)
+
+(fn-expr _ mid-usage AIContextUsage
+  (call AIContextUsage (:used-tokens 84213) (:context-window 200000) (:is-estimated false))
+)
+
+(fn-expr _ empty-usage AIContextUsage
+  (call AIContextUsage (:used-tokens 0) (:context-window 200000))
+)
+
+(fn-expr _ full-usage AIContextUsage
+  (call AIContextUsage (:used-tokens 212000) (:context-window 200000))
+)
+
+(fn-expr _ unknown-usage AIContextUsage
+  (call AIContextUsage (:used-tokens 47512))
+)
+
+(fn-expr _ cached-usage AIContextUsage
+  (call AIContextUsage
+    (block
+      (:used-tokens 84213)
+      (:context-window 200000)
+      (:is-estimated false)
+      (:compactions 2)
+      (:input-tokens 82900)
+      (:cache-read-tokens 60140)
+      (:cache-creation-tokens 2310)
+    )
+  )
+)
