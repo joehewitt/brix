@@ -10,9 +10,9 @@
     summary
   )
   (default
-    (match (. call tool-name)
+    (match tool-name
       (case= "run_command"
-        (call cli-first-line (call ai-argument arguments "CommandLine"))
+        (call cli-first-line (?? (call ai-argument arguments "CommandLine") (call ai-argument arguments "commandLine")))
       )
       (case= "read_file"
         (str "Read " (?? (call cli-file-name (call ai-argument arguments "Path")) "a file"))
@@ -48,6 +48,7 @@
   )
   (where
     (lazy arguments (. call arguments))
+    (lazy tool-name (?? (call antigravity-canonical-tool-name (. call tool-name)) (. call tool-name)))
     (lazy summary (call cli-first-line (call ai-argument arguments "toolSummary")))
     (lazy title (call cli-first-line (call ai-argument arguments antigravity-title-field)))
     (lazy fallback-title (only-if title (if (and title (> (. title length) 0)))))
@@ -58,34 +59,46 @@
 
 (fn-expr + antigravity-tool-kind AIToolKind
   (param call AIToolCallPart)
-  (match kind
-    (case= "read"
-      (. AIToolKind read)
-    )
-    (case= "edit"
-      (. AIToolKind edit)
-    )
-    (case= "delete"
-      (. AIToolKind edit)
-    )
-    (case= "move"
-      (. AIToolKind edit)
-    )
-    (case= "search"
-      (. AIToolKind search)
-    )
-    (case= "execute"
-      (. AIToolKind command)
-    )
-    (case= "fetch"
-      (. AIToolKind fetch)
-    )
-    (default
-      (call antigravity-name-kind (. call tool-name))
+  (case? (and mcp-server mcp-tool)
+    (. AIToolKind other)
+  )
+  (case? (and (or (== tool-name "call_mcp_tool") (and (call (. tool-name starts-with) "mcp_") (> (. tool-name length) 4))) (call antigravity-mcp-kind-allowed kind true false) (not (call antigravity-non-mcp-input arguments)))
+    (. AIToolKind other)
+  )
+  (default
+    (match kind
+      (case= "read"
+        (. AIToolKind read)
+      )
+      (case= "edit"
+        (. AIToolKind edit)
+      )
+      (case= "delete"
+        (. AIToolKind edit)
+      )
+      (case= "move"
+        (. AIToolKind edit)
+      )
+      (case= "search"
+        (. AIToolKind search)
+      )
+      (case= "execute"
+        (. AIToolKind command)
+      )
+      (case= "fetch"
+        (. AIToolKind fetch)
+      )
+      (default
+        (call antigravity-name-kind tool-name)
+      )
     )
   )
   (where
-    (lazy kind (call ai-argument (. call arguments) antigravity-kind-field))
+    (lazy arguments (. call arguments))
+    (lazy tool-name (?? (call antigravity-canonical-tool-name (. call tool-name)) (. call tool-name)))
+    (lazy kind (call ai-argument arguments antigravity-kind-field))
+    (lazy mcp-server (call antigravity-nonempty-argument arguments antigravity-mcp-server-field))
+    (lazy mcp-tool (call antigravity-nonempty-argument arguments antigravity-mcp-tool-field))
   )
 )
 
@@ -118,7 +131,7 @@
 
 (fn-expr _ antigravity-mcp-call-title (? String)
   (param arguments JSON)
-  (case? (call antigravity-non-mcp-input arguments)
+  (case? (or (not (call antigravity-mcp-kind-allowed (call ai-argument arguments antigravity-kind-field) true false)) (call antigravity-non-mcp-input arguments))
     null
   )
   (case? (and server tool)
@@ -139,7 +152,7 @@
 (fn-expr _ antigravity-mcp-resource-title (? String)
   (param name String)
   (param arguments JSON)
-  (case? (call antigravity-non-mcp-input arguments)
+  (case? (or (not (call antigravity-mcp-kind-allowed (call ai-argument arguments antigravity-kind-field) false true)) (call antigravity-non-mcp-input arguments))
     null
   )
   (default
