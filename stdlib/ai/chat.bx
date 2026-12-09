@@ -95,6 +95,7 @@
   (prop + instructions (? String) (= null))
   (prop + persona (? String) (= null))
   (prop + persona-id (? String) (= null))
+  (prop + account-id (? String) (= null))
   (fn-do + This _
     (param id _)
     (param root-branch-id _ (= "root"))
@@ -115,6 +116,7 @@
     (= instructions (. chat instructions))
     (= persona (. chat persona))
     (= persona-id (. chat persona-id))
+    (= account-id (. chat account-id))
     (lazy branches (in (call AIChatBranch each) (. chat branches)))
   )
 )
@@ -661,6 +663,19 @@
 (fn-expr + chat-is-empty _
   (param chat AIChat)
   (and (not (. chat is-kept)) (== (call chat-message-count chat) 0))
+)
+
+(fn-do + chat-has-assistant-reply Bool
+  (param chat AIChat)
+  (for (in branch (. chat branches))
+    (for (in message (. branch shared-messages))
+      (return-if true (if (== (. message role) (. AIMessageRole assistant))))
+    )
+    (for (in message (. branch messages))
+      (return-if true (if (== (. message role) (. AIMessageRole assistant))))
+    )
+  )
+  (return false)
 )
 
 (fn-expr + chat-message-compacts _

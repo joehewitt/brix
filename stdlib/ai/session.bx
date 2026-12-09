@@ -55,6 +55,8 @@
   (prop + brand (? String))
   (prop + tool-accesses (list AIAccess))
   (prop + asking (? AIAccess) (= (call first (in each #tool-accesses (when (. each #is-asking))))))
+  (prop + account-accesses (list AIAccess))
+  (prop + is-connected Bool (= (if-expr (> (. #account-accesses length) 0) (!= (call first (in each #account-accesses (when (and (. each #is-enabled) (. each #is-granted))))) null) (?? (?. #access #is-granted) true))))
   (prop + gate (? AITurnGate))
   (fn-do + This _
     (param id _)
@@ -67,10 +69,20 @@
     (param access (? AIAccess) (= null))
     (param brand (? String) (= null))
     (param tool-accesses (list AIAccess) (= (call (of List AIAccess))))
+    (param account-accesses (list AIAccess) (= (call (of List AIAccess))))
   )
   (subscribe-for (on update (. provider quota-updated))
     (if access
       (call (. access note-quota) update)
+    )
+  )
+  (fn-do + follow-accounts _
+    (param changes AIAccountChanges)
+    (param read-accounts (fn-type (list AIAccess)))
+    (param read-tools (fn-type (list AIAccess)))
+    (for (on _ (. changes changed))
+      (= account-accesses (call read-accounts))
+      (= tool-accesses (call read-tools))
     )
   )
   (fn-do + check-choice _ (?! AIError)
@@ -133,6 +145,9 @@
   (fn-expr + model String :get
     (?? (. chat choice model) (. service model))
   )
+  (fn-expr + account-id (? String) :get
+    (. chat account-id)
+  )
   (fn-do + is-working Bool
     (return-if true (if is-busy))
     (blank)
@@ -172,6 +187,7 @@
     (blank)
     (if (!= (. chosen id) (. service id))
       (= (. chat choice) (call AIModelChoice))
+      (= (. chat account-id) null)
     )
     (= service chosen)
   )
@@ -212,6 +228,12 @@
     (blank)
     (= (. chat persona) persona)
     (= (. chat persona-id) persona-id)
+  )
+  (fn-do + choose-account _ (?! AIError)
+    (param account-id (? String))
+    (throw (call AIError (. AIErrorKind invalid-request) "A chat keeps the account it began with") (if (not is-empty)))
+    (blank)
+    (= (. chat account-id) (only-if account-id (if (and account-id (> (. account-id length) 0)))))
   )
   (fn-do + session AIChatSession (?! AIError)
     (param branch-id String)
@@ -324,6 +346,20 @@
     (let branch (call chat-branch chat branch-id))
     (return-if false (if (not branch)))
     (blank)
+    (let had-assistant (call chat-has-assistant-reply chat))
+    (let pinned (. chat account-id))
+    (let chosen
+      (if-expr pinned
+        (call (. service provider resolve-account) pinned)
+        (if-expr had-assistant
+          (call (. service provider default-account))
+          (call (. service provider resolve-account) null)
+        )
+      )
+    )
+    (if chosen
+      (= (. chat account-id) chosen)
+    )
     (let asked false)
     (for (in message (. branch messages))
       (if (and (== (. message role) (. AIMessageRole user)) (not (call chat-message-is-internal message)))
@@ -341,6 +377,7 @@
     (return-if (if (or is-closed (not namer) (. chat title) (not (. prompt length)) (not (call awaits-name branch-id)))))
     (blank)
     (let request (call ai-chat-naming-request namer prompt))
+    (= (. request account-id) (. chat account-id))
     (= naming-task
       (do-new
         (call named namer request prompt)
@@ -483,6 +520,12 @@
   (fn-expr + is-loaded _ :get
     (. document is-loaded)
   )
+  (fn-expr + account-id (? String) :get
+    (. document chat account-id)
+  )
+  (fn-expr + active-provider AIProvider :get
+    (call (. service provider account-provider) (. chat account-id))
+  )
   (fn-do + keep _
     (call (. document keep))
   )
@@ -551,8 +594,11 @@
     )
   )
   (fn-do + stop-all _ (?! AIError)
-    (call (. service provider stop-work) (call List (call flat-map (*> messages (. each parts)))))
+    (call (. active-provider stop-work) (call List (call flat-map (*> messages (. each parts)))))
     (call stop)
+  )
+  (fn-do + subagents (list AISubagent) (?! Error)
+    (return (call (. active-provider subagents) (call List (call flat-map (*> messages (. each parts))))))
   )
   (fn-do + close _
     (return-if (if is-closed))
@@ -596,6 +642,20 @@
     (throw (call AIError (. AIErrorKind invalid-request) "This chat was closed") (if (or is-closed (. document is-closed))))
     (throw (call AIError (. AIErrorKind invalid-request) "A reply is already in progress") (if is-busy))
     (blank)
+    (let had-assistant (call chat-has-assistant-reply chat))
+    (let pinned (. chat account-id))
+    (let chosen
+      (if-expr pinned
+        (call (. service provider resolve-account) pinned)
+        (if-expr had-assistant
+          (call (. service provider default-account))
+          (call (. service provider resolve-account) null)
+        )
+      )
+    )
+    (if chosen
+      (= (. chat account-id) chosen)
+    )
     (let asked
       (call AIChatMessage
         (block
@@ -622,6 +682,7 @@
     (= (. request choice) (. chat choice))
     (= (. request forks) (?? (?. branch forks) false))
     (= (. request chat-id) id)
+    (= (. request account-id) (. chat account-id))
     (if (and setup (. setup disables-tools))
       (= (. request tool-choice) (. AIToolChoice none))
     )
@@ -639,7 +700,7 @@
     (return-if (if (or (!= (. last role) (. AIMessageRole assistant)) (== (. last finish-reason) null))))
     (blank)
     (let merged
-      (call (. service provider caught-up) (. last parts)
+      (call (. active-provider caught-up) (. last parts)
         (block
           (on-error Error
             (return)
@@ -1147,7 +1208,7 @@
     (+= steered 1)
     (let part-id (str ai-steer-part ":" steered))
     (call apply-event (call AIPartBeginEvent (call ai-steer-part-of part-id (call AISteer prompt (. AISteerStatus sending) sender))))
-    (call (. service provider steer) history text part-id
+    (call (. active-provider steer) history text part-id
       (block
         (on-error (: failure AIError)
           (call withdraw-steer part-id)
@@ -1215,6 +1276,20 @@
     )
   )
   (fn-do _ listen _
+    (let had-assistant (call chat-has-assistant-reply chat))
+    (let pinned (. chat account-id))
+    (let chosen
+      (if-expr pinned
+        (call (. service provider resolve-account) pinned)
+        (if-expr had-assistant
+          (call (. service provider default-account))
+          (call (. service provider resolve-account) null)
+        )
+      )
+    )
+    (if chosen
+      (= (. chat account-id) chosen)
+    )
     (let asked follows)
     (= is-heard false)
     (catch (call hear))
@@ -1239,7 +1314,7 @@
   )
   (fn-do _ stream-follow-up _ (?! AIError)
     (param parts (list AIMessagePart))
-    (for (in event (call (. service provider follow-up) parts))
+    (for (in event (call (. active-provider follow-up) parts))
       (if (not is-heard)
         (= is-heard true)
         (= hearing (call begin-follow-up))
@@ -1368,6 +1443,20 @@
   (fn-do _ add-turn-context _
     (param messages (list AIMessage))
     (param context String)
+    (let had-assistant (call chat-has-assistant-reply chat))
+    (let pinned (. chat account-id))
+    (let chosen
+      (if-expr pinned
+        (call (. service provider resolve-account) pinned)
+        (if-expr had-assistant
+          (call (. service provider default-account))
+          (call (. service provider resolve-account) null)
+        )
+      )
+    )
+    (if chosen
+      (= (. chat account-id) chosen)
+    )
     (let asked (call (. messages pop)))
     (let parts (call (of List AIMessagePart)))
     (+= parts (call AITextPart "turn-context" (str context "\n\n")))
