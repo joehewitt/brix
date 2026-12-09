@@ -41,6 +41,22 @@
 
 ```brix
 (main
+  (=> (item) :do (print))
+)
+```
+
+```output
+<Function names="(closure)" access="private-access" imperative="true">
+    <ArgumentDecl>
+        <TypeCapture>
+            <Id name="item"/>
+        </TypeCapture>
+    </ArgumentDecl>
+</Function>
+```
+
+```brix
+(main
   (=> () result)
 )
 ```
