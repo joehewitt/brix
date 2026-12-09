@@ -52,12 +52,22 @@
     (list
       (call ChatUsageNote "Cache read" "60.1k · 73% hit")
       (call ChatUsageNote "Cache write" "2.3k")
-      (call ChatUsageNote "Compacted 2×")
     )
     (call chat-usage-notes (call cached-usage))
   )
   (tuple (list (call ChatUsageNote "Cache read" "12k")) (call chat-usage-notes (call AIContextUsage (:used-tokens 0) (:cache-read-tokens 12000))))
   (tuple 0 (. (call chat-usage-notes (call mid-usage)) length))
+  (header (call test "Context Compaction Footer"))
+  (tuple "Compacted 2×" (call chat-usage-compaction-text (. (call cached-usage) compactions)))
+  (tuple "Not compacted yet" (call chat-usage-compaction-text 0))
+  (tuple "Auto-compact on" (call chat-usage-autocompact-text true))
+  (tuple "Auto-compact off" (call chat-usage-autocompact-text false))
+  (tuple "" (call chat-usage-autocompact-text null))
+  (header (call test "Compaction Divider Text"))
+  (tuple "Context compacted · Auto · 142k → 18k" (call chat-compaction-divider-text (call auto-compaction)))
+  (tuple "Manual · from 96k" (call chat-compaction-summary-text (call AICompaction (:trigger (. AICompactionTrigger manual)) (:pre-tokens 96400))))
+  (tuple "Context compacted" (call chat-compaction-divider-text (call AICompaction)))
+  (tuple "" (call chat-compaction-trigger-text (. AICompactionTrigger unknown)))
   (header (call test "Context Slice Inks"))
   (tuple 0 (call chat-usage-ink-index (. AIContextSliceKind system)))
   (tuple 3 (call chat-usage-ink-index (. AIContextSliceKind user)))
@@ -79,6 +89,10 @@
 
 (fn-expr _ unknown-usage AIContextUsage
   (call AIContextUsage (:used-tokens 47512))
+)
+
+(fn-expr _ auto-compaction AICompaction
+  (call AICompaction (:id "m1:c1") (:trigger (. AICompactionTrigger auto)) (:pre-tokens 142300) (:post-tokens 18200))
 )
 
 (fn-expr _ cached-usage AIContextUsage

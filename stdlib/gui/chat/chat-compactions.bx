@@ -1,0 +1,87 @@
+(import ./chat-theme)
+(import ./chat-usage)
+(import /ai)
+(import /gui)
+(import /gui/icons/lucide/fold-vertical)
+
+(type + ChatCompactionDivider (is Box)
+  (prop + compaction AICompaction)
+  (prop + is-openable _ (= false))
+  (event + chosen String)
+  (content
+    (<> This (• flex-row) (• items-center) (• mt 2) (• mb 10)
+      (= gap 8)
+      (<> Box (• chat-compaction-line) (• flex 1))
+      (<> Box (id: body) (• chat-notice) (• chat-notice-clickable (if: #is-openable)) (• flex-row) (• items-center) (• shrink 1) (• min-w 0)
+        (= gap 6)
+        (<> LucideFoldVertical (• w 12) (• h 12) (• shrink 0))
+        (<> Label (• chat-compaction-text)
+          (= text (call chat-compaction-divider-text #compaction))
+        )
+        (if #is-openable
+          (<> Tooltip (text: "Show Compactions"))
+        )
+      )
+      (<> Box (• chat-compaction-line) (• flex 1))
+    )
+  )
+  (subscribe-for (on event (. body click))
+    (if is-openable
+      (<- chosen (. compaction id))
+      (call (. event cancel))
+    )
+  )
+)
+
+(fn-expr + chat-compaction-trigger-text String
+  (param trigger AICompactionTrigger)
+  (match trigger
+    (case (. AICompactionTrigger auto)
+      "Auto"
+    )
+    (case (. AICompactionTrigger manual)
+      "Manual"
+    )
+    (case (. AICompactionTrigger unknown)
+      ""
+    )
+  )
+)
+
+(fn-do + chat-compaction-tokens-text String
+  (param compaction AICompaction)
+  (let pre (. compaction pre-tokens))
+  (let post (. compaction post-tokens))
+  (if (and pre post)
+    (return (str (call chat-usage-tokens-text pre true) " → " (call chat-usage-tokens-text post true)))
+  )
+  (if pre
+    (return (str "from " (call chat-usage-tokens-text pre true)))
+  )
+  (if post
+    (return (str "to " (call chat-usage-tokens-text post true)))
+  )
+  (return "")
+)
+
+(fn-do + chat-compaction-summary-text String
+  (param compaction AICompaction)
+  (let parts (call (of List String)))
+  (let trigger (call chat-compaction-trigger-text (. compaction trigger)))
+  (if (> (. trigger length) 0)
+    (+= parts trigger)
+  )
+  (let tokens (call chat-compaction-tokens-text compaction))
+  (if (> (. tokens length) 0)
+    (+= parts tokens)
+  )
+  (return (call (. " · " join) parts))
+)
+
+(fn-expr + chat-compaction-divider-text String
+  (param compaction AICompaction)
+  (if-expr (> (. detail length) 0) (str "Context compacted · " detail) "Context compacted")
+  (where
+    (lazy detail (call chat-compaction-summary-text compaction))
+  )
+)
