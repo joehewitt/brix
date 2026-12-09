@@ -51,7 +51,7 @@
   (prop + thinking-display (? String))
   (prop + toolkits (list AIToolkit))
   (prop + autocompact Bool)
-  (prop + autocompact-percent (? Int))
+  (prop + autocompact-percent (? Size))
   (blank)
   (prop _ links _ (= (call (of CLILinks ClaudeLink))))
   (fn-do + This _
@@ -69,7 +69,7 @@
     (param thinking-display (? String) (= null))
     (param toolkits _ (= (call (of List AIToolkit))))
     (param autocompact _ (= true))
-    (param autocompact-percent (? Int) (= null))
+    (param autocompact-percent (? Size) (= null))
     (call super)
   )
   (fn-expr + running Size :get
@@ -101,6 +101,12 @@
   )
   (fn-expr + default-autocompact Bool
     autocompact
+  )
+  (fn-expr + supports-autocompact-threshold Bool
+    true
+  )
+  (fn-expr + default-autocompact-percent (? Size)
+    (call ai-valid-autocompact-percent autocompact-percent)
   )
   (fn-do + account (? AIAccount) (?! AIError)
     (throw (call AIError (. AIErrorKind unknown) (str "Claude Code did not report its account: " failure)) (on-error (: failure Error)))
@@ -307,6 +313,7 @@
     (let plan (call claude-resume request))
     (let hosted-sig (if-expr has-hosted (call ai-toolkits-signature used-toolkits request) ""))
     (let effective-autocompact (?? (. request autocompact) autocompact))
+    (let effective-autocompact-percent (call ai-valid-autocompact-percent (?? (. request autocompact-percent) autocompact-percent)))
     (let settings
       (str
         (call (. "\n" join)
@@ -331,7 +338,7 @@
         )
         (if-expr (> (. hosted-sig length) 0) (str "\n" hosted-sig) "")
         (if-expr (not effective-autocompact) "\nautocompact=0" "")
-        (if-expr (and effective-autocompact (!= autocompact-percent null) (>= autocompact-percent 1) (<= autocompact-percent 100)) (str "\nautocompact-pct=" autocompact-percent) "")
+        (if-expr (and effective-autocompact (!= effective-autocompact-percent null)) (str "\nautocompact-pct=" effective-autocompact-percent) "")
       )
     )
     (let live (call reusable plan settings))
@@ -390,7 +397,7 @@
         )
       )
     )
-    (let variables (call claude-environment base has-task-tools no-tools effective-autocompact autocompact-percent))
+    (let variables (call claude-environment base has-task-tools no-tools effective-autocompact effective-autocompact-percent))
     (let process (call cli-process "Claude Code" program arguments working-directory variables))
     (let basis (only-if (call claude-marks-basis raw-merges) (if raw-merges)))
     (let host (only-if (call ClaudeToolHost used-toolkits) (if has-hosted)))
@@ -792,14 +799,14 @@
   (param has-task-tools Bool (= false))
   (param no-tools Bool (= false))
   (param autocompact Bool (= true))
-  (param autocompact-percent (? Int) (= null))
+  (param autocompact-percent (? Size) (= null))
   (let variables (call cli-environment base claude-scrubs-variable))
   (if (and has-task-tools (not no-tools))
     (= ([] variables "CLAUDE_CODE_ENABLE_TODO_TOOLS") "1")
   )
   (if (not autocompact)
     (= ([] variables "DISABLE_AUTO_COMPACT") "1")
-    (else-if (and (!= autocompact-percent null) (>= autocompact-percent 1) (<= autocompact-percent 100))
+    (else-if (and (!= autocompact-percent null) (>= autocompact-percent ai-autocompact-percent-min) (<= autocompact-percent ai-autocompact-percent-max))
       (= ([] variables "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE") (str autocompact-percent))
     )
   )

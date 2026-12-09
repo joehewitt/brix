@@ -14,6 +14,8 @@
 (import /data)
 (import /data/json)
 (import /data/jsonl)
+(import /data/jsonrpc)
+(import /data/sqlite)
 (import /math)
 (import /os/fake-process)
 (import /os/file)
@@ -37,6 +39,7 @@
   (= cases (call (. cases then) "Claude Compaction Stream And History" claude-compaction-tests))
   (= cases (call (. cases then) "Claude Provider Compaction Backfill And Autocompact" claude-provider-compaction-tests))
   (= cases (call (. cases then) "Codex Compaction Decoding And Config" codex-compaction-tests))
+  (= cases (call (. cases then) "Codex Threshold Scaling And Link Reuse" codex-threshold-tests))
   (= cases (call (. cases then) "Antigravity Compaction Decoding" antigravity-compaction-tests))
   (= cases (call (. cases then) "Session Compactions Ordering Reactive And Archive" session-compactions-tests))
   (= cases (call (. cases then) "Autocompact Capabilities And Settings" autocompact-settings-tests))
@@ -321,6 +324,27 @@
   (call (. t expect) "toggling autocompact mid-chat starts fresh process with DISABLE_AUTO_COMPACT=1" "disable=1 pct=unset resumed=yes" (call ai-parts-text (. ([] (. reuse-session messages) 5) parts)))
   (call (. reuse-session stop-all))
   (call await-claude-idle claude)
+  (blank)
+  (let pct-session (call AIChatSession (call AIChat "pct-reuse-chat") service))
+  (call (. pct-session choose-autocompact-percent) 70)
+  (call (. pct-session ask) "keep-alive")
+  (call (. t expect) "pct session background task keeps Claude process alive" 1 (. claude running))
+  (call (. pct-session ask) "env-check")
+  (call (. t expect) "unchanged request.autocompact-percent reuses live Claude process with PCT override" "disable=unset pct=70 resumed=no" (call ai-parts-text (. ([] (. pct-session messages) 3) parts)))
+  (call (. pct-session choose-autocompact-percent) 85)
+  (call (. pct-session ask) "env-check")
+  (call (. t expect) "changing autocompact-percent mid-chat restarts Claude process with new PCT override" "disable=unset pct=85 resumed=yes" (call ai-parts-text (. ([] (. pct-session messages) 5) parts)))
+  (call (. pct-session choose-autocompact) false)
+  (call (. pct-session ask) "env-check")
+  (call (. t expect) "disabling autocompact suppresses per-chat PCT override" "disable=1 pct=unset resumed=yes" (call ai-parts-text (. ([] (. pct-session messages) 7) parts)))
+  (call (. pct-session choose-autocompact) true)
+  (call (. pct-session ask) "env-check")
+  (call (. t expect) "re-enabling autocompact restores per-chat PCT override" "disable=unset pct=85 resumed=yes" (call ai-parts-text (. ([] (. pct-session messages) 9) parts)))
+  (call (. pct-session choose-autocompact-percent) null)
+  (call (. pct-session ask) "env-check")
+  (call (. t expect) "resetting autocompact-percent to null clears PCT override" "disable=unset pct=unset resumed=yes" (call ai-parts-text (. ([] (. pct-session messages) 11) parts)))
+  (call (. pct-session stop-all))
+  (call await-claude-idle claude)
   (return t)
 )
 
@@ -355,6 +379,147 @@
   (call (. t expect) "codex-config-arguments omits token limit when zero" 0 (. zero-limit length))
   (let with-limit (call codex-config-arguments (call (of List CLIMCPServer)) 120000))
   (call (. t expect) "codex-config-arguments emits -c flag and limit" "-c|model_auto_compact_token_limit=120000" (call (. "|" join) with-limit))
+  (return t)
+)
+
+(fn-do _ codex-threshold-tests TestCase (?! Error) (with process (call FakeProcess fake-codex-threshold))
+  (param t TestCase)
+  (call (. t check) "ai-valid-autocompact-percent rejects null" (== (call ai-valid-autocompact-percent null) null))
+  (call (. t check) "ai-valid-autocompact-percent rejects zero" (== (call ai-valid-autocompact-percent 0) null))
+  (call (. t check) "ai-valid-autocompact-percent rejects negative" (== (call ai-valid-autocompact-percent -5) null))
+  (call (. t check) "ai-valid-autocompact-percent rejects over 100" (== (call ai-valid-autocompact-percent 101) null))
+  (call (. t expect) "ai-valid-autocompact-percent accepts 1" 1 (!! (call ai-valid-autocompact-percent 1)))
+  (call (. t expect) "ai-valid-autocompact-percent accepts 100" 100 (!! (call ai-valid-autocompact-percent 100)))
+  (blank)
+  (call (. t expect) "token limit scales for 400k window at 75%" 300000 (!! (call ai-autocompact-token-limit 400000 75)))
+  (call (. t expect) "token limit scales for 258.4k wire window at 75%" 193800 (!! (call ai-autocompact-token-limit 258400 75)))
+  (call (. t expect) "token limit scales for 200k window at 50%" 100000 (!! (call ai-autocompact-token-limit 200000 50)))
+  (call (. t expect) "token limit scales for 128k window at 80%" 102400 (!! (call ai-autocompact-token-limit 128000 80)))
+  (call (. t expect) "token limit scales for 1M window at 85%" 850000 (!! (call ai-autocompact-token-limit 1000000 85)))
+  (call (. t expect) "token limit at 100% equals full window" 128000 (!! (call ai-autocompact-token-limit 128000 100)))
+  (call (. t expect) "token limit clamps minimum to 1 token for tiny window" 1 (!! (call ai-autocompact-token-limit 50 1)))
+  (call (. t check) "token limit returns null for null window" (== (call ai-autocompact-token-limit null 75) null))
+  (call (. t check) "token limit returns null for zero window" (== (call ai-autocompact-token-limit 0 75) null))
+  (call (. t check) "token limit returns null for invalid percent" (== (call ai-autocompact-token-limit 400000 0) null))
+  (blank)
+  (let base-req (call AIRequest "gpt-6.2-sol" (list (call AIMessage (. AIMessageRole user) "hi"))))
+  (= (. base-req autocompact-percent) 72)
+  (= (. base-req context-window) 256000)
+  (let copied-req (call (. base-req with-messages) (list (call AIMessage (. AIMessageRole user) "next"))))
+  (call (. t expect) "AIRequest.with-messages preserves autocompact-percent" 72 (!! (. copied-req autocompact-percent)))
+  (call (. t expect) "AIRequest.with-messages preserves context-window" 256000 (!! (. copied-req context-window)))
+  (blank)
+  (let codex (call Codex))
+  (= (. codex executable) "/fake/bin/codex")
+  (let req-400k (call AIRequest "gpt-6.2-sol"))
+  (= (. req-400k autocompact-percent) 75)
+  (call (. t expect) "Codex computes limit from static 400k catalog model" 300000 (!! (call (. codex effective-auto-compact-limit) req-400k)))
+  (let req-128k (call AIRequest "custom-small"))
+  (= (. req-128k context-window) 128000)
+  (= (. req-128k autocompact-percent) 80)
+  (call (. t expect) "Codex computes limit from smaller 128k window" 102400 (!! (call (. codex effective-auto-compact-limit) req-128k)))
+  (let req-1m (call AIRequest "custom-large"))
+  (= (. req-1m context-window) 1000000)
+  (= (. req-1m autocompact-percent) 60)
+  (call (. t expect) "Codex computes limit from 1M window" 600000 (!! (call (. codex effective-auto-compact-limit) req-1m)))
+  (let req-unknown (call AIRequest "unknown-model"))
+  (= (. req-unknown autocompact-percent) 75)
+  (call (. t check) "Codex falls back cleanly to null when window is unknown" (== (call (. codex effective-auto-compact-limit) req-unknown) null))
+  (let req-bad (call AIRequest "gpt-6.2-sol"))
+  (= (. req-bad autocompact-percent) 150)
+  (call (. t check) "Codex ignores out-of-range request autocompact-percent" (== (call (. codex effective-auto-compact-limit) req-bad) null))
+  (blank)
+  (let service (call AIChatService "codex" "Codex" codex "gpt-6.2-sol"))
+  (let session (call AIChatSession (call AIChat "codex-pct-chat") service))
+  (call (. session choose-autocompact-percent) 75)
+  (call (. session ask) "wire-258400")
+  (call await-codex-idle codex)
+  (call (. t expect) "Codex Turn 1 uses catalog 400k * 75% = 300000" "limit=300000 mode=start" (call ai-parts-text (. ([] (. session messages) 1) parts)))
+  (call (. t expect) "Codex Turn 1 records dynamic wire window 258400" 258400 (!! (. session context-usage context-window)))
+  (call (. session ask) "wire-258400")
+  (call await-codex-idle codex)
+  (call (. t expect) "Codex Turn 2 rescales to dynamic 258400 * 75% = 193800 on resume" "limit=193800 mode=resume" (call ai-parts-text (. ([] (. session messages) 3) parts)))
+  (call (. session choose-autocompact-percent) 50)
+  (call (. session ask) "wire-258400")
+  (call await-codex-idle codex)
+  (call (. t expect) "Codex Turn 3 applies mid-chat slider change 258400 * 50% = 129200" "limit=129200 mode=resume" (call ai-parts-text (. ([] (. session messages) 5) parts)))
+  (call (. session choose-autocompact-percent) null)
+  (call (. session ask) "wire-258400")
+  (call await-codex-idle codex)
+  (call (. t expect) "Codex Turn 4 omits limit flag after reset to provider default" "limit=unset mode=resume" (call ai-parts-text (. ([] (. session messages) 7) parts)))
+  (blank)
+  (let unknown-service (call AIChatService "codex-unknown" "Codex" codex "mystery-model"))
+  (let unknown-session (call AIChatSession (call AIChat "codex-unknown-chat") unknown-service))
+  (call (. unknown-session choose-autocompact-percent) 75)
+  (call (. unknown-session ask) "wire-128000")
+  (call await-codex-idle codex)
+  (call (. t expect) "Codex unknown model omits limit cleanly before wire window is known" "limit=unset mode=start" (call ai-parts-text (. ([] (. unknown-session messages) 1) parts)))
+  (call (. unknown-session ask) "wire-128000")
+  (call await-codex-idle codex)
+  (call (. t expect) "Codex unknown model applies 128000 * 75% = 96000 once wire window arrives" "limit=96000 mode=resume" (call ai-parts-text (. ([] (. unknown-session messages) 3) parts)))
+  (blank)
+  (let live-codex (call Codex))
+  (= (. live-codex executable) "/fake/bin/codex")
+  (let reuse-req1 (call AIRequest "gpt-6.2-sol" (list (call AIMessage (. AIMessageRole user) "slow-turn"))))
+  (= (. reuse-req1 autocompact-percent) 75)
+  (let thread-id-box (call (of SyncBufferedChannel String)))
+  (let first-text (call (of SyncBufferedChannel String)))
+  (let first-task
+    (do-new
+      (let assembled (call AIReply))
+      (let sent-id false)
+      (for (in event (call (. live-codex stream) reuse-req1))
+        (call (. assembled apply) event)
+        (if (not sent-id)
+          (let tid (call codex-parts-thread (. assembled parts)))
+          (if tid
+            (= sent-id true)
+            (<- thread-id-box tid)
+          )
+        )
+      )
+      (<- first-text (call ai-parts-text (. assembled parts)))
+    )
+  )
+  (let live-thread (!! (<- thread-id-box)))
+  (let mark-msg (call AIMessage (. AIMessageRole assistant) (list (as (call codex-mark-part (call CodexMark (call CodexPoint live-thread "turn-1")) "gpt-6.2-sol") AIMessagePart))))
+  (let same-req (call AIRequest "gpt-6.2-sol" (list (call AIMessage (. AIMessageRole user) "slow-turn") mark-msg (call AIMessage (. AIMessageRole user) "quick-same"))))
+  (= (. same-req autocompact-percent) 75)
+  (let same-reply (call complete live-codex same-req))
+  (call (. first-task wait))
+  (let first-out (!! (<- first-text)))
+  (call (. t expect) "Codex live Turn 1 starts with limit=300000" "limit=300000 mode=start turn=1" first-out)
+  (call (. t expect) "Codex unchanged percent reuses live link without spawning new process" "limit=300000 mode=start turn=2" (call ai-response-text same-reply))
+  (call await-codex-idle live-codex)
+  (blank)
+  (let split-thread-box (call (of SyncBufferedChannel String)))
+  (let split-first-text (call (of SyncBufferedChannel String)))
+  (let split-task
+    (do-new
+      (let assembled (call AIReply))
+      (let sent-id false)
+      (for (in event (call (. live-codex stream) reuse-req1))
+        (call (. assembled apply) event)
+        (if (not sent-id)
+          (let tid (call codex-parts-thread (. assembled parts)))
+          (if tid
+            (= sent-id true)
+            (<- split-thread-box tid)
+          )
+        )
+      )
+      (<- split-first-text (call ai-parts-text (. assembled parts)))
+    )
+  )
+  (let split-thread (!! (<- split-thread-box)))
+  (let split-mark (call AIMessage (. AIMessageRole assistant) (list (as (call codex-mark-part (call CodexMark (call CodexPoint split-thread "turn-1")) "gpt-6.2-sol") AIMessagePart))))
+  (let changed-req (call AIRequest "gpt-6.2-sol" (list (call AIMessage (. AIMessageRole user) "slow-turn") split-mark (call AIMessage (. AIMessageRole user) "quick-changed"))))
+  (= (. changed-req autocompact-percent) 60)
+  (let changed-reply (call complete live-codex changed-req))
+  (call (. split-task wait))
+  (let ignored-split (<- split-first-text))
+  (call (. t expect) "Codex changed percent spawns fresh process with limit=240000 instead of reusing old link" "limit=240000 mode=resume turn=1" (call ai-response-text changed-reply))
+  (call await-codex-idle live-codex)
   (return t)
 )
 
@@ -474,15 +639,30 @@
   (call (. t check) "ClaudeCode supports autocompact" (call (. (call ClaudeCode) supports-autocompact)))
   (call (. t check) "ClaudeCode defaults autocompact to true" (call (. (call ClaudeCode) default-autocompact)))
   (call (. t check) "ClaudeCode honors constructor autocompact false" (not (call (. (call ClaudeCode (:autocompact false)) default-autocompact))))
+  (call (. t check) "ClaudeCode supports autocompact threshold" (call (. (call ClaudeCode) supports-autocompact-threshold)))
+  (call (. t check) "ClaudeCode defaults autocompact-percent to null" (== (call (. (call ClaudeCode) default-autocompact-percent)) null))
+  (call (. t expect) "ClaudeCode honors constructor autocompact-percent" 75 (!! (call (. (call ClaudeCode (:autocompact-percent 75)) default-autocompact-percent))))
   (call (. t check) "Codex does not support autocompact" (not (call (. (call Codex) supports-autocompact))))
+  (call (. t check) "Codex supports autocompact threshold" (call (. (call Codex) supports-autocompact-threshold)))
+  (call (. t check) "Codex defaults autocompact-percent to null" (== (call (. (call Codex) default-autocompact-percent)) null))
+  (call (. t expect) "Codex honors constructor autocompact-percent" 80 (!! (call (. (call Codex (:autocompact-percent 80)) default-autocompact-percent))))
   (call (. t check) "Antigravity does not support autocompact" (not (call (. (call Antigravity) supports-autocompact))))
+  (call (. t check) "Antigravity does not support autocompact threshold" (not (call (. (call Antigravity) supports-autocompact-threshold))))
   (call (. t check) "OpenAIResponses does not support autocompact" (not (call (. (call OpenAIResponses "key") supports-autocompact))))
+  (call (. t check) "OpenAIResponses does not support autocompact threshold" (not (call (. (call OpenAIResponses "key") supports-autocompact-threshold))))
   (call (. t check) "base AIProvider does not support autocompact" (not (call (. (call AIProvider) supports-autocompact))))
+  (call (. t check) "base AIProvider does not support autocompact threshold" (not (call (. (call AIProvider) supports-autocompact-threshold))))
   (blank)
-  (let claude-loop (call AIToolLoop (call ClaudeCode) (call (of List AIToolkit))))
-  (let codex-loop (call AIToolLoop (call Codex) (call (of List AIToolkit))))
+  (let claude-loop (call AIToolLoop (call ClaudeCode (:autocompact-percent 70)) (call (of List AIToolkit))))
+  (let codex-loop (call AIToolLoop (call Codex (:autocompact-percent 65)) (call (of List AIToolkit))))
+  (let agy-loop (call AIToolLoop (call Antigravity) (call (of List AIToolkit))))
   (call (. t check) "AIToolLoop delegates supports-autocompact true for Claude" (call (. claude-loop supports-autocompact)))
   (call (. t check) "AIToolLoop delegates supports-autocompact false for Codex" (not (call (. codex-loop supports-autocompact))))
+  (call (. t check) "AIToolLoop delegates supports-autocompact-threshold true for Claude" (call (. claude-loop supports-autocompact-threshold)))
+  (call (. t expect) "AIToolLoop delegates default-autocompact-percent for Claude" 70 (!! (call (. claude-loop default-autocompact-percent))))
+  (call (. t check) "AIToolLoop delegates supports-autocompact-threshold true for Codex" (call (. codex-loop supports-autocompact-threshold)))
+  (call (. t expect) "AIToolLoop delegates default-autocompact-percent for Codex" 65 (!! (call (. codex-loop default-autocompact-percent))))
+  (call (. t check) "AIToolLoop delegates supports-autocompact-threshold false for Antigravity" (not (call (. agy-loop supports-autocompact-threshold))))
   (blank)
   (call (. t check) "claude-scrubs-variable scrubs DISABLE_AUTO_COMPACT" (call claude-scrubs-variable "DISABLE_AUTO_COMPACT"))
   (call (. t check) "claude-scrubs-variable scrubs CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" (call claude-scrubs-variable "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"))
@@ -513,72 +693,254 @@
     (inline (catch (call clean-directory setup-dir)))
   )
   (let accounts (call AIChatAccounts (/ setup-dir "access.db")))
-  (let setup (call AIChatSetup (:autocompact false)))
+  (let setup (call AIChatSetup (:autocompact false) (:autocompact-percent 80)))
   (let built-services (call ai-chat-services accounts setup))
   (let claude-built (call first (in each built-services (when (== (. each brand) "claude")))))
   (let codex-built (call first (in each built-services (when (== (. each brand) "codex")))))
   (let agy-built (call first (in each built-services (when (== (. each brand) "antigravity")))))
+  (let openai-built (call first (in each built-services (when (== (. each brand) "openai")))))
   (call (. t check) "ai-chat-services Claude supports autocompact through multi-account router" (and (!= claude-built null) (. claude-built supports-autocompact)))
   (call (. t check) "AIChatSetup autocompact false propagates to Claude default-autocompact" (and (!= claude-built null) (not (. claude-built default-autocompact))))
+  (call (. t check) "ai-chat-services Claude supports autocompact threshold through multi-account router" (and (!= claude-built null) (. claude-built supports-autocompact-threshold)))
+  (call (. t expect) "AIChatSetup autocompact-percent propagates to Claude default-autocompact-percent" 80 (!! (?. claude-built default-autocompact-percent)))
   (call (. t check) "ai-chat-services Codex does not support autocompact" (and (!= codex-built null) (not (. codex-built supports-autocompact))))
+  (call (. t check) "ai-chat-services Codex supports autocompact threshold through multi-account router" (and (!= codex-built null) (. codex-built supports-autocompact-threshold)))
+  (call (. t expect) "AIChatSetup autocompact-percent propagates to Codex default-autocompact-percent" 80 (!! (?. codex-built default-autocompact-percent)))
   (call (. t check) "ai-chat-services Antigravity does not support autocompact" (and (!= agy-built null) (not (. agy-built supports-autocompact))))
+  (call (. t check) "ai-chat-services Antigravity does not support autocompact threshold" (and (!= agy-built null) (not (. agy-built supports-autocompact-threshold))))
+  (call (. t check) "ai-chat-services OpenAI does not support autocompact threshold" (and (!= openai-built null) (not (. openai-built supports-autocompact-threshold))))
   (blank)
   (let directory (call fresh-temp-directory "autocompact-store"))
   (finally
     (inline (catch (call clean-directory directory)))
   )
-  (let supporting-provider (call AutocompactFakeProvider true true))
-  (let plain-provider (call AutocompactFakeProvider false true))
+  (let supporting-provider (call AutocompactFakeProvider true true true))
+  (let codex-style-provider (call AutocompactFakeProvider false true true))
+  (let plain-provider (call AutocompactFakeProvider false true false))
   (let supporting-service (call AIChatService "claude" "Claude" supporting-provider "claude-opus-5-5"))
-  (let plain-service (call AIChatService "codex" "Codex" plain-provider "gpt-6.2-sol"))
-  (let services (list supporting-service plain-service))
+  (let codex-style-service (call AIChatService "codex" "Codex" codex-style-provider "gpt-6.2-sol"))
+  (let plain-service (call AIChatService "antigravity" "Antigravity" plain-provider "gemini-4-neon"))
+  (let services (list supporting-service codex-style-service plain-service))
   (let store (call AIChatStore services (call AIChatDatabase directory)))
   (let session (. store active))
   (call (. t check) "session supports-autocompact matches supporting service" (. session supports-autocompact))
+  (call (. t check) "session supports-autocompact-threshold matches supporting service" (. session supports-autocompact-threshold))
   (call (. t check) "session autocompact defaults to true" (. session autocompact))
+  (call (. t check) "session autocompact-percent defaults to null" (== (. session autocompact-percent) null))
   (let auto-mirror (call AutocompactMirror (. session document)))
+  (let doc-pct-mirror (call DocumentPercentMirror (. session document)))
+  (let session-pct-mirror (call SessionPercentMirror session))
   (call (. t check) "reactive #autocompact mirror starts true" (. auto-mirror enabled))
+  (call (. t check) "reactive document #autocompact-percent starts null" (== (. doc-pct-mirror percent) null))
+  (call (. t check) "reactive session #autocompact-percent starts null" (== (. session-pct-mirror percent) null))
   (call (. session choose-autocompact) false)
   (call (. t check) "choose-autocompact updates session autocompact to false" (not (. session autocompact)))
   (call (. t check) "choose-autocompact updates reactive #autocompact mirror to false" (not (. auto-mirror enabled)))
+  (call (. session choose-autocompact-percent) 72)
+  (call (. t expect) "choose-autocompact-percent updates session autocompact-percent" 72 (!! (. session autocompact-percent)))
+  (call (. t expect) "choose-autocompact-percent updates reactive document #autocompact-percent" 72 (!! (. doc-pct-mirror percent)))
+  (call (. t expect) "choose-autocompact-percent updates reactive session #autocompact-percent" 72 (!! (. session-pct-mirror percent)))
+  (call (. t check) "choose-autocompact-percent rejects 0" (is (catch (call (. session choose-autocompact-percent) 0)) AIError))
+  (call (. t check) "choose-autocompact-percent rejects negative" (is (catch (call (. session choose-autocompact-percent) -1)) AIError))
+  (call (. t check) "choose-autocompact-percent rejects 101" (is (catch (call (. session choose-autocompact-percent) 101)) AIError))
+  (call (. session choose-autocompact-percent) 1)
+  (call (. t expect) "choose-autocompact-percent accepts 1" 1 (!! (. session autocompact-percent)))
+  (call (. session choose-autocompact-percent) 100)
+  (call (. t expect) "choose-autocompact-percent accepts 100" 100 (!! (. session autocompact-percent)))
+  (call (. session choose-autocompact-percent) null)
+  (call (. t check) "choose-autocompact-percent accepts null reset" (== (. session autocompact-percent) null))
+  (call (. t check) "reactive session #autocompact-percent resets to null" (== (. session-pct-mirror percent) null))
+  (call (. session choose-autocompact-percent) 72)
+  (let fresh-from-pct (call (. store new-session) supporting-service))
+  (call (. t check) "new-session does not reuse empty session with custom autocompact-percent" (!= (. fresh-from-pct id) (. session id)))
+  (call (. store select) session)
   (call (. session document choose) plain-service)
   (call (. t check) "switching to non-supporting service updates supports-autocompact to false" (not (. session supports-autocompact)))
+  (call (. t check) "switching to non-supporting service updates supports-autocompact-threshold to false" (not (. session supports-autocompact-threshold)))
   (call (. t check) "switching service resets chat autocompact to null" (== (. session chat autocompact) null))
+  (call (. t check) "switching service resets chat autocompact-percent to null" (== (. session chat autocompact-percent) null))
+  (call (. t check) "switching service resets reactive session #autocompact-percent to null" (== (. session-pct-mirror percent) null))
   (let unsupported-error (catch (call (. session choose-autocompact) false)))
   (call (. t check) "choose-autocompact throws AIError when provider does not support it" (is unsupported-error AIError))
+  (let unsupported-pct-error (catch (call (. session choose-autocompact-percent) 75)))
+  (call (. t check) "choose-autocompact-percent throws AIError when provider does not support threshold" (is unsupported-pct-error AIError))
   (call (. session document choose) supporting-service)
   (call (. session choose-autocompact) false)
+  (call (. session choose-autocompact-percent) 72)
   (call (. session ask) "Turn with autocompact off")
   (call (. t check) "supporting provider receives request.autocompact false" (== (. supporting-provider last-autocompact) false))
+  (call (. t expect) "supporting provider receives request.autocompact-percent 72" 72 (!! (. supporting-provider last-autocompact-percent)))
   (call (. session choose-autocompact) true)
   (call (. t check) "reactive #autocompact mirror updates back to true" (. auto-mirror enabled))
+  (call (. session choose-autocompact-percent) 85)
   (call (. session ask) "Turn with autocompact back on")
   (call (. t check) "supporting provider receives request.autocompact true after mid-chat toggle" (== (. supporting-provider last-autocompact) true))
+  (call (. t expect) "supporting provider receives updated request.autocompact-percent 85" 85 (!! (. supporting-provider last-autocompact-percent)))
   (call (. session choose-autocompact) false)
+  (call (. session choose-autocompact-percent) 72)
+  (blank)
+  (let last-msg-id (. ([] (. session messages) (- (. session messages length) 1)) id))
+  (let side (call (. session document side-chat) (. session branch-id) last-msg-id))
+  (call (. t expect) "side chat inherits document autocompact-percent" 72 (!! (. side autocompact-percent)))
+  (call (. session choose-autocompact-percent) 68)
+  (call (. t expect) "side chat stays synced when autocompact-percent changes" 68 (!! (. side autocompact-percent)))
+  (call (. session choose-autocompact-percent) 72)
+  (blank)
+  (let codex-session (call (. store new-session) codex-style-service))
+  (call (. t check) "Codex-style service rejects choose-autocompact" (is (catch (call (. codex-session choose-autocompact) false)) AIError))
+  (call (. codex-session choose-autocompact-percent) 65)
+  (call (. codex-session ask) "Codex-style threshold turn")
+  (call (. t check) "Codex-style provider receives request.autocompact null" (== (. codex-style-provider last-autocompact) null))
+  (call (. t expect) "Codex-style provider receives request.autocompact-percent 65" 65 (!! (. codex-style-provider last-autocompact-percent)))
   (blank)
   (let plain-session (call (. store new-session) plain-service))
   (call (. plain-session ask) "Plain turn")
   (call (. t check) "non-supporting provider receives request.autocompact null" (== (. plain-provider last-autocompact) null))
+  (call (. t check) "non-supporting provider receives request.autocompact-percent null" (== (. plain-provider last-autocompact-percent) null))
   (blank)
   (let reopened (call AIChatStore services (call AIChatDatabase directory)))
   (let restored (!! (call session-by-id reopened (. session id))))
   (call (. t check) "unloaded summary preserves saved autocompact false" (not (. restored autocompact)))
+  (call (. t expect) "unloaded summary preserves saved autocompact-percent 72" 72 (!! (. restored autocompact-percent)))
   (call (. reopened select) restored)
   (call (. t check) "loaded session restores persisted autocompact false" (not (. restored autocompact)))
   (call (. t check) "loaded chat restores persisted autocompact false" (== (. restored chat autocompact) false))
+  (call (. t expect) "loaded session restores persisted autocompact-percent 72" 72 (!! (. restored autocompact-percent)))
+  (call (. t expect) "loaded chat restores persisted autocompact-percent 72" 72 (!! (. restored chat autocompact-percent)))
+  (call (. restored choose-autocompact-percent) null)
+  (let reopened-reset (call AIChatStore services (call AIChatDatabase directory)))
+  (let restored-reset (!! (call session-by-id reopened-reset (. session id))))
+  (call (. t check) "resetting autocompact-percent to null persists in summary" (== (. restored-reset autocompact-percent) null))
+  (call (. reopened-reset select) restored-reset)
+  (call (. t check) "resetting autocompact-percent to null persists in loaded chat" (== (. restored-reset chat autocompact-percent) null))
   (call (. restored document close))
   (let closed-error (catch (call (. restored choose-autocompact) true)))
   (call (. t check) "choose-autocompact throws AIError on closed chat" (is closed-error AIError))
+  (let closed-pct-error (catch (call (. restored choose-autocompact-percent) 75)))
+  (call (. t check) "choose-autocompact-percent throws AIError on closed chat" (is closed-pct-error AIError))
+  (blank)
+  (let v12-dir (call fresh-temp-directory "v12-upgrade"))
+  (finally
+    (inline (catch (call clean-directory v12-dir)))
+  )
+  (call (. v12-dir make-directories))
+  (let v12-path (/ v12-dir "chats.db"))
+  (let v12-db (use (call SQLite (str v12-path))))
+  (call (. v12-db execute-script)
+    (paragraph
+      "begin immediate;"
+      "create table chats ("
+      "    id text primary key,"
+      "    listed integer,"
+      "    owner text,"
+      "    service text,"
+      "    title text,"
+      "    root_branch text not null,"
+      "    is_kept integer not null,"
+      "    project text,"
+      "    sent_at integer,"
+      "    replied_at integer,"
+      "    active_at integer,"
+      "    outcome text,"
+      "    seen_at integer,"
+      "    done_at integer,"
+      "    archived_at integer,"
+      "    key integer,"
+      "    model text,"
+      "    effort text,"
+      "    done_kind text,"
+      "    instructions text,"
+      "    persona text,"
+      "    backburner_at integer,"
+      "    speed text,"
+      "    permission text,"
+      "    persona_id text,"
+      "    account_id text,"
+      "    autocompact integer"
+      ") strict;"
+      "create table branches ("
+      "    chat text not null,"
+      "    id text not null,"
+      "    position integer not null,"
+      "    parent text,"
+      "    fork text,"
+      "    title text,"
+      "    forks integer not null,"
+      "    is_collapsed integer not null,"
+      "    prefix text not null,"
+      "    messages text not null,"
+      "    primary key (chat, id)"
+      ") strict, without rowid;"
+      "create table messages ("
+      "    chat text not null,"
+      "    id text not null,"
+      "    role text not null,"
+      "    created_at text not null,"
+      "    model text,"
+      "    finish_reason text,"
+      "    elapsed real,"
+      "    usage text,"
+      "    error text,"
+      "    sender text,"
+      "    primary key (chat, id)"
+      ") strict, without rowid;"
+      "create table parts ("
+      "    chat text not null,"
+      "    message text not null,"
+      "    position integer not null,"
+      "    kind text not null,"
+      "    id text not null,"
+      "    ref text,"
+      "    name text,"
+      "    flags integer not null,"
+      "    text text,"
+      "    data text,"
+      "    media text,"
+      "    signature text,"
+      "    unique (chat, message, position)"
+      ") strict;"
+      "create table search_rows ("
+      "    id integer primary key,"
+      "    chat text not null,"
+      "    message text not null,"
+      "    unique (chat, message)"
+      ") strict;"
+      "create virtual table search using fts5(text, prefix = '1 2 3', tokenize = 'unicode61 remove_diacritics 2');"
+      "insert into chats (id, listed, service, title, root_branch, is_kept, autocompact) values ('v12-chat', 1, 'claude', 'V12 chat', 'root', 0, 0);"
+      "insert into branches (chat, id, position, forks, is_collapsed, prefix, messages) values ('v12-chat', 'root', 0, 0, 0, '[]', '[\"v12-chat:1\"]');"
+      "insert into messages (chat, id, role, created_at) values ('v12-chat', 'v12-chat:1', 'user', '2026-08-21T00:00:00Z');"
+      "insert into parts (chat, message, position, kind, id, flags, text) values ('v12-chat', 'v12-chat:1', 0, 'text', 'v12-chat:1:text', 0, 'Hello from v12');"
+      "pragma user_version = 12;"
+      "commit;"
+    )
+  )
+  (call (. v12-db close))
+  (let v13-store (call AIChatStore services (call AIChatDatabase v12-dir)))
+  (call (. t check) "v12 database opens cleanly after migration" (== (. v13-store error) null))
+  (let v12-migrated (!! (call session-by-id v13-store "v12-chat")))
+  (call (. t check) "v12 migration preserves autocompact false" (not (. v12-migrated autocompact)))
+  (call (. t check) "v12 migration defaults autocompact-percent to null" (== (. v12-migrated autocompact-percent) null))
+  (call (. v13-store select) v12-migrated)
+  (call (. v12-migrated choose-autocompact-percent) 77)
+  (let v13-reopened (call AIChatStore services (call AIChatDatabase v12-dir)))
+  (let v13-checked (!! (call session-by-id v13-reopened "v12-chat")))
+  (call (. t expect) "migrated v13 database persists autocompact-percent" 77 (!! (. v13-checked autocompact-percent)))
   (return t)
 )
 
 (type _ AutocompactFakeProvider (is AIProvider)
   (prop _ supports Bool)
   (prop _ default-on Bool)
+  (prop _ supports-threshold Bool)
+  (prop _ default-pct (? Size))
   (prop + last-autocompact (? Bool) (= null))
+  (prop + last-autocompact-percent (? Size) (= null))
+  (prop + last-context-window (? Size) (= null))
   (fn-do + This _
     (param supports _)
     (param default-on _)
+    (param supports-threshold Bool (= false))
+    (param default-pct (? Size) (= null))
     (call super)
   )
   (fn-expr + supports-autocompact Bool
@@ -587,9 +949,17 @@
   (fn-expr + default-autocompact Bool
     default-on
   )
+  (fn-expr + supports-autocompact-threshold Bool
+    supports-threshold
+  )
+  (fn-expr + default-autocompact-percent (? Size)
+    default-pct
+  )
   (fn-do + stream (stream AIEvent)
     (param request AIRequest)
     (= last-autocompact (. request autocompact))
+    (= last-autocompact-percent (. request autocompact-percent))
+    (= last-context-window (. request context-window))
     (let text (call AITextPart "reply:0" "ok"))
     (yield (call AIPartBeginEvent text))
     (yield (call AIPartEndEvent text))
@@ -610,6 +980,22 @@
   (prop + enabled Bool (= (. #document #autocompact)))
   (fn-do + This _
     (param document _)
+  )
+)
+
+(type _ DocumentPercentMirror
+  (prop + document AIChatDocument)
+  (prop + percent (? Size) (= (. #document #autocompact-percent)))
+  (fn-do + This _
+    (param document _)
+  )
+)
+
+(type _ SessionPercentMirror
+  (prop + session AIChatSession)
+  (prop + percent (? Size) (= (. #session #autocompact-percent)))
+  (fn-do + This _
+    (param session _)
   )
 )
 
@@ -694,6 +1080,89 @@
   (while (and (not (. deadline has-passed)) (. claude running))
     (call (. 1ms wait))
   )
+)
+
+(fn-do _ await-codex-idle _
+  (param codex Codex)
+  (let deadline (call Deadline 5s))
+  (while (and (not (. deadline has-passed)) (. codex running))
+    (call (. 1ms wait))
+  )
+)
+
+(fn-do _ fake-codex-threshold Int (?! Error)
+  (param run FakeProcessRun)
+  (let limit "unset")
+  (let arguments (. run arguments))
+  (for (in index (..< 1 (. arguments length)))
+    (if (== ([] arguments (- index 1)) "-c")
+      (let item ([] arguments index))
+      (if (call (. item starts-with) "model_auto_compact_token_limit=")
+        (= limit ([] item (... 31)))
+      )
+    )
+  )
+  (let thread-id "th-codex-1")
+  (let mode "start")
+  (let turns Size 0)
+  (let scratch (use (call Arena)))
+  (for (in line (~> (. run input) \json-line (with (call JSONParser scratch))))
+    (let message (catch? (call json-rpc-message line false)))
+    (if (= (| (: asked JSONRPCRequest)) message)
+      (match? (. asked method)
+        (case= "initialize"
+          (call (. run say) (str (call (. asked response) (call parse-json "{}"))))
+        )
+        (case= "account/read"
+          (call (. run say) (str (call (. asked response) (call parse-json "{\"account\":{\"type\":\"chatgpt\"}}"))))
+        )
+        (case= "thread/start"
+          (= mode "start")
+          (let params (call json-object (. asked params)))
+          (let model (?? (call json-string (?[] params "model")) "gpt-6.2-sol"))
+          (call (. run say) (str (call (. asked response) (call parse-json (str "{\"thread\":{\"id\":\"" thread-id "\"},\"model\":\"" model "\"}")))))
+        )
+        (case= "thread/resume"
+          (= mode "resume")
+          (let params (call json-object (. asked params)))
+          (= thread-id (?? (call json-string (?[] params "threadId")) thread-id))
+          (let model (?? (call json-string (?[] params "model")) "gpt-6.2-sol"))
+          (call (. run say) (str (call (. asked response) (call parse-json (str "{\"thread\":{\"id\":\"" thread-id "\"},\"model\":\"" model "\"}")))))
+        )
+        (case= "turn/start"
+          (+= turns 1)
+          (let turn-id (str "turn-" turns))
+          (let raw (call to-json (. asked params)))
+          (call (. run say) (str (call (. asked response) (call parse-json (str "{\"turn\":{\"id\":\"" turn-id "\"}}")))))
+          (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"turn/started\",\"params\":{\"threadId\":\"" thread-id "\",\"turn\":{\"id\":\"" turn-id "\"}}}"))
+          (if (call mentions raw "slow-turn")
+            (call (. 40ms wait))
+            (let body (str "limit=" limit " mode=" mode " turn=" turns))
+            (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"item/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"item\":{\"type\":\"agentMessage\",\"id\":\"msg-" turns "\",\"text\":\"" body "\"}}}"))
+            (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"turn/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"turn\":{\"id\":\"" turn-id "\",\"status\":\"completed\"}}}"))
+            (else-if (or (call mentions raw "quick-same") (call mentions raw "quick-changed"))
+              (let body (str "limit=" limit " mode=" mode " turn=" turns))
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"item/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"item\":{\"type\":\"agentMessage\",\"id\":\"msg-" turns "\",\"text\":\"" body "\"}}}"))
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"turn/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"turn\":{\"id\":\"" turn-id "\",\"status\":\"completed\"}}}"))
+            )
+            (else-if (call mentions raw "wire-258400")
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"" thread-id "\",\"tokenUsage\":{\"modelContextWindow\":258400,\"last\":{\"inputTokens\":1000,\"outputTokens\":50,\"totalTokens\":1050}}}}"))
+              (let body (str "limit=" limit " mode=" mode))
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"item/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"item\":{\"type\":\"agentMessage\",\"id\":\"msg-" turns "\",\"text\":\"" body "\"}}}"))
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"turn/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"turn\":{\"id\":\"" turn-id "\",\"status\":\"completed\"}}}"))
+            )
+            (else-if (call mentions raw "wire-128000")
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"" thread-id "\",\"tokenUsage\":{\"modelContextWindow\":128000,\"last\":{\"inputTokens\":800,\"outputTokens\":40,\"totalTokens\":840}}}}"))
+              (let body (str "limit=" limit " mode=" mode))
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"item/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"item\":{\"type\":\"agentMessage\",\"id\":\"msg-" turns "\",\"text\":\"" body "\"}}}"))
+              (call (. run say) (str "{\"jsonrpc\":\"2.0\",\"method\":\"turn/completed\",\"params\":{\"threadId\":\"" thread-id "\",\"turn\":{\"id\":\"" turn-id "\",\"status\":\"completed\"}}}"))
+            )
+          )
+        )
+      )
+    )
+  )
+  (return 0)
 )
 
 (fn-do _ apply-events _ (?! AIError)

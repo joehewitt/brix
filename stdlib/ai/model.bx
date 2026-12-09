@@ -915,6 +915,23 @@
   (prop + context-window (? Size) (= null))
 )
 
+(prop + ai-autocompact-percent-min Size (= 1))
+(prop + ai-autocompact-percent-max Size (= 100))
+
+(fn-expr + ai-valid-autocompact-percent (? Size)
+  (param percent (? Size))
+  (only-if percent (if (and (!= percent null) (>= percent ai-autocompact-percent-min) (<= percent ai-autocompact-percent-max))))
+)
+
+(fn-do + ai-autocompact-token-limit (? Size)
+  (param context-window (? Size))
+  (param percent (? Size))
+  (let valid (call ai-valid-autocompact-percent percent))
+  (return-if null (if (or (== valid null) (== context-window null) (<= context-window 0))))
+  (let tokens (/ (* context-window valid) 100))
+  (return (if-expr (> tokens 1) tokens 1))
+)
+
 (type + AIRequest
   (prop + model String)
   (prop + choice _ (= (call AIModelChoice)))
@@ -932,6 +949,8 @@
   (prop + chat-id (? String))
   (prop + account-id (? String) (= null))
   (prop + autocompact (? Bool) (= null))
+  (prop + autocompact-percent (? Size) (= null))
+  (prop + context-window (? Size) (= null))
   (fn-do + This _
     (param model _)
     (param messages (list AIMessage) (= (call (of List AIMessage))))
@@ -954,6 +973,8 @@
     (= (. made chat-id) chat-id)
     (= (. made account-id) account-id)
     (= (. made autocompact) autocompact)
+    (= (. made autocompact-percent) autocompact-percent)
+    (= (. made context-window) context-window)
     (return made)
   )
 )
@@ -1294,6 +1315,12 @@
   )
   (fn-expr + default-autocompact Bool
     true
+  )
+  (fn-expr + supports-autocompact-threshold Bool
+    false
+  )
+  (fn-expr + default-autocompact-percent (? Size)
+    null
   )
   (fn-do + account (? AIAccount) (?! AIError)
     (return null)
