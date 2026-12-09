@@ -260,6 +260,7 @@
   (prop + streams (of Table IRStream))
   (prop + notes (of Table IRNote))
   (prop _ depended IdMap)
+  (prop _ borrowed-dependencies Bool)
   (prop _ arena Arena)
   (fn-do + This _
     (param arena Arena)
@@ -291,6 +292,13 @@
     (= streams (call (of Table IRStream) arena 4))
     (= notes (call (of Table IRNote) arena 2))
     (= depended (call IdMap))
+    (= borrowed-dependencies false)
+  )
+  (fn-do + borrow-dependencies _
+    (param source (of Table IRDependency))
+    (= dependencies source)
+    (= depended (call IdMap))
+    (= borrowed-dependencies true)
   )
   (fn-do + reserve-block IRBlockId
     ; A block to jump to, before its rows exist.
@@ -465,9 +473,14 @@
     (param kind CalleeKind)
     (param symbol U32)
     (param flags U32)
-    ; Lists something the function relies on, once for each kind it is relied on as. `depended`
-    ; holds the kinds each symbol is listed under, so a function of many callees does not read
-    ; its list again for each call.
+    (if borrowed-dependencies
+      (= borrowed-dependencies false)
+      (let previous dependencies)
+      (= dependencies (call (of Table IRDependency) arena (+ (. previous length) 4)))
+      (for (in row previous)
+        (call depend (. row kind) (. row symbol) (. row flags))
+      )
+    )
     (let listed (call (. depended get) symbol))
     (let bit (/lshift/ 1u32 (as kind U32)))
     (if (and (!= listed no-id) (!= (/and/ listed bit) 0))
