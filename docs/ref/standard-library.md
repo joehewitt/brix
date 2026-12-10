@@ -279,9 +279,11 @@ says: hovered, pressed, on, or, for a menu button, open. `gui-toolbar-divider-sp
 `gui-toolbar-divider-width` and `gui-toolbar-divider-height` size it. `ButtonGroup`, its base, does
 the tracking: it gives each of its buttons after the first `has-divider` and `is-beside-lit`, for a
 style sheet to draw dividers from in other groups.
-`ToolbarSplitButton` is a divided group of a primary button and a round chevron that opens a menu.
-It takes the primary's `title` and `action`, and slots for the primary's `leading` content, `tip`
-and `actions` (its tooltip and context menu) and for the chevron's `menu` and `menu-tip`.
+`ToolbarSplitButton` is a group of a primary button and a round chevron that opens a menu, with no
+divider between them. Both fill the group's height, `gui-toolbar-split-height`, and the chevron's
+circle overlaps the primary's end by `gui-toolbar-split-overlap`, so each lights its whole side when
+hovered. It takes the primary's `title` and `action`, and slots for the primary's `leading` content,
+`tip` and `actions` (its tooltip and context menu) and for the chevron's `menu` and `menu-tip`.
 
 A `/gui/chat` workspace supports three presentation modes through `ChatMode`: `coding` (the default
 document transcript with tool groups and prompt folds), `chat` (conversational speech bubbles with

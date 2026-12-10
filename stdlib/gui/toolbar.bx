@@ -60,6 +60,14 @@
   (prop + gui-toolbar-divider-space Length (= 2))
   (prop + gui-toolbar-divider-width Length (= 1))
   (prop + gui-toolbar-divider-height Length (= 14))
+  (prop + gui-toolbar-split-overlap Length (= 9))
+  (prop + gui-toolbar-split-height Length
+    (=
+      (block
+        (+ gui-toolbar-item-height (* gui-toolbar-group-pad 2))
+      )
+    )
+  )
   (prop + gui-toolbar-text-inset Length
     (=
       (block
@@ -100,6 +108,8 @@
   (style-domains gui-toolbar-divider-space (domain layout))
   (style-domains gui-toolbar-divider-width (domain layout))
   (style-domains gui-toolbar-divider-height (domain layout))
+  (style-domains gui-toolbar-split-overlap (domain layout))
+  (style-domains gui-toolbar-split-height (domain layout))
   (style-domains gui-toolbar-text-inset (domain layout))
   (style-domains gui-toolbar-content-gap (domain layout))
   (style-domains gui-toolbar-divider-gap (domain layout))
@@ -115,6 +125,7 @@
   (prop + gui-toolbar-icon-pad _ (= 6))
   (prop + gui-toolbar-divider-space _ (= 1))
   (prop + gui-toolbar-divider-height _ (= 12))
+  (prop + gui-toolbar-split-overlap _ (= 8))
 )
 
 (style-extend GUIDefaultTheme
@@ -235,11 +246,32 @@
         )
       )
     )
+  )
+  (blank)
+  (rule toolbar-split (• h gui-toolbar-split-height) (• p 0)
+    (= gap 0)
     (blank)
-    (rule toolbar-split-main (• shrink 1))
-    (blank)
-    (rule toolbar-split-arrow
+    (rule toolbar-split-main (• shrink 1) (• h gui-toolbar-split-height)
+      (= corner-radius (/ gui-toolbar-split-height 2))
+      (= margin-right (- gui-toolbar-split-height gui-toolbar-split-overlap))
+      (blank)
+      (when-style #has-title
+        (= padding-right (+ gui-toolbar-split-overlap gui-toolbar-content-gap))
+      )
+      (blank)
       (when-style #is-untitled
+        (• w gui-toolbar-split-height)
+      )
+    )
+    (blank)
+    (rule toolbar-split-arrow (• absolute) (• h gui-toolbar-split-height)
+      (= corner-radius (/ gui-toolbar-split-height 2))
+      (= top (call (. PositionOffset coord) 0))
+      (= right (call (. PositionOffset coord) 0))
+      (blank)
+      (when-style #is-untitled
+        (• w gui-toolbar-split-height)
+        (blank)
         (rule menu-button-arrow
           (= display (. Display visible))
         )
@@ -338,8 +370,7 @@
   (prop + title _ (= ""))
   (prop + action (? Doer))
   (content
-    (<> This
-      (= is-divided true)
+    (<> This (• toolbar-split)
       (<> ToolbarButton (• toolbar-split-main)
         (= title #title)
         (= action #action)
