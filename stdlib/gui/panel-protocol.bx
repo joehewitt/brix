@@ -1,0 +1,546 @@
+(import ./icons/lucide-icon)
+(import /data/json)
+(import /graphics/primitives)
+(import /math)
+(blank)
+(prop + panel-protocol-version Int (= 1))
+(prop + panel-state-variable _ (= "BRIX_PANEL_STATE"))
+(prop + panel-state-max-bytes Size (= 65536))
+
+(type + PanelCanvas (is Tuple)
+  (prop + id String)
+  (prop + title String (= ""))
+  (prop + args (list String) (= (call (of List String))))
+)
+
+(type + PanelHello (is Tuple)
+  (prop + version Int (= panel-protocol-version))
+  (prop + title (? String) (= null))
+  (prop + canvases (list PanelCanvas) (= (call (of List PanelCanvas))))
+)
+
+(type + PanelChromeItemKind (is Union)
+  (variant button)
+  (variant toggle)
+  (variant segments)
+  (variant label)
+)
+
+(type + PanelSegment (is Tuple)
+  (prop + value String)
+  (prop + label (? String) (= null))
+  (prop + tip (? String) (= null))
+  (prop + icon (? (list Coord)) (= null))
+  (prop + enabled Bool (= true))
+)
+
+(type + PanelChromeItem (is Tuple)
+  (prop + kind PanelChromeItemKind (= (. PanelChromeItemKind button)))
+  (prop + id String (= ""))
+  (prop + label (? String) (= null))
+  (prop + tip (? String) (= null))
+  (prop + is-on Bool (= false))
+  (prop + enabled Bool (= true))
+  (prop + icon (? (list Coord)) (= null))
+  (prop + value (? String) (= null))
+  (prop + items (list PanelSegment) (= (call (of List PanelSegment))))
+)
+
+(type + PanelChrome (is Tuple)
+  (prop + title (? String) (= null))
+  (prop + status (? String) (= null))
+  (prop + items (list PanelChromeItem) (= (call (of List PanelChromeItem))))
+)
+
+(type + PanelState (is Tuple)
+  (prop + data String (= ""))
+)
+
+(type + PanelContext (is Tuple)
+  (prop + label (? String) (= null))
+  (prop + detail (? String) (= null))
+  (fn-expr + is-empty Bool :get
+    (and (or (not label) (== (. label length) 0)) (or (not detail) (== (. detail length) 0)))
+  )
+)
+
+(type + PanelProblem (is Tuple)
+  (prop + text String (= ""))
+  (fn-expr + is-empty Bool :get
+    (== (. text length) 0)
+  )
+)
+
+(type + PanelAction (is Tuple)
+  (prop + id String)
+  (prop + value (? String) (= null))
+)
+
+(type + PanelRestore (is Tuple)
+  (prop + data String (= ""))
+)
+
+(type + PanelMessage (is Union)
+  (variant hello PanelHello)
+  (variant chrome PanelChrome)
+  (variant state PanelState)
+  (variant context PanelContext)
+  (variant problem PanelProblem)
+)
+
+(type + PanelCommand (is Union)
+  (variant action PanelAction)
+  (variant restore PanelRestore)
+)
+
+(fn-expr + panel-button PanelChromeItem
+  (param id String)
+  (param label (? String) (= null))
+  (param tip (? String) (= null))
+  (param icon (? (list Coord)) (= null))
+  (param enabled Bool (= true))
+  (call PanelChromeItem (. PanelChromeItemKind button) id label tip false enabled icon null (call (of List PanelSegment)))
+)
+
+(fn-expr + panel-toggle PanelChromeItem
+  (param id String)
+  (param is-on Bool (= false))
+  (param label (? String) (= null))
+  (param tip (? String) (= null))
+  (param icon (? (list Coord)) (= null))
+  (param enabled Bool (= true))
+  (call PanelChromeItem (. PanelChromeItemKind toggle) id label tip is-on enabled icon null (call (of List PanelSegment)))
+)
+
+(fn-expr + panel-segments PanelChromeItem
+  (param id String)
+  (param value (? String) (= null))
+  (param items (list PanelSegment) (= (call (of List PanelSegment))))
+  (param tip (? String) (= null))
+  (param enabled Bool (= true))
+  (call PanelChromeItem (. PanelChromeItemKind segments) id null tip false enabled null value items)
+)
+
+(fn-expr + panel-label PanelChromeItem
+  (param id String)
+  (param label String)
+  (param tip (? String) (= null))
+  (param icon (? (list Coord)) (= null))
+  (call PanelChromeItem (. PanelChromeItemKind label) id label tip false true icon null (call (of List PanelSegment)))
+)
+
+(fn-expr + panel-chrome-item-kind-name String
+  (param kind PanelChromeItemKind)
+  (match kind
+    (case .button
+      "button"
+    )
+    (case .toggle
+      "toggle"
+    )
+    (case .segments
+      "segments"
+    )
+    (default
+      "label"
+    )
+  )
+)
+
+(fn-expr + panel-chrome-item-kind-from (? PanelChromeItemKind)
+  (param name String)
+  (match name
+    (case= "button"
+      (. PanelChromeItemKind button)
+    )
+    (case= "toggle"
+      (. PanelChromeItemKind toggle)
+    )
+    (case= "segments"
+      (. PanelChromeItemKind segments)
+    )
+    (case= "label"
+      (. PanelChromeItemKind label)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-do + panel-hello-json String
+  (param hello PanelHello)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:panel "hello")
+        (:version (. hello version))
+        (entry? "title" (. hello title))
+      )
+    )
+  )
+  (if (> (. hello canvases length) 0)
+    (let rows (call (of List JSON)))
+    (for (in c (. hello canvases))
+      (+= rows
+        (call (of Map String JSON)
+          (block
+            (:id (. c id))
+            (:title (. c title))
+            (:args (call (of List JSON) (in (as each JSON) (. c args))))
+          )
+        )
+      )
+    )
+    (= ([] fields "canvases") rows)
+  )
+  (return (call to-json fields))
+)
+
+(fn-do + panel-chrome-json String
+  (param chrome PanelChrome)
+  (let rows (call (of List JSON)))
+  (for (in item (. chrome items))
+    (+= rows (call encode-chrome-item item))
+  )
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "chrome")
+          (entry? "title" (. chrome title))
+          (entry? "status" (. chrome status))
+          (:items rows)
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-state-json String
+  (param state PanelState)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "state")
+          (:data (. state data))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-context-json String
+  (param context PanelContext)
+  (let label (call non-empty-text (. context label)))
+  (let detail (call non-empty-text (. context detail)))
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "context")
+          (entry? "label" label)
+          (entry? "detail" detail)
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-problem-json String
+  (param problem PanelProblem)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "problem")
+          (:text (. problem text))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-message-json String
+  (param message PanelMessage)
+  (match message
+    (case (call .hello h)
+      (return (call panel-hello-json h))
+    )
+    (case (call .chrome c)
+      (return (call panel-chrome-json c))
+    )
+    (case (call .state s)
+      (return (call panel-state-json s))
+    )
+    (case (call .context ctx)
+      (return (call panel-context-json ctx))
+    )
+    (case (call .problem p)
+      (return (call panel-problem-json p))
+    )
+  )
+)
+
+(fn-do + panel-action-json String
+  (param action PanelAction)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "action")
+          (:id (. action id))
+          (entry? "value" (. action value))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-restore-json String
+  (param restore PanelRestore)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "restore")
+          (:data (. restore data))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-command-json String
+  (param command PanelCommand)
+  (match command
+    (case (call .action a)
+      (return (call panel-action-json a))
+    )
+    (case (call .restore r)
+      (return (call panel-restore-json r))
+    )
+  )
+)
+
+(fn-do + parse-panel-message (? PanelMessage) (?! Error)
+  (param text String)
+  (let envelope (call parse-panel-envelope text))
+  (return-if null (if (not envelope)))
+  (let (tuple kind obj) envelope)
+  (match kind
+    (case= "hello"
+      (let version (?? (call json-int ([] obj "version")) panel-protocol-version))
+      (let title (call json-string ([] obj "title")))
+      (let canvases (call (of List PanelCanvas)))
+      (for (in item (?? (call json-array ([] obj "canvases")) (call (of List JSON))))
+        (let row (call json-object item))
+        (if row
+          (let cid (call json-string ([] row "id")))
+          (if (and cid (> (. cid length) 0))
+            (let ctitle (?? (call json-string ([] row "title")) ""))
+            (let cargs (call (of List String)))
+            (for (in a (?? (call json-array ([] row "args")) (call (of List JSON))))
+              (let s (call json-string a))
+              (if s
+                (+= cargs s)
+              )
+            )
+            (+= canvases (call PanelCanvas cid ctitle cargs))
+          )
+        )
+      )
+      (return (call (. PanelMessage hello) (call PanelHello version title canvases)))
+    )
+    (case= "chrome"
+      (let title (call json-string ([] obj "title")))
+      (let status (call json-string ([] obj "status")))
+      (let items (call (of List PanelChromeItem)))
+      (for (in item (?? (call json-array ([] obj "items")) (call (of List JSON))))
+        (let parsed (call parse-chrome-item item))
+        (if parsed
+          (+= items parsed)
+        )
+      )
+      (return (call (. PanelMessage chrome) (call PanelChrome title status items)))
+    )
+    (case= "state"
+      (let data (?? (call json-string ([] obj "data")) ""))
+      (throw (call Error (str "Panel state exceeds maximum size of " panel-state-max-bytes " bytes")) (if (> (. data size) panel-state-max-bytes)))
+      (return (call (. PanelMessage state) (call PanelState data)))
+    )
+    (case= "context"
+      (let label (call non-empty-text (call json-string ([] obj "label"))))
+      (let detail (call non-empty-text (call json-string ([] obj "detail"))))
+      (return (call (. PanelMessage context) (call PanelContext label detail)))
+    )
+    (case= "problem"
+      (let problem-text (?? (call json-string ([] obj "text")) ""))
+      (return (call (. PanelMessage problem) (call PanelProblem problem-text)))
+    )
+    (default
+      (throw (call Error (str "Unknown panel message \"" kind "\"")))
+    )
+  )
+)
+
+(fn-do + parse-panel-command (? PanelCommand) (?! Error)
+  (param text String)
+  (let envelope (call parse-panel-envelope text))
+  (return-if null (if (not envelope)))
+  (let (tuple kind obj) envelope)
+  (match kind
+    (case= "action"
+      (let id (call json-string ([] obj "id")))
+      (throw (call Error "Panel action message is missing an id") (if (or (not id) (== (. id length) 0))))
+      (let value (call json-string ([] obj "value")))
+      (return (call (. PanelCommand action) (call PanelAction id value)))
+    )
+    (case= "restore"
+      (let data (?? (call json-string ([] obj "data")) ""))
+      (return (call (. PanelCommand restore) (call PanelRestore data)))
+    )
+    (default
+      (throw (call Error (str "Unknown panel command \"" kind "\"")))
+    )
+  )
+)
+
+(fn-expr _ non-empty-text (? String)
+  (param value (? String))
+  (only-if value (if (and value (> (. value length) 0))))
+)
+
+(fn-do _ parse-panel-envelope (? (tuple String (map String JSON)))
+  (param text String)
+  (let obj (call json-object (catch? (call parse-json text))))
+  (return-if null (if (not obj)))
+  (let kind (call json-string ([] obj "panel")))
+  (return-if null (if (or (not kind) (== (. kind length) 0))))
+  (return (tuple kind obj))
+)
+
+(fn-do _ encode-glyph-json (list JSON)
+  (param program (list Coord))
+  (let out (call (of List JSON)))
+  (for (in coord program)
+    (let val (as coord Float))
+    (if (and (>= val -1000000.0) (<= val 1000000.0) (== val (call floor val)))
+      (+= out (as (as val Int) JSON))
+      (else
+        (+= out (as val JSON))
+      )
+    )
+  )
+  (return out)
+)
+
+(fn-do _ parse-glyph-json (? (list Coord))
+  (param raw (? JSON))
+  (let arr (call json-array raw))
+  (return-if null (if (or (not arr) (== (. arr length) 0))))
+  (let program (call (of List Coord)))
+  (for (in entry arr)
+    (let num (call json-number entry))
+    (return-if null (if (== num null)))
+    (+= program (as num Coord))
+  )
+  (return-if null (if (not (call lucide-glyph-is-valid program))))
+  (return program)
+)
+
+(fn-do _ encode-segment-json (map String JSON)
+  (param seg PanelSegment)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:value (. seg value))
+        (entry? "label" (. seg label))
+        (entry? "tip" (. seg tip))
+      )
+    )
+  )
+  (if (not (. seg enabled))
+    (= ([] fields "enabled") false)
+  )
+  (let icon (. seg icon))
+  (if (and icon (> (. icon length) 0))
+    (= ([] fields "icon") (call encode-glyph-json icon))
+  )
+  (return fields)
+)
+
+(fn-do _ parse-segment-json (? PanelSegment)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let val (?? (call json-string ([] row "value")) (call json-string ([] row "id"))))
+  (return-if null (if (or (not val) (== (. val length) 0))))
+  (let label (call json-string ([] row "label")))
+  (let tip (call json-string ([] row "tip")))
+  (let icon (call parse-glyph-json ([] row "icon")))
+  (let enabled (?? (call json-bool ([] row "enabled")) true))
+  (return (call PanelSegment val label tip icon enabled))
+)
+
+(fn-do _ encode-chrome-item (map String JSON)
+  (param item PanelChromeItem)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:kind (call panel-chrome-item-kind-name (. item kind)))
+        (:id (. item id))
+        (entry? "label" (. item label))
+        (entry? "tip" (. item tip))
+        (entry? "value" (. item value))
+      )
+    )
+  )
+  (if (or (== (. item kind) (. PanelChromeItemKind toggle)) (. item is-on))
+    (= ([] fields "on") (. item is-on))
+  )
+  (if (not (. item enabled))
+    (= ([] fields "enabled") false)
+  )
+  (let icon (. item icon))
+  (if (and icon (> (. icon length) 0))
+    (= ([] fields "icon") (call encode-glyph-json icon))
+  )
+  (if (or (== (. item kind) (. PanelChromeItemKind segments)) (> (. item items length) 0))
+    (let segs (call (of List JSON)))
+    (for (in seg (. item items))
+      (+= segs (call encode-segment-json seg))
+    )
+    (= ([] fields "items") segs)
+  )
+  (return fields)
+)
+
+(fn-do _ parse-chrome-item (? PanelChromeItem)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let kind-name (call json-string ([] row "kind")))
+  (return-if null (if (not kind-name)))
+  (let kind (call panel-chrome-item-kind-from kind-name))
+  (return-if null (if (not kind)))
+  (let id (?? (call json-string ([] row "id")) ""))
+  (if (and (!= kind (. PanelChromeItemKind label)) (== (. id length) 0))
+    (return null)
+  )
+  (let label (call json-string ([] row "label")))
+  (let tip (call json-string ([] row "tip")))
+  (let is-on (?? (call json-bool ([] row "on")) false))
+  (let enabled (?? (call json-bool ([] row "enabled")) true))
+  (let icon (call parse-glyph-json ([] row "icon")))
+  (let value (call json-string ([] row "value")))
+  (let segs (call (of List PanelSegment)))
+  (for (in seg-raw (?? (call json-array ([] row "items")) (call (of List JSON))))
+    (let seg (call parse-segment-json seg-raw))
+    (if seg
+      (+= segs seg)
+    )
+  )
+  (return (call PanelChromeItem kind id label tip is-on enabled icon value segs))
+)

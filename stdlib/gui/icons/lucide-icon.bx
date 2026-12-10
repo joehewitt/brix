@@ -10,15 +10,29 @@
 (import /math)
 
 (type + LucideIcon (is Icon)
+  (prop _ glyph-program (list Coord) (= (call (of List Coord))))
   (rule This
     (= fill (. Fill none))
     (= stroke-width 2)
     (= stroke-cap (. LineCap round))
     (= stroke-join (. LineJoin round))
   )
+  (fn-do + This _)
+  (fn-do + This _
+    (param program (list Coord))
+    (= glyph program)
+  )
+  (fn-expr + glyph (list Coord) :get
+    glyph-program
+  )
   (fn-do + glyph _ :set (param program (list Coord))
     (call (. group clear))
     (= view-box (call Rect 0 0 24 24))
+    (if (not (call lucide-glyph-is-valid program))
+      (= glyph-program (call (of List Coord)))
+      (return)
+    )
+    (= glyph-program (call (of List Coord) program))
     (for (in part (call lucide-glyph-parts program))
       (if (. part is-filled)
         (= (. part shape fill) (. Fill stroke))
