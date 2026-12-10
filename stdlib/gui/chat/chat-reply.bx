@@ -144,6 +144,7 @@
   (prop + memory ChatViewMemory)
   (prop + mode _ (= (. ChatMode coding)))
   (prop + is-working _ (= false))
+  (prop + working-session (? AIChatSession) (= null))
   (prop + beat U64)
   (prop + provider _ (= (. #session document #service provider)))
   (prop + is-chat _ (= (== #mode (. ChatMode chat))))
@@ -211,7 +212,10 @@
             (<> ChatHoverZone (• chat-reply-bubble) (• flex-col) (• px 14) (• pt 9)
               (= padding-bottom (if-expr #chat-lead-is-markdown 0 9))
               (if #is-live
-                (<> ChatTypingStop)
+                (<> ChatWorkingIndicator
+                  (= session (?? #working-session session))
+                  (= options #options)
+                )
                 (else-if (= (| (: lead ChatSegment)) #chat-lead)
                   (<> Box (• chat-reply-bubble-content) (• flex-col)
                     (if (!= (. lead text) null)
@@ -281,7 +285,10 @@
           )
         )
         (if #shows-working
-          (<> ChatWorkingBubble (• mt 6))
+          (<> ChatWorkingBubble (• mt 6)
+            (= session #working-session)
+            (= options #options)
+          )
         )
         (else
           (if (or #has-work (!= #turn-diff null))
@@ -1593,13 +1600,6 @@
   (param one String)
   (param many String)
   (if-expr (== count 1) one many)
-)
-
-(fn-expr + chat-tool-label String
-  (param provider AIProvider)
-  (param call AIToolCallPart)
-  (param arguments JSON)
-  (?? (call (. provider tool-title) call) (call chat-tool-title arguments) (. call tool-name))
 )
 
 (fn-expr _ chat-tool-input (? String)

@@ -401,7 +401,9 @@
   (prop + waiting (? ChatWaiting) (= null))
   (prop + has-waiting _ (= (!= #waiting null)))
   (prop + is-quiet _ (= false))
-  (prop + is-working _ (= (or (and (. #session #is-busy) (not #is-quiet)) #is-working-behind #is-background-working)))
+  (prop + is-own-working _ (= (or (and (. #session #is-busy) (not #is-quiet)) (> (. #behind length) 0))))
+  (prop + is-working _ (= (or #is-own-working #is-background-working)))
+  (prop + working-session (? AIChatSession) (= (if-expr #is-own-working #session (only-if #background-session (if #is-background-working)))))
   (prop + can-stop _ (= (or (. #session #is-busy) #is-working-behind #is-background-working #has-waiting)))
   (prop + is-composing _ (= (and #shows-composer #is-connected (not #is-asking))))
   (prop + is-connected _ (= (. #session document #service #is-connected)))
@@ -488,6 +490,7 @@
           (= notice (?. #waiting notice))
           (= presences #presences)
           (= is-working #is-working)
+          (= working-session #working-session)
         )
         (if #is-starting
           (<> ChatStarterHost (id: starter-host) (• chat-starter-host) (• flex-col)
