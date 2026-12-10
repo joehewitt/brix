@@ -239,6 +239,12 @@
   (prop + host-frame I64)
 )
 
+(type _ SurfaceYieldedKey (is Tuple)
+  (prop + key Key)
+  (prop + native-key-code U32)
+  (prop + characters String)
+)
+
 (type _ SurfaceRetireWatcher
   (implements FrameAnimation)
   (prop + view SurfaceView)
@@ -278,6 +284,7 @@
   (prop _ is-watching-retire _ (= false))
   (prop _ requested (? SurfaceSizeRequest))
   (prop _ awaits-first _ (= false))
+  (prop _ yielded-keys (list SurfaceYieldedKey))
   (blank)
   (depends invalidate-paint sampling)
   (depends hover-changed is-hovered)
@@ -305,9 +312,11 @@
     (= pending null)
     (call (. retired clear))
     (call (. presented-waits clear))
+    (call (. yielded-keys clear))
     (call stop-retire-watch)
   )
   (fn-do + unmounted _
+    (call (. yielded-keys clear))
     (call stop-retire-watch)
     (call (. super unmounted))
   )
@@ -402,6 +411,7 @@
     (= pending null)
     (call (. retired clear))
     (call (. presented-waits clear))
+    (call (. yielded-keys clear))
     (if current
       (= shown (call SurfaceFrameReport (. current frame) 0 (. current slot) (. current finished) (. current rendered)))
     )
@@ -630,8 +640,10 @@
   )
   (subscribe-for (on event key-press)
     (if (call is-host-shortcut event)
+      (call remember-yielded-key event)
       (continue)
     )
+    (let ignored (call take-yielded-key (. event key) (. event native-key-code) (. event characters)))
     (call send-key
       (block
         (arg (. SurfaceKeyPhase press))
@@ -645,6 +657,9 @@
     (call (. event cancel))
   )
   (subscribe-for (on event key-release)
+    (if (call take-yielded-key (. event key) (. event native-key-code) (. event characters))
+      (continue)
+    )
     (call send-key
       (block
         (arg (. SurfaceKeyPhase release))
@@ -656,6 +671,9 @@
       )
     )
     (call (. event cancel))
+  )
+  (subscribe-for (on _ blur)
+    (call (. yielded-keys clear))
   )
   (subscribe-for (on event key-input)
     (call send-text (. SurfaceTextAction input) (. event text) (. event replaces-before) (. event replaces-length))
@@ -675,11 +693,44 @@
     (call (?. channel send-record) (. SurfaceMessageKind pointer) (call PointerRecord (. PointerRecordKind exit) (call Point 0 0)))
   )
   (fn-do _ focus-changed _
+    (if (not is-focused)
+      (call (. yielded-keys clear))
+    )
     (call (?. channel send-record)
       (block
         (arg (. SurfaceMessageKind focus))
         (arg (call SurfaceFocusRecord (if-expr is-focused 1u32 0u32) 0))
       )
+    )
+  )
+  (fn-do _ remember-yielded-key _
+    (param event KeyPressEvent)
+    (for (in entry yielded-keys)
+      (return-if (if (call matches-yielded-key entry (. event key) (. event native-key-code) (. event characters))))
+    )
+    (+= yielded-keys (call SurfaceYieldedKey (. event key) (. event native-key-code) (. event characters)))
+  )
+  (fn-do _ take-yielded-key Bool
+    (param key Key)
+    (param native-key-code U32)
+    (param characters String)
+    (for (in index (..< 0 (. yielded-keys length)))
+      (if (call matches-yielded-key ([] yielded-keys index) key native-key-code characters)
+        (call (. yielded-keys remove) index)
+        (return true)
+      )
+    )
+    (return false)
+  )
+  (fn-expr _ matches-yielded-key Bool
+    (param entry SurfaceYieldedKey)
+    (param key Key)
+    (param native-key-code U32)
+    (param characters String)
+    (and
+      (== (. entry key) key)
+      (== (. entry native-key-code) native-key-code)
+      (or (!= native-key-code 0u32) (!= key (call (. Key unknown) 0u32)) (== (. (. entry characters) lowercased) (. characters lowercased)))
     )
   )
   (fn-expr _ is-host-shortcut Bool
@@ -777,6 +828,7 @@
     (call (. canvas draw-image) image content-bounds false sampling)
   )
   (fn-do + close _
+    (call (. yielded-keys clear))
     (call stop-retire-watch)
     (for (in set sets)
       (call (. set close))

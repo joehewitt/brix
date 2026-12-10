@@ -44,8 +44,16 @@
   (prop _ arrived (list Message))
   (prop _ failure (? Error))
   (blank)
+  (depends sync-clock-pacing is-steady)
   (rule This
     (= layout flex-col)
+  )
+  (fn-do + open _
+    (= (. window-clock is-display-linked) is-steady)
+    (call (. super open))
+  )
+  (fn-do _ sync-clock-pacing _
+    (= (. window-clock is-display-linked) is-steady)
   )
   (fn-expr + channel (? MessageChannel) :get
     (?. sender channel)
@@ -228,6 +236,7 @@
       (= last-frame-target-time (as (call monotonic-time-nanoseconds) Nanoseconds))
       (= last-frame-refresh-interval effective-refresh)
       (= clock-due null)
+      (= (. window-clock is-display-linked) is-steady)
       (call (. window-clock tick) last-frame-target-time last-frame-refresh-interval)
       (call tick)
       (let frame (use (call WindowFrame this)))
