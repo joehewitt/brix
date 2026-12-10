@@ -38,6 +38,11 @@
   (prop + notice (? (fn-type Box)) (= null))
 )
 
+(type + ChatAsides (is Tuple)
+  (prop + leading Rect (= (call Rect 0 0 0 0)))
+  (prop + trailing Rect (= (call Rect 0 0 0 0)))
+)
+
 (type + ChatWorkspace (is Box)
   (prop + mode _ (= (. ChatMode coding)))
   (prop + is-floating _ (= (== #mode (. ChatMode floating))))
@@ -68,7 +73,7 @@
   (event + bubble-opened Bool)
   (event + dock-measured Length)
   (event + aside-fitted Bool)
-  (event + aside-measured Rect)
+  (event + aside-measured ChatAsides)
   (blank)
   (prop _ pane-inset _ (= (if-expr (!= (. branching #error) null) 0 #top-inset)))
   (content
@@ -135,8 +140,8 @@
             (for (on fits aside-fitted)
               (<- aside-fitted fits)
             )
-            (for (on rect aside-measured)
-              (<- aside-measured rect)
+            (for (on asides aside-measured)
+              (<- aside-measured asides)
             )
           )
         )
@@ -257,10 +262,10 @@
   (prop + is-centered _ (= false))
   (prop + top-inset Length (= 0))
   (event + aside-fitted Bool)
-  (event + aside-measured Rect)
+  (event + aside-measured ChatAsides)
   (blank)
   (prop _ aside-fits (? Bool) (= null))
-  (prop _ aside-rect (? Rect) (= null))
+  (prop _ asides (? ChatAsides) (= null))
   (depends invalidate-layout is-centered)
   (depends invalidate-layout top-inset)
   (rule This
@@ -268,11 +273,11 @@
   )
   (fn-do + did-layout _
     (call (. super did-layout))
-    (let rect (call chat-aside-rect content-bounds top-inset))
-    (let fits (> (. rect width) 0))
-    (if (!= aside-rect rect)
-      (= aside-rect rect)
-      (<- aside-measured rect)
+    (let measured (call chat-asides content-bounds top-inset))
+    (let fits (> (. measured trailing width) 0))
+    (if (!= asides measured)
+      (= asides measured)
+      (<- aside-measured measured)
     )
     (if (!= aside-fits fits)
       (= aside-fits fits)
@@ -412,7 +417,7 @@
   (event + bubble-opened Bool)
   (event + dock-measured Length)
   (event + aside-fitted Bool)
-  (event + aside-measured Rect)
+  (event + aside-measured ChatAsides)
   (blank)
   (prop _ flights Size)
   (prop _ flight-key _ (= (str "chat-flight-" (. #session branch-id) "-" #flights)))
@@ -616,8 +621,8 @@
     (= aside-fits fits)
     (<- aside-fitted fits)
   )
-  (subscribe-for (on rect (. stage aside-measured))
-    (<- aside-measured rect)
+  (subscribe-for (on asides (. stage aside-measured))
+    (<- aside-measured asides)
   )
   (subscribe-for (on prompt (. composer send))
     (call send-prompt prompt (:flies true))
@@ -994,7 +999,7 @@
   (- (/ (- width chat-column-width) 2) chat-aside-gap chat-aside-margin chat-scroll-room)
 )
 
-(fn-do + chat-aside-rect Rect
+(fn-do _ chat-aside-rect Rect
   (param content Rect)
   (param top-inset Length (= 0))
   (let inset (call max 0.0 (call min top-inset (. content height))))
@@ -1006,6 +1011,14 @@
   (let width (call min chat-aside-width room))
   (let height (call max 0.0 (- (. content bottom) top)))
   (return (call Rect (- right width) top width height))
+)
+
+(fn-do + chat-asides ChatAsides
+  (param content Rect)
+  (param top-inset Length (= 0))
+  (let trailing (call chat-aside-rect content top-inset))
+  (let leading-x (- (+ (* (. content x) 2) (. content width)) (. trailing x) (. trailing width)))
+  (return (call ChatAsides (call Rect leading-x (. trailing y) (. trailing width) (. trailing height)) trailing))
 )
 
 (fn-do _ chat-aside-bounds Rect
