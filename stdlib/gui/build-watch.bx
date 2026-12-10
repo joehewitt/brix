@@ -67,12 +67,19 @@
     (return args)
   )
   (fn-do + start _ (?! Error)
-    (return-if (if (or started is-closed)))
+    (do
+      (use lock)
+      (return-if (if (or started is-closed)))
+      (= started true)
+    )
     (call (. staging-dir make-directories))
-    (= started true)
+    (if is-closed
+      (catch (call remove-staging-tree staging-dir))
+      (return)
+    )
     (let args arguments)
     (let expected-key arg-key)
-    (for (on note (. service notified) (when (== (. note method) "built")))
+    (for (on note (. service notified) (when (== (. note method) "built")) (until is-closed))
       (if (not is-closed)
         (if (call notification-matches (. note params) expected-key)
           (let outcome (catch? (call read-build-outcome (call JSONReader "built" (. note params)))))
@@ -84,13 +91,20 @@
         )
       )
     )
-    (for (on _ (. service stopped))
+    (for (on _ (. service stopped) (until is-closed))
       (if (not is-closed)
         (<- stopped "The build service stopped. Rebuild to start it again.")
       )
     )
     (let began (call monotonic-time-nanoseconds))
     (let initial (call (. service build) command args true))
+    (if is-closed
+      (if (not owns-service)
+        (catch (call (. service unwatch) command args))
+      )
+      (catch (call remove-staging-tree staging-dir))
+      (return)
+    )
     (throw (call Error (str "The build service stopped before building " (. source name))) (if (not initial)))
     (call take initial (- (call monotonic-time-nanoseconds) began))
   )
@@ -111,9 +125,14 @@
     (catch (call (. (call Path executable 0) delete)))
   )
   (fn-do + close _
-    (return-if (if is-closed))
-    (= is-closed true)
-    (if started
+    (let should-unwatch false)
+    (do
+      (use lock)
+      (return-if (if is-closed))
+      (= is-closed true)
+      (= should-unwatch started)
+    )
+    (if should-unwatch
       (if owns-service
         (call (. service close))
         (else
