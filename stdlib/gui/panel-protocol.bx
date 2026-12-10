@@ -6,6 +6,7 @@
 (prop + panel-protocol-version Int (= 1))
 (prop + panel-state-variable _ (= "BRIX_PANEL_STATE"))
 (prop + panel-state-max-bytes Size (= 65536))
+(prop + panel-card-thumbnail-max-bytes Size (= 2097152))
 
 (type + PanelCanvas (is Tuple)
   (prop + id String)
@@ -71,6 +72,15 @@
   )
 )
 
+(type + PanelCard (is Tuple)
+  (prop + title (? String) (= null))
+  (prop + subtitle (? String) (= null))
+  (prop + thumbnail (? String) (= null))
+  (fn-expr + is-empty Bool :get
+    (and (or (not title) (== (. title length) 0)) (or (not subtitle) (== (. subtitle length) 0)) (or (not thumbnail) (== (. thumbnail length) 0)))
+  )
+)
+
 (type + PanelAction (is Tuple)
   (prop + id String)
   (prop + value (? String) (= null))
@@ -86,6 +96,7 @@
   (variant state PanelState)
   (variant context PanelContext)
   (variant problem PanelProblem)
+  (variant card PanelCard)
 )
 
 (type + PanelCommand (is Union)
@@ -262,6 +273,41 @@
   )
 )
 
+(fn-expr + panel-card-png-data-url String
+  (param png ([] Byte))
+  (str "data:image/png;base64," (as png Base64))
+)
+
+(fn-do + parse-panel-card-thumbnail-data (? ([] Byte))
+  (param thumbnail String)
+  (let trimmed (call (. thumbnail trim)))
+  (let comma (call (. trimmed find) ","))
+  (return-if null (if (or (== comma null) (<= comma 0) (>= (+ comma 1) (. trimmed length)))))
+  (let header (. ([] trimmed (..< 0 comma)) lowercased))
+  (return-if null (if (or (not (call (. header starts-with) "data:image/")) (not (call (. header ends-with) ";base64")))))
+  (let payload ([] trimmed (... (+ comma 1))))
+  (return (catch? (call decode-base64 payload)))
+)
+
+(fn-do + panel-card-json String
+  (param card PanelCard)
+  (let title (call non-empty-text (. card title)))
+  (let subtitle (call non-empty-text (. card subtitle)))
+  (let thumbnail (call non-empty-text (. card thumbnail)))
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "card")
+          (entry? "title" title)
+          (entry? "subtitle" subtitle)
+          (entry? "thumbnail" thumbnail)
+        )
+      )
+    )
+  )
+)
+
 (fn-do + panel-message-json String
   (param message PanelMessage)
   (match message
@@ -279,6 +325,9 @@
     )
     (case (call .problem p)
       (return (call panel-problem-json p))
+    )
+    (case (call .card c)
+      (return (call panel-card-json c))
     )
   )
 )
@@ -378,6 +427,13 @@
     (case= "problem"
       (let problem-text (?? (call json-string ([] obj "text")) ""))
       (return (call (. PanelMessage problem) (call PanelProblem problem-text)))
+    )
+    (case= "card"
+      (let title (call non-empty-text (call json-string ([] obj "title"))))
+      (let subtitle (call non-empty-text (call json-string ([] obj "subtitle"))))
+      (let thumbnail (call non-empty-text (call json-string ([] obj "thumbnail"))))
+      (throw (call Error (str "Panel card thumbnail exceeds maximum size of " panel-card-thumbnail-max-bytes " bytes")) (if (and thumbnail (> (. thumbnail size) panel-card-thumbnail-max-bytes))))
+      (return (call (. PanelMessage card) (call PanelCard title subtitle thumbnail)))
     )
     (default
       (throw (call Error (str "Unknown panel message \"" kind "\"")))

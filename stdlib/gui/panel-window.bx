@@ -31,6 +31,8 @@
   (prop _ has-queued-context Bool (= false))
   (prop _ current-problem (? PanelProblem) (= null))
   (prop _ has-queued-problem Bool (= false))
+  (prop _ current-card (? PanelCard) (= null))
+  (prop _ has-queued-card Bool (= false))
   (prop _ last-sent-state (? String) (= null))
   (prop _ pending-state String (= ""))
   (prop _ has-pending-state Bool (= false))
@@ -62,6 +64,9 @@
   )
   (fn-expr + problem (? PanelProblem) :get
     current-problem
+  )
+  (fn-expr + card (? PanelCard) :get
+    current-card
   )
   (fn-do + open _
     (call send-hello)
@@ -135,6 +140,25 @@
   )
   (fn-do + clear-problem _
     (call set-problem "")
+  )
+  (fn-do + set-card _
+    (param next PanelCard)
+    (= current-card next)
+    (if (call send-app-text (call panel-card-json next))
+      (= has-queued-card false)
+      (else
+        (= has-queued-card true)
+      )
+    )
+  )
+  (fn-do + set-card _
+    (param title (? String) (= null))
+    (param subtitle (? String) (= null))
+    (param thumbnail (? String) (= null))
+    (call set-card (call PanelCard title subtitle thumbnail))
+  )
+  (fn-do + clear-card _
+    (call set-card (call PanelCard null null null))
   )
   (fn-do + save-state Bool
     (param data String)
@@ -238,6 +262,11 @@
     (if (and has-queued-problem current-problem)
       (if (call send-app-text (call panel-problem-json current-problem))
         (= has-queued-problem false)
+      )
+    )
+    (if (and has-queued-card current-card)
+      (if (call send-app-text (call panel-card-json current-card))
+        (= has-queued-card false)
       )
     )
     (if (and has-pending-state (<= pending-state-due 0ns))
