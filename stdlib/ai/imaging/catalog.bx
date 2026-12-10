@@ -26,6 +26,9 @@
   (prop + brand (? String) (= null))
   (prop + provider (? AIProvider) (= null))
   (prop + access (? AIAccess) (= null))
+  (prop + supports-pixels Bool (= true))
+  (prop + formats (? (list String)) (= null))
+  (prop + supports-config Bool (= true))
   (fn-expr + supports-transparent Bool
     (param has-inputs Bool (= false))
     (match transparency
@@ -151,6 +154,12 @@
       (return-if picked (if picked))
     )
   )
+  (for (in service services)
+    (if (== (. service id) "fal")
+      (let picked (call ai-image-pick-in-service service bare-model asked fallback-tier))
+      (return-if picked (if picked))
+    )
+  )
   (return null)
 )
 
@@ -218,16 +227,23 @@
   (return ids)
 )
 
-(fn-do + ai-image-service-of (? AIImageService)
+(fn-do + ai-image-find-service (? AIImageService)
   (param services (list AIImageService))
   (param id (? String))
+  (return-if null (if (not id)))
   (for (in service services)
     (return-if service (if (== (. service id) id)))
   )
-  (return (call first services))
+  (return null)
 )
 
-(fn-do _ ai-image-model-of (? AIImageModel)
+(fn-do + ai-image-service-of (? AIImageService)
+  (param services (list AIImageService))
+  (param id (? String))
+  (return (?? (call ai-image-find-service services id) (call first services)))
+)
+
+(fn-do + ai-image-find-model (? AIImageModel)
   (param service AIImageService)
   (param id (? String))
   (return-if null (if (not id)))
@@ -238,7 +254,13 @@
   (return null)
 )
 
-(fn-do _ ai-image-tier-of (? AIImageTier)
+(fn-expr _ ai-image-model-of (? AIImageModel)
+  (param service AIImageService)
+  (param id (? String))
+  (call ai-image-find-model service id)
+)
+
+(fn-do + ai-image-find-tier (? AIImageTier)
   (param model AIImageModel)
   (param id (? String))
   (return-if null (if (not id)))
@@ -247,6 +269,12 @@
     (return-if tier (if (== (. tier id) id)))
   )
   (return null)
+)
+
+(fn-expr _ ai-image-tier-of (? AIImageTier)
+  (param model AIImageModel)
+  (param id (? String))
+  (call ai-image-find-tier model id)
 )
 
 (fn-expr _ ai-image-default-model (? AIImageModel)

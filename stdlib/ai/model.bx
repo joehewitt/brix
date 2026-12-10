@@ -1810,8 +1810,26 @@
   (let fields (call json-object extra))
   (throw (call AIError (. AIErrorKind invalid-request) (str label " must be a JSON object")) (if (not fields)))
   (blank)
-  (for (in (tuple key value) fields)
-    (= ([] target key) value)
+  (call ai-merge-json-object target fields)
+)
+
+(fn-do _ ai-merge-json-object _
+  (param target (map String JSON))
+  (param source (map String JSON))
+  (for (in (tuple key value) source)
+    (let existing (call json-object ([] target key)))
+    (let incoming (call json-object value))
+    (if (and existing incoming)
+      (let merged (call (of Map String JSON)))
+      (for (in (tuple ek ev) existing)
+        (= ([] merged ek) ev)
+      )
+      (call ai-merge-json-object merged incoming)
+      (= ([] target key) merged)
+      (else
+        (= ([] target key) value)
+      )
+    )
   )
 )
 

@@ -26,7 +26,7 @@
 (fn-expr + antigravity-image-model AIImageModel
   (param provider AIProvider)
   (param access (? AIAccess) (= null))
-  (call AIImageModel antigravity-image-model-id "Antigravity" (call (of List AIImageTier)) null (. AIImageTransparency none) null "antigravity" provider access)
+  (call AIImageModel antigravity-image-model-id "Antigravity" (call (of List AIImageTier)) null (. AIImageTransparency none) null "antigravity" provider access true (list "png" "jpeg" "webp" "gif") false)
 )
 
 (type + AntigravityImages (is AIProvider)
@@ -58,6 +58,12 @@
     (param request AIRequest)
     (throw (call AIError (. AIErrorKind invalid-request) "Antigravity images do not make audio") (if (. request audio-output)))
     (throw (call AIError (. AIErrorKind invalid-request) "Antigravity images do not make video") (if (. request video-output)))
+    (let extra (. request provider-json))
+    (if (and (!= extra null) (not (is extra Null)))
+      (let extra-fields (call json-object extra))
+      (throw (call AIError (. AIErrorKind invalid-request) "AIRequest.provider-json must be a JSON object") (if (not extra-fields)))
+      (throw (call AIError (. AIErrorKind invalid-request) "Antigravity images do not support provider config options") (if (> (. extra-fields length) 0)))
+    )
     (blank)
     (let options (?? (. request image-output) (call AIImageOptions)))
     (let prompt (call ai-image-request-prompt request options))
