@@ -208,6 +208,7 @@
           (== (. ([] rows (- (. rows length) 1)) message role) (. AIMessageRole assistant))
         )
       )
+      (let is-assistant-reply (and is-assistant (or (== (. message finish-reason) null) (call chat-message-has-reply-content message))))
       (if merges
         (let previous ([] rows (- (. rows length) 1)))
         (let combined (++ (call (of List AIChatMessage) (. previous replies)) (list message)))
@@ -216,7 +217,7 @@
         )
         (else
           (let replies (if-expr is-assistant (list message) (call (of List AIChatMessage))))
-          (let row-prompt (only-if active-prompt (if is-assistant)))
+          (let row-prompt (only-if active-prompt (if is-assistant-reply)))
           (let continues (call chat-row-continues-sender rows message (and is-chat (!= (call chat-bubble-stamp last-at (. message created-at)) null))))
           (if continues
             (call chat-row-mark-followed rows)
@@ -227,7 +228,7 @@
       (= last-at (. message created-at))
       (if is-user
         (= active-prompt (. message id))
-        (else-if is-assistant
+        (else-if is-assistant-reply
           (= active-prompt null)
         )
       )
@@ -247,8 +248,9 @@
   (return rows)
 )
 
-(fn-do + chat-message-has-chat-content Bool
+(fn-do + chat-message-has-reply-content Bool
   (param message AIChatMessage)
+  (return-if true (if (!= (. message error) null)))
   (return-if true (if (!= (call ai-reply-question (. message parts)) null)))
   (for (in part (. message parts))
     (match part
@@ -265,13 +267,26 @@
         (return true)
       )
       (case (: extension AIExtensionPart)
+        (if (== (. extension part-type) ai-chat-card-part)
+          (return-if true (if (!= (call ai-chat-card-from (. extension data)) null)))
+        )
+      )
+      (default)
+    )
+  )
+  (return false)
+)
+
+(fn-do + chat-message-has-chat-content Bool
+  (param message AIChatMessage)
+  (return-if true (if (call chat-message-has-reply-content message)))
+  (for (in part (. message parts))
+    (match part
+      (case (: extension AIExtensionPart)
         (return-if true (if (or (== (. extension part-type) ai-steer-part) (== (. extension part-type) ai-compaction-part) (== (. extension part-type) ai-merge-diff-part))))
         (if (== (. extension part-type) ai-chat-notice-part)
           (let notice (call ai-chat-notice-from (. extension data)))
           (return-if true (if (and notice (!= (. notice kind) "wake"))))
-          (else-if (== (. extension part-type) ai-chat-card-part)
-            (return-if true (if (!= (call ai-chat-card-from (. extension data)) null)))
-          )
         )
       )
       (default)

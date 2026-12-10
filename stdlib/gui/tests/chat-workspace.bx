@@ -8,6 +8,7 @@
 (import /math)
 (import /stream/aggregate)
 (import /test)
+(import /time/duration)
 (import /ui/input)
 (blank)
 
@@ -22,6 +23,7 @@
   (= cases (call (. cases then) "Chat Dock Layout" chat-dock-layout-tests))
   (= cases (call (. cases then) "Chat Working Row" chat-working-row-tests))
   (= cases (call (. cases then) "Chat Background Session Working" chat-background-working-tests))
+  (= cases (call (. cases then) "Chat Internal Wake Working Bubble" chat-internal-wake-working-bubble-tests))
   (return cases)
 )
 
@@ -403,6 +405,109 @@
   (return t)
 )
 
+(fn-do _ chat-internal-wake-working-bubble-tests _
+  (param t TestCase)
+  (let window (call ChatWorkspaceTestWindow))
+  (= (. window mode) (. ChatMode chat))
+  (call (. window open))
+  (call settle-workspace window)
+  (let chat (. (. window store) active))
+  (for (in index (..< 0 15))
+    (call add-chat-turn chat index false)
+  )
+  (call settle-workspace window)
+  (let pane (!! (call find-chat-pane window)))
+  (let transcript (. pane transcript))
+  (let rows (. transcript rows))
+  (call (. transcript jump-to-end))
+  (call settle-workspace window)
+  (= t (call (. t check) "chat mode transcript starts resting at end" (. rows follows-end)))
+  (blank)
+  (let tall-checkin
+    (str
+      "Completed all 8 layout simplifications and verified the suite:\n\n"
+      "1. Consolidated strip collapse modes across left, right, and bottom edges into a single shared representation.\n\n"
+      "2. Unified footer strip layout spacing and hover rules across every docked side.\n\n"
+      "3. Removed duplicate collapse toggles from secondary headers so the main toggle stays authoritative.\n\n"
+      "4. Aligned collapsed strip button metrics and badge anchors across all orientations.\n\n"
+      "5. Fixed drag-resize snapping thresholds when collapsing strips near minimum width.\n\n"
+      "6. Removed obsolete strip state keys from persisted workspace snapshots.\n\n"
+      "7. Updated pane hosts to consume the simplified strip mode API directly.\n\n"
+      "8. Added focused tests covering open, collapsed, and drag-snapped transitions."
+    )
+  )
+  (let guest (call AIMessageSender "worker-1" "Leo" "worker" null "worker-1"))
+  (let ignored-post1 (call (. chat post) tall-checkin guest))
+  (call settle-workspace window)
+  (let ignored-wake1 (call (. chat begin-turn) "<internal-wake>guest-only</internal-wake>" null (call (of List AIImage)) true null))
+  (call (. chat apply-event) (call AIPartBeginEvent (call AIReasoningPart "wake-r1" "**Checking changes**\nReviewing update")))
+  (call settle-workspace window)
+  (let bubble1 (call find-working-bubble pane))
+  (let dock-top (- (. rows content-bounds height) (. pane dock-height)))
+  (let rows-rect1 (call (. rows presentation-rect) (. rows content-bounds)))
+  (= t (call (. t expect) "internal wake after tall guest message renders one working bubble" 1 (call count-working-bubbles pane)))
+  (= t (call (. t check) "internal wake after tall guest message lays out working bubble visibly above composer"
+    (and
+      (!= bubble1 null)
+      (> (. bubble1 bounds height) 0)
+      (. rows follows-end)
+      (not (. transcript is-end-hidden))
+      (>= (. (call (. bubble1 presentation-rect) (. bubble1 bounds)) y) (. rows-rect1 y))
+      (<= (. (call (. bubble1 presentation-rect) (. bubble1 bounds)) bottom) (+ (. rows-rect1 y) dock-top))
+    )
+  ))
+  (= t (call (. t expect) "internal wake after guest message shows live reasoning summary" "Checking changes" (?? (?. (call find-working-summary-label pane) text) "")))
+  (call (. chat mark-reply-silent) (?? (?. (. chat reply) id) ""))
+  (call (. chat finish-reply))
+  (call settle-workspace window)
+  (= t (call (. t expect) "finishing silent internal wake clears working bubble" 0 (call count-working-bubbles pane)))
+  (blank)
+  (let ignored-post2 (call (. chat post) tall-checkin guest))
+  (call settle-workspace window)
+  (call (. chat attach-chat-notice) (call AIChatNotice "Merged layout simplifications" "worker-1" "action"))
+  (call (. window update-frame))
+  (let clock (. window frame-clock))
+  (for (in _ (..< 0 30))
+    (if clock
+      (call (. clock advance) 16ms)
+    )
+    (call (. window update-frame))
+  )
+  (= t (call (. t check) "standalone action notice after tall guest message preserves follows-end" (and (. rows follows-end) (not (. rows is-gliding)))))
+  (blank)
+  (let ignored-wake2 (call (. chat begin-turn) "<internal-wake>after-notice</internal-wake>" null (call (of List AIImage)) true null))
+  (call (. chat apply-event) (call AIPartBeginEvent (call AIReasoningPart "wake-r2" "**Updating plan**\nMarking final step done")))
+  (call (. window update-frame))
+  (let bubble2 (call find-working-bubble pane))
+  (let rows-rect2 (call (. rows presentation-rect) (. rows content-bounds)))
+  (let dock-top2 (- (. rows content-bounds height) (. pane dock-height)))
+  (= t (call (. t expect) "internal wake after guest message and action notice renders one working bubble" 1 (call count-working-bubbles pane)))
+  (= t (call (. t check) "internal wake after action notice lays out working bubble visibly above composer"
+    (and
+      (!= bubble2 null)
+      (> (. bubble2 bounds height) 0)
+      (. rows follows-end)
+      (not (. transcript is-end-hidden))
+      (>= (. (call (. bubble2 presentation-rect) (. bubble2 bounds)) y) (. rows-rect2 y))
+      (<= (. (call (. bubble2 presentation-rect) (. bubble2 bounds)) bottom) (+ (. rows-rect2 y) dock-top2))
+    )
+  ))
+  (= t (call (. t expect) "internal wake after action notice shows live reasoning summary" "Updating plan" (?? (?. (call find-working-summary-label pane) text) "")))
+  (call (. chat mark-reply-silent) (?? (?. (. chat reply) id) ""))
+  (call (. chat finish-reply))
+  (call settle-workspace window)
+  (= t (call (. t expect) "finishing internal wake after action notice clears working bubble" 0 (call count-working-bubbles pane)))
+  (blank)
+  (let ignored-reply (call (. chat begin-turn) "Summarize status"))
+  (call (. chat apply-event) (call AIPartBeginEvent (call AITextPart "reply-text" "Everything is verified and ready to review.")))
+  (call (. chat finish-reply))
+  (call (. window update-frame))
+  (= t (call (. t check) "real settled assistant reply still glides into view" (. rows is-gliding)))
+  (call (. rows stop-gliding))
+  (call (. window close))
+  (return t)
+)
+
 (fn-do _ check-switch-restore TestCase
   (param t TestCase)
   (param window ChatWorkspaceTestWindow)
@@ -475,6 +580,20 @@
       (block
         (spread (. node children))
         (pipe ?*> (call find-working-row each))
+        (pipe |> first)
+      )
+    )
+  )
+)
+
+(fn-expr _ find-working-bubble (? ChatWorkingBubble)
+  (param node GuiNode)
+  (if-expr (is node ChatWorkingBubble) (as node ChatWorkingBubble) nested)
+  (where
+    (lazy nested
+      (block
+        (spread (. node children))
+        (pipe ?*> (call find-working-bubble each))
         (pipe |> first)
       )
     )
