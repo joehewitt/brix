@@ -1,6 +1,7 @@
 (import ./box)
 (import ./events)
 (import ./frame-clock)
+(import ./keys)
 (import ./window)
 (import /graphics/canvas)
 (import /graphics/point)
@@ -628,6 +629,9 @@
     (call (. event cancel))
   )
   (subscribe-for (on event key-press)
+    (if (call is-host-shortcut event)
+      (continue)
+    )
     (call send-key
       (block
         (arg (. SurfaceKeyPhase press))
@@ -675,6 +679,17 @@
       (block
         (arg (. SurfaceMessageKind focus))
         (arg (call SurfaceFocusRecord (if-expr is-focused 1u32 0u32) 0))
+      )
+    )
+  )
+  (fn-expr _ is-host-shortcut Bool
+    (param event KeyPressEvent)
+    (match window
+      (case (: host Window)
+        (and (. event modifiers command) (call some (call (. host active-key-bindings)) (:where (and (. each is-active) (call (. each key matches) event)))))
+      )
+      (default
+        false
       )
     )
   )
