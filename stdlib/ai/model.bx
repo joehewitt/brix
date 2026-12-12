@@ -1252,6 +1252,25 @@
   (call (. request with-messages) (call ai-toolkits-messages toolkits request))
 )
 
+(fn-do + ai-request-with-parts AIRequest
+  (param request AIRequest)
+  (param parts (list AIMessagePart))
+  (return-if request (if (== (. parts length) 0)))
+  (let messages (call (of List AIMessage) (. request messages)))
+  (+= messages (call AIMessage (. AIMessageRole assistant) (call (of List AIMessagePart) parts)))
+  (return (call (. request with-messages) messages))
+)
+
+(fn-do + ai-append-toolkit-parts _
+  (param parts (list AIMessagePart))
+  (param call AIToolCallPart)
+  (param result AIToolkitResult)
+  (+= parts call)
+  (for (in event (call ai-toolkit-parts call result))
+    (+= parts (. event part))
+  )
+)
+
 (fn-do + ai-toolkit-parts (stream AIPartEndEvent)
   (param call AIToolCallPart)
   (param result AIToolkitResult)

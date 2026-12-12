@@ -943,16 +943,16 @@
   )
   (if has-styles
     (= ([] properties "style") (call schema-string (str ai-image-default ", " ai-image-unstyled ", " (?? style-lister "saved") " ID, or new name")))
-    (= ([] properties "style_description") (call schema-string "Look for a new style" true))
+    (= ([] properties "style_description") (call schema-string "New style look" true))
   )
   (if has-objects
-    (= ([] properties "object") (call schema-string "ID to revise; null for new" true))
-    (= ([] properties "title") (call schema-string "2-5 word title for new" true))
+    (= ([] properties "object") (call schema-string "ID to revise/add rounds; null for new subject" true))
+    (= ([] properties "title") (call schema-string "2-5 word title (new only)" true))
   )
   (if has-sessions
-    (= ([] properties "session") (call schema-string "New: repo-relative .image.json/.icon.json path where sources go" true))
+    (= ([] properties "session") (call schema-string "New: repo .image.json/.icon.json path" true))
   )
-  (return (call AITool ai-image-tool-name (call ai-image-tool-description) (call schema-object properties (list "reply" "prompt")) false))
+  (return (call AITool ai-image-tool-name (call ai-image-tool-description has-objects) (call schema-object properties (list "reply" "prompt")) false))
 )
 
 (fn-expr + ai-image-quality-schema JSON
@@ -1197,8 +1197,9 @@
 )
 
 (fn-expr _ ai-image-tool-description _
+  (param has-objects Bool (= false))
   (paragraph
-    "Make or edit images the user sees; show IDs only on request. Pass IDs in images to edit. Leave model, shape and quality default (their settings, a source's shape, fixed settings) unless the user asks otherwise; image_models lists settings and each model's tiers."
+    (str "Make/edit images (show IDs only if asked). For options/variants of one subject, make one call with count+directions (quick for over 4)" (if-expr has-objects "; reuse object for more rounds" "") ". Default model/shape/quality unless asked; see image_models.")
   )
 )
 
@@ -1206,14 +1207,14 @@
   (call (of Map String JSON)
     (block
       (:reply (call ai-reply-schema))
-      (:prompt (call schema-string "Prompt, edits, or take note"))
+      (:prompt (call schema-string "Prompt or edits"))
       (:images (call schema-string-array "Reference/edit IDs"))
-      (:count (call schema-int (str "1-" ai-image-full-limit " (1-" ai-image-quick-limit " if quick)")))
-      (:quick (call schema-bool "Draft variation sheet"))
-      (:directions (call schema-string-array "Variation notes"))
+      (:count (call schema-int (str "Variants on one canvas: 1-" ai-image-full-limit " (1-" ai-image-quick-limit " if quick)")))
+      (:quick (call schema-bool "Draft sheet (use for over 4)"))
+      (:directions (call schema-string-array "One note per variant (match count)"))
       (:model (call schema-string (str ai-image-default " or service:model") true))
       (:shape (call schema-enum ai-image-shapes))
-      (:background (call schema-enum ai-image-backgrounds "Only transparent makes alpha"))
+      (:background (call schema-enum ai-image-backgrounds "transparent = real alpha"))
       (:width (call schema-int null true))
       (:height (call schema-int null true))
       (:format (call schema-string null true))
@@ -1674,13 +1675,27 @@
   )
   (return-if false (if (not fields)))
   (return-if true (if (== (call ai-image-text ([] fields "image")) id)))
+  (return-if true (if (and (call ai-is-image-id id) (== (call ai-image-text ([] fields "pick")) id))))
   (blank)
   (let listed
     (match? ([] fields "images")
       (case (list JSON))
     )
   )
-  (return (call some (?? listed (call (of List JSON))) (:where (== (call ai-image-text each) id))))
+  (return (call some (?? listed (call (of List JSON))) (:where (call ai-image-entry-has-id each id))))
+)
+
+(fn-do _ ai-image-entry-has-id Bool
+  (param entry JSON)
+  (param id String)
+  (return-if true (if (== (call ai-image-text entry) id)))
+  (let fields
+    (match? entry
+      (case (map String JSON))
+    )
+  )
+  (return-if false (if (not fields)))
+  (return (or (== (call ai-image-text ([] fields "image")) id) (== (call ai-image-text ([] fields "marked")) id)))
 )
 
 (fn-expr _ ai-image-text String

@@ -565,9 +565,18 @@
     (let kit (call ai-toolkit-for (. provider toolkits) (. call tool-name) (?. owner request)))
     (throw (call AIError (. AIErrorKind invalid-request) (str "Brix has no tool named " (. call tool-name))) (if (or (not kit) (not owner))))
     (blank)
-    (let result (call (. kit run) (!! (. owner request)) call))
+    (let active-request (!! (. owner request)))
+    (do
+      (use (. owner turn-lock))
+      (= active-request (call ai-request-with-parts active-request (. owner turn-parts)))
+    )
+    (let result (call (. kit run) active-request call))
     (throw (call AIError (. AIErrorKind cancellation) "The tool call's turn ended") (if (not (call is-current owner))))
     (blank)
+    (do
+      (use (. owner turn-lock))
+      (call ai-append-toolkit-parts (. owner turn-parts) call result)
+    )
     (let content (call codex-tool-content result))
     (let events (call (of List AIPartEndEvent)))
     (for (in event (call ai-toolkit-parts call result))
@@ -599,6 +608,8 @@
 (type _ CodexTurn (is CLITurn)
   (prop + input (list JSON))
   (prop + settings (map String JSON))
+  (prop + turn-lock Mutex)
+  (prop + turn-parts (list AIMessagePart))
   (fn-do + This _
     (param link CodexLink)
     (param input _)
