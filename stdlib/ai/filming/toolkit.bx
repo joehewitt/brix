@@ -4,6 +4,7 @@
 (import /ai/media)
 (import /ai/model)
 (import /ai/recipes)
+(import /ai/tool-schema)
 (import /ai/videos)
 (import /data/json)
 (import /stream/aggregate)
@@ -31,17 +32,17 @@
     (param images (? AIImageStore) (= null))
   )
   (fn-do + tools (list AITool)
-    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects (!= recipes null) has-sessions))))
+    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects (!= recipes null) has-sessions) (call ai-video-models-tool))))
   )
   (fn-do + tools-for (list AITool)
     (param request AIRequest)
     (let source recipes)
     (let has-rec (and (!= source null) (call (. source has-recipes) request)))
-    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects has-rec has-sessions))))
+    (return (call (of List AITool) (list (call ai-video-tool (call ai-video-models services) has-objects has-rec has-sessions) (call ai-video-models-tool))))
   )
   (fn-expr + context (? String)
     (param request AIRequest)
-    (call note)
+    null
   )
   (fn-expr + prompt (list AIMessage)
     (param messages (list AIMessage))
@@ -52,6 +53,7 @@
   (fn-do + run AIToolkitResult (?! Error)
     (param request AIRequest)
     (param call AIToolCallPart)
+    (return-if (call AIToolkitResult (call catalog)) (if (== (. call tool-name) ai-video-models-tool-name)))
     (throw (call AIError (. AIErrorKind invalid-request) (str "There is no tool named " (. call tool-name))) (if (!= (. call tool-name) ai-video-tool-name)))
     (blank)
     (let fields
@@ -114,37 +116,35 @@
     )
     (return (call AIToolkitResult output (:videos (call (of List AIVideo) (list video)))))
   )
-  (fn-do + note (? String)
-    (let chosen defaults)
-    (return-if null (if (not chosen)))
-    (blank)
-    (let parts (call (of List String)))
-    (let pick (call ai-video-pick services (?? (call (. chosen default-choice)) (call AIVideoChoice))))
+  (fn-do + catalog (map String JSON)
+    (let settings (call (of Map String JSON)))
+    (let pick (call ai-video-pick services (?? (call (?. defaults default-choice)) (call AIVideoChoice))))
     (if pick
-      (+= parts (str "model " (. pick model name)))
+      (= ([] settings "model") (. pick model name))
+      (= ([] settings "title") (. pick model title))
+      (let tier (. pick tier))
+      (if tier
+        (= ([] settings "resolution") (. tier id))
+      )
     )
-    (let tier (?. pick tier))
-    (if tier
-      (+= parts (str "resolution " (. tier title)))
-    )
-    (let shape (call (. chosen default-shape)))
+    (let shape (call (?. defaults default-shape)))
     (if shape
-      (+= parts (str "shape " (call ai-video-shape-name shape)))
+      (= ([] settings "shape") (call ai-video-shape-name shape))
     )
-    (let duration (call (. chosen default-duration)))
+    (let duration (call (?. defaults default-duration)))
     (if duration
-      (+= parts (str (as (/ duration 1s) Int) " seconds"))
+      (= ([] settings "seconds") (as (/ duration 1s) Int))
     )
-    (let audio (call (. chosen default-audio)))
+    (let audio (call (?. defaults default-audio)))
     (if (!= audio null)
-      (+= parts (if-expr audio "with sound" "without sound"))
+      (= ([] settings "audio") audio)
     )
-    (return-if null (if (not parts)))
     (return
-      (paragraph
-        "<video-settings>"
-        (str "The user's settings for new videos: " (call (. ", " join) parts) ". Pass default for model and shape, and null for duration and audio, to follow them, and another value only when the user asks for something different.")
-        "</video-settings>"
+      (call (of Map String JSON)
+        (block
+          (:settings settings)
+          (:models (call (of List JSON) (in (call ai-video-model-json each) (call ai-video-models services))))
+        )
       )
     )
   )
@@ -396,7 +396,7 @@
       (call (of Map String JSON)
         (block
           (:type (call (of List JSON) (in each (list "string" "null"))))
-          (:description "Canvas video ID")
+          (:description "ID to add takes to; null for new")
         )
       )
     )
@@ -404,7 +404,7 @@
       (call (of Map String JSON)
         (block
           (:type (call (of List JSON) (in each (list "string" "null"))))
-          (:description "New video title")
+          (:description "2-5 word title for new")
         )
       )
     )
@@ -416,7 +416,7 @@
       (call (of Map String JSON)
         (block
           (:type (call (of List JSON) (in each (list "string" "null"))))
-          (:description "Repo-relative .video.json path (required for new)")
+          (:description "New video's repo-relative .video.json path, placed like new sources")
         )
       )
     )
@@ -433,6 +433,31 @@
     )
   )
   (return (call AITool ai-video-tool-name (call ai-video-tool-description) parameters))
+)
+
+(fn-expr + ai-video-models-tool AITool
+  (call AITool ai-video-models-tool-name description (call schema-object (call (of Map String JSON))))
+  (where
+    (lazy description
+      (paragraph
+        "Lists the user's settings for new videos and every video model you can pass to generate_video, with what each one does, its resolutions and whether it takes a seed."
+      )
+    )
+  )
+)
+
+(fn-expr _ ai-video-model-json JSON
+  (param model AIVideoModel)
+  (call (of Map String JSON)
+    (block
+      (:model (. model name))
+      (:title (. model title))
+      (:about (. model description))
+      (:resolutions (call (of List JSON) (in (as (. each id) JSON) (. model tiers))))
+      (entry? "default_resolution" (. model default-tier))
+      (:seed (. model supports-seed))
+    )
+  )
 )
 
 (fn-do + ai-video-output (map String JSON)
@@ -501,7 +526,7 @@
 
 (fn-expr _ ai-video-tool-description _
   (paragraph
-    "Generate a video from a prompt or movie shot recipe and show it to the user. Generate only when the user asks."
+    "Generate a video from a prompt or movie shot recipe and show it to the user; show IDs only on request. Generate only when the user asks. Pass default for model and shape, and null for duration and audio, to follow the user's settings, and other values only when the user asks for them; video_models lists the settings and each model's lengths, inputs and sound."
   )
 )
 
@@ -513,7 +538,7 @@
         (call (of Map String JSON)
           (block
             (:type "string")
-            (:description "Status shown while generating")
+            (:description "Status while generating")
           )
         )
       )
@@ -546,7 +571,7 @@
         (call (of Map String JSON)
           (block
             (:type (call (of List JSON) (in each (list "integer" "null"))))
-            (:description "Length in seconds")
+            (:description "Seconds; snaps to the model's lengths")
           )
         )
       )
