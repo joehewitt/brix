@@ -17,6 +17,7 @@
 (import /graphics/point)
 (import /graphics/primitives)
 (import /math)
+(import /ui/undo-target)
 (import /ui/value-change-phase)
 (blank)
 (prop + color-picker-checker-cell Length (= 5))
@@ -80,9 +81,11 @@
 )
 
 (type + ColorPicker (is Box)
+  (implements UndoTarget)
   (prop + color _ (= (call RGBA 1 0 0)))
   (prop + checker-light _ (= color-picker-checker-light))
   (prop + checker-dark _ (= color-picker-checker-dark))
+  (prop + uses-native-undo Bool (= true))
   (blank)
   (event + value-changing (of ValueChange RGBA))
   (event + value-changed (of ValueChange RGBA))
@@ -97,9 +100,11 @@
   (prop _ brightness F64 (= 1))
   (prop _ alpha F64 (= 1))
   (prop _ published-color (? RGBA))
+  (prop _ applied-revision Size (= 0))
   (prop _ hue-track _ (= (call HueTrackPainter)))
   (blank)
   (depends external-color-changed color)
+  (depends sync-entry-undo uses-native-undo)
   (content
     (<> This (• flex-col)
       (<> PlaneSlider (id: sv-plane) (• flex 1)
@@ -152,6 +157,62 @@
   (fn-do + mounted _
     (call (. super mounted))
     (call adopt-color color)
+    (call sync-entry-undo)
+  )
+  (fn-expr + undo-target _ :get
+    (only-if (as this UndoTarget) (if (not uses-native-undo)))
+  )
+  (fn-expr + has-dirty-input Bool :get
+    (or (. hex-input has-pending-edit) (. opacity-input has-pending-edit) (!= (. hex-input text) (call hex-text color)) (!= (. opacity-input text) (call opacity-text alpha)))
+  )
+  (fn-expr + can-undo Bool :get
+    (and (not uses-native-undo) has-dirty-input)
+  )
+  (fn-expr + can-redo Bool :get
+    (and can-undo can-redo-ancestor)
+  )
+  (fn-expr + undo-title String :get
+    "Undo Typing"
+  )
+  (fn-expr + redo-title String :get
+    ancestor-redo-title
+  )
+  (fn-do + undo _
+    (let previous color)
+    (let before-revision applied-revision)
+    (let hex-dirty (or (. hex-input has-pending-edit) (!= (. hex-input text) (call hex-text color))))
+    (let opacity-dirty (or (. opacity-input has-pending-edit) (!= (. opacity-input text) (call opacity-text alpha))))
+    (if hex-dirty
+      (let parsed (call color-input-value (. hex-input text) alpha))
+      (if (and parsed (!= (call pack-rgba8 parsed) (call pack-rgba8 color)))
+        (call (. hex-input commit-edit))
+      )
+    )
+    (if opacity-dirty
+      (let parsed (call parse-opacity-text (. opacity-input text)))
+      (if parsed
+        (let next (call (. color with-alpha) (call clamp-unit parsed)))
+        (if (!= (call pack-rgba8 next) (call pack-rgba8 color))
+          (call (. opacity-input commit-edit))
+        )
+      )
+    )
+    (if (!= applied-revision before-revision)
+      (return-if (if (call undo-ancestor)))
+      (call adopt-color previous)
+      (= color previous)
+    )
+    (call (. hex-input replace-text) (call hex-text color))
+    (call (. opacity-input replace-text) (call opacity-text alpha))
+  )
+  (fn-do + redo _
+    (call (. hex-input replace-text) (call hex-text color))
+    (call (. opacity-input replace-text) (call opacity-text alpha))
+    (call redo-ancestor)
+  )
+  (fn-do _ sync-entry-undo _
+    (= (. hex-input undo-target) (only-if (as hex-input UndoTarget) (if uses-native-undo)))
+    (= (. opacity-input undo-target) (only-if (as opacity-input UndoTarget) (if uses-native-undo)))
   )
   (fn-expr + measured-content-size _
     (param query MeasureQuery)
@@ -231,6 +292,7 @@
     (= color next)
     (return-if (if (and (not changed) (or (== phase (. ValueChangePhase discrete)) (== phase (. ValueChangePhase changed))))))
     (blank)
+    (+= applied-revision 1)
     (<- value-changed (call (of ValueChange RGBA) old next phase))
   )
 )

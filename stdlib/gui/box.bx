@@ -313,6 +313,42 @@
       (= cursor (. box material-parent))
     )
   )
+  (fn-do + active-undo-target (? UndoTarget)
+    (param redoes _ (= false))
+    (let cursor (? Box) this)
+    (while cursor
+      (let box cursor)
+      (let target (. box undo-target))
+      (if (and target (if-expr redoes (. target can-redo) (. target can-undo)))
+        (return target)
+      )
+      (= cursor (. box material-parent))
+    )
+    (return null)
+  )
+  (fn-expr + ancestor-undo-target (? UndoTarget)
+    (param redoes _ (= false))
+    (call (?. material-parent active-undo-target) redoes)
+  )
+  (fn-expr + can-redo-ancestor Bool :get
+    (!= (call ancestor-undo-target true) null)
+  )
+  (fn-expr + ancestor-redo-title String :get
+    (?? (?. (call ancestor-undo-target true) redo-title) "Redo")
+  )
+  (fn-do + undo-ancestor Bool
+    (let target (call ancestor-undo-target false))
+    (return-if false (if (not target)))
+    (blank)
+    (call (. target undo))
+    (return true)
+  )
+  (fn-do + redo-ancestor _
+    (let target (call ancestor-undo-target true))
+    (if target
+      (call (. target redo))
+    )
+  )
   (fn-expr + indexed-dirty-layout-children _ :get
     (match current-layout-index
       (case= null

@@ -15,6 +15,7 @@
 (import /math)
 (import /ui/input)
 (import /ui/key-combo)
+(import /ui/undo-target)
 (import /ui/value-change-phase)
 
 (style-extend GUIDefaultTheme
@@ -72,6 +73,7 @@
 )
 
 (type + NumberField (is Box)
+  (implements UndoTarget)
   (prop + value F64)
   (prop + minimum (? F64))
   (prop + maximum (? F64))
@@ -87,6 +89,7 @@
   (prop + is-scrubbable _ (= true))
   (prop + scrub-handle _ (= (. NumberFieldScrubHandle label)))
   (prop + live-edit-delay _ (= gui-live-edit-delay))
+  (prop + uses-native-undo Bool (= true))
   (blank)
   (rule This
     (= focus-mode (. FocusMode inside))
@@ -96,8 +99,10 @@
   (blank)
   (prop _ is-live-applying _ (= false))
   (prop _ edit-origin F64)
+  (prop _ applied-revision Size (= 0))
   (blank)
   (depends displayed-value-changed value is-mixed precision)
+  (depends sync-entry-undo uses-native-undo)
   (content
     (<> This (• flex-row)
       (<> NumberFieldScrubber (id: scrubber) (• flex-row)
@@ -203,6 +208,47 @@
       )
     )
   )
+  (fn-do + mounted _
+    (call (. super mounted))
+    (call sync-entry-undo)
+  )
+  (fn-expr + undo-target _ :get
+    (only-if (as this UndoTarget) (if (not uses-native-undo)))
+  )
+  (fn-expr + can-undo Bool :get
+    (and (not uses-native-undo) is-entry-dirty)
+  )
+  (fn-expr + can-redo Bool :get
+    (and can-undo can-redo-ancestor)
+  )
+  (fn-expr + undo-title String :get
+    "Undo Typing"
+  )
+  (fn-expr + redo-title String :get
+    ancestor-redo-title
+  )
+  (fn-do + undo _
+    (let had-live is-live-applying)
+    (let previous (if-expr had-live edit-origin value))
+    (let was-mixed is-mixed)
+    (let parsed (call parse-decimal (. entry text)))
+    (let candidate (only-if (call normalized parsed) (if parsed)))
+    (let will-change (and (!= candidate null) (or is-mixed (!= candidate value))))
+    (if (or had-live will-change)
+      (let before-revision applied-revision)
+      (call (. entry commit-edit))
+      (if (or had-live (!= applied-revision before-revision))
+        (return-if (if (call undo-ancestor)))
+        (= value previous)
+        (= is-mixed was-mixed)
+      )
+    )
+    (call revert-entry)
+  )
+  (fn-do + redo _
+    (call revert-entry)
+    (call redo-ancestor)
+  )
   (fn-expr + is-entry-dirty Bool :get
     (or is-live-applying (!= (. entry text) (call number-field-display-text value precision is-mixed)))
   )
@@ -221,9 +267,9 @@
     (if (== phase (. ValueChangePhase ended))
       (if is-live-applying
         (= is-live-applying false)
-        (call accept-value (?? parsed value) (. ValueChangePhase ended))
+        (call apply-value (?? parsed value) (. ValueChangePhase ended))
         (else-if parsed
-          (call accept-value parsed)
+          (call apply-value parsed)
         )
       )
       (= (. entry text) (call number-field-display-text value precision (and is-mixed (not parsed))))
@@ -231,34 +277,45 @@
     )
     (return-if (if (not parsed)))
     (blank)
-    (let live-phase (if-expr is-live-applying (. ValueChangePhase changed) (. ValueChangePhase began)))
-    (if (not is-live-applying)
-      (= edit-origin value)
-    )
-    (= is-live-applying true)
-    (call accept-value parsed live-phase)
+    (let starting (not is-live-applying))
+    (let live-phase (if-expr starting (. ValueChangePhase began) (. ValueChangePhase changed)))
+    (call apply-value parsed live-phase starting)
   )
   (fn-do + accept-value _
     (param candidate F64)
     (param phase ValueChangePhase (= (. ValueChangePhase discrete)))
-    (return-if (if (or (not is-effectively-enabled) is-read-only)))
+    (call apply-value candidate phase)
+  )
+  (fn-do _ apply-value Bool
+    (param candidate F64)
+    (param phase ValueChangePhase (= (. ValueChangePhase discrete)))
+    (param starts-live Bool (= false))
+    (return-if false (if (or (not is-effectively-enabled) is-read-only)))
     (blank)
     (let next (call normalized candidate))
     (let old value)
     (let unchanged (and (== next old) (not is-mixed)))
-    (return-if (if (and unchanged (or (== phase (. ValueChangePhase discrete)) (== phase (. ValueChangePhase changed))))))
+    (return-if false (if (and unchanged (or (== phase (. ValueChangePhase discrete)) (== phase (. ValueChangePhase changed)) (and starts-live (== phase (. ValueChangePhase began)))))))
     (blank)
     (if (not unchanged)
       (let change (call (of ValueChange F64) old next phase))
       (<- value-changing change)
       (if (. change is-canceled)
-        (= (. entry text) (call number-field-display-text value precision is-mixed))
-        (return)
+        (if (or (== phase (. ValueChangePhase discrete)) (== phase (. ValueChangePhase ended)))
+          (= (. entry text) (call number-field-display-text value precision is-mixed))
+        )
+        (return false)
       )
     )
     (= value next)
     (= (. entry text) (call number-field-display-text next precision false))
+    (if starts-live
+      (= edit-origin old)
+      (= is-live-applying true)
+    )
+    (+= applied-revision 1)
     (<- value-changed (call (of ValueChange F64) old next phase))
+    (return true)
   )
   (fn-do + step-by _
     (param steps F64)
@@ -288,6 +345,9 @@
       (lazy stepped (if-expr (and snaps (> step 0)) snapped bounded))
     )
   )
+  (fn-do _ sync-entry-undo _
+    (= (. entry undo-target) (only-if (as entry UndoTarget) (if uses-native-undo)))
+  )
   (fn-do _ displayed-value-changed _
     (= (. entry text) (call number-field-display-text value precision is-mixed))
   )
@@ -309,6 +369,10 @@
   (subscribe-for (on event pointer-up)
     (call (. scrub end) this event)
   )
+  (fn-do + unmounted _
+    (call (. scrub finish) this)
+    (call (. super unmounted))
+  )
 )
 
 (type + NumberFieldUnit (is Label)
@@ -325,6 +389,10 @@
   )
   (subscribe-for (on event pointer-up)
     (call (. scrub end) this event)
+  )
+  (fn-do + unmounted _
+    (call (. scrub finish) this)
+    (call (. super unmounted))
   )
 )
 
@@ -360,6 +428,7 @@
   (prop _ active-pointer-id (? U64))
   (prop _ start-x Coord (= 0))
   (prop _ start-value F64)
+  (prop _ started _ (= false))
   (fn-do + begin _
     (param handle Box)
     (param event PointerDownEvent)
@@ -370,7 +439,7 @@
     (= active-pointer-id (. event pointer-id))
     (= start-x (. event point x))
     (= start-value (. owner value))
-    (call (. owner accept-value) start-value (. ValueChangePhase began))
+    (= started false)
   )
   (fn-do + drag _
     (param handle Box)
@@ -380,10 +449,14 @@
     (let owner (of (. handle ancestor) NumberField))
     (return-if (if (not owner)))
     (blank)
-    (call (. owner accept-value)
-      (block
-        (arg (+ start-value (* (- (. event point x) start-x) (?? (. owner scrub-step) (. owner step)))))
-        (arg (. ValueChangePhase changed))
+    (let candidate (+ start-value (* (- (. event point x) start-x) (?? (. owner scrub-step) (. owner step)))))
+    (let next (call (. owner normalized) candidate))
+    (if (not started)
+      (return-if (if (and (== next start-value) (not (. owner is-mixed)))))
+      (= started true)
+      (call (. owner accept-value) next (. ValueChangePhase began))
+      (else
+        (call (. owner accept-value) next (. ValueChangePhase changed))
       )
     )
     (call (. event cancel))
@@ -393,12 +466,22 @@
     (param event PointerUpEvent)
     (return-if (if (not (call is-active (. event pointer-id)))))
     (blank)
+    (call finish handle)
+    (call (. event cancel))
+  )
+  (fn-do + finish _
+    (param handle Box)
+    (return-if (if (== active-pointer-id null)))
+    (blank)
     (= active-pointer-id null)
+    (let had-started started)
+    (= started false)
+    (return-if (if (not had-started)))
+    (blank)
     (let owner (of (. handle ancestor) NumberField))
     (if owner
       (call (. owner accept-value) (. owner value) (. ValueChangePhase ended))
     )
-    (call (. event cancel))
   )
   (fn-expr _ is-active _
     (param pointer-id U64)

@@ -1189,16 +1189,7 @@
   )
   (fn-do + undo-target-for (? UndoTarget)
     (param redoes _ (= false))
-    (let cursor (? Box) (?? focused-box this))
-    (while cursor
-      (let box cursor)
-      (let target (. box undo-target))
-      (if (and target (if-expr redoes (. target can-redo) (. target can-undo)))
-        (return target)
-      )
-      (= cursor (. box material-parent))
-    )
-    (return null)
+    (return (call (. (?? focused-box this) active-undo-target) redoes))
   )
   (fn-do + perform-undo Bool
     (param redoes _ (= false))
@@ -3833,7 +3824,18 @@
   )
   (fn-expr _ press-focus-owner (? Box)
     (param target Box)
-    (if-expr (and owner (== (. owner $focus-mode) (. FocusMode press)) (. owner $keeps-focus)) null owner)
+    (case? (not owner)
+      null
+    )
+    (case? (and (== (. owner $focus-mode) (. FocusMode press)) (. owner $keeps-focus))
+      null
+    )
+    (case? (and (. target $keeps-focus) (not (. owner $keeps-focus)))
+      null
+    )
+    (default
+      owner
+    )
     (where
       (lazy owner (call (. target nearest-focus-owner)))
     )

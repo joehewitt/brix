@@ -586,8 +586,35 @@
       (call (. (as host Window) defer-key-to-native))
     )
   )
+  (fn-expr + has-pending-edit Bool :get
+    (or is-dirty is-live-editing)
+  )
+  (fn-do + commit-edit _
+    (call (?. pending-live-edit cancel-later))
+    (= pending-live-edit null)
+    (let was-live is-live-editing)
+    (if is-live-editing
+      (= is-live-editing false)
+      (<- text-edited (call TextEditEvent text (. ValueChangePhase ended)))
+    )
+    (let old-text committed-text)
+    (= committed-text text)
+    (= is-dirty false)
+    (if (and (not was-live) (!= old-text text))
+      (<- change (call ChangeEvent old-text text))
+    )
+    (let host window)
+    (if host
+      (call (. (as host Window) sync-undo-state))
+    )
+  )
   (fn-do + replace-text _
     (param value String)
+    (call (?. pending-live-edit cancel-later))
+    (= pending-live-edit null)
+    (= is-live-editing false)
+    (= committed-text value)
+    (= is-dirty false)
     (= text value)
     (let end (. value length))
     (= selection-start end)
@@ -598,6 +625,10 @@
     (= has-scroll-request false)
     (if native
       (call C:brixGuiTextInputReplaceText native value)
+    )
+    (let host window)
+    (if host
+      (call (. (as host Window) sync-undo-state))
     )
   )
   (fn-do + place-caret-at-end _
@@ -977,6 +1008,10 @@
     (let phase (if-expr is-live-editing (. ValueChangePhase changed) (. ValueChangePhase began)))
     (= is-live-editing true)
     (<- text-edited (call TextEditEvent text phase))
+    (let host window)
+    (if host
+      (call (. (as host Window) sync-undo-state))
+    )
   )
   (fn-do _ sync-native-text _
     (if (and native (not is-native-editing))
