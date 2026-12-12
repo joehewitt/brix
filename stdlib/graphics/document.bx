@@ -11,6 +11,7 @@
 (import ./path)
 (import ./point)
 (import ./primitives)
+(import ./raster-effect)
 (import ./snapshottable)
 (import ./stroke)
 (import ./style)
@@ -37,17 +38,6 @@
   (= mixed (/xor/ mixed (/rshift/ mixed 32)))
   (= mixed (* mixed 15444337377436638099))
   (return (/xor/ mixed (/rshift/ mixed 29)))
-)
-
-(fn-do + vector-document-loop-id U64
-  (param id U64)
-  (param passes (list Index))
-  (let hash (call vector-document-mix vector-document-seed id))
-  (= hash (call vector-document-mix hash (as (. passes length) U64)))
-  (for (in pass passes)
-    (= hash (call vector-document-mix hash (as pass U64)))
-  )
-  (return (/or/ hash vector-document-script-id-bit))
 )
 
 (type + VectorDocumentValue (is Union)
@@ -510,6 +500,15 @@
                 (arg (. effect miter-limit))
               )
             )
+          )
+          (case= .blur-effect
+            (call RasterBlurEffect (. effect distance))
+          )
+          (case= .adjust-effect
+            (call RasterAdjustEffect (. effect distance) (. effect contrast) (. effect saturation))
+          )
+          (case= .tint-effect
+            (call RasterTintEffect (. effect color) (. effect distance))
           )
           (default
             (call OffsetEffect
@@ -2236,7 +2235,22 @@
         (= (. row miter-limit) (. it miter-limit))
         (= (. row cap) (call vector-document-optional-cap (. it cap)))
       )
-      (throw (call Panic "Vector documents store boolean, offset, and stroke effects only"))
+      (case RasterBlurEffect
+        (= (. row kind) .blur-effect)
+        (= (. row distance) (. it radius))
+      )
+      (case RasterAdjustEffect
+        (= (. row kind) .adjust-effect)
+        (= (. row distance) (. it brightness))
+        (= (. row contrast) (. it contrast))
+        (= (. row saturation) (. it saturation))
+      )
+      (case RasterTintEffect
+        (= (. row kind) .tint-effect)
+        (= (. row distance) (. it amount))
+        (= (. row color) (. it color))
+      )
+      (throw (call Panic "Vector documents store boolean, offset, stroke, blur, adjust, and tint effects only"))
     )
     (return row)
   )
@@ -2611,6 +2625,9 @@
       (= result (call vector-document-mix result (. effect join-type)))
       (= result (call mix-number result (. effect miter-limit)))
       (= result (call vector-document-mix result (. effect cap)))
+      (= result (call mix-number result (. effect contrast)))
+      (= result (call mix-number result (. effect saturation)))
+      (= result (call mix-color result (. effect color)))
     )
     (return result)
   )

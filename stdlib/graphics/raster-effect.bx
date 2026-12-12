@@ -1,0 +1,92 @@
+(import ./color)
+(import ./effect)
+(import ./primitives)
+
+(type + RasterBlurEffect (is VectorEffect)
+  (prop + radius _ (=> effect-radius))
+  (blank)
+  (prop _ effect-radius Length)
+  (fn-do + This _
+    (param value Length)
+    (= effect-radius value)
+  )
+  (fn-expr + is-raster _ :get
+    true
+  )
+  (fn-expr + equals Bool
+    (param other VectorEffect)
+    (and (is other RasterBlurEffect) (== enabled (. other enabled)) (== radius (. (as other RasterBlurEffect) radius)))
+  )
+  (fn-expr + copy _
+    (call RasterBlurEffect effect-radius)
+  )
+)
+
+(type + RasterAdjustEffect (is VectorEffect)
+  (prop + brightness _ (=> effect-brightness))
+  (prop + contrast _ (=> effect-contrast))
+  (prop + saturation _ (=> effect-saturation))
+  (blank)
+  (prop _ effect-brightness F64)
+  (prop _ effect-contrast F64)
+  (prop _ effect-saturation F64)
+  (fn-do + This _
+    (param brightness F64 (= 0))
+    (param contrast F64 (= 0))
+    (param saturation F64 (= 0))
+    (= effect-brightness brightness)
+    (= effect-contrast contrast)
+    (= effect-saturation saturation)
+  )
+  (fn-expr + is-raster _ :get
+    true
+  )
+  (fn-expr + equals Bool
+    (param other VectorEffect)
+    (case? (not (is other RasterAdjustEffect))
+      false
+    )
+    (default
+      (and (== enabled (. adjust enabled)) (== brightness (. adjust brightness)) same-color)
+    )
+    (where
+      (lazy adjust (as other RasterAdjustEffect))
+      (lazy same-color (and (== contrast (. adjust contrast)) (== saturation (. adjust saturation))))
+    )
+  )
+  (fn-expr + copy _
+    (call RasterAdjustEffect effect-brightness effect-contrast effect-saturation)
+  )
+)
+
+(type + RasterTintEffect (is VectorEffect)
+  (prop + color _ (=> effect-color))
+  (prop + amount _ (=> effect-amount))
+  (blank)
+  (prop _ effect-color RGBA)
+  (prop _ effect-amount F64)
+  (fn-do + This _
+    (param color RGBA)
+    (param amount F64 (= 0.5))
+    (= effect-color color)
+    (= effect-amount amount)
+  )
+  (fn-expr + is-raster _ :get
+    true
+  )
+  (fn-expr + equals Bool
+    (param other VectorEffect)
+    (case? (not (is other RasterTintEffect))
+      false
+    )
+    (default
+      (and (== enabled (. tint enabled)) (== color (. tint color)) (== amount (. tint amount)))
+    )
+    (where
+      (lazy tint (as other RasterTintEffect))
+    )
+  )
+  (fn-expr + copy _
+    (call RasterTintEffect effect-color effect-amount)
+  )
+)
