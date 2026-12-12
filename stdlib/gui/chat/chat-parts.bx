@@ -565,11 +565,20 @@
   )
 )
 
-(fn-expr + chat-tool-label String
+(fn-do + chat-tool-label String
   (param provider AIProvider)
   (param call AIToolCallPart)
   (param arguments JSON)
-  (?? (call (. provider tool-title) call) (call chat-tool-title arguments) (. call tool-name))
+  (param options (? ChatOptions) (= null))
+  (let formatter (?. options tool-title))
+  (if formatter
+    (let title (call formatter call arguments))
+    (if title
+      (let line (call chat-first-line title))
+      (return-if line (if (> (. line length) 0)))
+    )
+  )
+  (return (?? (call (. provider tool-title) call) (call chat-tool-title arguments) (. call tool-name)))
 )
 
 (fn-do + chat-session-activity String
@@ -615,7 +624,7 @@
       (if (and options (call chat-hides-call options tool))
         (continue)
       )
-      (let label (call chat-first-line (call chat-tool-label provider tool (. tool arguments))))
+      (let label (call chat-first-line (call chat-tool-label provider tool (. tool arguments) options)))
       (return-if label (if (> (. label length) 0)))
     )
     (if (= (| (: reasoning AIReasoningPart)) part)
