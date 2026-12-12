@@ -942,11 +942,11 @@
     (= ([] properties "quality") (call schema-string (str "Tier or " ai-image-default) true))
   )
   (if has-styles
-    (= ([] properties "style") (call schema-string (str ai-image-default ", " ai-image-unstyled ", " (?? style-lister "saved") " ID, or new name")))
+    (= ([] properties "style") (call schema-string (str ai-image-default ", " ai-image-unstyled ", " (?? style-lister "saved") " ID, or new")))
     (= ([] properties "style_description") (call schema-string "New style look" true))
   )
   (if has-objects
-    (= ([] properties "object") (call schema-string "ID to revise/add rounds; null for new subject" true))
+    (= ([] properties "object") (call schema-string "ID to revise/add variants; null for new subject" true))
     (= ([] properties "title") (call schema-string "2-5 word title (new only)" true))
   )
   (if has-sessions
@@ -1199,7 +1199,7 @@
 (fn-expr _ ai-image-tool-description _
   (param has-objects Bool (= false))
   (paragraph
-    (str "Make/edit images (show IDs only if asked). For options/variants of one subject, make one call with count+directions (quick for over 4)" (if-expr has-objects "; reuse object for more rounds" "") ". Default model/shape/quality unless asked; see image_models.")
+    (str "Make/edit images (show IDs only if asked). For variants of one subject, use count 1-" ai-image-full-limit "+directions" (if-expr has-objects "; repeat with same object for more" "") ". quick only if asked for rough/draft thumbnails. Default model/shape/quality; see image_models.")
   )
 )
 
@@ -1209,12 +1209,12 @@
       (:reply (call ai-reply-schema))
       (:prompt (call schema-string "Prompt or edits"))
       (:images (call schema-string-array "Reference/edit IDs"))
-      (:count (call schema-int (str "Variants on one canvas: 1-" ai-image-full-limit " (1-" ai-image-quick-limit " if quick)")))
-      (:quick (call schema-bool "Draft sheet (use for over 4)"))
+      (:count (call schema-int (str "1-" ai-image-full-limit " full renders on one canvas (1-" ai-image-quick-limit " if quick)")))
+      (:quick (call schema-bool "Sliced draft sheet (only if asked for rough drafts)"))
       (:directions (call schema-string-array "One note per variant (match count)"))
       (:model (call schema-string (str ai-image-default " or service:model") true))
       (:shape (call schema-enum ai-image-shapes))
-      (:background (call schema-enum ai-image-backgrounds "transparent = real alpha"))
+      (:background (call schema-enum ai-image-backgrounds "transparent for alpha"))
       (:width (call schema-int null true))
       (:height (call schema-int null true))
       (:format (call schema-string null true))
