@@ -3,6 +3,8 @@
 Use these rules to review working code in `stdlib/gui`, `examples/gui`, and other graphical UIs.
 Cite violations by rule ID, such as `YG-03`. These are style rules, not syntax requirements;
 justified exceptions are allowed when the rule's tradeoff does not fit the code.
+[The GUI checklist](agent-brix-gui-checklist.md) gives each rule in a line or two for writing GUI
+code.
 
 ## YG-01: Keep GUI Structure Declarative
 

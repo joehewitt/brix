@@ -9,11 +9,13 @@ standard library and these docs.
 - [Correctness](style/agent-brix-correctness.md): the rules that keep Brix compiling, and what to
   do when syntax surprises you. Read it before writing any Brix.
 - [Style](style/agent-brix-style.md): how Brix is written, rule by rule.
-  - For a GUI app, read [GUI style](style/agent-brix-style-gui.md).
+  - For a GUI app, read [the GUI checklist](style/agent-brix-gui-checklist.md).
+    [GUI style](style/agent-brix-style-gui.md) gives each of its rules in full.
   - For markup, read [markup style](style/agent-brix-style-markup.md).
   - For a terminal app, read [TUI style](style/agent-brix-style-tui.md).
-- [Brix](style/agent-brix.md): Brix's S-expression form, written in `.bx` files. It lists each
-  form with its signature.
+- [Brix](style/agent-brix.md): Brix's S-expression form, written in `.bx` files. Read its first
+  four sections before writing, and look up a form you don't know or syntax you are unsure of in
+  its list of signatures.
 
 ## Learning The Language
 

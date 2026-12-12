@@ -49,7 +49,7 @@ compare traces. In this repo:
 ### Inside The Compiler
 
 Write probes in `stdlib/lang` as in any program, keyed under the part of the compiler they explain,
-such as `//dispatch.rank// candidate $decl ranks $rank`. Then run
+such as `(probe-log dispatch.rank (text: "candidate " decl " ranks " rank))`. Then run
 `bin/brix --compiler-probes dispatch x.bx`. It builds a copy of the compiler with those probes at
 `.tmp/build/tools/brix-probed`, which is reused until the compiler's sources or the selectors
 change. It then runs that compiler on the rest of the command line, as `brix probes run` would, and

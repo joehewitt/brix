@@ -1,7 +1,11 @@
 # Brix
 
-Brix is written as S-expressions. This is the reference for writing it. `brix lint`
-checks a file against it and names the fix for each mistake.
+Brix is written as S-expressions. This is the reference for writing it.
+
+Read [Text](#text), [Signatures](#signatures), [Bodies](#bodies) and
+[What The Checker Does Not See](#what-the-checker-does-not-see) before writing Brix.
+[Kinds](#kinds) and [Forms](#forms) are for looking up: check them for a form you don't know or
+syntax you are unsure of.
 
 ## Text
 
@@ -18,7 +22,7 @@ checks a file against it and names the fix for each mistake.
   `(str "Hello, " name "!")`.
 - A comment runs from `;` to the end of its line and has a row to itself. `(blank)` is an empty row.
 - Write one row to a line, two spaces deeper than the form that holds it, and close a form that
-  spans lines on a line of its own. `brix lint --fix` rewrites a file in this layout.
+  spans lines on a line of its own.
 
 ## Signatures
 
@@ -64,6 +68,17 @@ Each form below is listed as its signature, the kinds it is, and what it means.
   )
 )
 ```
+
+## What The Checker Does Not See
+
+The checker knows the shape of every form. It does not know these things.
+
+- `(if condition a b)` is not a choice between `a` and `b`. Every row after the condition runs
+  when the condition holds. The other branch is `(else …)`, written as the last item of the `if`.
+- `=` always stores. The checker rejects `(= a b)` where a condition is taken, and nowhere else.
+  To compare, write `(== a b)`.
+- The constants are `null`, `true` and `false`. To the checker `nil`, `t` and `#t` are names.
+- Whether a name exists, what a function takes and whether types agree are the compiler's work.
 
 ## Kinds
 
@@ -528,22 +543,15 @@ Each form below is listed as its signature, the kinds it is, and what it means.
 - `(probe-log target:Any part:Any*)` is Step, Value, Child, Before. Record a line of output.
 - `(items: value:Any+)` is Any. The values a probe logs.
 
-## What The Checker Does Not See
-
-The checker knows the shape of every form. It does not know these things.
-
-- `(if condition a b)` is not a choice between `a` and `b`. Every row after the condition runs
-  when the condition holds. The other branch is `(else …)`, written as the last item of the `if`.
-- `=` always stores. The checker rejects `(= a b)` where a condition is taken, and nowhere else.
-  To compare, write `(== a b)`.
-- The constants are `null`, `true` and `false`. To the checker `nil`, `t` and `#t` are names.
-- Whether a name exists, what a function takes and whether types agree are the compiler's work.
-
 ## Checking
 
-Run `brix lint file.bx`. Each mistake is reported as `file:line:column rule [status] message`:
-`syntax/parse-error` for a form the catalog rejects, and the project's lint rules, such as
-`layout/line-length` and `layout/depth` for forms that make a row too wide or nest too deep.
+Run `brix file.bx` to check a file. It rejects a form that is not in the vocabulary, names the
+fix, and then does the compiler's work.
+
+Lint only when the user or the project asks for it. `brix lint file.bx` reports each finding as
+`file:line:column rule [status] message`: `syntax/parse-error` for a form the catalog rejects, and
+the project's lint rules, such as `layout/line-length` and `layout/depth` for forms that make a row
+too wide or nest too deep.
 
 - `--fix` rewrites the file with the safe fixes: canonical layout, declarations sorted by kind,
   `(main …)` around top-level code, `(if …)` moved to the end of a guarded form, `fn-do` for a
