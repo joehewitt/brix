@@ -574,6 +574,10 @@ caller's other rows fill.
   the slot's type. Attributes in its body are set on what the caller gives instead.
 - **One or several.** One element given to the default slot fills it. Several are built into one
   element of the slot's type, as the letter's two texts are.
+- **Handlers.** A `for` on one of the component's events among the caller's rows handles it and
+  fills no slot. Beside default content built into one element, several rows or an `if` or
+  `match`, it gives `An element that handles its events here takes its default slot content as one
+  element; put that content inside one, such as a Box`.
 - **Subclasses.** A subclass's `content` fills its base's default slot when the base has one, and
   follows the base's content otherwise. A caller's rows given to a component with no default slot
   follow its content.

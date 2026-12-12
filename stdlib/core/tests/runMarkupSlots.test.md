@@ -6130,3 +6130,91 @@ Exception: Named markup element "shelf" is read before its markup constructs it
 ```output
 built
 ```
+
+### A loop on a stream in an element's body handles the element's events, not its class's default slot content: with no other line, beside the one line that gives that content, or beside attributes.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> Card (id: bare)
+    (= title "bare")
+    (for (on flag pinged)
+      (print (str (. bare title) " " flag))
+    )
+  )
+  (<> Card (id: filled)
+    (for (on flag pinged)
+      (print (str "filled " flag))
+    )
+    (<> TextBox (text: "one"))
+  )
+  (<- (. bare pinged) true)
+  (<- (. filled pinged) false)
+  (print (call first-text filled))
+)
+
+(fn-do + first-text String
+  (param node Box)
+  (for (in child (. node children))
+    (if (is child TextBox)
+      (return (. (as child TextBox) text))
+    )
+    (let inner (call first-text child))
+    (if (. inner length)
+      (return inner)
+    )
+  )
+  (return "")
+)
+
+(type + Card (is Box)
+  (prop + title _ (= ""))
+  (event + pinged Bool)
+  (content
+    (<> This
+      (+<> Box)
+    )
+  )
+)
+```
+
+```output
+bare true
+filled false
+one
+```
+
+### A loop on a stream cannot handle an element's events beside several lines that give its class's default slot content: those lines are built into a node of their own.
+
+```brix compile-error
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> Card
+    (for (on flag pinged)
+      (print flag)
+    )
+    (<> TextBox (text: "one"))
+    (<> TextBox (text: "two"))
+  )
+)
+
+(type + Card (is Box)
+  (event + pinged Bool)
+  (content
+    (<> This
+      (+<> Box)
+    )
+  )
+)
+```
+
+```output
+Exception: An element that handles its events here takes its default slot content as one element; put that content inside one, such as a Box
+<no file:7>
+        (for (on flag pinged)
+        ^^^^^^^^^^^^^^^^^^^^
+```

@@ -744,6 +744,74 @@ Exception: cannot reach a door of 'adder-world' under 'without adder-world': run
 0
 ```
 
+### A lambda made in a turn of a loop that captures keeps the fake bound where it was made
+
+```brix
+(import /JaCore/tests.h)
+(blank)
+
+(main
+  (print (call run))
+)
+
+(effect + adder-world
+  (claim C:ctest5)
+)
+
+(fn-do + add I32 (door adder-world)
+  (param a I32)
+  (param b I32)
+  (return (call C:ctest5 a b))
+)
+
+(type + Multiplier
+  (fn-do + add I32
+    (param a I32)
+    (param b I32)
+    (return (* a b))
+  )
+)
+
+(fn-do + collect (list (of Getter I32))
+  (let made (list (of Getter I32)))
+  (for (in a (..< 2 4))
+    (let x (as a I32))
+    (for (in b (..< 3 5))
+      (let y (as b I32))
+      (+= made (=> () (call add x y)))
+    )
+  )
+  (return made)
+)
+
+(fn-do + run I32
+  (let inside (list (of Getter I32)))
+  (do-with adder-world (call Multiplier)
+    (= inside (call collect))
+  )
+  (let outside (call collect))
+  (for (in f inside)
+    (print (tuple "inside" (call f)))
+  )
+  (for (in f outside)
+    (print (tuple "outside" (call f)))
+  )
+  (return 0)
+)
+```
+
+```output
+(inside, 6)
+(inside, 8)
+(inside, 9)
+(inside, 12)
+(outside, 5)
+(outside, 6)
+(outside, 6)
+(outside, 7)
+0
+```
+
 ### A door a function value reaches calls the fake bound where it is called, and panics where that fake has no method for it
 
 ```brix crash

@@ -2303,6 +2303,82 @@ foo
 0
 ```
 
+### The value of a global, eager or lazy, that calls a tuple's constructor makes the fields it leaves out that hold a list and an object by their types' constructors.
+
+```brix
+(main
+  (print (. now items length))
+  (print (. now holder label))
+  (print (. later items length))
+  (print (. later holder label))
+  (print (. later size))
+)
+
+(blank)
+(prop _ now Pair (= (call Pair (:size 3))))
+(prop _ later Pair (:= (call Pair (:size 4))))
+
+(type + Pair (is Tuple)
+  (prop + items (list Int))
+  (prop + holder Foo)
+  (prop + size Int (= 2))
+)
+
+(type + Foo
+  (prop + label String)
+  (fn-do + This _
+    (param given String (= "foo"))
+    (lazy label given)
+  )
+)
+```
+
+```output
+0
+foo
+0
+foo
+4
+```
+
+### The value of a global that calls another module's tuple's constructor makes the fields it leaves out that hold a list and an object by their types' constructors.
+
+```brix
+(import ./lib/pair)
+(blank)
+
+(main
+  (print (. later items length))
+  (print (. later holder label))
+  (print (. later size))
+)
+
+(blank)
+(prop _ later Pair (:= (call Pair (:size 4))))
+```
+
+```brix file=lib/pair.bx
+(type + Pair (is Tuple)
+  (prop + items (list Int))
+  (prop + holder Foo)
+  (prop + size Int (= 2))
+)
+
+(type + Foo
+  (prop + label String)
+  (fn-do + This _
+    (param given String (= "foo"))
+    (lazy label given)
+  )
+)
+```
+
+```output
+0
+foo
+4
+```
+
 ### A function prints several values, one an interface value
 
 ```brix

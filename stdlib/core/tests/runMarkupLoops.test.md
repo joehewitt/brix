@@ -1286,6 +1286,70 @@ duplicate-fifo
 3:row 0:row 2
 ```
 
+### A keyed loop over a tracked range selects the arm of an `if` in each row by the row's index, as the bound changes.
+
+```brix
+(import /core/task)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> Demo (id: demo)
+    (for (in index (..< 0 (. demo #count)) (keyed-by index))
+      (if (> index 0)
+        (<> TextBox (value: (str "row " index)))
+      )
+    )
+  )
+  (call yield-once)
+  (print (call texts demo))
+  (= (. demo count) 3)
+  (call yield-once)
+  (print (call texts demo))
+  (= (. demo count) 1)
+  (call yield-once)
+  (print (call texts demo))
+)
+
+(fn-do + yield-once _
+  (let done (call Semaphore))
+  (do-new
+    (call (. done post))
+  )
+  (call (. done wait))
+)
+
+(fn-do + texts String
+  (param box Box)
+  (let parts (call (of List String)))
+  (call gather box parts)
+  (return (str "[" (call (. " " join) parts) "]"))
+)
+
+(fn-do + gather _
+  (param box Box)
+  (param parts (list String))
+  (for (in child (. box children))
+    (if (is child TextBox)
+      (+= parts (. (as child TextBox) text))
+      (else
+        (call gather child parts)
+      )
+    )
+  )
+)
+
+(type + Demo (is Box)
+  (prop + count _ (= 2))
+)
+```
+
+```output
+[row 1]
+[row 1 row 2]
+[]
+```
+
 ### A shrinking keyed loop removes its rows before their bindings read the new source.
 
 ```brix

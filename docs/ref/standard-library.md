@@ -285,14 +285,19 @@ circle overlaps the primary's end by `gui-toolbar-split-overlap`, so each lights
 hovered. It takes the primary's `title` and `action`, and slots for the primary's `leading` content,
 `tip` and `actions` (its tooltip and context menu) and for the chevron's `menu` and `menu-tip`.
 
-A `/gui/chat` workspace supports three presentation modes through `ChatMode`: `coding` (the default
-document transcript with tool groups and prompt folds), `chat` (conversational speech bubbles with
-typing indicators and buffered replies), and `floating`. Set its `mode` to
-`(. ChatMode floating)`{.brix} and put a canvas behind it: the transcript gives way to bubbles above
-the composer, and clicks elsewhere reach the canvas. `ChatBubbles` shows the same bubbles over any
-`ChatComposer`. An app that gives the workspace `ChatCards` can put its own cards in replies, where
-an agent places one with a fenced `card` block that holds the card's ID. `ChatWorkspace` also offers
-an `aside` slot beside the transcript that clears the composer dock and hides in `floating` mode.
+A `/gui/chat` workspace shows a chat in one of three ways, the `ChatPresentation` in its
+`presentation`: `transcript` (the default document transcript with tool groups and prompt folds),
+`bubbles` (conversational speech bubbles with sender heads, cards outside the bubbles and typing
+presence), and `compact`, the transcript's turns with the thin lanes, header and composer that a
+sidebar, a dock or a pane over a canvas has room for. `ChatCompactMetrics`, applied under the
+`compact` theme tag that a compact pane turns on, holds those sizes. Changing `presentation` while
+the chat is open keeps its draft, its live turn and the message at the top of the transcript in
+place. Set the workspace's `is-floating` and put a canvas behind it: the transcript gives way to
+bubbles above the composer, and clicks elsewhere reach the canvas. `ChatBubbles` shows the same
+bubbles over any `ChatComposer`. An app that gives the workspace `ChatCards` can put its own cards
+in replies, where an agent places one with a fenced `card` block that holds the card's ID.
+`ChatWorkspace` also offers an `aside` slot beside the transcript that clears the composer dock and
+hides while the chat floats or is compact.
 
 `ChatServiceIcon` shows the icon of a chat service's `brand`: `antigravity`, `claude`, `codex`,
 `fal` or `openai`. It shows nothing for any other brand, and its icon fills it at any size.

@@ -1993,7 +1993,7 @@
     (match? ([] (. tree nodes) body)
       (case (call .node-block block)
         (for (in line ([] (. tree children) (. block body)))
-          (if (and (not (call gives-default tree line)) (not (is ([] (. tree nodes) line) .node-assign)))
+          (if (and (not (call gives-default tree line)) (not (is ([] (. tree nodes) line) .node-assign)) (not (call is-handler-line tree line)))
             (return true)
           )
         )
@@ -2004,8 +2004,8 @@
   (fn-expr _ gives-default Bool
     (param tree AST)
     (param line SyntaxId)
-    ; Whether a line of an element's body is content of the default slot: neither an attribute nor
-    ; content bound to a slot.
+    ; Whether a line of an element's body is content of the default slot: neither an attribute, a
+    ; loop on a stream that handles the element's events, nor content bound to a slot.
     (match ([] (. tree nodes) line)
       (case .node-assign
         false
@@ -2017,7 +2017,19 @@
         (== (. row slot-binding) 0)
       )
       (default
-        (not (call (. tree fills-only) line))
+        (and (not (call is-handler-line tree line)) (not (call (. tree fills-only) line)))
+      )
+    )
+  )
+  (fn-expr _ is-handler-line Bool
+    (param tree AST)
+    (param line SyntaxId)
+    (match ([] (. tree nodes) line)
+      (case (call .node-for-block row)
+        (call is-subscriber-loop tree (. row loop))
+      )
+      (default
+        false
       )
     )
   )

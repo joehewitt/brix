@@ -780,6 +780,45 @@ show 4
 made 4
 ```
 
+### A method a subclass overrides, passed as a function value, runs the override of the object it is read from.
+
+```brix
+(main
+  (print (call (. (call Derived) titles)))
+  (let base Base (call Derived))
+  (print (call apply (. base title)))
+  (print (call (. (call Base) titles)))
+)
+
+(type + Base
+  (fn-expr + title String
+    (param view String)
+    view
+  )
+  (fn-expr + titles (list String)
+    (call apply title)
+  )
+)
+
+(type + Derived (is Base)
+  (fn-expr + title String
+    (param view String)
+    (str "<" view ">")
+  )
+)
+
+(fn-expr + apply (list String)
+  (param f (fn-type String (param view String)))
+  (list (call f "a") (call f "b"))
+)
+```
+
+```output
+<a>, <b>
+<a>, <b>
+a, b
+```
+
 ### Two function values are equal when they run one code with one data.
 
 ```brix

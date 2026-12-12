@@ -7744,7 +7744,7 @@
       (call bind-names child derived names held)
     )
   )
-  (fn-do _ wraps-default Bool
+  (fn-do + wraps-default Bool
     (param body SyntaxId)
     ; Whether the body of a markup element is built by a function of its own into a node of its
     ; class's default slot type, every line of it content of that slot, or the one line that gives
@@ -7767,15 +7767,16 @@
     (param body SyntaxId)
     (param ruled Bool (= false))
     ; Whether a line of an element's body gives the default slot content that no function of its
-    ; own builds: a line that neither assigns nor gives a slot content, nor is the rule's own in
-    ; the body of a class's `• This` (`ruled`), where the body is not built by one.
+    ; own builds: a line that neither assigns, handles the element's events with a loop on a
+    ; stream, nor gives a slot content, nor is the rule's own in the body of a class's `• This`
+    ; (`ruled`), where the body is not built by one.
     (if (call wraps-default body)
       (return false)
     )
     (match? ([] (. tree nodes) body)
       (case (call .node-block block)
         (for (in statement ([] (. tree children) (. block body)))
-          (if (and (not assigning) (not (call binds-slot statement)) (not (and ruled (call (. tree rule-part) statement))))
+          (if (and (not assigning) (not (call (. tree is-handler-line) statement)) (not (call binds-slot statement)) (not (and ruled (call (. tree rule-part) statement))))
             (return true)
           )
           (lazy assigning (is ([] (. tree nodes) statement) .node-assign))

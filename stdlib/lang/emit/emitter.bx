@@ -3089,6 +3089,16 @@
     (if stepping
       (= held-environment (call load held-environment 0 managed-layout site))
     )
+    (let scope (. unit own-scope))
+    (if (!= scope no-scope)
+      (= scope (. ([] (. bindings scopes) scope) parent))
+      (while (and (!= scope no-scope) (not (call (. bindings opens-function) scope)))
+        (if (and (call (. tables is-turn-scope) scope) (!= ([] (. tables scope-captures) scope) 0))
+          (= held-environment (call load held-environment 0 managed-layout site))
+        )
+        (= scope (. ([] (. bindings scopes) scope) parent))
+      )
+    )
     (return (call address held-environment (. field offset) (. field layout) site))
   )
   (fn-do _ reads-made-state Bool
@@ -20294,20 +20304,21 @@
     ; Where a lambda, a comprehension, a list of feeds or the right side of a pipe is made, the
     ; function writes into its own environment the state of each global `do with` binds that it
     ; holds, which one made again in the same run writes over. One made in a loop whose turn has an
-    ; environment has no shape for it.
+    ; environment writes it into the function's own environment, past the turn's.
     (if (not (call (. tables holds-stacks) (. unit instance)))
       (return)
     )
     (for (in position (..< 0 (. tables place-owners length)))
       (if (and (== ([] (. tables place-owners) position) (. unit instance)) (== ([] (. tables place-decls) position) decl))
         (let held ([] (. tables environments) (. unit instance)))
-        (if (or (!= (. open-turns length) 0) (== (. unit environment) no-local) unbuilt-held)
+        (if (or (== (. unit environment) no-local) unbuilt-held)
           (call refuse .refused-expression id)
           (return)
         )
         (lazy unbuilt-held (or (== held no-layout) (== held unbuilt-environment)))
         (let field (call (. tables layouts field) held ([] (. tables place-children) position)))
-        (call capture-stack written field ([] (. tables place-rows) position) id)
+        (let target (if-expr (== (. open-turns length) 0) written (call load-local (. unit environment) id)))
+        (call capture-stack target field ([] (. tables place-rows) position) id)
       )
     )
   )
@@ -21480,14 +21491,16 @@
     ; out are converted as the instance that recorded the construction says, which is read with
     ; the source of its module where that is another module's.
     (let own-making making)
-    (= making (= (. making default-holder) (if-expr (== (call (. tables loose-call) (. unit instance) (. default site)) fact) (. unit instance) (. making callee))))
+    (= making (= (. making default-holder) (if-expr (and instanced (== (call (. tables loose-call) (. unit instance) (. default site)) fact)) (. unit instance) (. making callee))))
     (let own-unit unit)
     (let holder (. ([] (. facts calls) fact) instance))
-    (if (and (!= holder (. unit instance)) (!= (. ([] (. instances rows) holder) module) (. ([] (. instances rows) (. unit instance)) module)))
+    (if (and (!= holder (. unit instance)) (!= (. ([] (. instances rows) holder) module) own-module))
       (call note-read-module (. default module))
       (= unit (= (. unit source-module) (. default module)))
       (= unit (= (. unit reading) holder))
     )
+    (lazy instanced (!= (. unit instance) no-instance))
+    (lazy own-module (if-expr instanced (. ([] (. instances rows) (. unit instance)) module) (. unit source-module)))
     (let made (call emit-fact-call (. default site) ([] (. facts calls) fact) 0 (call (of RowRange SyntaxId)) 0 0 type))
     (= unit own-unit)
     (= making own-making)
