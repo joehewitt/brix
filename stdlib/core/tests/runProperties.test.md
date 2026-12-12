@@ -3917,3 +3917,260 @@ mark lazy=77
 mark lazy=77
 (77, 77, 77)
 ```
+
+### A branching constructor lazy binding declared first still initializes properties read on its untaken branch once.
+
+```brix
+(main
+  (let a (call BranchingLazy false))
+  (print (tuple (. a b) (. a c)))
+  (let b (call BranchingLazy true))
+  (print (tuple (. b b) (. b c)))
+)
+
+(fn-do + mark Int
+  (param label String)
+  (param value Int)
+  (print (str "mark " label "=" value))
+  (return value)
+)
+
+(type + BranchingLazy
+  (prop + b Int)
+  (prop + flag Bool)
+  (prop + c Int (= (call mark "branch" 77)))
+  (fn-do + This _
+    (param flag _)
+    (lazy b (if-expr flag c 10))
+  )
+)
+```
+
+```output
+mark branch=77
+(10, 77)
+mark branch=77
+(77, 77)
+```
+
+### `super(…)` refreshes a stale lazy property under a branch only when the branch runs, even in a property with locals.
+
+```brix
+(main
+  (let k (call Kid 7))
+  (print "made")
+  (print (. k b))
+  (print (. k a))
+  (let m (call Kid -2))
+  (print "made2")
+  (print (. m b))
+  (print (. m a))
+  (let p (call WarmKid 7))
+  (print "warm1")
+  (print (tuple (. p b) (. p a)))
+  (let q (call WarmKid -3))
+  (print "warm2")
+  (print (tuple (. q b) (. q a)))
+)
+
+(type + Thing
+  (prop + z _ (= 0))
+  (prop + a _ (:= (+ (call say 1) z)))
+  (prop + b _ (= (scope (+ n n) (lazy n (if-expr (< z 0) a 0)))))
+  (fn-do + This _
+    (param z _)
+  )
+)
+
+(type + Kid (is Thing)
+  (fn-do + This _
+    (param n Int)
+    (call super n)
+  )
+)
+
+(type + WarmThing
+  (prop + z _ (= -1))
+  (prop + a _ (:= (+ (call say 2) z)))
+  (prop + b _ (= (scope (+ n n) (lazy n (if-expr (< z 0) a 0)))))
+  (fn-do + This _
+    (param z _)
+  )
+)
+
+(type + WarmKid (is WarmThing)
+  (fn-do + This _
+    (param n Int)
+    (call super n)
+  )
+)
+
+(fn-do + say Int
+  (param v Int)
+  (print (str "say " v))
+  (return v)
+)
+```
+
+```output
+made
+0
+say 1
+8
+say 1
+made2
+-2
+-1
+say 2
+warm1
+(0, 1)
+say 2
+say 2
+warm2
+(-2, -1)
+```
+
+### `super(…)` with an optional constructor fallback refreshes a stale lazy property only when read, once across later readers, both directly and with locals.
+
+```brix
+(main
+  (let a (call KidOnly 7 99))
+  (print (tuple "a" (. a z) (. a b) (. a a)))
+  (let b (call KidOnly 7 null))
+  (print (tuple "b" (. b z) (. b b) (. b a)))
+  (let c (call KidBoth 7 99))
+  (print (tuple "c" (. c z) (. c b) (. c c) (. c a)))
+  (let d (call KidBoth 7 null))
+  (print (tuple "d" (. d z) (. d b) (. d c) (. d a)))
+  (let e (call KidLocals 7 99))
+  (print (tuple "e" (. e z) (. e b) (. e c) (. e a)))
+  (let f (call KidLocals 7 null))
+  (print (tuple "f" (. f z) (. f b) (. f c) (. f a)))
+)
+
+(fn-do + say Int
+  (param v Int)
+  (print (str "say " v))
+  (return v)
+)
+
+(type + BaseOnly
+  (prop + z _ (= 0))
+  (prop + a _ (:= (+ (call say 1) z)))
+  (prop + b _ (= a))
+  (fn-do + This _
+    (param z _)
+    (param b (? Int))
+  )
+)
+
+(type + KidOnly (is BaseOnly)
+  (fn-do + This _
+    (param n Int)
+    (param override (? Int))
+    (call super n override)
+  )
+)
+
+(type + BaseBoth
+  (prop + z _ (= 0))
+  (prop + a _ (:= (+ (call say 2) z)))
+  (prop + b _ (= a))
+  (prop + c _ (= (+ a 10)))
+  (fn-do + This _
+    (param z _)
+    (param b (? Int))
+  )
+)
+
+(type + KidBoth (is BaseBoth)
+  (fn-do + This _
+    (param n Int)
+    (param override (? Int))
+    (call super n override)
+  )
+)
+
+(type + BaseLocals
+  (prop + z _ (= 0))
+  (prop + a _ (:= (+ (call say 3) z)))
+  (prop + b _ (= (scope (+ n n) (lazy n a))))
+  (prop + c _ (= (+ a 10)))
+  (fn-do + This _
+    (param z _)
+    (param b (? Int))
+  )
+)
+
+(type + KidLocals (is BaseLocals)
+  (fn-do + This _
+    (param n Int)
+    (param override (? Int))
+    (call super n override)
+  )
+)
+```
+
+```output
+say 1
+(a, 7, 99, 1)
+say 1
+say 1
+(b, 7, 8, 8)
+say 2
+say 2
+(c, 7, 99, 19, 9)
+say 2
+say 2
+(d, 7, 9, 19, 9)
+say 3
+say 3
+(e, 7, 99, 20, 10)
+say 3
+say 3
+(f, 7, 20, 20, 10)
+```
+
+### A property with locals reading an ordinary lazy property fills the eager properties that lazy depends on first without forcing the lazy.
+
+```brix
+(main
+  (let a (call OrdinaryLazy))
+  (print (tuple (. a first) (. a value) (. a seed)))
+  (let b (call UntakenLazy false))
+  (print "made")
+  (print (tuple (. b first) (. b seed)))
+  (print (. b value))
+)
+
+(fn-do + say Int
+  (param v Int)
+  (print (str "say " v))
+  (return v)
+)
+
+(type + OrdinaryLazy
+  (prop + first Int (= (scope (+ n n) (lazy n value))))
+  (prop + value Int (:= seed))
+  (prop + seed Int (= 21))
+)
+
+(type + UntakenLazy
+  (prop + top Int (= (if-expr flag first 0)))
+  (prop + flag Bool)
+  (prop + first Int (= (scope (+ n n) (lazy n (if-expr flag value 0)))))
+  (prop + value Int (:= (+ (call say 1) seed)))
+  (prop + seed Int (= 21))
+  (fn-do + This _
+    (param flag _)
+  )
+)
+```
+
+```output
+(42, 21, 21)
+made
+(0, 21)
+say 1
+22
+```
