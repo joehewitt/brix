@@ -89,6 +89,36 @@
   )
 )
 
+(style ChatMetrics
+  (prop + chat-lane-inset Length (= chat-sender-gutter))
+  (prop + chat-turn-inset Length (= chat-column-inset))
+  (prop + chat-header-height Length (= 44))
+  (prop + chat-header-lead Length (= 16))
+  (prop + chat-header-trail Length (= 10))
+  (prop + chat-composer-inset Length (= 8))
+  (prop + chat-composer-below-inset Length (= 15))
+  (prop + chat-sender-mark-display Display (= (. Display visible)))
+  (blank)
+  (style-domains chat-lane-inset (domain layout))
+  (style-domains chat-turn-inset (domain layout))
+  (style-domains chat-header-height (domain layout))
+  (style-domains chat-header-lead (domain layout))
+  (style-domains chat-header-trail (domain layout))
+  (style-domains chat-composer-inset (domain layout))
+  (style-domains chat-composer-below-inset (domain layout))
+  (style-domains chat-sender-mark-display (domain layout))
+)
+
+(style ChatCompactMetrics (is ChatMetrics) (for compact)
+  (prop + chat-lane-inset _ (= 4))
+  (prop + chat-turn-inset _ (= 8))
+  (prop + chat-header-height _ (= 32))
+  (prop + chat-header-lead _ (= 8))
+  (prop + chat-header-trail _ (= 4))
+  (prop + chat-composer-inset _ (= 4))
+  (prop + chat-sender-mark-display _ (= (. Display hidden)))
+)
+
 (style ChatPersonaTheme
   (using GUIBoxPaint)
   (using GUITextPaint)
@@ -145,6 +175,7 @@
 )
 
 (style-extend GUIDefaultTheme
+  (using ChatMetrics)
   (using GUITextDecoration)
   (using GUIBoxCursor)
   (using GUIBoxTransform)
@@ -164,10 +195,12 @@
     (= font-size 14)
   )
   (blank)
-  (rule chat-lane (• max-w (+ chat-column-width chat-column-inset)) (• px chat-sender-gutter)
+  (rule chat-lane (• max-w (+ chat-column-width chat-column-inset)) (• px chat-lane-inset)
     (= min-width (call (. SizeSpec percent) 100%))
     (= align-x (. Alignment center))
   )
+  (blank)
+  (rule chat-turn (• pl chat-turn-inset))
   (blank)
   (rule chat-starter-host
     (= (. motion opacity) gui-motion-quick)
@@ -258,7 +291,7 @@
     (= border-left-width 1)
   )
   (blank)
-  (rule chat-pane-header
+  (rule chat-pane-header (• h chat-header-height) (• pl chat-header-lead) (• pr chat-header-trail)
     (= border-color gui-divider-color)
     (= border-bottom-width 1)
   )
@@ -310,7 +343,7 @@
   )
   (blank)
   (rule chat-user-message
-    (when-style #is-own-chat
+    (when-style #is-own-bubble
       (rule markdown-run
         (when-style #is-code
           (= background-color (call RGBA "#ffffff26"))
@@ -499,13 +532,17 @@
     (= text-overflow (. TextOverflow truncate-tail))
   )
   (blank)
-  (rule chat-composer (• p 8))
+  (rule chat-composer (• p chat-composer-inset)
+    (when-style #is-writing
+      (• flex 1)
+    )
+  )
   (blank)
   (rule chat-composer-column
     (= min-width (call (. SizeSpec percent) 100%))
   )
   (blank)
-  (rule chat-composer-below (• min-h 12) (• px 23) (• items-center)
+  (rule chat-composer-below (• min-h 12) (• px chat-composer-below-inset) (• items-center)
     (= gap 8)
   )
   (blank)
@@ -578,17 +615,22 @@
     (= font-size gui-callout-font-size)
   )
   (blank)
-  (rule chat-composer-field (• bg gui-field-color)
-    (= border-color gui-border-color)
-    (= border-width 1)
+  (rule chat-composer-field (• liquid-glass)
+    (= backdrop-blur 24)
     (= corner-radius 23)
+    (= shadow chat-float-shadow)
+    (= (. motion border-color) gui-motion-quick)
     (blank)
     (when-style #is-focus-within
-      (= border-color gui-focus-border-color)
+      (= border-color (call (. gui-accent-bright-color with-alpha) 0.6))
     )
     (blank)
     (when-style #is-armed
       (= border-color gui-accent-bright-color)
+    )
+    (blank)
+    (when-style #is-writing
+      (= corner-radius 16)
     )
   )
   (blank)

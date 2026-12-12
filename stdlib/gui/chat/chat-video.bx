@@ -109,12 +109,15 @@
   (prop + videos (? AIVideoStore))
   (prop + limit _ (= (call Dimensions chat-video-width chat-video-width)))
   (prop + enlarges _ (= false))
+  (prop + is-staged _ (= false))
   (prop + is-generating _ (= (call chat-video-is-generating (. #video #progress))))
   (prop + frame _ (= (call chat-video-frame #video #limit #poster #enlarges)))
   (prop + poster (? Image))
   (prop + player (? VideoPlayer))
   (prop + is-missing _ (= false))
   (blank)
+  (prop _ shows-play _ (= (call chat-video-shows-play #is-staged (?. #player #status) (?? (?. #player #is-full-screen) false))))
+  (prop _ shows-controls _ (= (or (!= #player null) (and #is-staged (not #is-missing) (not #is-generating)))))
   (prop _ asset (? MediaAsset))
   (prop _ source (? Path))
   (prop _ serial U64)
@@ -144,17 +147,18 @@
               (= player #player)
               (= poster #poster)
             )
-            (if (== #player null)
-              (<> VideoPlayButton (• chat-video-play)
+            (if #shows-play
+              (<> PlayButton (• chat-video-play)
                 (= action (=> () :do (call play)))
               )
             )
           )
         )
       )
-      (if (!= #player null)
+      (if #shows-controls
         (<> VideoControls (• mt 6)
           (= player #player)
+          (= takes-keys #is-staged)
         )
       )
     )
@@ -225,6 +229,9 @@
       (return)
     )
     (= asset loaded)
+    (if is-staged
+      (= player (call VideoPlayer loaded))
+    )
     (if wants-play
       (= wants-play false)
       (call play)
@@ -257,6 +264,18 @@
 (fn-expr + chat-video-is-generating Bool
   (param progress (? Percent))
   (and (!= progress null) (< (?? progress 0%) 100%))
+)
+
+(fn-expr + chat-video-shows-play Bool
+  (param is-staged Bool)
+  (param status (? VideoPlayerStatus))
+  (param is-full-screen Bool)
+  (case? (not is-staged)
+    (== status null)
+  )
+  (default
+    (and (not is-full-screen) (!= status (. VideoPlayerStatus playing)) (!= status (. VideoPlayerStatus loading)))
+  )
 )
 
 (fn-expr + chat-video-note String

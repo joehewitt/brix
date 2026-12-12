@@ -1,5 +1,6 @@
 (import /ai)
 (import /data/json)
+(import /graphics/point)
 (import /graphics/primitives)
 (import /gui)
 (import /gui/chat)
@@ -24,7 +25,8 @@
   (= cases (call (. cases then) "Remount Reconciles Deleted Persona" remount-deleted-persona-tests))
   (= cases (call (. cases then) "Zero Personas Empty State And Model Tooltip" zero-personas-and-tooltip-tests))
   (= cases (call (. cases then) "Persona Editor Capabilities And Use For" editor-capabilities-tests))
-  (= cases (call (. cases then) "Centered Composer Field And Settle" centered-field-and-settle-tests))
+  (= cases (call (. cases then) "Bottom Composer With Starter Above" bottom-composer-tests))
+  (= cases (call (. cases then) "Persona Tiles Act On Press And Keep Focus" persona-press-tests))
   (return cases)
 )
 
@@ -422,47 +424,36 @@
   (return t)
 )
 
-(fn-do _ centered-field-and-settle-tests _
+(fn-do _ bottom-composer-tests _
   (param t TestCase)
-  (let personas (call ChatPersonas null "test.center"))
+  (let personas (call ChatPersonas null "test.bottom"))
   (for (in idx (..< 0 6))
     (let ignored (call (. personas add) (str "Persona " (+ idx 1)) (call ChatSetup "test" "test-model" null "Helpful.")))
   )
-  (let window (call ChatStarterTestWindow personas (call ChatStart (call ChatPick null (call ChatSetup))) 1100))
+  (let window (call ChatStarterTestWindow personas (call ChatStart (call ChatPick null (call ChatSetup))) 1100 true))
   (call (. window open))
   (call settle-starter window)
   (let pane (!! (call find-chat-pane window)))
-  (let field-box (. (. pane composer) field-box))
-  (let pane-mid (/ (. pane bounds height) 2.0))
-  (let dock-h-short (. (. pane composer) bounds height))
-  (let field-mid-short (+ (call box-y-in field-box pane) (/ (. field-box bounds height) 2.0)))
-  (= t (call (. t check) "empty chat centers composer field vertically in pane" (<= (call abs (- field-mid-short pane-mid)) 0.5)))
-  (= t (call (. t check) "empty chat pane reports is-centered true" (. pane is-centered)))
+  (let composer (. pane composer))
+  (let grid (!! (call find-persona-grid window)))
+  (let above (!! (call find-above-fill window)))
+  (= t (call (. t check) "empty chat pane is starting" (. pane is-starting)))
+  (= t (call (. t check) "composer sits at the bottom of an empty chat" (call sits-at-bottom composer pane)))
+  (= t (call (. t check) "personas sit just above the composer" (call sits-just-above grid composer pane)))
+  (= t (call (. t check) "the above slot sits over the personas" (<= (call box-bottom-in above pane) (call box-y-in grid pane))))
   (blank)
   (= (. window is-tall-below) true)
   (call settle-starter window)
-  (let dock-h-tall (. (. pane composer) bounds height))
-  (= t (call (. t check) "taller below-field content increases dock height" (> dock-h-tall (+ dock-h-short 30.0))))
-  (let field-mid-tall (+ (call box-y-in field-box pane) (/ (. field-box bounds height) 2.0)))
-  (= t (call (. t check) "taller below row does not shift composer field off vertical center" (<= (call abs (- field-mid-tall pane-mid)) 0.5)))
-  (let grid (!! (call find-persona-grid window)))
-  (let dock-bottom (+ (call box-y-in (. pane composer) pane) (. (. pane composer) bounds height)))
-  (let grid-top (call box-y-in grid pane))
-  (= t (call (. t check) "persona grid sits below composer without overlapping" (>= grid-top dock-bottom)))
+  (= t (call (. t check) "a taller composer stays at the bottom" (call sits-at-bottom composer pane)))
+  (= t (call (. t check) "personas rise with a taller composer" (call sits-just-above grid composer pane)))
   (blank)
   (= (. window size) (call Dimensions 580 760))
   (call settle-starter window)
-  (let narrow-mid (/ (. pane bounds height) 2.0))
-  (let narrow-dock-h (. (. pane composer) bounds height))
-  (= t (call (. t check) "taller below-field dock height holds at narrow width" (> narrow-dock-h (+ dock-h-short 30.0))))
-  (let narrow-field-mid (+ (call box-y-in field-box pane) (/ (. field-box bounds height) 2.0)))
-  (= t (call (. t check) "taller below row keeps field vertically centered at narrow width" (<= (call abs (- narrow-field-mid narrow-mid)) 0.5)))
-  (let narrow-dock-bottom (+ (call box-y-in (. pane composer) pane) narrow-dock-h))
-  (let narrow-grid-top (call box-y-in grid pane))
-  (= t (call (. t check) "persona grid clears taller composer at narrow width" (>= narrow-grid-top narrow-dock-bottom)))
+  (= t (call (. t check) "the composer stays at the bottom at narrow width" (call sits-at-bottom composer pane)))
+  (= t (call (. t check) "personas stay above the composer at narrow width" (call sits-just-above grid composer pane)))
+  (= t (call (. t check) "the above slot stays over the personas at narrow width" (<= (call box-bottom-in above pane) (call box-y-in grid pane))))
   (blank)
   (let session (. (. window store) active))
-  (let composer (. pane composer))
   (call (. composer draft) "First message")
   (call settle-starter window)
   (call (. composer send-draft))
@@ -475,17 +466,83 @@
   (= t (call (. t expect) "composer send settled session to idle" false (. session is-busy)))
   (= t (call (. t expect) "composer send added user and assistant messages" 2 (. (. session messages) length)))
   (= t (call (. t expect) "composer field cleared after send" "" (. (. composer field) text)))
-  (= t (call (. t expect) "first message clears centered empty state" false (. pane is-centered)))
-  (let settled-bottom (+ (call box-y-in (. pane composer) pane) (. (. pane composer) bounds height)))
-  (= t (call (. t check) "composer settles to bottom after first message" (<= (call abs (- settled-bottom (. pane bounds height))) 1.0)))
+  (= t (call (. t expect) "first message ends the starter" false (. pane is-starting)))
+  (= t (call (. t check) "composer stays at the bottom after the first message" (call sits-at-bottom composer pane)))
   (call (. window close))
   (return t)
+)
+
+(fn-do _ persona-press-tests _
+  (param t TestCase)
+  (let personas (call ChatPersonas null "test.press"))
+  (let ignored (call (. personas add) "Walt" (call ChatSetup "test" "test-model" null "Coordinate.")))
+  (let second (call (. personas add) "Ada" (call ChatSetup "test" "test-model" null "Check.")))
+  (let window (call ChatStarterTestWindow personas (call ChatStart (call ChatPick null (call ChatSetup))) 1100))
+  (call (. window open))
+  (call settle-starter window)
+  (let starter (!! (call find-chat-starter window)))
+  (let composer (. (!! (call find-chat-pane window)) composer))
+  (let focused-field (call (. (. composer field) request-focus)))
+  (call settle-starter window)
+  (let focused (. window focused-box))
+  (= t (call (. t check) "composer field takes focus" (and focused-field (!= focused null))))
+  (blank)
+  (let pt (call box-center ([] (call collect-persona-items window) 1)))
+  (call (. window dispatch-pointer-event) (call PointerMoveEvent (call PointerEventData pt)))
+  (call (. window dispatch-pointer-event) (call PointerDownEvent (call PointerEventData pt 1)))
+  (call settle-starter window)
+  (= t (call (. t expect) "pointer down picks the persona" (. second id) (?? (. (. starter start) based-on) "")))
+  (= t (call (. t check) "pointer down keeps composer focus" (call same-box (. window focused-box) focused)))
+  (call (. window dispatch-pointer-event) (call PointerUpEvent (call PointerEventData pt 1)))
+  (call settle-starter window)
+  (= t (call (. t check) "release keeps composer focus" (call same-box (. window focused-box) focused)))
+  (= t (call (. t check) "single press leaves the editor closed" (not (. starter is-editing))))
+  (blank)
+  (call (. window dispatch-pointer-event) (call PointerDownEvent (call PointerEventData pt 1) (. PointerButton primary) 2))
+  (call settle-starter window)
+  (= t (call (. t check) "second press opens the persona editor" (. starter is-editing)))
+  (call (. window dispatch-pointer-event) (call PointerUpEvent (call PointerEventData pt 1)))
+  (call (. window close))
+  (return t)
+)
+
+(fn-expr _ same-box Bool
+  (param box (? Box))
+  (param other (? Box))
+  (== (as box (? Pointer)) (as other (? Pointer)))
+)
+
+(fn-expr _ box-center Point
+  (param box Box)
+  (call Point (+ (. box bounds x) (/ (. box bounds width) 2)) (+ (. box bounds y) (/ (. box bounds height) 2)))
 )
 
 (fn-expr _ box-y-in Length
   (param box Box)
   (param ancestor Box)
   (- (. box bounds y) (. ancestor bounds y))
+)
+
+(fn-expr _ box-bottom-in Length
+  (param box Box)
+  (param ancestor Box)
+  (+ (call box-y-in box ancestor) (. box bounds height))
+)
+
+(fn-expr _ sits-at-bottom Bool
+  (param box Box)
+  (param pane Box)
+  (<= (call abs (- (call box-bottom-in box pane) (. pane bounds height))) 1.0)
+)
+
+(fn-expr _ sits-just-above Bool
+  (param upper Box)
+  (param lower Box)
+  (param pane Box)
+  (and (>= gap 0.0) (<= gap 48.0))
+  (where
+    (lazy gap (- (call box-y-in lower pane) (call box-bottom-in upper pane)))
+  )
 )
 
 (fn-expr _ find-chat-pane (? ChatPane)
@@ -524,6 +581,20 @@
       (block
         (spread (. node children))
         (pipe ?*> (call find-persona-editor each))
+        (pipe |> first)
+      )
+    )
+  )
+)
+
+(fn-expr _ find-above-fill (? AboveTestFill)
+  (param node GuiNode)
+  (if-expr (is node AboveTestFill) (as node AboveTestFill) nested)
+  (where
+    (lazy nested
+      (block
+        (spread (. node children))
+        (pipe ?*> (call find-above-fill each))
         (pipe |> first)
       )
     )
@@ -661,6 +732,7 @@
   (prop + start ChatStart)
   (prop + initial-width Length (= 1100))
   (prop + is-tall-below _ (= false))
+  (prop + has-above _ (= false))
   (prop + store _ (= (call AIChatStore (list (call AIChatService "test" "Test" (call StubStarterProvider) "test-model")))))
   (prop + caches _ (:= (call ChatBlockCaches)))
   (prop + branchings _ (:= (call ChatBranchings)))
@@ -668,6 +740,7 @@
     (param personas _)
     (param start _)
     (param initial-width _)
+    (param has-above _ (= false))
     (= size (call Dimensions initial-width 760))
   )
   (content
@@ -689,6 +762,16 @@
   )
   (fn-do _ make-starter Box
     (param document AIChatDocument)
+    (if has-above
+      (return
+        (<> AboveTestStarter
+          (= start start)
+          (= personas personas)
+          (= document document)
+          (= services (. store services))
+        )
+      )
+    )
     (return
       (<> ChatStarter
         (= start start)
@@ -701,6 +784,16 @@
   (fn-do + ensure-native _)
   (fn-do + render Bool
     (return false)
+  )
+)
+
+(type _ AboveTestFill (is Box))
+
+(type _ AboveTestStarter (is ChatStarter)
+  (content
+    (<> This
+      (<> AboveTestFill (slot: above) (• w 200) (• h 120))
+    )
   )
 )
 

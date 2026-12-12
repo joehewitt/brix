@@ -1,0 +1,293 @@
+(import /ai)
+(import /data/json)
+(import /graphics/primitives)
+(import /gui)
+(import /gui/chat)
+(import /gui/markdown)
+(import /math)
+(import /stream/aggregate)
+(import /test)
+(blank)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "Chat Card Pieces"))
+  (call (. cases run) piece-tests)
+  (= cases (call (. cases then) "Chat Reply Card Segments" segment-tests))
+  (= cases (call (. cases then) "Chat Reply Card Layout" layout-tests))
+  (return cases)
+)
+
+(fn-do _ piece-tests _
+  (param t TestCase)
+  (= t (call (. t expect) "text alone" "(Hello)" (call pieces-line "Hello")))
+  (= t (call (. t expect) "text then card" "(Here it is:) [a]" (call pieces-line "Here it is:\n\n```card\na\n```")))
+  (= t (call (. t expect) "card then text" "[a] (Thoughts?)" (call pieces-line "```card\na\n```\n\nThoughts?")))
+  (= t (call (. t expect) "text card text" "(Before) [a] (After)" (call pieces-line "Before\n\n```card\na\n```\n\nAfter")))
+  (= t (call (. t expect) "consecutive cards" "(Two:) [a] [b] (Done)" (call pieces-line "Two:\n\n```card\na\n```\n\n```card\nb\n```\n\nDone")))
+  (= t (call (. t expect) "cards only" "[a] [b]" (call pieces-line "```card\na\n```\n```card\nb\n```\n")))
+  (= t (call (. t expect) "card fence quoted in code" "(````md\n```card\na\n```\n````)" (call pieces-line "````md\n```card\na\n```\n````")))
+  (= t (call (. t expect) "unclosed card fence" "(Soon) [a]" (call pieces-line "Soon\n\n```card\na\n")))
+  (= t (call (. t expect) "empty card fence" "(A\n\n\nB)" (call pieces-line "A\n\n```card\n```\n\nB")))
+  (return t)
+)
+
+(fn-do _ segment-tests _
+  (param t TestCase)
+  (let text-card-text (call settled-lines "Before\n\n```card\na\n```\n\nAfter"))
+  (= t (call (. t expect) "text card text splits into bubbles around the card" "lead (Before) | after [a] (After)" text-card-text))
+  (= t (call (. t expect) "card then text leads with the text after the card" "before [a] | lead (Thoughts?)" (call settled-lines "```card\na\n```\n\nThoughts?")))
+  (= t (call (. t expect) "text then card leaves no empty bubble" "lead (Here:) | after [a]" (call settled-lines "Here:\n\n```card\na\n```")))
+  (= t (call (. t expect) "consecutive cards sit between two bubbles" "lead (Two:) | after [a] [b] (Done)" (call settled-lines "Two:\n\n```card\na\n```\n\n```card\nb\n```\n\nDone")))
+  (= t (call (. t expect) "card only reply has no bubble" "before [a] [b]" (call settled-lines "```card\na\n```\n\n```card\nb\n```")))
+  (= t (call (. t expect) "coding mode keeps one segment" "(Before\n\n```card\na\n```\n\nAfter)" (call coding-line "Before\n\n```card\na\n```\n\nAfter")))
+  (= t (call (. t expect) "live turn shows completed pieces in order" "(Before) [a] (After)" (call live-line "Before\n\n```card\na\n```\n\nAfter")))
+  (= t (call (. t expect) "piece keys stay unique" "m/t m/t#1 m/t#2" (call keys-line "Before\n\n```card\na\n```\n\nAfter")))
+  (return t)
+)
+
+(fn-do _ layout-tests _
+  (param t TestCase)
+  (let window (call CardChatTestWindow))
+  (call (. window open))
+  (call settle window)
+  (let chat (. (. window store) active))
+  (call (. chat begin-turn) "Show me the board")
+  (call (. chat apply-event) (call AIPartBeginEvent (call AITextPart "t" "Here is the board.\n\n```card\nwide\n```\n\nLet me know.")))
+  (call (. chat finish-reply))
+  (call settle window)
+  (let reply (call find-reply window))
+  (= t (call (. t check) "chat reply renders" (!= reply null)))
+  (if (not reply)
+    (call (. window close))
+    (return t)
+  )
+  (let cards (call (of List MarkdownCardView)))
+  (call collect-cards reply cards)
+  (= t (call (. t expect) "one card renders" 1 (. cards length)))
+  (= t (call (. t expect) "no card sits inside a bubble" 0 (call cards-in-bubbles reply false)))
+  (= t (call (. t expect) "text before and after the card gets its own bubble" 2 (call bubble-markdowns reply false)))
+  (if (> (. cards length) 0)
+    (let body (call find-breakout-body ([] cards 0)))
+    (= t (call (. t check) "card body renders" (!= body null)))
+    (if body
+      (let card-rect (call (. body presentation-rect) (. body bounds)))
+      (let column (call (. reply presentation-rect) (. reply bounds)))
+      (= t (call (. t check) "card is wider than a text bubble" (> (. card-rect width) 540)))
+      (= t (call (. t check) "card is centered in the column" (<= (call abs (- (. card-rect center x) (. column center x))) 1)))
+    )
+  )
+  (call (. window close))
+  (return t)
+)
+
+(fn-expr _ pieces-line String
+  (param source String)
+  (call (. " " join) (in (call piece-text each) (call chat-card-pieces source)))
+)
+
+(fn-expr _ piece-text String
+  (param piece ChatCardPiece)
+  (if-expr (!= (. piece card) null) (str "[" (?? (. piece card) "") "]") (str "(" (. piece text) ")"))
+)
+
+(fn-expr _ segment-text String
+  (param segment ChatSegment)
+  (case? (!= (. segment card) null)
+    (str "[" (?? (. segment card) "") "]")
+  )
+  (default
+    (str "(" (?? (. segment source) (?? (?. (. segment text) text) "")) ")")
+  )
+)
+
+(fn-expr _ segments-text String
+  (param segments (list ChatSegment))
+  (call (. " " join) (in (call segment-text each) segments))
+)
+
+(fn-do _ settled-lines String
+  (param source String)
+  (let segments (call chat-segments source (. AIFinishReason stop) (. ChatPresentation bubbles)))
+  (let lead (call chat-reply-lead segments))
+  (let parts (call (of List String)))
+  (let before (call chat-reply-before segments lead false))
+  (if (> (. before length) 0)
+    (+= parts (str "before " (call segments-text before)))
+  )
+  (if lead
+    (+= parts (str "lead " (call segment-text lead)))
+  )
+  (let after (call chat-reply-after segments lead))
+  (if (> (. after length) 0)
+    (+= parts (str "after " (call segments-text after)))
+  )
+  (return (call (. " | " join) parts))
+)
+
+(fn-expr _ coding-line String
+  (param source String)
+  (call segments-text (call chat-segments source (. AIFinishReason stop) (. ChatPresentation transcript)))
+)
+
+(fn-expr _ live-line String
+  (param source String)
+  (call segments-text (call chat-reply-before segments (call chat-reply-lead segments) true))
+  (where
+    (lazy segments (call chat-segments source null (. ChatPresentation bubbles) (:is-followed true)))
+  )
+)
+
+(fn-expr _ keys-line String
+  (param source String)
+  (call (. " " join) (in (. each key) (call chat-segments source (. AIFinishReason stop) (. ChatPresentation bubbles))))
+)
+
+(fn-do _ chat-segments (list ChatSegment)
+  (param source String)
+  (param finish (? AIFinishReason))
+  (param presentation ChatPresentation)
+  (param is-followed Bool (= false))
+  (let parts (call (of List AIMessagePart)))
+  (+= parts (call AITextPart "t" source))
+  (if is-followed
+    (+= parts (call AIToolCallPart "c" "c" "commandExecution" (call (of Map String JSON) (entry "command" "ls"))))
+    (+= parts (call AITextPart "u" "Still going"))
+  )
+  (let reply (call AIChatMessage "m" (. AIMessageRole assistant) parts "2026-12-10T00:00:00Z" null null finish))
+  (return (call chat-reply-segments 0 (== finish null) (list reply) (call AIProvider) (call ChatOptions) presentation))
+)
+
+(fn-do _ collect-cards _
+  (param node GuiNode)
+  (param found (list MarkdownCardView))
+  (if (is node MarkdownCardView)
+    (+= found (as node MarkdownCardView))
+  )
+  (for (in child (. node children))
+    (call collect-cards child found)
+  )
+)
+
+(fn-do _ cards-in-bubbles Size
+  (param node GuiNode)
+  (param is-inside Bool)
+  (let inside (or is-inside (is node ChatHoverZone)))
+  (let total Size (if-expr (and inside (is node MarkdownCardView)) 1 0))
+  (for (in child (. node children))
+    (+= total (call cards-in-bubbles child inside))
+  )
+  (return total)
+)
+
+(fn-do _ bubble-markdowns Size
+  (param node GuiNode)
+  (param is-inside Bool)
+  (let inside (or is-inside (is node ChatHoverZone)))
+  (let total Size (if-expr (and inside (is node MarkdownView)) 1 0))
+  (for (in child (. node children))
+    (+= total (call bubble-markdowns child inside))
+  )
+  (return total)
+)
+
+(fn-expr _ find-breakout-body (? Box)
+  (param node GuiNode)
+  (if-expr (is node CardBreakout) first-child nested)
+  (where
+    (lazy first-child
+      (block
+        (spread (. node children))
+        (pipe ?*> (only-if (as each Box) (if (is each Box))))
+        (pipe |> first)
+      )
+    )
+    (lazy nested
+      (block
+        (spread (. node children))
+        (pipe ?*> (call find-breakout-body each))
+        (pipe |> first)
+      )
+    )
+  )
+)
+
+(fn-expr _ find-reply (? ChatReply)
+  (param node GuiNode)
+  (if-expr (is node ChatReply) (as node ChatReply) nested)
+  (where
+    (lazy nested
+      (block
+        (spread (. node children))
+        (pipe ?*> (call find-reply each))
+        (pipe |> first)
+      )
+    )
+  )
+)
+
+(fn-do _ settle _
+  (param window Window)
+  (let queue (. (!! (. window markup-batch-root)) markup-batch-queue))
+  (call (. queue checkpoint))
+  (let pass Size 0)
+  (while (and (. queue actions) (< pass 32))
+    (call (. queue checkpoint))
+    (+= pass 1)
+  )
+  (call (. window layout))
+  (let round Size 0)
+  (while (and (or (. queue actions) (. window $is-layout-invalid) (. window $is-layout-invalid-below)) (< round 32))
+    (call (. queue checkpoint))
+    (call (. window layout))
+    (+= round 1)
+  )
+)
+
+(type _ WideCards (is ChatCards)
+  (fn-expr + has-card Bool
+    (param id String)
+    true
+  )
+  (fn-do + card-view Box
+    (param id String)
+    (let view (<> WideCard))
+    (return view)
+  )
+)
+
+(type _ WideCard (is CardBreakout)
+  (content
+    (<> This
+      (= wanted-width 700)
+      (<> Box (• h 120))
+    )
+  )
+)
+
+(type _ CardChatTestWindow (is Window)
+  (prop + store _ (= (call AIChatStore (list (call AIChatService "test" "Test" (call AIProvider) "test-model")))))
+  (prop + caches _ (:= (call ChatBlockCaches)))
+  (prop + branchings _ (:= (call ChatBranchings)))
+  (prop + cards _ (:= (call WideCards)))
+  (content
+    (<> This (• flex-col)
+      (= size (call Dimensions 900 700))
+      (for (in session (list (. #store #active)) (keyed-by (. session id)))
+        (<> ChatWorkspace (• flex 1) (• min-h 0)
+          (= presentation (. ChatPresentation bubbles))
+          (= branching (call (. branchings branching) session))
+          (= cards cards)
+          (= options (call ChatOptions (. #store #services) caches))
+        )
+      )
+    )
+  )
+  (fn-do + ensure-native _)
+  (fn-do + render Bool
+    (return false)
+  )
+)

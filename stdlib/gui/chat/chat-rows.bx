@@ -11,11 +11,11 @@
   (prop + message AIChatMessage)
   (prop + fold (? AIChatBranch) (= null))
   (prop + is-last _ (= false))
-  (prop + replies (list AIChatMessage) (= (call (of List AIChatMessage))))
+  (prop + replies (list AIChatMessage))
   (prop + previous-at (? Timestamp) (= null))
   (prop + prompt-id (? String) (= null))
-  (prop + continues-sender Bool (= false))
-  (prop + is-sender-followed Bool (= false))
+  (prop + continues-sender Bool)
+  (prop + is-sender-followed Bool)
 )
 
 (type + ChatPinnedQuestion (is Tuple)
@@ -27,28 +27,36 @@
   (implements VirtualSequenceDomain)
   (implements (of VirtualSource ChatRow))
   (prop + session AIChatSession)
-  (prop + mode _ (= (. ChatMode coding)))
+  (prop + presentation _ (= (. ChatPresentation transcript)))
   (prop + revision _ (:= (call VirtualRevision)))
   (blank)
   (prop _ rows _ (= (call (of List ChatRow))))
   (prop _ built U64)
   (prop _ is-built _ (= false))
-  (prop _ stream-beat U64 (= 0))
+  (prop _ stream-beat U64)
   (fn-do + This _
     (param session _)
-    (param mode _ (= (. ChatMode coding)))
+    (param presentation _ (= (. ChatPresentation transcript)))
     (= (. revision value) (+ (. session revision) (. session document revision)))
   )
   (whenever-rule (+ (. session #revision) (. session document #revision) #stream-beat)
     (= (. revision value) (+ (. session revision) (. session document revision) stream-beat))
   )
   (subscribe-for (on event (. session streamed))
-    (if (and (== mode (. ChatMode chat)) (is-not event AIPartDeltaEvent) (is-not event AIUsageEvent))
+    (if (and (. presentation shows-bubbles) (is-not event AIPartDeltaEvent) (is-not event AIUsageEvent))
       (let pending (. session reply))
       (if (and pending (== (call message-address (. pending id)) null) (or (call chat-message-has-completed-bubble pending) (call chat-message-has-steer pending)))
         (+= stream-beat 1)
       )
     )
+  )
+  (fn-do + restyle _
+    (param next ChatPresentation)
+    (return-if (if (== next presentation)))
+    (blank)
+    (= presentation next)
+    (+= stream-beat 1)
+    (= (. revision value) (+ (. session revision) (. session document revision) stream-beat))
   )
   (fn-expr + row-count Size
     (. (call current-rows) length)
@@ -125,7 +133,7 @@
   (fn-do _ current-rows (list ChatRow)
     (let key (+ (. session revision) (. session document revision) stream-beat))
     (if (or (not is-built) (!= key built))
-      (= rows (call chat-rows session mode))
+      (= rows (call chat-rows session presentation))
       (if (> (. rows length) 0)
         (let last ([] rows (- (. rows length) 1)))
         (= ([] rows (- (. rows length) 1))
@@ -153,10 +161,10 @@
 
 (fn-do + chat-rows (list ChatRow)
   (param session AIChatSession)
-  (param mode ChatMode (= (. ChatMode coding)))
-  (let is-chat (== mode (. ChatMode chat)))
-  (let has-folds (not is-chat))
-  (let splits-replies is-chat)
+  (param presentation ChatPresentation (= (. ChatPresentation transcript)))
+  (let is-bubbles (. presentation shows-bubbles))
+  (let has-folds (not is-bubbles))
+  (let splits-replies is-bubbles)
   (let chat (. session chat))
   (let folds
     (scope (if-expr has-folds (call chat-folds child-branches) (call (of List AIChatBranch)))
@@ -189,7 +197,7 @@
     (let has-steer (and is-assistant (call chat-message-has-steer message)))
     (let hides-internal-reply
       (and
-        is-chat
+        is-bubbles
         is-assistant
         last-was-internal
         (or
@@ -218,7 +226,7 @@
         (else
           (let replies (if-expr is-assistant (list message) (call (of List AIChatMessage))))
           (let row-prompt (only-if active-prompt (if is-assistant-reply)))
-          (let continues (call chat-row-continues-sender rows message (and is-chat (!= (call chat-bubble-stamp last-at (. message created-at)) null))))
+          (let continues (call chat-row-continues-sender rows message (and is-bubbles (!= (call chat-bubble-stamp last-at (. message created-at)) null))))
           (if continues
             (call chat-row-mark-followed rows)
           )

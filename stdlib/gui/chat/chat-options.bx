@@ -5,10 +5,19 @@
 (import /stream/aggregate)
 (import /ui/input)
 
-(type + ChatMode (is Union)
-  (variant coding)
-  (variant chat)
-  (variant floating)
+(type + ChatPresentation (is Union)
+  (variant transcript)
+  (variant bubbles)
+  (variant compact)
+  (fn-expr + shows-bubbles Bool :get
+    (== this (. ChatPresentation bubbles))
+  )
+  (fn-expr + is-compact Bool :get
+    (== this (. ChatPresentation compact))
+  )
+  (fn-expr + turn-style ChatPresentation :get
+    (if-expr shows-bubbles (. ChatPresentation bubbles) (. ChatPresentation transcript))
+  )
 )
 
 (type + ChatInsertion (is Union)
@@ -21,14 +30,14 @@
 )
 
 (type + ChatOptions (is Tuple)
-  (prop + services (list AIChatService) (= (call (of List AIChatService))))
+  (prop + services (list AIChatService))
   (prop + caches _ (= (call ChatBlockCaches)))
   (prop + images (? AIImageStore) (= null))
   (prop + videos (? AIVideoStore) (= null))
   (prop + wording _ (= (call ChatWording)))
   (prop + branch-modifiers (? PointerModifiers) (= null))
   (prop + insertion _ (= (. ChatInsertion pins-prompt)))
-  (prop + hidden-tools (list String) (= (call (of List String))))
+  (prop + hidden-tools (list String))
   (prop + tool-title (? (fn-type (? String) (param call AIToolCallPart) (param arguments JSON))) (= null))
   (prop + speakers _ (= (call ChatSpeakers)))
   (prop + open-compactions (? (fn-type Void (param session AIChatSession) (param compaction-id (? String)))) (= null))

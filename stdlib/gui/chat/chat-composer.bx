@@ -23,7 +23,7 @@
 (prop _ chat-composer-field-width Length (= 760))
 (prop _ chat-attachment-limit _ (= (call Dimensions 72 72)))
 (prop _ chat-mention-keys (list Key) (= (list (. Key arrow-up) (. Key arrow-down) (. Key enter) (. Key tab))))
-(prop _ chat-plain-keys (list Key) (= (call (of List Key))))
+(prop _ chat-plain-keys (list Key))
 
 (type + ChatComposer (is Box)
   (prop + is-busy _ (= false))
@@ -51,6 +51,7 @@
   (prop + autocompact-percent (? Size) (= null))
   (prop + supports-autocompact-threshold _ (= false))
   (prop + opens-compactions _ (= false))
+  (prop + is-writing _ (= false))
   (event + send ChatDraft)
   (event + queue ChatDraft)
   (event + branch ChatDraft)
@@ -58,6 +59,7 @@
   (event + mark-changed (? ChatComposerMark))
   (event + stopping Bool)
   (event + compactions-wanted Bool)
+  (event + writing-ended ChatWritingEnd)
   (blank)
   (prop _ send-display Display
     (=
@@ -89,8 +91,10 @@
     (<> This (• chat-composer) (• flex-col)
       (= align-y (. Alignment end))
       (= focus-group true)
-      (<> ChatComposerColumn (id: column) (• chat-composer-column)
+      (<> ChatComposerColumn (• chat-composer-column)
+        (= fills #is-writing)
         (<> ChatComposerField (id: field-box) (• chat-composer-field) (• flex-col) (• px 8)
+          (= is-writing #is-writing)
           (<> ChatMentionPopup (id: mention-popup)
             (<> ChatMentionList
               (= sections (call chat-mention-sections #matches))
@@ -132,6 +136,7 @@
             )
           )
           (<> Box (• flex-row)
+            (= flex (if-expr #is-writing 1.0 0.0))
             (if (!= #images null)
               (<> MenuButton (id: attach-button) (• chat-attach-button) (• w 30) (• h 30) (• my 8)
                 (= align-y (. Alignment end))
@@ -167,9 +172,10 @@
                 (= selects-all-on-focus false)
                 (= is-bare true)
                 (= wraps true)
-                (= centers-wrapped-text true)
+                (= accepts-newlines #is-writing)
+                (= centers-wrapped-text (not #is-writing))
                 (= grows-upward true)
-                (= max-lines chat-composer-max-lines)
+                (= max-lines (only-if chat-composer-max-lines (if (not #is-writing))))
                 (= passes-keys (if-expr #is-mentioning chat-mention-keys chat-plain-keys))
               )
               (if (!= #flight-key null)
@@ -249,6 +255,11 @@
       (call (. event cancel))
     )
   )
+  (whenever-rule #is-writing
+    (if is-writing
+      (let ignored (call (. field request-focus)))
+    )
+  )
   (whenever-rule #is-mentioning
     (if is-mentioning
       (call (. mention-popup show))
@@ -298,11 +309,6 @@
   (fn-expr + hit-contains _
     (param point Point)
     (and (not is-floating) (call (. super hit-contains) point))
-  )
-  (fn-do + field-center-y Length
-    (param available-width Length)
-    (let inner-width (call max 0.0 (- available-width (. margin-edges horizontal) (. border-edges horizontal) (. padding-edges horizontal))))
-    (return (+ (. margin-edges top) (. border-edges top) (. padding-edges top) (call (. column field-center-y) inner-width)))
   )
   (fn-do + draft _
     (param text String)
@@ -360,11 +366,19 @@
         (<- send draft)
       )
     )
+    (call end-writing (. ChatWritingEnd sent))
   )
   (fn-do + branch-draft _
     (let draft (call take-draft))
-    (if (or (not (. draft is-empty)) can-send-empty)
-      (<- branch draft)
+    (return-if (if (and (. draft is-empty) (not can-send-empty))))
+    (blank)
+    (<- branch draft)
+    (call end-writing (. ChatWritingEnd sent))
+  )
+  (fn-do _ end-writing _
+    (param reason ChatWritingEnd)
+    (if is-writing
+      (<- writing-ended reason)
     )
   )
   (fn-do _ attach-item MenuItem
@@ -434,7 +448,7 @@
     (if (and (!= branch-modifiers null) (call chat-modifiers-match branch-modifiers modifiers))
       (call branch-draft)
       (else
-        (call send-draft (call chat-modifiers-match (call chat-queue-modifiers) modifiers))
+        (call send-draft (and (not is-writing) (call chat-modifiers-match (call chat-queue-modifiers) modifiers)))
       )
     )
   )
@@ -552,6 +566,10 @@
         (return true)
       )
     )
+    (if (and is-writing (== key (. Key escape)))
+      (call end-writing (. ChatWritingEnd escaped))
+      (return true)
+    )
     (return-if false (if (or (!= key (. Key backspace)) (!= (. field selection-start) 0) (!= (. field selection-end) 0))))
     (if (> (. recipients length) 0)
       (call clear-addressee ([] recipients (- (. recipients length) 1)))
@@ -621,6 +639,11 @@
   )
 )
 
+(type + ChatWritingEnd (is Union)
+  (variant escaped)
+  (variant sent)
+)
+
 (type + ChatAttachAction (is Tuple)
   (prop + title String)
   (prop + action Doer)
@@ -651,15 +674,15 @@
 (type _ ChatComposerVacancy (is Box))
 
 (type _ ChatComposerColumn (is ChatComposerPass)
+  (prop + fills _ (= false))
+  (blank)
+  (depends invalidate-layout fills)
   (rule This
     (= layout (call ChatComposerLayout))
-  )
-  (fn-do + field-center-y Length
-    (param available-width Length)
-    (let room (call max 0.0 (- available-width (. margin-edges horizontal) (. border-edges horizontal) (. padding-edges horizontal))))
-    (let parts (call chat-composer-parts this))
-    (let field (call chat-composer-fitted (. parts field) (call chat-composer-span room)))
-    (return (+ (. margin-edges top) (. border-edges top) (. padding-edges top) (/ (. field height) 2)))
+    (blank)
+    (when-style #fills
+      (• flex 1)
+    )
   )
 )
 
@@ -685,12 +708,14 @@
     (param hint LayoutArrangeHint (= (. LayoutArrangeHint full)))
     (let content (. box content-bounds))
     (let parts (call chat-composer-parts box))
+    (let fills (call chat-composer-fills box))
     (let span (call chat-composer-span (. content width)))
     (let left (+ (. content x) (/ (- (. content width) span) 2)))
-    (let field (call chat-composer-fitted (. parts field) span))
-    (let floor (+ (. content y) (. field height)))
-    (call (?. (. parts field) arrange-outer-bounds) (call Rect left (. content y) span (. field height)))
     (let below (call chat-composer-fitted (. parts below) span))
+    (let fitted (. (call chat-composer-fitted (. parts field) span) height))
+    (let field-height (if-expr fills (call max fitted (- (. content height) (. below height))) fitted))
+    (let floor (+ (. content y) field-height))
+    (call (?. (. parts field) arrange-outer-bounds) (call Rect left (. content y) span field-height))
     (call (?. (. parts below) arrange-outer-bounds) (call Rect left floor span (. below height)))
     (if (== hint (. LayoutArrangeHint children-only))
       (call (. box arrange-positioned-children))
@@ -727,6 +752,18 @@
   (call max 0.0 (call min chat-composer-field-width room))
 )
 
+(fn-expr _ chat-composer-fills Bool
+  (param box Box)
+  (match box
+    (case (: column ChatComposerColumn)
+      (. column fills)
+    )
+    (default
+      false
+    )
+  )
+)
+
 (fn-do _ chat-composer-slot-holds Bool
   (param node (? GuiNode))
   (return-if false (if (or (not node) (is node ChatComposerVacancy))))
@@ -748,6 +785,7 @@
 
 (type + ChatComposerField (is Box)
   (prop + is-armed _ (= false))
+  (prop + is-writing _ (= false))
 )
 
 (type + ChatAttachmentChip (is Box)
