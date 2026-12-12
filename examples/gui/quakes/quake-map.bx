@@ -21,7 +21,6 @@
 (prop _ click-slop _ (= 4.0))
 
 (type + QuakeMap (is Box)
-  (implements ZoomOwner)
   (using QuakesTheme)
   (prop + outlines (list (list Coordinate)))
   (prop + quakes (list Quake))
@@ -32,7 +31,7 @@
   (event + chosen String)
   (blank)
   (prop _ pressed-at _ (= (call Point 0 0)))
-  (prop _ framing _ (:= (call ZoomFrame this this)))
+  (prop _ framing _ (:= (call PanZoomViewport this (=> () (call zoom-bounds)))))
   (prop _ placement _ (:= (call WorldPlacement this)))
   (blank)
   (depends reframe fit-insets)
@@ -110,8 +109,8 @@
     (= is-zoomed (not (. framing is-fit)))
     (call reframe)
   )
-  (fn-expr + zoom-bounds ZoomBounds
-    (call ZoomBounds world-size fitted (/ (. fitted width) (. world-size width)) closest-zoom)
+  (fn-expr + zoom-bounds PanZoomBounds
+    (call PanZoomBounds (call Rect world-size) local-fitted (/ (. fitted width) (. world-size width)) closest-zoom)
     (where
       (lazy fitted
         (call image-fit-rect
@@ -124,10 +123,11 @@
           )
         )
       )
+      (lazy local-fitted (call Rect (- (. fitted x) (. bounds x)) (- (. fitted y) (. bounds y)) (. fitted width) (. fitted height)))
     )
   )
   (fn-expr + placed Rect :get
-    (call (. framing placed))
+    (?? (. framing placed) (call Rect 0 0 0 0))
   )
   (fn-expr _ clear Rect :get
     (call (. content-bounds inset) fit-insets)
@@ -143,17 +143,9 @@
     (param place Coordinate)
     (return-if (if (. framing is-fit)))
     (blank)
-    (let scale (call (. framing effective-zoom)))
-    (let shift (- (. clear center) (. content-bounds center)))
-    (= (. framing center)
-      (call Point
-        (block
-          (arg (- (* (. place across) (. world-size width)) (/ (. shift x) scale)))
-          (arg (- (* (. place down) (. world-size height)) (/ (. shift y) scale)))
-        )
-      )
-    )
-    (call reframe)
+    (let world (call Point (* (. place across) (. world-size width)) (* (. place down) (. world-size height))))
+    (let spot (- (. clear center) (. bounds top-left)))
+    (call (. framing set-camera) (call (. PanZoomCamera centered) world spot (. framing zoom)))
   )
   (fn-do _ reframe _
     (call (. viewport invalidate-layout))

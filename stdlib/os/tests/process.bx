@@ -1,5 +1,6 @@
 (import /os/process)
 (import /test)
+(import /unistd.h)
 (blank)
 
 (main
@@ -11,6 +12,7 @@
   (call (. cases run) wait-tests)
   (= cases (call (. cases then) "Process input closes" input-tests))
   (= cases (call (. cases then) "Process signals" signal-tests))
+  (= cases (call (. cases then) "Connected process groups" connected-group-tests))
   (return cases)
 )
 
@@ -58,5 +60,33 @@
   (let output (as defaults String))
   (call (. t expect) "an ignored signal is not inherited" "" output)
   (call (. t expect) "the default disposition ends the child" 141 (call (. defaults wait) null))
+  (return t)
+)
+
+(fn-do _ connected-group-tests TestCase
+  (param t TestCase)
+  (let host-group (call C:getpgid 0))
+  (let inherited (call connected-process "/bin/sleep" (:args (list "5"))))
+  (finally
+    (catch (call (. (. inherited socket) close)))
+    (call (. (. inherited process) kill))
+    (let ignored (call (. (. inherited process) wait) null))
+    (call (. (. inherited process) close))
+  )
+  (call (. t expect) "connected-process inherits process group by default" false (. (. inherited process) leads-group))
+  (call (. t expect) "inherited connected-process shares host process group" host-group (call C:getpgid (as (. (. inherited process) pid) I32)))
+  (let isolated (call connected-process "/bin/sleep" (:args (list "5")) (:group (. ProcessGroup own))))
+  (finally
+    (catch (call (. (. isolated socket) close)))
+    (call (. (. isolated process) kill-tree))
+    (let ignored (call (. (. isolated process) wait) null))
+    (call (. (. isolated process) close))
+  )
+  (let isolated-pid (. (. isolated process) pid))
+  (let isolated-group (call C:getpgid (as isolated-pid I32)))
+  (call (. t expect) "connected-process with own group leads its group" true (. (. isolated process) leads-group))
+  (call (. t expect) "own-group connected-process has pgid equal to its pid" (as isolated-pid I32) isolated-group)
+  (call (. t check) "own-group connected-process is separate from host group" (!= isolated-group host-group))
+  (call (. t check) "own-group connected-process appears in group members" (has (. (. isolated process) group-members) isolated-pid))
   (return t)
 )

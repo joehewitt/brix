@@ -878,6 +878,7 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, strong) BxGuiStoplightView* stoplightView;
 @property(nonatomic, assign) BOOL titlebarVisible;
 @property(nonatomic, assign) BOOL panel;
+@property(nonatomic, assign) BOOL hasExplicitLevel;
 @property(nonatomic, assign) BOOL hasStoplightOffset;
 @property(nonatomic, assign) NSPoint stoplightOffset;
 @property(nonatomic, assign) CGFloat stoplightZoom;
@@ -7968,7 +7969,9 @@ brixGuiWindowSetKind(void* ptr, uint32_t kind) {
         window.styleMask = style;
         [window setContentSize:contentSize];
     }
-    window.level = panel ? NSStatusWindowLevel : NSNormalWindowLevel;
+    if (!host.hasExplicitLevel) {
+        window.level = panel ? NSStatusWindowLevel : NSNormalWindowLevel;
+    }
     window.collectionBehavior = panel
         ? NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary |
             NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle
@@ -7979,6 +7982,50 @@ brixGuiWindowSetKind(void* ptr, uint32_t kind) {
     }
     [host updateStoplights];
     [host markShadowStale];
+}
+
+static NSWindowLevel
+guiWindowLevel(uint32_t level) {
+    if (level == 1) {
+        return NSFloatingWindowLevel;
+    }
+    if (level == 2) {
+        return NSStatusWindowLevel;
+    }
+    return NSNormalWindowLevel;
+}
+
+static uint32_t
+guiWindowLevelCode(NSWindowLevel level) {
+    if (level == NSFloatingWindowLevel) {
+        return 1;
+    }
+    if (level == NSStatusWindowLevel) {
+        return 2;
+    }
+    return 0;
+}
+
+extern "C" void
+brixGuiWindowSetLevel(void* ptr, uint32_t level) {
+    BxGuiWindowHost* host = getWindow(ptr);
+    if (!host || host.closed || host.embedded || !host.window) {
+        return;
+    }
+    host.hasExplicitLevel = YES;
+    NSWindowLevel target = guiWindowLevel(level);
+    if (host.window.level != target) {
+        host.window.level = target;
+    }
+}
+
+extern "C" uint32_t
+brixGuiWindowGetLevel(void* ptr) {
+    BxGuiWindowHost* host = getWindow(ptr);
+    if (!host || host.closed || host.embedded || !host.window) {
+        return 0;
+    }
+    return guiWindowLevelCode(host.window.level);
 }
 
 extern "C" void

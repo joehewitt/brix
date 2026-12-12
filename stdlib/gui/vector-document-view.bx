@@ -2,6 +2,7 @@
 (import ./primitives)
 (import /core/markup)
 (import /graphics/canvas)
+(import /graphics/canvas-layer)
 (import /graphics/document)
 (import /graphics/document-paths)
 (import /graphics/document-render)
@@ -13,7 +14,7 @@
 (type + VectorDocumentView (is Box)
   (prop + document (? VectorDocument))
   (prop + paths (? VectorDocumentPaths))
-  (prop + embeds (? VectorDocumentEmbedPainter))
+  (prop + layers (? CanvasLayerProvider))
   (prop + images (? VectorDocumentImagePainter))
   (prop + fit _ (= (. ImageFit contain)))
   (prop + align-x _ (= (. AnchorPoint center)))
@@ -38,7 +39,7 @@
     (call release-renderer)
     (call invalidate-paint)
   )
-  (whenever-rule #embeds
+  (whenever-rule #layers
     (call invalidate-paint)
   )
   (whenever-rule #images
@@ -124,7 +125,7 @@
       (call (. active sync))
     )
     (= table geometry-table)
-    (call (. active paint) canvas (call view-transform) geometry-table embeds null images)
+    (call (. active paint) canvas (call view-transform) geometry-table layers null images)
   )
   (fn-do _ ensure-renderer _
     (param current VectorDocument)

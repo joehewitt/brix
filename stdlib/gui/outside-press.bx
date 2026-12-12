@@ -1,0 +1,39 @@
+(import ./box)
+(import ./popup)
+(import /graphics/point)
+
+(type + OutsidePress (is Box)
+  (prop + is-markup-shadow _ (=> true))
+  (event + pressed Point)
+  (fn-do + press-landed _
+    (param target (? Box))
+    (param point Point)
+    (let owner (call (of ancestor Box)))
+    (return-if (if (or (not owner) (not is-effectively-enabled))))
+    (return-if (if (call outside-press-lands-within target owner)))
+    (blank)
+    (<- pressed point)
+  )
+)
+
+(fn-do + dispatch-outside-presses _
+  (param watchers (list OutsidePress))
+  (param target (? Box))
+  (param point Point)
+  (for (in watcher (call (of List OutsidePress) watchers))
+    (call (. watcher press-landed) target point)
+  )
+)
+
+(fn-do _ outside-press-lands-within Bool
+  (param target (? Box))
+  (param owner Box)
+  (let cursor target)
+  (while cursor
+    (let box cursor)
+    (return-if true (if (== (as box Pointer) (as owner Pointer))))
+    (blank)
+    (= cursor (if-expr (is box Popup) (. (as box Popup) anchor-box) (. box material-parent)))
+  )
+  (return false)
+)

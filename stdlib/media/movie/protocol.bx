@@ -138,11 +138,6 @@
   (prop + playing Bool)
 )
 
-(type + MovieReportedProblem (is Tuple)
-  (prop + text String)
-  (prop + ids (list String) (= (call (of List String))))
-)
-
 (type + MovieTransportAction (is Union)
   (variant play)
   (variant pause)
@@ -159,15 +154,14 @@
 
 (type + MovieTrimPreviewCommand (is Tuple)
   (prop + shot-id (? String) (= null))
-  (prop + in-frame Int (= 0))
-  (prop + frames Int (= 0))
+  (prop + in-frame Int)
+  (prop + frames Int)
   (prop + edge String (= "end"))
 )
 
 (type + MovieHostMessage (is Union)
   (variant timeline MovieExportTimeline)
   (variant position MoviePosition)
-  (variant problem MovieReportedProblem)
 )
 
 (type + MovieClientCommand (is Union)
@@ -734,21 +728,6 @@
   )
 )
 
-(fn-do + movie-problem-json String
-  (param prob MovieReportedProblem)
-  (return
-    (call to-json
-      (call (of Map String JSON)
-        (block
-          (:type "problem")
-          (:text (. prob text))
-          (:ids (call (of List JSON) (in (as each JSON) (. prob ids))))
-        )
-      )
-    )
-  )
-)
-
 (fn-do + movie-transport-json String
   (param cmd MovieTransportCommand)
   (let action-name
@@ -1002,17 +981,6 @@
       (let frame (?? (call json-int ([] obj "frame")) 0))
       (let playing (?? (call json-bool ([] obj "playing")) false))
       (return (call (. MovieHostMessage position) (call MoviePosition frame playing)))
-    )
-    (case= "problem"
-      (let msg (?? (call json-string ([] obj "text")) ""))
-      (let ids (call (of List String)))
-      (for (in item (?? (call json-array ([] obj "ids")) (call (of List JSON))))
-        (let s (call json-string item))
-        (if s
-          (+= ids s)
-        )
-      )
-      (return (call (. MovieHostMessage problem) (call MovieReportedProblem msg ids)))
     )
     (default
       (throw (call Error (str "Unknown movie host message type \"" kind "\"")))

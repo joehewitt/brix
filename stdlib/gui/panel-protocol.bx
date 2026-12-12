@@ -3,21 +3,54 @@
 (import /graphics/primitives)
 (import /math)
 (blank)
-(prop + panel-protocol-version Int (= 1))
+(prop + panel-protocol-version Int (= 3))
 (prop + panel-state-variable _ (= "BRIX_PANEL_STATE"))
+(prop + panel-files-variable _ (= "BRIX_PANEL_FILES"))
 (prop + panel-state-max-bytes Size (= 65536))
 (prop + panel-card-thumbnail-max-bytes Size (= 2097152))
+(prop + panel-assets-max-items Size (= 2000))
+(prop + panel-assets-max-bytes Size (= 262144))
 
-(type + PanelCanvas (is Tuple)
+(type + PanelView (is Tuple)
   (prop + id String)
   (prop + title String (= ""))
   (prop + args (list String) (= (call (of List String))))
+  (prop + icon (? (list Coord)) (= null))
+)
+
+(type + PanelPaneKind (is Union)
+  (variant sidebar)
+  (variant assets)
+  (variant surface)
+)
+
+(type + PanelPaneDock (is Union)
+  (variant left)
+  (variant right)
+  (variant bottom)
+  (variant drawer)
+)
+
+(type + PanelPane (is Tuple)
+  (prop + id String)
+  (prop + kind PanelPaneKind)
+  (prop + title String (= ""))
+  (prop + dock PanelPaneDock (= (. PanelPaneDock right)))
+  (prop + icon (? (list Coord)) (= null))
+  (prop + width (? F64) (= null))
+  (prop + height (? F64) (= null))
+)
+
+(type + PanelPanes (is Tuple)
+  (prop + items (list PanelPane) (= (call (of List PanelPane))))
 )
 
 (type + PanelHello (is Tuple)
   (prop + version Int (= panel-protocol-version))
   (prop + title (? String) (= null))
-  (prop + canvases (list PanelCanvas) (= (call (of List PanelCanvas))))
+  (prop + views (list PanelView))
+  (prop + switches-views Bool)
+  (prop + panes (list PanelPane))
 )
 
 (type + PanelChromeItemKind (is Union)
@@ -37,20 +70,20 @@
 
 (type + PanelChromeItem (is Tuple)
   (prop + kind PanelChromeItemKind (= (. PanelChromeItemKind button)))
-  (prop + id String (= ""))
+  (prop + id String)
   (prop + label (? String) (= null))
   (prop + tip (? String) (= null))
-  (prop + is-on Bool (= false))
+  (prop + is-on Bool)
   (prop + enabled Bool (= true))
   (prop + icon (? (list Coord)) (= null))
   (prop + value (? String) (= null))
-  (prop + items (list PanelSegment) (= (call (of List PanelSegment))))
+  (prop + items (list PanelSegment))
 )
 
 (type + PanelChrome (is Tuple)
   (prop + title (? String) (= null))
   (prop + status (? String) (= null))
-  (prop + items (list PanelChromeItem) (= (call (of List PanelChromeItem))))
+  (prop + items (list PanelChromeItem))
 )
 
 (type + PanelState (is Tuple)
@@ -76,9 +109,130 @@
   (prop + title (? String) (= null))
   (prop + subtitle (? String) (= null))
   (prop + thumbnail (? String) (= null))
+  (prop + view (? String) (= null))
   (fn-expr + is-empty Bool :get
-    (and (or (not title) (== (. title length) 0)) (or (not subtitle) (== (. subtitle length) 0)) (or (not thumbnail) (== (. thumbnail length) 0)))
+    (and (or (not title) (== (. title length) 0)) (or (not subtitle) (== (. subtitle length) 0)) (or (not thumbnail) (== (. thumbnail length) 0)) (or (not view) (== (. view length) 0)))
   )
+)
+
+(type + PanelViewRequest (is Tuple)
+  (prop + view String)
+  (prop + focus (? String) (= null))
+)
+
+(type + PanelControlKind (is Union)
+  (variant slider)
+  (variant number)
+  (variant color)
+  (variant gradient)
+  (variant toggle)
+  (variant segments)
+  (variant choice)
+  (variant text)
+  (variant point)
+  (variant seed)
+  (variant button)
+  (variant surface)
+)
+
+(type + PanelControl (is Tuple)
+  (prop + kind PanelControlKind)
+  (prop + id String)
+  (prop + label (? String) (= null))
+  (prop + tip (? String) (= null))
+  (prop + value (? String) (= null))
+  (prop + default (? String) (= null))
+  (prop + minimum (? F64) (= null))
+  (prop + maximum (? F64) (= null))
+  (prop + step (? F64) (= null))
+  (prop + unit (? String) (= null))
+  (prop + choices (list PanelSegment))
+  (prop + enabled Bool (= true))
+  (prop + is-mixed Bool)
+  (prop + height (? F64) (= null))
+)
+
+(type + PanelSection (is Tuple)
+  (prop + id String)
+  (prop + title String)
+  (prop + controls (list PanelControl))
+  (prop + is-bypassed (? Bool) (= null))
+  (prop + can-remove Bool)
+  (prop + presets (list PanelSegment))
+  (prop + preset (? String) (= null))
+)
+
+(type + PanelSidebar (is Tuple)
+  (prop + title (? String) (= null))
+  (prop + sections (list PanelSection))
+  (prop + adds (list PanelSegment))
+)
+
+(type + PanelEditOp (is Union)
+  (variant set)
+  (variant reset)
+  (variant bypass)
+  (variant remove)
+  (variant add)
+  (variant preset)
+)
+
+(type + PanelEditPhase (is Union)
+  (variant began)
+  (variant changed)
+  (variant ended)
+)
+
+(type + PanelEdit (is Tuple)
+  (prop + target String)
+  (prop + op PanelEditOp (= (. PanelEditOp set)))
+  (prop + value (? String) (= null))
+  (prop + phase PanelEditPhase (= (. PanelEditPhase ended)))
+)
+
+(type + PanelSlotOffer (is Tuple)
+  (prop + slot String)
+  (prop + rendezvous String)
+)
+
+(type + PanelAssetCategory (is Tuple)
+  (prop + id String)
+  (prop + title String)
+  (prop + icon (? (list Coord)) (= null))
+)
+
+(type + PanelAsset (is Tuple)
+  (prop + id String)
+  (prop + title String (= ""))
+  (prop + subtitle (? String) (= null))
+  (prop + category (? String) (= null))
+  (prop + thumbnail (? String) (= null))
+  (prop + stamp (? String) (= null))
+  (prop + aspect (? F64) (= null))
+  (prop + badge (? String) (= null))
+  (prop + tags (list String) (= (call (of List String))))
+  (prop + stack Size (= 1))
+)
+
+(type + PanelAssets (is Tuple)
+  (prop + categories (list PanelAssetCategory) (= (call (of List PanelAssetCategory))))
+  (prop + category (? String) (= null))
+  (prop + items (list PanelAsset) (= (call (of List PanelAsset))))
+  (prop + selected (list String) (= (call (of List String))))
+  (prop + is-multi Bool)
+  (prop + empty (? String) (= null))
+)
+
+(type + PanelAssetOp (is Union)
+  (variant select)
+  (variant open)
+  (variant category)
+)
+
+(type + PanelAssetEvent (is Tuple)
+  (prop + op PanelAssetOp)
+  (prop + ids (list String) (= (call (of List String))))
+  (prop + category (? String) (= null))
 )
 
 (type + PanelAction (is Tuple)
@@ -97,11 +251,23 @@
   (variant context PanelContext)
   (variant problem PanelProblem)
   (variant card PanelCard)
+  (variant sidebar PanelSidebar)
+  (variant assets PanelAssets)
+  (variant panes PanelPanes)
 )
 
 (type + PanelCommand (is Union)
   (variant action PanelAction)
   (variant restore PanelRestore)
+  (variant view PanelViewRequest)
+  (variant edit PanelEdit)
+  (variant asset PanelAssetEvent)
+  (variant slot PanelSlotOffer)
+)
+
+(fn-expr + panel-hello-problem (? PanelProblem)
+  (param hello PanelHello)
+  (only-if (call PanelProblem (str "built against panel protocol " (. hello version))) (if (!= (. hello version) panel-protocol-version)))
 )
 
 (fn-expr + panel-button PanelChromeItem
@@ -179,6 +345,302 @@
   )
 )
 
+(fn-expr + panel-control-kind-name String
+  (param kind PanelControlKind)
+  (match kind
+    (case .slider
+      "slider"
+    )
+    (case .number
+      "number"
+    )
+    (case .color
+      "color"
+    )
+    (case .gradient
+      "gradient"
+    )
+    (case .toggle
+      "toggle"
+    )
+    (case .segments
+      "segments"
+    )
+    (case .choice
+      "choice"
+    )
+    (case .text
+      "text"
+    )
+    (case .point
+      "point"
+    )
+    (case .seed
+      "seed"
+    )
+    (case .button
+      "button"
+    )
+    (default
+      "surface"
+    )
+  )
+)
+
+(fn-expr + panel-control-kind-from (? PanelControlKind)
+  (param name String)
+  (match name
+    (case= "slider"
+      (. PanelControlKind slider)
+    )
+    (case= "number"
+      (. PanelControlKind number)
+    )
+    (case= "color"
+      (. PanelControlKind color)
+    )
+    (case= "gradient"
+      (. PanelControlKind gradient)
+    )
+    (case= "toggle"
+      (. PanelControlKind toggle)
+    )
+    (case= "segments"
+      (. PanelControlKind segments)
+    )
+    (case= "choice"
+      (. PanelControlKind choice)
+    )
+    (case= "text"
+      (. PanelControlKind text)
+    )
+    (case= "point"
+      (. PanelControlKind point)
+    )
+    (case= "seed"
+      (. PanelControlKind seed)
+    )
+    (case= "button"
+      (. PanelControlKind button)
+    )
+    (case= "surface"
+      (. PanelControlKind surface)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-expr + panel-edit-op-name String
+  (param op PanelEditOp)
+  (match op
+    (case .set
+      "set"
+    )
+    (case .reset
+      "reset"
+    )
+    (case .bypass
+      "bypass"
+    )
+    (case .remove
+      "remove"
+    )
+    (case .add
+      "add"
+    )
+    (default
+      "preset"
+    )
+  )
+)
+
+(fn-expr + panel-edit-op-from (? PanelEditOp)
+  (param name String)
+  (match name
+    (case= "set"
+      (. PanelEditOp set)
+    )
+    (case= "reset"
+      (. PanelEditOp reset)
+    )
+    (case= "bypass"
+      (. PanelEditOp bypass)
+    )
+    (case= "remove"
+      (. PanelEditOp remove)
+    )
+    (case= "add"
+      (. PanelEditOp add)
+    )
+    (case= "preset"
+      (. PanelEditOp preset)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-expr + panel-edit-phase-name String
+  (param phase PanelEditPhase)
+  (match phase
+    (case .began
+      "began"
+    )
+    (case .changed
+      "changed"
+    )
+    (default
+      "ended"
+    )
+  )
+)
+
+(fn-expr + panel-edit-phase-from (? PanelEditPhase)
+  (param name String)
+  (match name
+    (case= "began"
+      (. PanelEditPhase began)
+    )
+    (case= "changed"
+      (. PanelEditPhase changed)
+    )
+    (case= "ended"
+      (. PanelEditPhase ended)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-expr + panel-asset-op-name String
+  (param op PanelAssetOp)
+  (match op
+    (case .select
+      "select"
+    )
+    (case .open
+      "open"
+    )
+    (default
+      "category"
+    )
+  )
+)
+
+(fn-expr + panel-asset-op-from (? PanelAssetOp)
+  (param name String)
+  (match name
+    (case= "select"
+      (. PanelAssetOp select)
+    )
+    (case= "open"
+      (. PanelAssetOp open)
+    )
+    (case= "category"
+      (. PanelAssetOp category)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-expr + panel-pane-kind-name String
+  (param kind PanelPaneKind)
+  (match kind
+    (case .sidebar
+      "sidebar"
+    )
+    (case .assets
+      "assets"
+    )
+    (default
+      "surface"
+    )
+  )
+)
+
+(fn-expr + panel-pane-kind-from (? PanelPaneKind)
+  (param name String)
+  (match name
+    (case= "sidebar"
+      (. PanelPaneKind sidebar)
+    )
+    (case= "assets"
+      (. PanelPaneKind assets)
+    )
+    (case= "surface"
+      (. PanelPaneKind surface)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-expr + panel-pane-dock-name String
+  (param dock PanelPaneDock)
+  (match dock
+    (case .left
+      "left"
+    )
+    (case .right
+      "right"
+    )
+    (case .bottom
+      "bottom"
+    )
+    (case .drawer
+      "drawer"
+    )
+  )
+)
+
+(fn-expr + panel-pane-dock-from (? PanelPaneDock)
+  (param name String)
+  (match name
+    (case= "left"
+      (. PanelPaneDock left)
+    )
+    (case= "right"
+      (. PanelPaneDock right)
+    )
+    (case= "bottom"
+      (. PanelPaneDock bottom)
+    )
+    (case= "drawer"
+      (. PanelPaneDock drawer)
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-do + panel-view-json-value JSON
+  (param view PanelView)
+  (return (as (call encode-view-json view) JSON))
+)
+
+(fn-do + parse-panel-view (? PanelView)
+  (param raw JSON)
+  (return (call parse-view-json raw))
+)
+
+(fn-do + panel-pane-json-value JSON
+  (param pane PanelPane)
+  (return (as (call encode-pane-json pane) JSON))
+)
+
+(fn-do + parse-panel-pane (? PanelPane)
+  (param raw JSON)
+  (return (call parse-pane-json raw))
+)
+
 (fn-do + panel-hello-json String
   (param hello PanelHello)
   (let fields
@@ -190,20 +652,18 @@
       )
     )
   )
-  (if (> (. hello canvases length) 0)
+  (if (> (. hello views length) 0)
     (let rows (call (of List JSON)))
-    (for (in c (. hello canvases))
-      (+= rows
-        (call (of Map String JSON)
-          (block
-            (:id (. c id))
-            (:title (. c title))
-            (:args (call (of List JSON) (in (as each JSON) (. c args))))
-          )
-        )
-      )
+    (for (in v (. hello views))
+      (+= rows (call encode-view-json v))
     )
-    (= ([] fields "canvases") rows)
+    (= ([] fields "views") rows)
+  )
+  (if (. hello switches-views)
+    (= ([] fields "switches-views") true)
+  )
+  (if (> (. hello panes length) 0)
+    (= ([] fields "panes") (call encode-pane-list (. hello panes)))
   )
   (return (call to-json fields))
 )
@@ -294,6 +754,7 @@
   (let title (call non-empty-text (. card title)))
   (let subtitle (call non-empty-text (. card subtitle)))
   (let thumbnail (call non-empty-text (. card thumbnail)))
+  (let view (call non-empty-text (. card view)))
   (return
     (call to-json
       (call (of Map String JSON)
@@ -302,6 +763,78 @@
           (entry? "title" title)
           (entry? "subtitle" subtitle)
           (entry? "thumbnail" thumbnail)
+          (entry? "view" view)
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-sidebar-json String
+  (param sidebar PanelSidebar)
+  (let sections (call (of List JSON)))
+  (for (in section (. sidebar sections))
+    (+= sections (call encode-section-json section))
+  )
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:panel "sidebar")
+        (entry? "title" (. sidebar title))
+        (:sections sections)
+      )
+    )
+  )
+  (if (> (. sidebar adds length) 0)
+    (let adds (call (of List JSON)))
+    (for (in seg (. sidebar adds))
+      (+= adds (call encode-segment-json seg))
+    )
+    (= ([] fields "adds") adds)
+  )
+  (return (call to-json fields))
+)
+
+(fn-do + panel-assets-json String
+  (param assets PanelAssets)
+  (let items (call (of List JSON)))
+  (for (in item (. assets items))
+    (+= items (call encode-asset-json item))
+  )
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:panel "assets")
+        (entry? "category" (. assets category))
+        (:items items)
+        (entry? "empty" (. assets empty))
+      )
+    )
+  )
+  (if (> (. assets categories length) 0)
+    (let cats (call (of List JSON)))
+    (for (in cat (. assets categories))
+      (+= cats (call encode-asset-category-json cat))
+    )
+    (= ([] fields "categories") cats)
+  )
+  (if (> (. assets selected length) 0)
+    (= ([] fields "selected") (call encode-string-list (. assets selected)))
+  )
+  (if (. assets is-multi)
+    (= ([] fields "multi") true)
+  )
+  (return (call to-json fields))
+)
+
+(fn-do + panel-panes-json String
+  (param panes PanelPanes)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "panes")
+          (:items (call encode-pane-list (. panes items)))
         )
       )
     )
@@ -328,6 +861,15 @@
     )
     (case (call .card c)
       (return (call panel-card-json c))
+    )
+    (case (call .sidebar sb)
+      (return (call panel-sidebar-json sb))
+    )
+    (case (call .assets a)
+      (return (call panel-assets-json a))
+    )
+    (case (call .panes p)
+      (return (call panel-panes-json p))
     )
   )
 )
@@ -361,6 +903,70 @@
   )
 )
 
+(fn-do + panel-view-request-json String
+  (param request PanelViewRequest)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "view")
+          (:view (. request view))
+          (entry? "focus" (call non-empty-text (. request focus)))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-edit-json String
+  (param edit PanelEdit)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "edit")
+          (:target (. edit target))
+          (:op (call panel-edit-op-name (. edit op)))
+          (entry? "value" (. edit value))
+          (:phase (call panel-edit-phase-name (. edit phase)))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + panel-asset-event-json String
+  (param event PanelAssetEvent)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:panel "asset")
+        (:op (call panel-asset-op-name (. event op)))
+        (entry? "category" (. event category))
+      )
+    )
+  )
+  (if (> (. event ids length) 0)
+    (= ([] fields "ids") (call encode-string-list (. event ids)))
+  )
+  (return (call to-json fields))
+)
+
+(fn-do + panel-slot-offer-json String
+  (param offer PanelSlotOffer)
+  (return
+    (call to-json
+      (call (of Map String JSON)
+        (block
+          (:panel "slot")
+          (:slot (. offer slot))
+          (:rendezvous (. offer rendezvous))
+        )
+      )
+    )
+  )
+)
+
 (fn-do + panel-command-json String
   (param command PanelCommand)
   (match command
@@ -369,6 +975,18 @@
     )
     (case (call .restore r)
       (return (call panel-restore-json r))
+    )
+    (case (call .view v)
+      (return (call panel-view-request-json v))
+    )
+    (case (call .edit e)
+      (return (call panel-edit-json e))
+    )
+    (case (call .asset a)
+      (return (call panel-asset-event-json a))
+    )
+    (case (call .slot s)
+      (return (call panel-slot-offer-json s))
     )
   )
 )
@@ -380,27 +998,18 @@
   (let (tuple kind obj) envelope)
   (match kind
     (case= "hello"
-      (let version (?? (call json-int ([] obj "version")) panel-protocol-version))
+      (let version (?? (call json-int ([] obj "version")) 0))
       (let title (call json-string ([] obj "title")))
-      (let canvases (call (of List PanelCanvas)))
-      (for (in item (?? (call json-array ([] obj "canvases")) (call (of List JSON))))
-        (let row (call json-object item))
-        (if row
-          (let cid (call json-string ([] row "id")))
-          (if (and cid (> (. cid length) 0))
-            (let ctitle (?? (call json-string ([] row "title")) ""))
-            (let cargs (call (of List String)))
-            (for (in a (?? (call json-array ([] row "args")) (call (of List JSON))))
-              (let s (call json-string a))
-              (if s
-                (+= cargs s)
-              )
-            )
-            (+= canvases (call PanelCanvas cid ctitle cargs))
-          )
+      (let views (call (of List PanelView)))
+      (for (in item (?? (call json-array ([] obj "views")) (call (of List JSON))))
+        (let parsed (call parse-view-json item))
+        (if parsed
+          (+= views parsed)
         )
       )
-      (return (call (. PanelMessage hello) (call PanelHello version title canvases)))
+      (let switches-views (?? (call json-bool ([] obj "switches-views")) false))
+      (let panes (call parse-pane-list ([] obj "panes")))
+      (return (call (. PanelMessage hello) (call PanelHello version title views switches-views panes)))
     )
     (case= "chrome"
       (let title (call json-string ([] obj "title")))
@@ -432,8 +1041,54 @@
       (let title (call non-empty-text (call json-string ([] obj "title"))))
       (let subtitle (call non-empty-text (call json-string ([] obj "subtitle"))))
       (let thumbnail (call non-empty-text (call json-string ([] obj "thumbnail"))))
+      (let view (call non-empty-text (call json-string ([] obj "view"))))
       (throw (call Error (str "Panel card thumbnail exceeds maximum size of " panel-card-thumbnail-max-bytes " bytes")) (if (and thumbnail (> (. thumbnail size) panel-card-thumbnail-max-bytes))))
-      (return (call (. PanelMessage card) (call PanelCard title subtitle thumbnail)))
+      (return (call (. PanelMessage card) (call PanelCard title subtitle thumbnail view)))
+    )
+    (case= "sidebar"
+      (let title (call json-string ([] obj "title")))
+      (let sections (call (of List PanelSection)))
+      (for (in item (?? (call json-array ([] obj "sections")) (call (of List JSON))))
+        (let parsed (call parse-section-json item))
+        (if parsed
+          (+= sections parsed)
+        )
+      )
+      (let adds (call (of List PanelSegment)))
+      (for (in item (?? (call json-array ([] obj "adds")) (call (of List JSON))))
+        (let seg (call parse-segment-json item))
+        (if seg
+          (+= adds seg)
+        )
+      )
+      (return (call (. PanelMessage sidebar) (call PanelSidebar title sections adds)))
+    )
+    (case= "assets"
+      (throw (call Error (str "Panel assets message exceeds maximum size of " panel-assets-max-bytes " bytes")) (if (> (. text size) panel-assets-max-bytes)))
+      (let raw-items (?? (call json-array ([] obj "items")) (call (of List JSON))))
+      (throw (call Error (str "Panel assets message exceeds maximum count of " panel-assets-max-items " items")) (if (> (. raw-items length) panel-assets-max-items)))
+      (let categories (call (of List PanelAssetCategory)))
+      (for (in item (?? (call json-array ([] obj "categories")) (call (of List JSON))))
+        (let cat (call parse-asset-category-json item))
+        (if cat
+          (+= categories cat)
+        )
+      )
+      (let category (call json-string ([] obj "category")))
+      (let items (call (of List PanelAsset)))
+      (for (in item raw-items)
+        (let parsed (call parse-asset-json item))
+        (if parsed
+          (+= items parsed)
+        )
+      )
+      (let selected (call parse-string-list ([] obj "selected")))
+      (let is-multi (?? (call json-bool ([] obj "multi")) false))
+      (let empty (call json-string ([] obj "empty")))
+      (return (call (. PanelMessage assets) (call PanelAssets categories category items selected is-multi empty)))
+    )
+    (case= "panes"
+      (return (call (. PanelMessage panes) (call PanelPanes (call parse-pane-list ([] obj "items")))))
     )
     (default
       (throw (call Error (str "Unknown panel message \"" kind "\"")))
@@ -457,6 +1112,48 @@
       (let data (?? (call json-string ([] obj "data")) ""))
       (return (call (. PanelCommand restore) (call PanelRestore data)))
     )
+    (case= "view"
+      (let view (call json-string ([] obj "view")))
+      (throw (call Error "Panel view command is missing a view") (if (or (not view) (== (. view length) 0))))
+      (let focus (call non-empty-text (call json-string ([] obj "focus"))))
+      (return (call (. PanelCommand view) (call PanelViewRequest view focus)))
+    )
+    (case= "edit"
+      (let target (call json-string ([] obj "target")))
+      (throw (call Error "Panel edit command is missing a target") (if (or (not target) (== (. target length) 0))))
+      (let op-name (call json-string ([] obj "op")))
+      (let op (. PanelEditOp set))
+      (if op-name
+        (let parsed-op (call panel-edit-op-from op-name))
+        (throw (call Error (str "Unknown panel edit op \"" op-name "\"")) (if (not parsed-op)))
+        (= op parsed-op)
+      )
+      (let value (call json-string ([] obj "value")))
+      (let phase-name (call json-string ([] obj "phase")))
+      (let phase (. PanelEditPhase ended))
+      (if phase-name
+        (let parsed-phase (call panel-edit-phase-from phase-name))
+        (throw (call Error (str "Unknown panel edit phase \"" phase-name "\"")) (if (not parsed-phase)))
+        (= phase parsed-phase)
+      )
+      (return (call (. PanelCommand edit) (call PanelEdit target op value phase)))
+    )
+    (case= "asset"
+      (let op-name (call json-string ([] obj "op")))
+      (throw (call Error "Panel asset command is missing an op") (if (or (not op-name) (== (. op-name length) 0))))
+      (let op (call panel-asset-op-from op-name))
+      (throw (call Error (str "Unknown panel asset op \"" op-name "\"")) (if (not op)))
+      (let ids (call parse-string-list ([] obj "ids")))
+      (let category (call json-string ([] obj "category")))
+      (return (call (. PanelCommand asset) (call PanelAssetEvent op ids category)))
+    )
+    (case= "slot"
+      (let slot (call json-string ([] obj "slot")))
+      (throw (call Error "Panel slot command is missing a slot") (if (or (not slot) (== (. slot length) 0))))
+      (let rendezvous (call json-string ([] obj "rendezvous")))
+      (throw (call Error "Panel slot command is missing a rendezvous") (if (or (not rendezvous) (== (. rendezvous length) 0))))
+      (return (call (. PanelCommand slot) (call PanelSlotOffer slot rendezvous)))
+    )
     (default
       (throw (call Error (str "Unknown panel command \"" kind "\"")))
     )
@@ -475,6 +1172,23 @@
   (let kind (call json-string ([] obj "panel")))
   (return-if null (if (or (not kind) (== (. kind length) 0))))
   (return (tuple kind obj))
+)
+
+(fn-expr _ encode-string-list (list JSON)
+  (param values (list String))
+  (call (of List JSON) (in (as each JSON) values))
+)
+
+(fn-do _ parse-string-list (list String)
+  (param raw (? JSON))
+  (let out (call (of List String)))
+  (for (in item (?? (call json-array raw) (call (of List JSON))))
+    (let text (call json-string item))
+    (if text
+      (+= out text)
+    )
+  )
+  (return out)
 )
 
 (fn-do _ encode-glyph-json (list JSON)
@@ -504,6 +1218,114 @@
   )
   (return-if null (if (not (call lucide-glyph-is-valid program))))
   (return program)
+)
+
+(fn-do _ encode-view-json (map String JSON)
+  (param view PanelView)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:id (. view id))
+        (:title (. view title))
+        (:args (call encode-string-list (. view args)))
+      )
+    )
+  )
+  (let icon (. view icon))
+  (if (and icon (> (. icon length) 0))
+    (= ([] fields "icon") (call encode-glyph-json icon))
+  )
+  (return fields)
+)
+
+(fn-do _ parse-view-json (? PanelView)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let vid (call json-string ([] row "id")))
+  (return-if null (if (or (not vid) (== (. vid length) 0))))
+  (let vtitle (?? (call json-string ([] row "title")) ""))
+  (let vargs (call parse-string-list ([] row "args")))
+  (let icon (call parse-glyph-json ([] row "icon")))
+  (return (call PanelView vid vtitle vargs icon))
+)
+
+(fn-do _ encode-pane-json (map String JSON)
+  (param pane PanelPane)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:id (. pane id))
+        (:kind (call panel-pane-kind-name (. pane kind)))
+        (:dock (call panel-pane-dock-name (. pane dock)))
+        (entry? "width" (. pane width))
+        (entry? "height" (. pane height))
+      )
+    )
+  )
+  (if (> (. pane title length) 0)
+    (= ([] fields "title") (. pane title))
+  )
+  (let icon (. pane icon))
+  (if (and icon (> (. icon length) 0))
+    (= ([] fields "icon") (call encode-glyph-json icon))
+  )
+  (return fields)
+)
+
+(fn-do _ parse-pane-json (? PanelPane)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let id (call json-string ([] row "id")))
+  (return-if null (if (or (not id) (== (. id length) 0))))
+  (let kind-name (call json-string ([] row "kind")))
+  (return-if null (if (not kind-name)))
+  (let kind (call panel-pane-kind-from kind-name))
+  (return-if null (if (not kind)))
+  (let dock (. PanelPaneDock right))
+  (let dock-name (call json-string ([] row "dock")))
+  (if dock-name
+    (let parsed-dock (call panel-pane-dock-from dock-name))
+    (return-if null (if (not parsed-dock)))
+    (= dock parsed-dock)
+  )
+  (let title (?? (call json-string ([] row "title")) ""))
+  (let icon (call parse-glyph-json ([] row "icon")))
+  (let width (call positive-number ([] row "width")))
+  (let height (call positive-number ([] row "height")))
+  (return (call PanelPane id kind title dock icon width height))
+)
+
+(fn-do _ encode-pane-list (list JSON)
+  (param panes (list PanelPane))
+  (let rows (call (of List JSON)))
+  (for (in pane panes)
+    (+= rows (call encode-pane-json pane))
+  )
+  (return rows)
+)
+
+(fn-do _ parse-pane-list (list PanelPane)
+  (param raw (? JSON))
+  (let out (call (of List PanelPane)))
+  (let seen (call (of List String)))
+  (for (in item (?? (call json-array raw) (call (of List JSON))))
+    (let pane (call parse-pane-json item))
+    (if (and pane (not (has seen (. pane id))))
+      (+= seen (. pane id))
+      (+= out pane)
+    )
+  )
+  (return out)
+)
+
+(fn-expr _ positive-number (? F64)
+  (param raw (? JSON))
+  (only-if number (if (and number (> number 0))))
+  (where
+    (lazy number (call json-number raw))
+  )
 )
 
 (fn-do _ encode-segment-json (map String JSON)
@@ -599,4 +1421,206 @@
     )
   )
   (return (call PanelChromeItem kind id label tip is-on enabled icon value segs))
+)
+
+(fn-do _ encode-control-json (map String JSON)
+  (param control PanelControl)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:kind (call panel-control-kind-name (. control kind)))
+        (:id (. control id))
+        (entry? "label" (. control label))
+        (entry? "tip" (. control tip))
+        (entry? "value" (. control value))
+        (entry? "default" (. control default))
+        (entry? "minimum" (. control minimum))
+        (entry? "maximum" (. control maximum))
+        (entry? "step" (. control step))
+        (entry? "unit" (. control unit))
+        (entry? "height" (. control height))
+      )
+    )
+  )
+  (if (> (. control choices length) 0)
+    (let choices (call (of List JSON)))
+    (for (in seg (. control choices))
+      (+= choices (call encode-segment-json seg))
+    )
+    (= ([] fields "choices") choices)
+  )
+  (if (not (. control enabled))
+    (= ([] fields "enabled") false)
+  )
+  (if (. control is-mixed)
+    (= ([] fields "mixed") true)
+  )
+  (return fields)
+)
+
+(fn-do _ parse-control-json (? PanelControl)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let kind-name (call json-string ([] row "kind")))
+  (return-if null (if (not kind-name)))
+  (let kind (call panel-control-kind-from kind-name))
+  (return-if null (if (not kind)))
+  (let id (call json-string ([] row "id")))
+  (return-if null (if (or (not id) (== (. id length) 0))))
+  (let label (call json-string ([] row "label")))
+  (let tip (call json-string ([] row "tip")))
+  (let value (call json-string ([] row "value")))
+  (let default-value (call json-string ([] row "default")))
+  (let minimum (call json-number ([] row "minimum")))
+  (let maximum (call json-number ([] row "maximum")))
+  (let step (call json-number ([] row "step")))
+  (let unit (call json-string ([] row "unit")))
+  (let choices (call (of List PanelSegment)))
+  (for (in seg-raw (?? (call json-array ([] row "choices")) (call (of List JSON))))
+    (let seg (call parse-segment-json seg-raw))
+    (if seg
+      (+= choices seg)
+    )
+  )
+  (let enabled (?? (call json-bool ([] row "enabled")) true))
+  (let is-mixed (?? (call json-bool ([] row "mixed")) false))
+  (let height (call json-number ([] row "height")))
+  (return (call PanelControl kind id label tip value default-value minimum maximum step unit choices enabled is-mixed height))
+)
+
+(fn-do _ encode-section-json (map String JSON)
+  (param section PanelSection)
+  (let controls (call (of List JSON)))
+  (for (in ctrl (. section controls))
+    (+= controls (call encode-control-json ctrl))
+  )
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:id (. section id))
+        (:title (. section title))
+        (:controls controls)
+        (entry? "preset" (. section preset))
+      )
+    )
+  )
+  (let bypassed (. section is-bypassed))
+  (if (!= bypassed null)
+    (= ([] fields "bypassed") bypassed)
+  )
+  (if (. section can-remove)
+    (= ([] fields "removable") true)
+  )
+  (if (> (. section presets length) 0)
+    (let presets (call (of List JSON)))
+    (for (in seg (. section presets))
+      (+= presets (call encode-segment-json seg))
+    )
+    (= ([] fields "presets") presets)
+  )
+  (return fields)
+)
+
+(fn-do _ parse-section-json (? PanelSection)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let id (call json-string ([] row "id")))
+  (return-if null (if (or (not id) (== (. id length) 0))))
+  (let title (?? (call json-string ([] row "title")) ""))
+  (let controls (call (of List PanelControl)))
+  (for (in ctrl-raw (?? (call json-array ([] row "controls")) (call (of List JSON))))
+    (let ctrl (call parse-control-json ctrl-raw))
+    (if ctrl
+      (+= controls ctrl)
+    )
+  )
+  (let is-bypassed (call json-bool ([] row "bypassed")))
+  (let can-remove (?? (call json-bool ([] row "removable")) false))
+  (let presets (call (of List PanelSegment)))
+  (for (in seg-raw (?? (call json-array ([] row "presets")) (call (of List JSON))))
+    (let seg (call parse-segment-json seg-raw))
+    (if seg
+      (+= presets seg)
+    )
+  )
+  (let preset (call json-string ([] row "preset")))
+  (return (call PanelSection id title controls is-bypassed can-remove presets preset))
+)
+
+(fn-do _ encode-asset-category-json (map String JSON)
+  (param cat PanelAssetCategory)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:id (. cat id))
+        (:title (. cat title))
+      )
+    )
+  )
+  (let icon (. cat icon))
+  (if (and icon (> (. icon length) 0))
+    (= ([] fields "icon") (call encode-glyph-json icon))
+  )
+  (return fields)
+)
+
+(fn-do _ parse-asset-category-json (? PanelAssetCategory)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let id (call json-string ([] row "id")))
+  (return-if null (if (or (not id) (== (. id length) 0))))
+  (let title (?? (call json-string ([] row "title")) ""))
+  (let icon (call parse-glyph-json ([] row "icon")))
+  (return (call PanelAssetCategory id title icon))
+)
+
+(fn-do _ encode-asset-json (map String JSON)
+  (param asset PanelAsset)
+  (let fields
+    (call (of Map String JSON)
+      (block
+        (:id (. asset id))
+        (entry? "subtitle" (. asset subtitle))
+        (entry? "category" (. asset category))
+        (entry? "thumbnail" (. asset thumbnail))
+        (entry? "stamp" (. asset stamp))
+        (entry? "aspect" (. asset aspect))
+        (entry? "badge" (. asset badge))
+      )
+    )
+  )
+  (if (> (. asset title length) 0)
+    (= ([] fields "title") (. asset title))
+  )
+  (if (> (. asset tags length) 0)
+    (= ([] fields "tags") (call encode-string-list (. asset tags)))
+  )
+  (if (!= (. asset stack) 1)
+    (= ([] fields "stack") (. asset stack))
+  )
+  (return fields)
+)
+
+(fn-do _ parse-asset-json (? PanelAsset)
+  (param raw JSON)
+  (let row (call json-object raw))
+  (return-if null (if (not row)))
+  (let id (call json-string ([] row "id")))
+  (return-if null (if (or (not id) (== (. id length) 0))))
+  (let title (?? (call json-string ([] row "title")) ""))
+  (let subtitle (call json-string ([] row "subtitle")))
+  (let category (call json-string ([] row "category")))
+  (let thumbnail (call json-string ([] row "thumbnail")))
+  (let stamp (call json-string ([] row "stamp")))
+  (let aspect (call json-number ([] row "aspect")))
+  (let badge (call json-string ([] row "badge")))
+  (let tags (call parse-string-list ([] row "tags")))
+  (let stack (?? (call json-size ([] row "stack")) 1))
+  (if (<= stack 0)
+    (= stack 1)
+  )
+  (return (call PanelAsset id title subtitle category thumbnail stamp aspect badge tags stack))
 )

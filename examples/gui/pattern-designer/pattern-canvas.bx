@@ -35,14 +35,13 @@
 )
 
 (type + PatternCanvas (is Box)
-  (implements ZoomOwner)
   (prop + session PatternSession)
   (prop + fit-insets _ (= (call Insets 24 24 24 24)))
   (prop + fabric _ (= false))
   (prop + guides _ (= false))
   (prop + hand _ (= false))
   (prop + is-panning _ (= (or #hand #fabric)))
-  (prop + framing _ (:= (call ZoomFrame this this)))
+  (prop + framing _ (:= (call PanZoomViewport this (=> () (call zoom-bounds)))))
   (prop _ artwork _ (= (call pattern-artwork (. #session #design))))
   (prop _ column Int (= 1))
   (prop _ row Int (= 1))
@@ -114,35 +113,24 @@
     (call end-edit)
     (call (. framing handle-pointer-up))
   )
-  (fn-do + zoom-bounds ZoomBounds
-    (let fitted (call (. content-bounds inset) fit-insets))
-    (return
-      (call ZoomBounds
+  (fn-do + zoom-bounds PanZoomBounds
+    (let area (call (. content-bounds inset) fit-insets))
+    (let fitted
+      (call image-fit-rect
         (block
           (arg pattern-sheet-size)
-          (arg
-            (call image-fit-rect
-              (block
-                (arg pattern-sheet-size)
-                (arg fitted)
-                (arg (. ImageFit contain))
-                (arg (. AnchorPoint center))
-                (arg (. AnchorPoint center))
-              )
-            )
-          )
-          (arg 0.25)
-          (arg 3)
+          (arg area)
+          (arg (. ImageFit contain))
+          (arg (. AnchorPoint center))
+          (arg (. AnchorPoint center))
         )
       )
     )
+    (let local-fitted (call Rect (- (. fitted x) (. bounds x)) (- (. fitted y) (. bounds y)) (. fitted width) (. fitted height)))
+    (return (call PanZoomBounds (call Rect pattern-sheet-size) local-fitted 0.25 3.0))
   )
   (fn-expr _ view-transform Matrix :get
-    (call Matrix scale 0 0 scale (. placed x) (. placed y))
-    (where
-      (lazy placed (call (. framing placed)))
-      (lazy scale (call (. framing effective-zoom)))
-    )
+    (call (. (. framing effective-camera) to-matrix) (. bounds top-left))
   )
   (fn-expr _ selection-transform Matrix :get
     (call (. (call (. view-transform concatenate) (call repeat-transform design column row)) concatenate)
@@ -232,7 +220,7 @@
         (call (. session set-parameter)
           (block
             (arg (. PatternParameter shape))
-            (arg (call clamp (+ (. motif shape) (/ (. delta x) (call (. framing effective-zoom)))) 0.0 100.0))
+            (arg (call clamp (+ (. motif shape) (/ (. delta x) (. framing zoom))) 0.0 100.0))
             (arg phase)
           )
         )
@@ -271,18 +259,9 @@
     (call (. super unmounted))
   )
   (fn-expr _ visible-area Rect :get
-    (call Rect
-      (block
-        (arg (/ (- (. area x) (. placed x)) scale))
-        (arg (/ (- (. area y) (. placed y)) scale))
-        (arg (/ (. area width) scale))
-        (arg (/ (. area height) scale))
-      )
-    )
+    (call (. (. framing effective-camera) rect-to-world) (call Rect (- (. area x) (. bounds x)) (- (. area y) (. bounds y)) (. area width) (. area height)))
     (where
       (lazy area content-bounds)
-      (lazy placed (call (. framing placed)))
-      (lazy scale (call (. framing effective-zoom)))
     )
   )
   (fn-do + paint-self _
@@ -306,7 +285,7 @@
     (let pitch (call pattern-pitch (. session design)))
     (= (. canvas fill-color) null)
     (= (. canvas stroke-color) (call (. $gui-accent-bright-color with-alpha) 0.35))
-    (= (. canvas stroke-width) (/ 1 (call (. framing effective-zoom))))
+    (= (. canvas stroke-width) (/ 1 (. framing zoom)))
     (for (in cell (call repeat-cells (. session design) area))
       (do-use (. canvas saved-state)
         (call (. canvas transform) (. cell transform))

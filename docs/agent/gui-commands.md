@@ -37,8 +37,7 @@ invocation recorded in a command log, described next.
 `stdlib/ui/command-log.bx` holds the generic, editable record of what changed a document.
 
 - `ParameterizedCommand'Args` is a command whose arguments are one immutable value: `kind`,
-  `title(args)`, `sentence(args)` (the parts a person reads and edits), `execute(args)`,
-  `encode(args)` and `decode(json)`, and optionally `replacing(args, key, value)` to change one
+  `title(args)` and `execute(args)`, and optionally `replacing(args, key, value)` to change one
   parameter, `reverts` and `revert(args)` when it has an inverse, and `defaults` when it can run
   without being asked for arguments.
 - `CommandLog'Step` is an ordered list of steps with ids. `perform` executes and records a step,
@@ -49,15 +48,10 @@ invocation recorded in a command log, described next.
   replaying is kept with its failure (`step-failure`) instead of stopping the replay. Live edits
   (`ValueChangePhase.began` and `.changed`) replay without recording; `.ended` records one entry.
 - `InvocationLog` is a `CommandLog'Invocation` for `ParameterizedCommand`s:
-  `log.perform(command, args)` and `log.load(command, json)`.
-- `EditableLog` is the read and edit surface a view needs: `length`, `step-id`, `step-title`,
-  `step-sentence`, `step-failure`, `edit-parameter(id, key, value, phase)` and `cancel-edit`.
+  `log.perform(command, args)`.
 
-Sentence parts (`CommandSentencePart`) carry typed parameters from
-`stdlib/ui/command-parameters.bx`: numbers and points with a `ParameterUnit` (none, degrees,
-percent; `display-value` applies its scale), text with optional `options`, references to ids, and
-`CommandValueParameter` for app-defined values. A new value for one parameter is a
-`CommandParameterValue` (number, point, text, or ids).
+A new value for one parameter is a `CommandParameterValue` (`stdlib/ui/command-parameters.bx`):
+a number, point, text, or ids.
 
 `InvocationCommand'Args` (`stdlib/gui/command.bx`) is a `CommandActionNode` that performs a parameterized command with its
 `defaults` into a `log`. It is discoverable only when the command has defaults, so a command
@@ -99,14 +93,6 @@ items take their titles and enabled state from the same walk (`Window.undo-targe
 `Window.perform-undo`). A focused `TextInput` is the innermost target while its native field has
 typing to undo; once it has none, Undo reaches the document. `CodeEditor` and `MarkdownEditor`
 offer their session's history.
-
-## History view
-
-`HistoryView` (`stdlib/gui/history-view.bx`) shows an `EditableLog` as one row per step, its
-sentence laid out with editors for its parameters: `NumberField`s for numbers (in display units)
-and points, a `Select` for text with options, and text for the rest. A failed step shows its
-failure. Editing a field calls `edit-parameter` with the field's phase, so dragging replays live and
-releasing records one undo step. Bind `revision` to the log's revision so rows follow the log.
 
 ## Command scopes and key commands
 
