@@ -473,6 +473,17 @@ extern "C" void brixGraphicsTextLayoutGetPathCommands(
     double* coordinates,
     int64_t capacity
 );
+extern "C" int64_t brixGraphicsTextLayoutGetLinePathCommandCount(
+    void* layout,
+    int64_t lineIndex
+);
+extern "C" void brixGraphicsTextLayoutGetLinePathCommands(
+    void* layout,
+    int64_t lineIndex,
+    uint8_t* verbs,
+    double* coordinates,
+    int64_t capacity
+);
 
 extern "C" void* brixGraphicsStyledTextCreate(
     const char* fontFamily,

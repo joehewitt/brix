@@ -147,6 +147,8 @@ struct BxGraphicsTextLine {
     CGRect typographicBounds;
     mutable CGRect inkBounds;
     mutable bool hasInkBounds;
+    size_t outlineStart;
+    size_t outlineCount;
 };
 
 struct BxGraphicsTextFragment {
@@ -5602,7 +5604,12 @@ ensureTextLayoutOutline(BxGraphicsTextLayout* layout) {
     if (!layout || layout->hasOutline) {
         return;
     }
-    for (const BxGraphicsTextLine& line : layout->lines) {
+    for (BxGraphicsTextLine& line : layout->lines) {
+        line.outlineStart = layout->outline.size();
+        if (!line.line) {
+            line.outlineCount = 0;
+            continue;
+        }
         const CFArrayRef runs = CTLineGetGlyphRuns(line.line);
         for (CFIndex index = 0; index < CFArrayGetCount(runs); ++index) {
             const auto run = static_cast<CTRunRef>(CFArrayGetValueAtIndex(runs, index));
@@ -5634,6 +5641,7 @@ ensureTextLayoutOutline(BxGraphicsTextLayout* layout) {
                 }
             }
         }
+        line.outlineCount = layout->outline.size() - line.outlineStart;
     }
     layout->hasOutline = true;
 }
@@ -5661,6 +5669,39 @@ brixGraphicsTextLayoutGetPathCommands(
     for (size_t index = 0; index < count; ++index) {
         verbs[index] = layout->outline[index].verb;
         std::copy_n(layout->outline[index].coordinates, 6, coordinates + index * 6);
+    }
+}
+
+extern "C" int64_t
+brixGraphicsTextLayoutGetLinePathCommandCount(void* ptr, int64_t lineIndex) {
+    auto* layout = static_cast<BxGraphicsTextLayout*>(ptr);
+    if (!layout || lineIndex < 0 || static_cast<size_t>(lineIndex) >= layout->lines.size()) {
+        return 0;
+    }
+    ensureTextLayoutOutline(layout);
+    return static_cast<int64_t>(layout->lines[static_cast<size_t>(lineIndex)].outlineCount);
+}
+
+extern "C" void
+brixGraphicsTextLayoutGetLinePathCommands(
+    void* ptr,
+    int64_t lineIndex,
+    uint8_t* verbs,
+    double* coordinates,
+    int64_t capacity
+) {
+    auto* layout = static_cast<BxGraphicsTextLayout*>(ptr);
+    if (!layout || !verbs || !coordinates || capacity <= 0 ||
+        lineIndex < 0 || static_cast<size_t>(lineIndex) >= layout->lines.size()) {
+        return;
+    }
+    ensureTextLayoutOutline(layout);
+    const BxGraphicsTextLine& line = layout->lines[static_cast<size_t>(lineIndex)];
+    const auto count = std::min(static_cast<size_t>(capacity), line.outlineCount);
+    for (size_t index = 0; index < count; ++index) {
+        const BxGraphicsTextPathCommand& cmd = layout->outline[line.outlineStart + index];
+        verbs[index] = cmd.verb;
+        std::copy_n(cmd.coordinates, 6, coordinates + index * 6);
     }
 }
 
