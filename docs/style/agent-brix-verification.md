@@ -60,10 +60,10 @@ costs nothing.
 
 ## GUI Previews
 
-To see a GUI component without opening its app, render it in the states that matter with
-`/gui/preview`. Before changing spacing, alignment or layout, preview it as it is, then preview each
-option. Write the preview in `.tmp/scratch` with mock data, and run it with
-`bin/brix <file> -o <path>`:
+To see or check how a GUI looks, render it headlessly in the states that matter with `/gui/preview`.
+Do not open or launch the app to look. Before changing spacing, alignment or layout, preview the
+component as it is, then preview each option. Write the preview in `.tmp/scratch` with mock data,
+and run it with `bin/brix <file> -o <path>`:
 
 ```brix
 (import /gui)

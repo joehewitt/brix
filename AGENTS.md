@@ -35,7 +35,7 @@ Read the guide for what you are about to do:
 | See what a program does, or why a case fails | `docs/style/agent-brix-probes.md` |
 | Find where the compiler goes wrong | "Inside The Compiler" in `docs/style/agent-brix-verification.md` |
 | Measure or compare performance | `docs/style/agent-brix-benchmarks.md` |
-| Change how a GUI looks | "GUI Previews" in `docs/style/agent-brix-verification.md` |
+| See or change how a GUI looks | "GUI Previews" in `docs/style/agent-brix-verification.md` |
 | Check a TUI change | `docs/style/agent-brix-style-tui.md` |
 | Run lint, or control the user's computer | `docs/style/agent-brix-verification.md` |
 
@@ -45,5 +45,8 @@ a print, and run it with `--probes`. Before handoff, remove the probes you added
 For performance work, save a baseline before editing with
 `bin/brix bench run <selectors> --profile <profile> --save <name>`, then rerun the same selectors
 and profile with `--compare <name>` after editing.
+
+To see or check how a GUI looks, render it headlessly with `/gui/preview` ("GUI Previews"). Do not
+open or launch the app to look.
 
 Do not lint Brix files as part of verification. Run the linter only when explicitly asked.
