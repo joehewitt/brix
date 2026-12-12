@@ -3744,3 +3744,176 @@ iri
 ```output
 6
 ```
+
+### A property with locals or a comprehension read under a condition still initializes what it reads once on both paths, including a subclass override of a base derived property.
+
+```brix
+(main
+  (let a (call Holder false))
+  (print (tuple (. a first) (. a second) (. a value)))
+  (let b (call Holder true))
+  (print (tuple (. b first) (. b second) (. b value)))
+  (let store (call Store))
+  (+= (. store items) (call Item 1 true))
+  (let child
+    (<> ChildStage
+      (= store store)
+    )
+  )
+  (print (. child fit))
+  (+= (. store items) (call Item 2 true))
+  (print (. child fit))
+  (= (. child flag) true)
+  (print (. child fit))
+)
+
+(fn-do + mark Int
+  (param label String)
+  (param value Int)
+  (print (str "mark " label "=" value))
+  (return value)
+)
+
+(type + Holder
+  (prop + first Int (= (if-expr flag second 0)))
+  (prop + flag Bool)
+  (prop + second Int (= (scope (+ n n) (lazy n value))))
+  (prop + value Int (= (call mark "value" 21)))
+  (fn-do + This _
+    (param flag _)
+  )
+)
+
+(type + Item
+  (prop + id Int)
+  (prop + active Bool)
+  (fn-do + This _
+    (param id _)
+    (param active _)
+  )
+)
+
+(type + Store
+  (prop + items (list Item))
+)
+
+(type + BaseStage
+  (prop + fit Int (= 0))
+)
+
+(type + ChildStage (is BaseStage)
+  (prop + store Store)
+  (prop + flag Bool (= false))
+  (prop + active _ (= (call collect-ids (in each (. #store #items) (when (. each #active))))))
+  (prop + cond _ (= (and #flag (> (. #active length) 0))))
+  (prop + fit _ (= (+ (if-expr #cond 100 0) (. #active length))))
+)
+
+(fn-do + collect-ids (list Int)
+  (param items (stream Item))
+  (let out (call (of List Int)))
+  (for (in item items)
+    (+= out (. item id))
+  )
+  (return out)
+)
+```
+
+```output
+mark value=21
+(0, 42, 21)
+mark value=21
+(42, 42, 21)
+1
+2
+102
+```
+
+### A property with locals reading a property that an earlier condition read, or a lazy property filled by a constructor argument, initializes it first.
+
+```brix
+(main
+  (let a (call Later))
+  (print (tuple (. a first) (. a second) (. a value)))
+  (let b (call WithLazy 21))
+  (print (tuple (. b first) (. b value)))
+)
+
+(type + Later
+  (prop + first Int (= (if-expr flag value 0)))
+  (prop + second Int (= (scope (+ n n) (lazy n value))))
+  (prop + flag Bool (= false))
+  (prop + value Int (= 21))
+)
+
+(type + WithLazy
+  (prop + first Int (= (scope (+ n n) (lazy n value))))
+  (prop + value Int (:= 99))
+  (fn-do + This _
+    (param value _)
+  )
+)
+```
+
+```output
+(0, 42, 21)
+(42, 21)
+```
+
+### An optional constructor parameter or a branching constructor lazy binding still initializes properties read on the untaken path once.
+
+```brix
+(main
+  (let a (call OptionalFill 5))
+  (print (tuple (. a b) (. a c)))
+  (= (. a c) 30)
+  (print (tuple (. a b) (. a c)))
+  (let b (call OptionalFill null))
+  (print (tuple (. b b) (. b c)))
+  (= (. b c) 30)
+  (print (tuple (. b b) (. b c)))
+  (let c (call LazyFill false))
+  (print (tuple (. c a) (. c b) (. c c)))
+  (let d (call LazyFill true))
+  (print (tuple (. d a) (. d b) (. d c)))
+)
+
+(fn-do + mark Int
+  (param label String)
+  (param value Int)
+  (print (str "mark " label "=" value))
+  (return value)
+)
+
+(type + OptionalFill
+  (prop + b Int (= (* #c 2)))
+  (prop + c Int (= (call mark "opt" 21)))
+  (fn-do + This _
+    (param b (? Int))
+  )
+)
+
+(type + LazyFill
+  (prop + a Int (= (if-expr flag b 0)))
+  (prop + flag Bool)
+  (prop + b Int)
+  (prop + c Int (= (call mark "lazy" 77)))
+  (fn-do + This _
+    (param flag _)
+    (lazy b (if-expr flag c 10))
+  )
+)
+```
+
+```output
+mark opt=21
+(5, 21)
+(5, 30)
+mark opt=21
+(42, 21)
+(60, 30)
+mark lazy=77
+(0, 10, 77)
+mark lazy=77
+(77, 77, 77)
+```
