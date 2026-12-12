@@ -7435,3 +7435,67 @@ node ToneStyle seg=owned gen=1 mask=1 ink=110
 node ToneStyle seg=owned gen=1 mask=1 ink=12
 node ToneStyle seg=owned gen=1 mask=1 ink=210
 ```
+
+### A live rule argument inside a conditional reads the enclosing component’s theme when the theme or the argument changes.
+
+```brix
+(import /core/style)
+
+(type + Look (is Style)
+  (prop + ink String (= "none"))
+)
+
+(style Palette
+  (using Look)
+  (prop + accent String (= "blue"))
+  (rule tint
+    (param value String)
+    (= ink value)
+  )
+)
+
+(style Night (is Palette) (for dark)
+  (prop + accent _ (= "green"))
+)
+
+(type + Cell (is MarkupNode)
+  (using Look)
+)
+
+(type + Panel (is MarkupNode)
+  (using Palette)
+  (prop + shown Bool (= true))
+  (prop + muted Bool)
+  (content
+    (<> This
+      (if #shown
+        (<> Cell (id: leaf) (• tint (if-expr #muted "gray" $accent)))
+      )
+    )
+  )
+)
+
+(type + Page (is MarkupRoot)
+  (using Palette)
+)
+
+(main
+  (<> Page (id: page)
+    (<> Panel (id: panel))
+  )
+  (call (. page settle))
+  (print (. panel leaf $ink))
+  (call style-use-theme page Night)
+  (call (. page settle))
+  (print (. panel leaf $ink))
+  (= (. panel muted) true)
+  (call (. page settle))
+  (print (. panel leaf $ink))
+)
+```
+
+```output
+blue
+green
+gray
+```
