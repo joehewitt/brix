@@ -116,8 +116,9 @@
   (prop + player (? VideoPlayer))
   (prop + is-missing _ (= false))
   (blank)
+  (prop _ is-playing _ (= (== (?. #player #status) (. VideoPlayerStatus playing))))
   (prop _ shows-play _ (= (call chat-video-shows-play #is-staged (?. #player #status) (?? (?. #player #is-full-screen) false))))
-  (prop _ shows-controls _ (= (or (!= #player null) (and #is-staged (not #is-missing) (not #is-generating)))))
+  (prop _ shows-controls _ (= (and #is-staged (not #is-missing) (not #is-generating))))
   (prop _ asset (? MediaAsset))
   (prop _ source (? Path))
   (prop _ serial U64)
@@ -128,7 +129,7 @@
   (content
     (<> This (• flex-col)
       (= max-width (call (. SizeSpec coord) (. #frame width)))
-      (<> ChatVideoScreen (id: video-screen) (• chat-video-screen) (• flex-col)
+      (<> ChatVideoScreen (• chat-video-screen) (• flex-col)
         (= frame #frame)
         (if #is-generating
           (<> ChatVideoProgress (• chat-video-pending) (• flex 1)
@@ -148,8 +149,10 @@
               (= poster #poster)
             )
             (if #shows-play
-              (<> PlayButton (• chat-video-play)
-                (= action (=> () :do (call play)))
+              (<> ChatPlayToggle (• chat-video-play)
+                (= is-playing #is-playing)
+                (= is-revealed (or (not #is-playing) #is-hover-within))
+                (= action (=> () :do (call toggle-play)))
               )
             )
           )
@@ -183,6 +186,15 @@
     (let made (?? player (call VideoPlayer current)))
     (= player made)
     (call (. made play))
+  )
+  (fn-do + toggle-play _
+    (let current player)
+    (if (and current (. current is-playing))
+      (call (. current pause))
+      (else
+        (call play)
+      )
+    )
   )
   (fn-do _ video-changed _
     (return-if (if (not is-mounted)))
@@ -261,6 +273,19 @@
     (call (?. held release))
   )
 )
+
+(type + ChatPlayToggle (is PlayButton)
+  (prop + is-revealed _ (= true))
+  (blank)
+  (rule This
+    (= (. motion opacity) gui-motion-quick)
+    (blank)
+    (when-style (not #is-revealed)
+      (= opacity 0%%)
+    )
+  )
+)
+
 (fn-expr + chat-video-is-generating Bool
   (param progress (? Percent))
   (and (!= progress null) (< (?? progress 0%) 100%))
@@ -270,12 +295,7 @@
   (param is-staged Bool)
   (param status (? VideoPlayerStatus))
   (param is-full-screen Bool)
-  (case? (not is-staged)
-    (== status null)
-  )
-  (default
-    (and (not is-full-screen) (!= status (. VideoPlayerStatus playing)) (!= status (. VideoPlayerStatus loading)))
-  )
+  (or (not is-staged) (and (not is-full-screen) (!= status (. VideoPlayerStatus playing)) (!= status (. VideoPlayerStatus loading))))
 )
 
 (fn-expr + chat-video-note String
