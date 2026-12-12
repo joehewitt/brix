@@ -114,7 +114,10 @@ directly.
 The cost is the cull index's estimate of visible items, or the raster range's item count when the
 chunk has no index, times the chunk's mean item cost:
 - **A path item** costs the segments it sends to the fill pipeline: its path's verbs once for a
-  fill and once for a stroke, summed over a vector geometry's spans.
+  fill and once for a stroke, summed over a vector geometry's spans. A shadowed path doubles its
+  segment cost for the exclusion and mask passes and adds a shadow weight (1,000 unblurred, or
+  4,500 plus 100 per point of blur up to 64).
+- **A shape shadow** costs 64.
 - **Every other item** costs 1, as do quads, text and text bars.
 - **The mean** is computed from the chunk's items the first time a decision needs it after a
   recording, and kept until `path-generation` changes.

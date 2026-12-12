@@ -337,8 +337,8 @@ struct MaskRegion {
 struct ShadowBlurGPU {
     float target[4];
     float source[2];
-    uint32_t radius;
-    uint32_t vertical;
+    float falloff;
+    uint32_t mode;
 };
 
 struct LayerBlurGPU {
@@ -423,6 +423,7 @@ struct ShadowRecord {
 };
 
 static const uint32_t kShadowLayers = kMaskPages * 4;
+static const uint32_t kShadowMaxBlurRadius = 12;
 
 struct TileRecord {
     id<MTLTexture> texture = nil;
@@ -2066,15 +2067,15 @@ static const char* effectShaderSource = R"METAL(
 struct ShadowBlur {
     float4 target;
     float2 source;
-    uint radius;
-    uint vertical;
+    float falloff;
+    uint mode;
 };
 
 struct ShadowBlurOut {
     float4 position [[position]];
     float2 offset [[flat]];
-    uint radius [[flat]];
-    uint vertical [[flat]];
+    float falloff [[flat]];
+    uint mode [[flat]];
 };
 
 vertex ShadowBlurOut brixGuiMetalShadowBlurVertex(
@@ -2089,8 +2090,8 @@ vertex ShadowBlurOut brixGuiMetalShadowBlurVertex(
     ShadowBlurOut out;
     out.position = float4(pixel / viewport * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
     out.offset = blur.source - blur.target.xy;
-    out.radius = blur.radius;
-    out.vertical = blur.vertical;
+    out.falloff = blur.falloff;
+    out.mode = blur.mode;
     return out;
 }
 
@@ -2099,16 +2100,15 @@ fragment float4 brixGuiMetalShadowBlurFragment(
     texture2d<float> source [[texture(0)]]
 ) {
     int2 texel = int2(floor(in.position.xy + in.offset));
-    int radius = int(in.radius);
-    int2 step = in.vertical != 0u ? int2(0, 1) : int2(1, 0);
-    float sigma = max(float(radius) * 0.5, 0.5);
-    float falloff = -0.5 / (sigma * sigma);
-    float sum = 0.0;
-    float total = 0.0;
-    for (int tap = -radius; tap <= radius; ++tap) {
-        float weight = exp(float(tap * tap) * falloff);
-        sum += weight * source.read(uint2(texel + step * tap)).a;
-        total += weight;
+    int radius = int(in.mode & 0xffffu);
+    int2 step = (in.mode >> 16u) != 0u ? int2(0, 1) : int2(1, 0);
+    float sum = source.read(uint2(texel)).a;
+    float total = 1.0;
+    for (int tap = 1; tap <= radius; ++tap) {
+        float weight = exp(float(tap * tap) * in.falloff);
+        sum += weight * (source.read(uint2(texel + step * tap)).a +
+            source.read(uint2(texel - step * tap)).a);
+        total += weight * 2.0;
     }
     return float4(sum / total);
 }
@@ -4471,10 +4471,20 @@ static float coverageFactor(
     while (index != 0u && coverage > 0.0) {
         CoverageClip clip = clips[index - 1u];
         if ((clip.mode & kClipShadow) != 0u) {
-            int2 low = int2(clip.bounds & 0xffffu, clip.bounds >> 16u);
             int2 origin = int2(clip.draw & 0xffffu, clip.draw >> 16u);
-            int2 texel = max(int2(floor(point)) - low + origin, int2(0));
-            coverage *= maskPages[(clip.mode >> 10u) & 3u].read(uint2(texel))[(clip.mode >> 8u) & 3u];
+            uint scale = clip.mode >> 12u;
+            float sampled;
+            if (scale <= 1u) {
+                int2 low = int2(clip.bounds & 0xffffu, clip.bounds >> 16u);
+                int2 texel = max(int2(floor(point)) - low + origin, int2(0));
+                sampled = maskPages[(clip.mode >> 10u) & 3u].read(uint2(texel))[(clip.mode >> 8u) & 3u];
+            } else {
+                constexpr sampler linear(coord::pixel, address::clamp_to_edge, filter::linear);
+                int2 low = int2(int(short(clip.bounds & 0xffffu)), int(short(clip.bounds >> 16u)));
+                float2 at = float2(origin) + (point - float2(low)) / float(scale) + 1.0;
+                sampled = maskPages[(clip.mode >> 10u) & 3u].sample(linear, at)[(clip.mode >> 8u) & 3u];
+            }
+            coverage *= sampled;
             index = min(clip.parent, index - 1u);
             continue;
         }
@@ -8490,7 +8500,10 @@ static bool expandShadowPiece(
     ExpandState& state,
     const FrameFillDraw& draw,
     const double* shift,
+    const double* grid,
+    uint32_t shadowScale,
     uint32_t radius,
+    float falloff,
     const uint32_t* output,
     uint32_t parent,
     const float* color
@@ -8498,10 +8511,38 @@ static bool expandShadowPiece(
     MetalRenderer* renderer = state.renderer;
     uint32_t width = output[2] - output[0];
     uint32_t height = output[3] - output[1];
+    int32_t aligned[2] = {static_cast<int32_t>(output[0]), static_cast<int32_t>(output[1])};
+    uint32_t resultWidth = width;
+    uint32_t resultHeight = height;
+    if (shadowScale > 1) {
+        double step = static_cast<double>(shadowScale);
+        for (int axis = 0; axis < 2; ++axis) {
+            double phase = std::fmod(static_cast<double>(output[axis]) - grid[axis], step);
+            if (!std::isfinite(phase)) {
+                phase = 0.0;
+            } else if (phase < 0.0) {
+                phase += step;
+            }
+            int64_t offset = static_cast<int64_t>(phase);
+            if (offset < 0 || offset >= static_cast<int64_t>(shadowScale)) {
+                offset = 0;
+            }
+            int64_t candidate = static_cast<int64_t>(output[axis]) - offset;
+            if (candidate >= -32768 && candidate <= 32767) {
+                aligned[axis] = static_cast<int32_t>(candidate);
+            }
+        }
+        uint32_t spanX = static_cast<uint32_t>(static_cast<int64_t>(output[2]) - aligned[0]);
+        uint32_t spanY = static_cast<uint32_t>(static_cast<int64_t>(output[3]) - aligned[1]);
+        resultWidth = (spanX + shadowScale - 1) / shadowScale + 2;
+        resultHeight = (spanY + shadowScale - 1) / shadowScale + 2;
+    }
     uint32_t result[2];
-    int32_t layer = placeShadowResult(renderer, width, height, result);
+    int32_t layer = placeShadowResult(renderer, resultWidth, resultHeight, result);
     uint32_t region[2];
-    if (layer < 0 || !placeShadowSource(renderer, width + radius * 2, height + radius * 2, region)) {
+    uint32_t sourceWidth = resultWidth + radius * 2;
+    uint32_t sourceHeight = resultHeight + radius * 2;
+    if (layer < 0 || !placeShadowSource(renderer, sourceWidth, sourceHeight, region)) {
         return false;
     }
     for (uint32_t depth = 0; depth < state.layerDepth; ++depth) {
@@ -8512,12 +8553,24 @@ static bool expandShadowPiece(
     }
 
     FrameFillDraw source = draw;
-    source.device[4] += shift[0] + region[0] + radius - output[0];
-    source.device[5] += shift[1] + region[1] + radius - output[1];
+    if (shadowScale > 1) {
+        double inv = 1.0 / static_cast<double>(shadowScale);
+        source.device[0] *= inv;
+        source.device[1] *= inv;
+        source.device[2] *= inv;
+        source.device[3] *= inv;
+        source.device[4] = (draw.device[4] + shift[0] - aligned[0]) * inv +
+            static_cast<double>(region[0] + radius) + 1.0;
+        source.device[5] = (draw.device[5] + shift[1] - aligned[1]) * inv +
+            static_cast<double>(region[1] + radius) + 1.0;
+    } else {
+        source.device[4] += shift[0] + region[0] + radius - output[0];
+        source.device[5] += shift[1] + region[1] + radius - output[1];
+    }
     source.mask[0] = static_cast<float>(region[0]);
     source.mask[1] = static_cast<float>(region[1]);
-    source.mask[2] = static_cast<float>(region[0] + width + radius * 2);
-    source.mask[3] = static_cast<float>(region[1] + height + radius * 2);
+    source.mask[2] = static_cast<float>(region[0] + sourceWidth);
+    source.mask[3] = static_cast<float>(region[1] + sourceHeight);
     for (int channel = 0; channel < 4; ++channel) {
         source.color[channel] = 1;
     }
@@ -8549,35 +8602,41 @@ static bool expandShadowPiece(
         {
             static_cast<float>(region[0] + radius),
             static_cast<float>(region[1]),
-            static_cast<float>(width),
-            static_cast<float>(height + radius * 2),
+            static_cast<float>(resultWidth),
+            static_cast<float>(sourceHeight),
         },
         {static_cast<float>(region[0] + radius), static_cast<float>(region[1])},
+        falloff,
         radius,
-        0,
     };
     record.vertical = {
         {
             static_cast<float>(result[0]),
             static_cast<float>(result[1]),
-            static_cast<float>(width),
-            static_cast<float>(height),
+            static_cast<float>(resultWidth),
+            static_cast<float>(resultHeight),
         },
         {static_cast<float>(region[0] + radius), static_cast<float>(region[1] + radius)},
-        radius,
-        1,
+        falloff,
+        radius | (1u << 16),
     };
     record.layer = static_cast<uint32_t>(layer);
     record.generation = renderer->shadowGenerations - 1;
     ensureVectorCapacity(renderer, renderer->shadowRecords, renderer->shadowRecords.size() + 1);
     renderer->shadowRecords.push_back(record);
 
+    uint32_t packedBounds = shadowScale > 1
+        ? (static_cast<uint32_t>(static_cast<uint16_t>(static_cast<int16_t>(aligned[0]))) |
+           (static_cast<uint32_t>(static_cast<uint16_t>(static_cast<int16_t>(aligned[1]))) << 16))
+        : (output[0] | (output[1] << 16));
+    uint32_t clipMode = FillClipShadow | (static_cast<uint32_t>(layer) << 8) |
+        (shadowScale > 1 ? (shadowScale << 12) : 0u);
     ensureVectorCapacity(renderer, renderer->coverageClips, renderer->coverageClips.size() + 1);
     renderer->coverageClips.push_back(CoverageClipRecord{
         result[0] | (result[1] << 16),
         parent,
-        FillClipShadow | (static_cast<uint32_t>(layer) << 8),
-        output[0] | (output[1] << 16),
+        clipMode,
+        packedBounds,
     });
     uint32_t coverage = state.coverageClip;
     state.coverageClip = static_cast<uint32_t>(renderer->coverageClips.size());
@@ -8623,7 +8682,20 @@ static void expandShadow(
     double deviceScale = std::sqrt(std::fabs(device[0] * device[3] - device[1] * device[2]));
     double blur = std::max(0.0, extra.shadowBlur);
     double deviceBlur = blur * deviceScale;
-    uint32_t radius = deviceBlur > 1e-9 ? static_cast<uint32_t>(ceil(deviceBlur - 1e-9)) : 0;
+    uint32_t shadowScale = 1;
+    if (deviceBlur > static_cast<double>(kShadowMaxBlurRadius)) {
+        double needed = std::ceil(deviceBlur / static_cast<double>(kShadowMaxBlurRadius));
+        shadowScale = needed >= 1048575.0 ? 1048575u : static_cast<uint32_t>(needed);
+    }
+    double reducedBlur = deviceBlur / static_cast<double>(shadowScale);
+    uint32_t reducedRadius = reducedBlur > 1e-9
+        ? std::min(static_cast<uint32_t>(ceil(reducedBlur - 1e-9)), kShadowMaxBlurRadius)
+        : 0;
+    float sigma = shadowScale > 1
+        ? std::max(static_cast<float>(reducedBlur * 0.5), 0.5f)
+        : std::max(static_cast<float>(reducedRadius) * 0.5f, 0.5f);
+    float falloff = -0.5f / (sigma * sigma);
+    double blurReach = static_cast<double>(reducedRadius) * static_cast<double>(shadowScale);
     double shift[2] = {
         floor(device[0] * extra.shadowOffset[0] + device[2] * extra.shadowOffset[1] + 0.5),
         std::round(device[1] * extra.shadowOffset[0] + device[3] * extra.shadowOffset[1]),
@@ -8631,29 +8703,34 @@ static void expandShadow(
     double local[4] = {path.originX, path.originY, path.originX + path.width, path.originY + path.height};
     double bounds[4];
     transformBounds(device, local, bounds);
+    double grid[2] = {
+        floor(bounds[0] + shift[0] + 1e-6),
+        floor(bounds[1] + shift[1] + 1e-6),
+    };
+    int32_t maxCoord = shadowScale > 1 ? 32767 : 65535;
     double left = std::max({
-        floor(bounds[0] + shift[0]) - radius,
+        floor(bounds[0] + shift[0]) - blurReach,
         static_cast<double>(scissor.x),
         floor(static_cast<double>(draw.mask[0])),
         0.0,
     });
     double top = std::max({
-        floor(bounds[1] + shift[1]) - radius,
+        floor(bounds[1] + shift[1]) - blurReach,
         static_cast<double>(scissor.y),
         floor(static_cast<double>(draw.mask[1])),
         0.0,
     });
     double end = std::min({
-        ceil(bounds[2] + shift[0]) + radius,
+        ceil(bounds[2] + shift[0]) + blurReach,
         static_cast<double>(scissor.x + scissor.width),
         ceil(static_cast<double>(draw.mask[2])),
-        static_cast<double>(std::min(renderer->pixelWidth, 65535)),
+        static_cast<double>(std::min(renderer->pixelWidth, maxCoord)),
     });
     double bottom = std::min({
-        ceil(bounds[3] + shift[1]) + radius,
+        ceil(bounds[3] + shift[1]) + blurReach,
         static_cast<double>(scissor.y + scissor.height),
         ceil(static_cast<double>(draw.mask[3])),
-        static_cast<double>(std::min(renderer->pixelHeight, 65535)),
+        static_cast<double>(std::min(renderer->pixelHeight, maxCoord)),
     });
     if (!(left < end) || !(top < bottom)) {
         state.coverageClip = coverage;
@@ -8670,8 +8747,14 @@ static void expandShadow(
     );
     uint32_t across = static_cast<uint32_t>(end - left);
     uint32_t down = static_cast<uint32_t>(bottom - top);
-    int64_t limitX = static_cast<int64_t>(renderer->pixelWidth) - radius * 2 - 2;
-    int64_t limitY = static_cast<int64_t>(renderer->pixelHeight) - radius * 2 - 2;
+    int64_t maxResultX = static_cast<int64_t>(renderer->pixelWidth) - static_cast<int64_t>(reducedRadius) * 2 - 2;
+    int64_t maxResultY = static_cast<int64_t>(renderer->pixelHeight) - static_cast<int64_t>(reducedRadius) * 2 - 2;
+    int64_t limitX = shadowScale > 1
+        ? (maxResultX - 3) * static_cast<int64_t>(shadowScale) + 1
+        : maxResultX;
+    int64_t limitY = shadowScale > 1
+        ? (maxResultY - 3) * static_cast<int64_t>(shadowScale) + 1
+        : maxResultY;
     if (limitX <= 0 || limitY <= 0) {
         ++stats.skippedOps;
         state.coverageClip = coverage;
@@ -8690,7 +8773,7 @@ static void expandShadow(
                 std::min(x + pieceWidth, static_cast<uint32_t>(end)),
                 std::min(y + pieceHeight, static_cast<uint32_t>(bottom)),
             };
-            if (!expandShadowPiece(state, draw, shift, radius, output, parent, color)) {
+            if (!expandShadowPiece(state, draw, shift, grid, shadowScale, reducedRadius, falloff, output, parent, color)) {
                 skipped = true;
             }
         }
