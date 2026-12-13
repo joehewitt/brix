@@ -224,6 +224,96 @@ hi
 (none, false)
 ```
 
+### A case named by its symbol alone that a rule takes is a case of the union the rule takes it as, though another union the module names has a case of that name, whether an element, a rule or the root `<This` gives it, and an overload is chosen by the union that has the case.
+
+```brix
+(import /core/style)
+(blank)
+
+(main
+  (<> Thing (id: direct) (• aim .parent))
+  (<> Thing (id: nested) (• cover))
+  (<> Thing (id: other) (• pick .folder))
+  (<> Thing (id: first) (• pick .screen))
+  (let root (call Root))
+  (print (call anchor-name (. direct anchor)))
+  (print (call anchor-name (. nested anchor)))
+  (print (call target-name (. other target)))
+  (print (call anchor-name (. first anchor)))
+  (print (call anchor-name (. root anchor)))
+)
+
+(type + Anchor (is Union)
+  (variant screen)
+  (variant parent)
+)
+
+(type + Target (is Union)
+  (variant parent)
+  (variant folder)
+)
+
+(type + Thing
+  (prop + anchor _ (= (. Anchor screen)))
+  (prop + target _ (= (. Target parent)))
+  (blank)
+  (rule aim
+    (param anchor Anchor)
+    (= anchor anchor)
+  )
+  (blank)
+  (rule pick
+    (param anchor Anchor)
+    (= anchor anchor)
+  )
+  (blank)
+  (rule pick
+    (param target Target)
+    (= target target)
+  )
+  (blank)
+  (rule cover (• aim .parent))
+)
+
+(type + Root (is Thing)
+  (content
+    (<> This (• aim .parent))
+  )
+)
+
+(fn-expr + anchor-name String
+  (param anchor Anchor)
+  (match anchor
+    (case .screen
+      "screen"
+    )
+    (case .parent
+      "parent"
+    )
+  )
+)
+
+(fn-expr + target-name String
+  (param target Target)
+  (match target
+    (case .parent
+      "target parent"
+    )
+    (case .folder
+      "folder"
+    )
+  )
+)
+```
+
+```output
+parent
+parent
+folder
+screen
+parent
+```
+
 ### Accepts a tuple parameter for rules that need multiple values.
 
 ```brix
@@ -1270,6 +1360,88 @@ node TintStyle.ink layer=2 order=1 kind=static bits=7
   (using TintStyle)
   (rule part
     (= ink 1)
+  )
+)
+```
+
+```output
+node TintStyle.ink layer=2 order=0 kind=static bits=1
+node TintStyle.ink layer=2 order=1 kind=static bits=7
+```
+
+### A case named by its symbol alone that a rule bringing nested rules into view takes is a case of the union the rule takes it as.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> BatchDemo (id: demo)
+    (<> Panel (id: panel) (• themed .parent))
+  )
+  (blank)
+  (call (. demo markup-batch-queue checkpoint))
+  (let part (!! (. panel %first-child)))
+  (print (call style-authored-snapshot part))
+)
+
+(type + Anchor (is Union)
+  (variant screen)
+  (variant parent)
+)
+
+(type + Target (is Union)
+  (variant parent)
+  (variant folder)
+)
+
+(type + TintStyle (is Style)
+  (prop + ink I64 (= 0))
+  (blank)
+  (style-domains ink (domain paint))
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + Panel (is Box)
+  (using TintStyle)
+  (rule This
+    (<> Segment (• part))
+  )
+  (blank)
+  (rule themed
+    (param anchor Anchor)
+    (rule part
+      (= ink (call anchor-ink anchor))
+    )
+  )
+)
+
+(type + Segment (is Box)
+  (using TintStyle)
+  (rule part
+    (= ink 1)
+  )
+)
+
+(fn-expr + anchor-ink I64
+  (param anchor Anchor)
+  (match anchor
+    (case .screen
+      2
+    )
+    (case .parent
+      7
+    )
   )
 )
 ```

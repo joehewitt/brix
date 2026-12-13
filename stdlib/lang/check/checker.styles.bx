@@ -314,6 +314,7 @@
     (return-if true (if (!= owner no-type)))
     (blank)
     (let none (list TypeId))
+    (let no-symbols (list (? Atom)))
     (let sheets (list TypeId))
     (let members (list DeclRef))
     (let gates (list U64))
@@ -324,6 +325,7 @@
           (arg made)
           (arg name)
           (arg none)
+          (arg no-symbols)
           (arg declared)
           (arg sheets)
           (arg members)
@@ -3661,6 +3663,7 @@
     (let next order)
     (let (tuple level member named) (call class-style-rule made name))
     (let none (list TypeId))
+    (let no-symbols (list (? Atom)))
     (if (!= level no-type)
       (= next (call apply-named id made (call rule-unit level member made id) next styled))
       (if (== next (. U32 max))
@@ -3676,6 +3679,7 @@
               (arg made)
               (arg name)
               (arg none)
+              (arg no-symbols)
               (arg (call written-name type-id name))
               (arg sheets)
               (arg members)
@@ -3713,7 +3717,7 @@
       )
     )
     (let scoped (list ScopeUse))
-    (let (tuple scoping found missed) (call scope-rules made name none element-scopes scoped (. U32 max)))
+    (let (tuple scoping found missed) (call scope-rules made name none no-symbols element-scopes scoped (. U32 max)))
     (if (== scoping 1)
       (call decline id)
     )
@@ -3776,13 +3780,15 @@
     (param values InstanceId (= no-instance))
     (param gates Bool (= false))
     ; The style rules written after `•` that a markup element, or a slot outlet for what it mounts,
-    ; applies, in order, from the order `first`, as `apply-style-rules` says, each bringing into view
-    ; the rules written in the rules it applies (`element-scopes`). The values an application gives
-    ; are typed here, but where the element typed them as it gathered what they bring
+    ; applies, in order, from the order `first`, as `apply-style-rules` says, each bringing into
+    ; view the rules written in the rules it applies (`element-scopes`). The values an application
+    ; gives are typed here, but where the element typed them as it gathered what they bring
     ; (`gather-scopes`), or by the instance `values` where one types them (`check-root-values`),
-    ; which converts them too. Where an element `gates` what its rules declare, a rule written with a
-    ; condition is applied under it (`applied-gate`) once a rule answers its name; elsewhere it is
-    ; declined. Answers the order the next declaration takes, or `U32.max`.
+    ; which converts them too. A case named by its symbol alone is a case of the type the rule
+    ; chosen takes it as where that type has it (`given-case`). Where an element `gates` what its
+    ; rules declare, a rule written with a condition is applied under it (`applied-gate`) once a
+    ; rule answers its name; elsewhere it is declined. Answers the order the next declaration takes,
+    ; or `U32.max`.
     (let order first)
     (for (in application ([] (. tree children) applications))
       (match? ([] (. tree nodes) application)
@@ -3793,6 +3799,7 @@
           )
           (lazy conditional (!= (. applied condition) 0))
           (let given (list TypeId))
+          (let symbols (list (? Atom)))
           (for (in value ([] (. tree children) (. applied args)))
             (let held (if-expr (!= values no-instance) values instance))
             (let scope
@@ -3817,12 +3824,13 @@
               (return (. U32 max))
             )
             (+= given type)
+            (+= symbols (call (. tree symbol-of) value))
           )
           (let levels (list TypeId))
           (let members (list DeclRef))
           (let gates (list U64))
           (let scoped (list ScopeUse))
-          (if (not (call choose-written-rule made application given levels members gates scoped))
+          (if (not (call choose-written-rule made application given symbols levels members gates scoped))
             (return (. U32 max))
           )
           (let gate (list StyleWhen))
@@ -3845,9 +3853,12 @@
             (let wanted (if-expr (< chosen (. levels length)) (?? (call rule-argument-types ([] members chosen)) (call scope-argument-types (. ([] scoped (- chosen (. levels length))) scope))) (call scope-argument-types (. ([] scoped (- chosen (. levels length))) scope))))
             (for (in position (..< 0 (. given length)))
               (let value ([] (. tree children) (+ (. applied args start) position)))
-              (if (and (== values no-instance) (== chosen 0) (== (call (. conversions convert) value value ([] given position) ([] (!! wanted) position) .reason-argument) invalid-type))
-                (= collecting false)
-                (return (. U32 max))
+              (if (and (== values no-instance) (== chosen 0))
+                (= ([] given position) (call given-case value ([] given position) ([] (!! wanted) position)))
+                (if (== (call (. conversions convert) value value ([] given position) ([] (!! wanted) position) .reason-argument) invalid-type)
+                  (= collecting false)
+                  (return (. U32 max))
+                )
               )
             )
             (let active (list InstanceId))
@@ -4001,12 +4012,14 @@
     (param made TypeId)
     (param application SyntaxId)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     (param levels (list TypeId))
     (param members (list DeclRef))
     (param gates (list U64))
     (param scoped (list ScopeUse))
     ; The rules a style rule written after `•` applies by its name, for an object of the class
-    ; `made` and the types of the values it gives: the one the class's chain chooses, or else those
+    ; `made` and the types of the values it gives, with the cases among them named by their symbols
+    ; alone in `symbols` (`takes-value`): the one the class's chain chooses, or else those
     ; the style sheets in view choose, each with the class that writes it, in `levels` and
     ; `members`; then those of the rules written in rules in view (`element-scopes`) in `scoped`. A
     ; name that some rule takes but none for those values is an error, and so is a name no module of
@@ -4015,7 +4028,7 @@
     ; where one is.
     (match? ([] (. tree nodes) application)
       (case (call .node-style-rule-application applied)
-        (let (tuple level member taken mismatch) (call match-style-rule made (. applied name) given))
+        (let (tuple level member taken mismatch) (call match-style-rule made (. applied name) given symbols))
         (if (== level invalid-type)
           (if (not (call report-argument-types member))
             (call decline application)
@@ -4035,6 +4048,7 @@
                   (arg made)
                   (arg (. applied name))
                   (arg given)
+                  (arg symbols)
                   (arg application)
                   (arg levels)
                   (arg members)
@@ -4059,6 +4073,7 @@
               (arg made)
               (arg (. applied name))
               (arg given)
+              (arg symbols)
               (arg element-scopes)
               (arg scoped)
               (arg missed)
@@ -4214,6 +4229,7 @@
     (param made TypeId)
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     (param at SyntaxId)
     (param matched (list TypeId))
     (param members (list DeclRef))
@@ -4274,6 +4290,7 @@
               (arg family)
               (arg name)
               (arg given)
+              (arg symbols)
               (arg missed)
               (arg found-sheets)
               (arg found-rules)
@@ -4343,12 +4360,13 @@
     (param family (list TypeId))
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     (param mismatch U32)
     (param sheets (list TypeId))
     (param rules (list DeclRef))
     (param gates (list U64))
     (if (== (. family length) 1)
-      (let (tuple held rule kind writes last) (call match-rules-of ([] family 0) name given mismatch))
+      (let (tuple held rule kind writes last) (call match-rules-of ([] family 0) name given symbols mismatch))
       (if held
         (+= sheets ([] family 0))
         (+= rules rule)
@@ -4362,7 +4380,7 @@
     (let named false)
     (let missed mismatch)
     (for (in sheet family)
-      (let (tuple held rule kind writes last) (call match-rules-of sheet name given missed))
+      (let (tuple held rule kind writes last) (call match-rules-of sheet name given symbols missed))
       (= named (or named writes))
       (= missed last)
       (if (and held (== kind (. U32 max)))
@@ -4815,6 +4833,7 @@
         )
         (lazy conditional (!= (. inner condition) 0))
         (let given (list TypeId))
+        (let no-symbols (list (? Atom)))
         (let evaluated false)
         (for (in value ([] (. owner tree children) (. inner args)))
           (let type (call (. facts node-type) unit value))
@@ -4827,13 +4846,13 @@
           (= evaluated (or evaluated runs))
           (+= given type)
         )
-        (let (tuple level member taken mismatch) (call match-style-rule made (. inner name) given))
+        (let (tuple level member taken mismatch) (call match-style-rule made (. inner name) given no-symbols))
         (if (and (== level invalid-type) (call report-argument-types member))
           (return (. U32 max))
         )
         (let scoped (list ScopeUse))
         (let none (list ScopeUse))
-        (let (tuple scoping found missed) (call scope-rules made (. inner name) given none scoped (. U32 max)))
+        (let (tuple scoping found missed) (call scope-rules made (. inner name) given no-symbols none scoped (. U32 max)))
         (if (== scoping 2)
           (return (. U32 max))
         )
@@ -4854,6 +4873,7 @@
                 (arg made)
                 (arg (. inner name))
                 (arg given)
+                (arg no-symbols)
                 (arg 0)
                 (arg sheets)
                 (arg members)
@@ -4862,7 +4882,7 @@
               )
             )
           )
-          (if (or (!= status 0) (and (!= (. given length) 0) (if-expr (== (. sheets length) 0) writes (not (call sheet-values-alike (. row self-type) (. inner name) given sheets members)))))
+          (if (or (!= status 0) (and (!= (. given length) 0) (if-expr (== (. sheets length) 0) writes (not (call sheet-values-alike (. row self-type) (. inner name) given no-symbols sheets members)))))
             (call decline id)
             (return (. U32 max))
           )
@@ -4906,7 +4926,7 @@
           )
           (else
             (if (!= (. given length) 0)
-              (let (tuple own chosen named last) (call match-style-rule (. row self-type) (. inner name) given))
+              (let (tuple own chosen named last) (call match-style-rule (. row self-type) (. inner name) given no-symbols))
               (if (or (!= own level) (!= (. chosen module) (. member module)) (!= (. chosen decl) (. member decl)))
                 (call decline id)
                 (return (. U32 max))
@@ -5007,6 +5027,7 @@
     (param class TypeId)
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     (param sheets (list TypeId))
     (param members (list DeclRef))
     ; Whether the rules of the style sheets an element sees that values a style rule gives choose
@@ -5019,13 +5040,14 @@
       (and (!= (. chosen decl) 0) (== (. chosen module) (. ([] members 0) module)) (== (. chosen decl) (. ([] members 0) decl)))
     )
     (where
-      (lazy chosen (call own-sheet-rule class name given))
+      (lazy chosen (call own-sheet-rule class name given symbols))
     )
   )
   (fn-do _ own-sheet-rule DeclRef
     (param level TypeId)
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     ; The rule of style sheets a class or a style sheet that writes a style rule chooses for the
     ; values it gives a rule it applies, where no class of its chain answers the name: the one of
     ; the sheets the class uses that they choose, or for a sheet, which uses none, the one sheet of
@@ -5033,7 +5055,7 @@
     (let sheets (list TypeId))
     (let members (list DeclRef))
     (let gates (list U64))
-    (let (tuple status writes last) (call sheet-rules level name given 0 sheets members gates (. U32 max) true))
+    (let (tuple status writes last) (call sheet-rules level name given symbols 0 sheets members gates (. U32 max) true))
     (if (or (!= status 0) (> (. sheets length) 1))
       (return (call DeclRef 0 0))
     )
@@ -5043,11 +5065,12 @@
     (if (!= (call (. types intrinsic-of) level) .style-sheet)
       (return (call DeclRef 0 0))
     )
-    (return (call program-sheet-rule name given))
+    (return (call program-sheet-rule name given symbols))
   )
   (fn-do _ program-sheet-rule DeclRef
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     ; The rule of a name that values given choose among the style sheets of the program that write
     ; one (`match-rules-of`), in modules the module being typed shares a case with, where only one
     ; sheet has such a rule, or none where no sheet or more than one does, or the rule takes a type
@@ -5087,7 +5110,7 @@
       (if (!= (call family-root level) level)
         (continue)
       )
-      (let (tuple found written kind named last) (call match-rules-of level name given (. U32 max)))
+      (let (tuple found written kind named last) (call match-rules-of level name given symbols (. U32 max)))
       (if found
         (if (or (!= (. chosen decl) 0) (== kind (. U32 max)))
           (return (call DeclRef 0 0))
@@ -5488,17 +5511,19 @@
     (param made TypeId)
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     (param extra (list ScopeUse))
     (param matched (list ScopeUse))
     (param mismatch U32)
     ; The rules written in rules that markup sees (`rule-scopes`), and then those of `extra`, that
     ; an application of a name answers at an element of a class, after the rules of the classes and
     ; the style sheets, in the order they came into view: each of the name taking as many values as
-    ; are given, each convertible to the type the rule takes it as, but none that reaches only the
-    ; markup of an element not yet filled (`scope-pending`). Answers 0, 1 where one is declined and
-    ; 2 where one is reported: declined where it has a rule around it that takes values, or around
-    ; which the state cells of `when`s are not carried (`plain-frames`), or whose types are not
-    ; known here, and reported where those types are written wrong (`report-argument-types`);
+    ; are given, each convertible to the type the rule takes it as (`takes-value`), but none that
+    ; reaches only the markup of an element not yet filled (`scope-pending`). Answers 0, 1 where one
+    ; is declined and 2 where one is reported: declined where it has a rule around it that takes
+    ; values, or around which the state cells of `when`s are not carried (`plain-frames`), or whose
+    ; types are not known here, and reported where those types are written wrong
+    ; (`report-argument-types`);
     ; whether one has the name; and the place of the last value found not to convert, or `mismatch`.
     (let named false)
     (let missed mismatch)
@@ -5529,7 +5554,7 @@
           )
           (let fits true)
           (for (in place (..< 0 (. given length)))
-            (if (not (call relation-legal (call (. conversions compare-held) ([] given place) ([] wanted place))))
+            (if (not (call relation-legal (call takes-value given symbols place ([] wanted place))))
               (= missed (as place U32))
               (= fits false)
               (break)
@@ -6043,7 +6068,8 @@
                     (return false)
                   )
                   (let none (list TypeId))
-                  (if (not (call gather-name made (. applied name) seen around cell site read scopes none 0 framed outer-cells))
+                  (let no-symbols (list (? Atom)))
+                  (if (not (call gather-name made (. applied name) seen around cell site read scopes none no-symbols 0 framed outer-cells))
                     (return false)
                   )
                 )
@@ -6667,14 +6693,15 @@
     (param made TypeId)
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     ; The style rule a written application chooses by the types of its values: in each class, the
     ; first rule of the name taking as many values, each convertible to the type the rule takes it
-    ; as, that converts them most closely; then, of the classes, the most derived whose choice
-    ; converts them most closely. Answers the class and the rule, or no type where none is chosen;
-    ; whether some class writes a rule of the name; and the place of the last value found not to
-    ; convert, at which the mismatch is reported, or `U32.max`. A type a rule takes that is not
-    ; known here is answered as an invalid class with that rule, to be reported where it is written
-    ; wrong (`report-argument-types`) or else declined.
+    ; as (`takes-value`), that converts them most closely; then, of the classes, the most derived
+    ; whose choice converts them most closely. Answers the class and the rule, or no type where none
+    ; is chosen; whether some class writes a rule of the name; and the place of the last value found
+    ; not to convert, at which the mismatch is reported, or `U32.max`. A type a rule takes that is
+    ; not known here is answered as an invalid class with that rule, to be reported where it is
+    ; written wrong (`report-argument-types`) or else declined.
     (let named false)
     (let mismatch (. U32 max))
     (let best no-type)
@@ -6682,7 +6709,7 @@
     (let best-kind 0u32)
     (let level (? TypeId) made)
     (while (and level (== (call (. types intrinsic-of) level) .class))
-      (let (tuple found chosen kind writes missed) (call match-rules-of level name given mismatch))
+      (let (tuple found chosen kind writes missed) (call match-rules-of level name given symbols mismatch))
       (if writes
         (= named true)
       )
@@ -6703,13 +6730,15 @@
     (param level TypeId)
     (param name Atom)
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     (param mismatch U32)
     ; The rule of a name a class or a style sheet writes that a written application chooses by the
     ; types of its values: the first taking as many values, each convertible to the type the rule
-    ; takes it as, that converts them most closely. A sheet writes the rules of its extensions after
-    ; its own (`sheet-parts`). Answers whether there is one, the rule and how closely, `U32.max` for
-    ; a type a rule takes that is not known here; whether the class writes a rule of the name; and
-    ; the place of the last value found not to convert, or `mismatch` where none is.
+    ; takes it as (`takes-value`), that converts them most closely. A sheet writes the rules of its
+    ; extensions after its own (`sheet-parts`). Answers whether there is one, the rule and how
+    ; closely, `U32.max` for a type a rule takes that is not known here; whether the class writes a
+    ; rule of the name; and the place of the last value found not to convert, or `mismatch` where
+    ; none is.
     (let found false)
     (let named false)
     (let chosen (call DeclRef 0 0))
@@ -6735,7 +6764,7 @@
             (let fits true)
             (let closeness (as (. Specificity exact) U32))
             (for (in position (..< 0 (. given length)))
-              (let relation (call (. conversions compare-held) ([] given position) ([] wanted position)))
+              (let relation (call takes-value given symbols position ([] wanted position)))
               (if (not (call relation-legal relation))
                 (= missed (as position U32))
                 (= fits false)
@@ -7465,7 +7494,8 @@
     ; Types the values a style rule gives each rule it applies, after its name and then in the
     ; body of each `when`, as written, with nothing expected, and converts each to the type the
     ; rule the class chooses by them takes it as (`match-style-rule`), or where no class of its
-    ; chain answers the name, the rule of style sheets it chooses (`own-sheet-rule`). An element
+    ; chain answers the name, the rule of style sheets it chooses (`own-sheet-rule`), a case named
+    ; by its symbol alone as a case of that type where the type has it (`given-case`). An element
     ; whose class or sheets choose another is declined where the rule is applied (`apply-rule`).
     ; A value names the slots of the style sheets the class that writes the rule sees
     ; (`rule-writer`), which a rule written in a rule matches against another class's elements.
@@ -7486,6 +7516,7 @@
             (continue)
           )
           (let given (list TypeId))
+          (let symbols (list (? Atom)))
           (for (in value ([] (. tree children) (. applied args)))
             (let sheet (== (call (. types intrinsic-of) receiver) .style-sheet))
             (let scope
@@ -7503,11 +7534,12 @@
               (return)
             )
             (+= given type)
+            (+= symbols (call (. tree symbol-of) value))
           )
-          (let (tuple level member taken mismatch) (call match-style-rule receiver (. applied name) given))
+          (let (tuple level member taken mismatch) (call match-style-rule receiver (. applied name) given symbols))
           (let chosen (if-expr (and (!= level no-type) (!= level invalid-type)) member (call DeclRef 0 0)))
           (if (and (== level no-type) (not taken))
-            (= chosen (call own-sheet-rule receiver (. applied name) given))
+            (= chosen (call own-sheet-rule receiver (. applied name) given symbols))
           )
           (if (!= (. chosen decl) 0)
             (let wanted (call rule-argument-types chosen))
@@ -7517,7 +7549,7 @@
                 (block
                   (arg value)
                   (arg value)
-                  (arg ([] given position))
+                  (arg (call given-case value ([] given position) ([] (!! wanted) position)))
                   (arg ([] (!! wanted) position))
                   (arg .reason-argument)
                 )
@@ -10073,7 +10105,8 @@
     ; (`Instance.root-values`), for the class whose constructor applies the rule and evaluates them
     ; there: each typed with nothing expected, the rule chosen for them under the styles and style
     ; sheets of the instance's context as the constructor chooses it (`choose-written-rule`), and
-    ; each converted at its node to the type that rule takes it as. It answers nothing.
+    ; each converted at its node to the type that rule takes it as, a case named by its symbol alone
+    ; first made a case of that type where the type has it (`given-case`). It answers nothing.
     (call prepare)
     (let receiver (. ([] (. instances rows) instance) self-type))
     (let application (. ([] (. instances rows) instance) root-values))
@@ -10097,6 +10130,7 @@
     (match? ([] (. tree nodes) application)
       (case (call .node-style-rule-application applied)
         (let given (list TypeId))
+        (let symbols (list (? Atom)))
         (let typed true)
         (for (in value ([] (. tree children) (. applied args)))
           (let type (call infer value))
@@ -10105,12 +10139,13 @@
             (break)
           )
           (+= given type)
+          (+= symbols (call (. tree symbol-of) value))
         )
         (let levels (list TypeId))
         (let members (list DeclRef))
         (let gates (list U64))
         (let scoped (list ScopeUse))
-        (if (and typed (call choose-written-rule receiver application given levels members gates scoped) (!= (+ (. levels length) (. scoped length)) 0))
+        (if (and typed (call choose-written-rule receiver application given symbols levels members gates scoped) (!= (+ (. levels length) (. scoped length)) 0))
           (let wanted
             (block
               (case? (!= (. levels length) 0)
@@ -10127,7 +10162,7 @@
               (block
                 (arg value)
                 (arg value)
-                (arg ([] given position))
+                (arg (call given-case value ([] given position) ([] (!! wanted) position)))
                 (arg ([] (!! wanted) position))
                 (arg .reason-argument)
               )
@@ -10150,6 +10185,43 @@
       )
     )
     (return null)
+  )
+  (fn-do _ takes-value Relation
+    (param given (list TypeId))
+    (param symbols (list (? Atom)))
+    (param place Index)
+    (param wanted TypeId)
+    ; How the value at a place of those a written application gives converts to the type a style
+    ; rule takes it as: a case named by its symbol alone, which `symbols` names, as a case of that
+    ; type where the type has the case, as a function's parameter takes one (`symbol-type`); any
+    ; other value as the type it is `given` as.
+    (if (< place (. symbols length))
+      (let symbol ([] symbols place))
+      (if symbol
+        (let target (if-expr (call (. types is-optional) wanted) (call (. types optional-inner) wanted) wanted))
+        (if (!= (call symbol-type types program target symbol) invalid-type)
+          (return (call (. conversions compare-held) target wanted))
+        )
+      )
+    )
+    (return (call (. conversions compare-held) ([] given place) wanted))
+  )
+  (fn-do _ given-case TypeId
+    (param value SyntaxId)
+    (param given TypeId)
+    (param wanted TypeId)
+    ; The type of a value a written application gives the style rule it chooses: a case named by its
+    ; symbol alone is a case of the type the rule takes it as where that type has the case
+    ; (`takes-value`), and any other value is of the type it is `given` as.
+    (let symbol (call (. tree symbol-of) value))
+    (if (not symbol)
+      (return given)
+    )
+    (let target (if-expr (call (. types is-optional) wanted) (call (. types optional-inner) wanted) wanted))
+    (if (or (== target given) (== (call symbol-type types program target symbol) invalid-type))
+      (return given)
+    )
+    (return (call infer-with-expected value wanted))
   )
   (fn-do _ rule-argument-types (? (list TypeId))
     (param member DeclRef)

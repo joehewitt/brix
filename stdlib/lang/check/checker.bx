@@ -2400,8 +2400,9 @@
     ; written with a condition or with values where no element is (a root `<This`). While the way to
     ; a slot outlet is followed (`discovering`), one with values is passed over.
     (let none (list TypeId))
+    (let no-symbols (list (? Atom)))
     (for (in name names)
-      (if (not (call gather-name made name scopes (. U32 max) (. U32 max) site owner scopes none 0 (. U32 max) (. U32 max)))
+      (if (not (call gather-name made name scopes (. U32 max) (. U32 max) site owner scopes none no-symbols 0 (. U32 max) (. U32 max)))
         (return false)
       )
     )
@@ -2418,6 +2419,7 @@
             (return false)
           )
           (let given (list TypeId))
+          (let symbols (list (? Atom)))
           (for (in value ([] (. written children) (. applied args)))
             (let type (call infer value))
             (+= pretyped value)
@@ -2425,9 +2427,10 @@
               (return false)
             )
             (+= given type)
+            (+= symbols (call (. written symbol-of) value))
           )
           (let gives (if-expr (!= (. given length) 0) application 0))
-          (if (not (call gather-name made (. applied name) scopes (. U32 max) (. U32 max) site owner scopes given gives (. U32 max) (. U32 max)))
+          (if (not (call gather-name made (. applied name) scopes (. U32 max) (. U32 max) site owner scopes given symbols gives (. U32 max) (. U32 max)))
             (return false)
           )
         )
@@ -2445,16 +2448,18 @@
     (param owner TypeId)
     (param scopes (list ScopeUse))
     (param given (list TypeId))
+    (param symbols (list (? Atom)))
     (param gives SyntaxId)
     (param values U32)
     (param outer-cells U32)
     ; Gathers into `scopes` the rules written in rules that the rules a name answers at an element
-    ; of a class for values of the types `given` bring into view, as `apply-style-rules` resolves
-    ; them: the class's, or else those of the style sheets the element sees, and then the rules
-    ; written in rules that the element sees, with those `seen` after them; each within `frames`,
-    ; the state cells `cell` and `outer-cells` and the `values` of the rules around, or its own. The
-    ; application `gives` the values, or none does. Only a name some rule that brings any has is
-    ; resolved. False where one is declined.
+    ; of a class for values of the types `given`, with the cases among them named by their symbols
+    ; alone in `symbols`, bring into view, as `apply-style-rules` resolves them: the class's, or
+    ; else those of the style sheets the element sees, and then the rules written in rules that the
+    ; element sees, with those `seen` after them; each within `frames`, the state cells `cell` and
+    ; `outer-cells` and the `values` of the rules around, or its own. The application `gives` the
+    ; values, or none does. Only a name some rule that brings any has is resolved. False where one
+    ; is declined.
     (if (not (call scoping-named name))
       (return true)
     )
@@ -2466,7 +2471,7 @@
       (= level found)
       (= member chosen)
       (else
-        (let (tuple found chosen taken mismatch) (call match-style-rule made name given))
+        (let (tuple found chosen taken mismatch) (call match-style-rule made name given symbols))
         (if (== found invalid-type)
           (return false)
         )
@@ -2482,7 +2487,7 @@
         (let sheets (list TypeId))
         (let members (list DeclRef))
         (let gates (list U64))
-        (let (tuple status writes missed) (call sheet-rules made name given 0 sheets members gates (. U32 max)))
+        (let (tuple status writes missed) (call sheet-rules made name given symbols 0 sheets members gates (. U32 max)))
         (if (!= status 0)
           (return false)
         )
@@ -2494,7 +2499,7 @@
       )
     )
     (let scoped (list ScopeUse))
-    (let (tuple scoping found missed) (call scope-rules made name given seen scoped (. U32 max)))
+    (let (tuple scoping found missed) (call scope-rules made name given symbols seen scoped (. U32 max)))
     (if (!= scoping 0)
       (return false)
     )
