@@ -3413,6 +3413,61 @@ Exception: "#count" tracks nothing here: a read is followed only where it is wri
 9 1 22
 ```
 
+### An attribute a setter answers on an element of a subclass is given to the setter the subclass inherits, when made and again when the tracked state its value reads changes.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let panel (call Panel))
+  (let item (as (!! (. panel %first-child)) Item))
+  (print (str (. item calls) " " (. item last) " " (if-expr (. item note) "set" "none")))
+  (= (. panel count) 4)
+  (print (str (. item calls) " " (. item last) " " (if-expr (. item note) "set" "none")))
+)
+
+(type + Note)
+
+(type + Field (is Box)
+  (prop + calls _ (= 0))
+  (prop + last _ (= 0))
+  (prop _ note-value (? Note) (:= (call Note)))
+  (fn-expr + shown Int :get
+    last
+  )
+  (fn-do + shown _ :set (param value Int)
+    (+= calls 1)
+    (= last value)
+  )
+  (fn-expr + note _ :get
+    note-value
+  )
+  (fn-do + note _ :set (param value (? Note))
+    (= note-value value)
+  )
+)
+
+(type + Item (is Field))
+
+(type + Panel (is Box)
+  (prop + count _ (= 1))
+  (content
+    (<> This
+      (<> Item
+        (= shown (* #count 10))
+        (= note null)
+      )
+    )
+  )
+)
+```
+
+```output
+1 10 none
+2 40 none
+```
+
 ### The body of a `whenever` rule on a value runs only once the value changes, after the markup has made the element it reads by name.
 
 ```brix
