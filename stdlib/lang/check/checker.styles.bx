@@ -5823,12 +5823,13 @@
     (param class TypeId)
     (param name Atom)
     (param content TypeId)
-    ; Brings into view the rules written in rules that the rules the outlet of the slot of a name of
-    ; a class applies after `•` bring to what the slot is given, of the slot's type `content`.
-    ; Answers 0; 3, bringing none, where one is under the state cell of a `when`, which the function
-    ; that builds the content binds to what it builds (`root-applications`); or 2 where one is
-    ; declined: one with values, and the rules of an outlet a line forwards.
-    (let (tuple owner outlet) (call slot-outlet class name))
+    ; Brings into view the rules written in rules that the rules the outlet that mounts what the slot
+    ; of a name of a class is given applies after `•` bring to it, of the slot's type `content`; the
+    ; outlet is the one the lines that forward the slot lead to (`mounting-outlet`). Answers 0; 3,
+    ; bringing none, where one is under the state cell of a `when`, which the function that builds
+    ; the content binds to what it builds (`root-applications`); or 2 where one with values is
+    ; declined.
+    (let (tuple owner outlet) (call mounting-outlet class name))
     (if (== owner no-type)
       (return 0)
     )
@@ -5875,60 +5876,39 @@
           (+= rule-scopes use)
         )
       )
-      (case .node-markup-slot-forward
-        (if (call outlet-applies class name)
-          (return 2)
-        )
-      )
     )
     (return 0)
   )
-  (fn-do _ outlet-applies Bool
+  (fn-do + mounting-outlet (tuple TypeId SyntaxId)
     (param class TypeId)
     (param name Atom)
-    ; Whether the outlet of the slot of a name of a class, or that of the class whose slot a line
-    ; forwards it to, applies after `•` a rule whose name some rule that brings rules written in rules
-    ; has, which brings them to what the slot is given, which is declined.
     (let (tuple owner outlet) (call slot-outlet class name))
     (if (== owner no-type)
-      (return false)
+      (return (tuple no-type 0u32))
     )
     (let ref (call class-ref types owner))
     (let written (. ([] (. program modules) (. ref module)) tree))
-    (match? ([] (. written nodes) outlet)
-      (case (call .node-slot-outlet row)
-        (for (in application ([] (. written children) (. row style-rule-applications)))
-          (match? ([] (. written nodes) application)
-            (case (call .node-style-rule-application applied)
-              (if (call scoping-named (. applied name))
-                (return true)
-              )
-            )
+    (if (not (is ([] (. written nodes) outlet) .node-markup-slot-forward))
+      (return (tuple owner outlet))
+    )
+    (let element (call (. written holder-of) (call (. written holder-of) outlet)))
+    (match? ([] (. written nodes) element)
+      (case (call .node-markup made)
+        (let args (call (of RowRange TypeId)))
+        (match? ([] (. types rows) owner)
+          (case (call .type-class row)
+            (= args (. row args))
           )
         )
-      )
-      (case .node-markup-slot-forward
-        (let element (call (. written holder-of) (call (. written holder-of) outlet)))
-        (match? ([] (. written nodes) element)
-          (case (call .node-markup made)
-            (let args (call (of RowRange TypeId)))
-            (match? ([] (. types rows) owner)
-              (case (call .type-class row)
-                (= args (. row args))
-              )
-            )
-            (let env (call (. types class-env-for) (. ref module) (. ref decl) args owner))
-            (let host (call (. types evaluate-type) (. ref module) written (. made type-id) env))
-            (call (. types env-release) env)
-            (if (or (== host invalid-type) (== host no-type) (!= (call (. types intrinsic-of) host) .class))
-              (return true)
-            )
-            (return (call outlet-applies host name))
-          )
+        (let env (call (. types class-env-for) (. ref module) (. ref decl) args owner))
+        (let host (call (. types evaluate-type) (. ref module) written (. made type-id) env))
+        (call (. types env-release) env)
+        (if (and (!= host invalid-type) (!= host no-type) (== (call (. types intrinsic-of) host) .class))
+          (return (call mounting-outlet host name))
         )
       )
     )
-    (return false)
+    (return (tuple no-type 0u32))
   )
   (fn-do _ cell-whens (? (list StyleWhen))
     (param id SyntaxId)

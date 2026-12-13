@@ -4217,6 +4217,83 @@ node TextStyle seg=owned gen=3 mask=1 ink=5
 node TextStyle seg=owned gen=4 mask=1 ink=9
 ```
 
+### Rules written in a rule the outlet of a forwarded slot applies reach what a caller gives the slot, only where the rule around them is matched.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> BatchDemo (id: demo)
+    (<> Split
+      (<> Segment (id: bare) (slot: leading))
+    )
+    (<> Split (• compact)
+      (<> Segment (id: fitted) (slot: leading))
+    )
+  )
+  (blank)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (call style-computed-snapshot bare))
+  (print (call style-computed-snapshot fitted))
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (using AppTheme)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TextStyle (is Style)
+  (prop + ink I64 (= 7))
+)
+
+(type + Segment (is Box)
+  (using TextStyle)
+)
+
+(style AppTheme
+  (using TextStyle)
+  (rule compact
+    (rule leading-part
+      (rule Segment
+        (= ink 14)
+      )
+    )
+  )
+)
+
+(type + Split (is Box)
+  (content
+    (<> This
+      (<> Trigger
+        (<+ leading)
+      )
+    )
+  )
+)
+
+(type + Trigger (is Box)
+  (rule leading-part)
+  (content
+    (<> This
+      (+<> Box (id: leading) (• leading-part))
+    )
+  )
+)
+```
+
+```output
+initial
+node TextStyle seg=owned gen=1 mask=1 ink=14
+```
+
 ### A type-matched StyleSheet rule's nested rules reach id-bound content a caller supplies to the component's slot, and the markup of components in that content, whether or not a rule names them.
 
 ```brix
