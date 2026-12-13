@@ -187,6 +187,16 @@
     (param owner FileNode)
     (call report (call attempt-move nodes owner))
   )
+  (fn-do + move-nodes _ (?! Error)
+    (param nodes (list FileNode))
+    (param owner FileNode)
+    (call (. files move) nodes owner)
+  )
+  (fn-do + rename-node _ (?! Error)
+    (param node FileNode)
+    (param name String)
+    (call (. files rename) node name)
+  )
   (fn-do + drop-operation DropOperation
     (param payload DragPayload)
     (param owner FileNode)
@@ -268,7 +278,7 @@
   (fn-do _ attempt-rename (? String)
     (param node FileNode)
     (param name String)
-    (call (. files rename) node name
+    (call rename-node node name
       (block
         (on-error (: failure Error)
           (return (str "Could not rename " (. node name) ": " (. failure message)))
@@ -280,7 +290,7 @@
   (fn-do _ attempt-move (? String)
     (param nodes (list FileNode))
     (param owner FileNode)
-    (call (. files move) nodes owner
+    (call move-nodes nodes owner
       (block
         (on-error (: failure Error)
           (return (str "Could not move into " (. owner path name) ": " (. failure message)))
