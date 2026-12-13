@@ -755,7 +755,7 @@
     (if (not (. message joins-request))
       (continue)
     )
-    (let parts (call chat-request-parts (. message parts)))
+    (let parts (call chat-request-parts (. message parts) (. message role)))
     (if (== (. parts length) 0)
       (continue)
     )
@@ -860,7 +860,12 @@
 
 (fn-expr + chat-request-parts (list AIMessagePart)
   (param parts (list AIMessagePart))
-  (call (of List AIMessagePart) (in each parts (when (not (call chat-part-is-ui-only each)))))
+  (param role (? AIMessageRole) (= null))
+  (call (of List AIMessagePart)
+    (in each parts
+      (when (and (not (call chat-part-is-ui-only each)) (or (!= role (. AIMessageRole user)) (is-not each AIExtensionPart))))
+    )
+  )
 )
 
 (fn-do + chat-next-message-id String
@@ -963,7 +968,15 @@
   (param part AIMessagePart)
   (match part
     (case (: extension AIExtensionPart)
-      (or (== (. extension part-type) ai-internal-turn-part) (== (. extension part-type) ai-silent-turn-part) (== (. extension part-type) ai-turn-diff-part) (== (. extension part-type) ai-merge-diff-part) (== (. extension part-type) ai-chat-notice-part) (== (. extension part-type) ai-chat-card-part))
+      (or
+        (and (== (. extension provider-id length) 0) (!= (. extension part-type) ai-steer-part))
+        (== (. extension part-type) ai-internal-turn-part)
+        (== (. extension part-type) ai-silent-turn-part)
+        (== (. extension part-type) ai-turn-diff-part)
+        (== (. extension part-type) ai-merge-diff-part)
+        (== (. extension part-type) ai-chat-notice-part)
+        (== (. extension part-type) ai-chat-card-part)
+      )
     )
     (default
       false
