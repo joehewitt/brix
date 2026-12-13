@@ -19,6 +19,10 @@ core unless explicitly told to.
 
 ## Tests
 
+Do not add permanent tests outside `stdlib/core/tests`, `stdlib/lang/tests/parse`, or
+`stdlib/lang/tests/diagnostics` unless the user explicitly asks for them. Check library and app
+changes by compiling and with scratch cases instead.
+
 Tests here are a spec, not a safety net. Source code is the record of how libraries and apps behave.
 `stdlib/core/tests` and `stdlib/lang/tests/parse` are the record of how the language behaves.
 
