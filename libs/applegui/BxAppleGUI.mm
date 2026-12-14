@@ -4159,6 +4159,13 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     return [window convertRectFromScreen:screenRect].origin;
 }
 
+- (NSPoint)screenPointForEvent:(NSEvent*)event {
+    if (event && [event window]) {
+        return [[event window] convertPointToScreen:[event locationInWindow]];
+    }
+    return [NSEvent mouseLocation];
+}
+
 - (NSPoint)windowPointForEvent:(NSEvent*)event {
     NSWindow* window = [self effectiveWindow];
     if (event && [event window] == window) {
@@ -4179,12 +4186,7 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     return [self isCanvasAtWindowPoint:windowPoint controlsBlock:NO];
 }
 
-- (BOOL)isCanvasAtWindowPoint:(NSPoint)windowPoint controlsBlock:(BOOL)controlsBlock {
-    for (BxGuiPopupHost* popup in [self.popupHosts reverseObjectEnumerator]) {
-        if (popup.shown && !popup.passesPointer && [popup containsWindowPoint:windowPoint]) {
-            return !controlsBlock || ![popup nativeControlBlocksWindowPoint:windowPoint];
-        }
-    }
+- (BOOL)isMainCanvasAreaAtWindowPoint:(NSPoint)windowPoint {
     if (!self.embedded && self.window) {
         const NSWindowButton kinds[] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
         for (NSWindowButton kind : kinds) {
@@ -4196,7 +4198,16 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
         }
     }
     NSPoint canvasPoint = [self.canvasView convertPoint:windowPoint fromView:nil];
-    if (!NSPointInRect(canvasPoint, [self.canvasView bounds])) {
+    return NSPointInRect(canvasPoint, [self.canvasView bounds]);
+}
+
+- (BOOL)isCanvasAtWindowPoint:(NSPoint)windowPoint controlsBlock:(BOOL)controlsBlock {
+    for (BxGuiPopupHost* popup in [self.popupHosts reverseObjectEnumerator]) {
+        if (popup.shown && !popup.passesPointer && [popup containsWindowPoint:windowPoint]) {
+            return !controlsBlock || ![popup nativeControlBlocksWindowPoint:windowPoint];
+        }
+    }
+    if (![self isMainCanvasAreaAtWindowPoint:windowPoint]) {
         return NO;
     }
     if (!controlsBlock) {
@@ -4209,6 +4220,30 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
         }
     }
     return YES;
+}
+
+- (BOOL)isCanvasActiveAfterExitFromWindow:(NSWindow*)exitedWindow
+                              screenPoint:(NSPoint)screenPoint
+                              windowPoint:(NSPoint)windowPoint {
+    NSInteger frontNumber = [NSWindow windowNumberAtPoint:screenPoint belowWindowWithWindowNumber:0];
+    for (BxGuiPopupHost* popup in [self.popupHosts reverseObjectEnumerator]) {
+        if (popup.shown && !popup.passesPointer && popup.panel != exitedWindow &&
+            [popup containsWindowPoint:windowPoint] &&
+            frontNumber == [popup.panel windowNumber]) {
+            return YES;
+        }
+    }
+    NSWindow* mainWindow = [self effectiveWindow];
+    if (!mainWindow || mainWindow == exitedWindow) {
+        return NO;
+    }
+    if (!self.embedded && ![mainWindow isKeyWindow]) {
+        return NO;
+    }
+    if (frontNumber != [mainWindow windowNumber]) {
+        return NO;
+    }
+    return [self isMainCanvasAreaAtWindowPoint:windowPoint];
 }
 
 - (void)dispatchWindowEventKind:(uint32_t)kind
@@ -4784,7 +4819,12 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     }
 
     if (type == NSEventTypeMouseExited) {
-        if (![self isCanvasAreaAtWindowPoint:windowPoint] && self.pointerOverCanvas) {
+        NSWindow* exitedWindow = [event window];
+        NSPoint screenPoint = [self screenPointForEvent:event];
+        if (![self isCanvasActiveAfterExitFromWindow:exitedWindow
+                                         screenPoint:screenPoint
+                                         windowPoint:windowPoint] &&
+            self.pointerOverCanvas) {
             self.pointerOverCanvas = NO;
             [self dispatchPointerEvent:nil kind:5];
         }
