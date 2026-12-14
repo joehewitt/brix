@@ -1044,17 +1044,20 @@
     (call max 0 (call min computed-corner-radius (/ (call min width height) 2)))
   )
   (fn-expr + content-clip-rect Rect :get
-    (call Rect
-      (block
-        (arg (. inner x))
-        (arg (. inner y))
-        (arg (call max 0.0 (- (+ (. inner width) (. frame width)) (. bounds width))))
-        (arg (call max 0.0 (- (+ (. inner height) (. frame height)) (. bounds height))))
-      )
-    )
+    (call (. base inset) (. $overflow-clip-insets clamped))
     (where
       (lazy frame (?? shown-frame bounds))
       (lazy inner content-bounds)
+      (lazy base
+        (call Rect
+          (block
+            (arg (. inner x))
+            (arg (. inner y))
+            (arg (call max 0.0 (- (+ (. inner width) (. frame width)) (. bounds width))))
+            (arg (call max 0.0 (- (+ (. inner height) (. frame height)) (. bounds height))))
+          )
+        )
+      )
     )
   )
   (fn-expr + content-rounded-bounds RoundedRect :get
@@ -2011,7 +2014,9 @@
     (while cursor
       (let ancestor cursor)
       (if (and (not (. ancestor is-markup-shadow)) (. ancestor clips-content))
-        (let clip (call (. ancestor presentation-rect) (. ancestor content-bounds)))
+        (let clip (call (. ancestor presentation-rect) (. ancestor content-clip-rect)))
+        (return-if false (if (. clip is-empty)))
+        (blank)
         (let separated (or (<= (. presented right) (. clip left)) (>= (. presented left) (. clip right))))
         (= separated (or separated (<= (. presented bottom) (. clip top)) (>= (. presented top) (. clip bottom))))
         (return-if false (if separated))
@@ -3801,7 +3806,11 @@
     (let point Point presented)
     (blank)
     (let found (? Box))
-    (let can-hit-content (or (not clips-content) (call (. content-bounds contains) point)))
+    (let can-hit-content true)
+    (if clips-content
+      (let clip content-clip-rect)
+      (= can-hit-content (and (not (. clip is-empty)) (call (. clip contains) point)))
+    )
     (if can-hit-content
       (let offset content-offset)
       (let content-point (call Point (+ (. point x) (. offset x)) (+ (. point y) (. offset y))))
@@ -4859,11 +4868,14 @@
       )
       (if (. state native-host)
         (let viewport content-clip-rect)
+        (let inner content-bounds)
         (let offset content-offset)
         (let content native-content-rect)
         (let zoom native-zoom)
         (let corner (call native-placed-point (- (. viewport top-left) next-origin) next-origin transform))
         (let linear (?? transform (call Matrix)))
+        (let shift-x (- (. inner x) (. viewport x)))
+        (let shift-y (- (. inner y) (. viewport y)))
         (call C:brixGuiBoxHostSetParent (!! (. state native-host)) (?? next-parent (call Pointer)))
         (call C:brixGuiBoxHostSetFrame
           (block
@@ -4876,8 +4888,8 @@
             (arg (. linear c))
             (arg (. linear b))
             (arg (. linear d))
-            (arg (* (. content x) zoom))
-            (arg (* (. content y) zoom))
+            (arg (* (+ (. content x) shift-x) zoom))
+            (arg (* (+ (. content y) shift-y) zoom))
             (arg (* (. content width) zoom))
             (arg (* (. content height) zoom))
             (arg (* (. offset x) zoom))
