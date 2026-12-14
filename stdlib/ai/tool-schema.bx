@@ -101,3 +101,191 @@
     )
   )
 )
+
+(fn-do + schema-nullable JSON
+  (param schema JSON)
+  (let fields (call (of Map String JSON) (?? (call json-object schema) (call (of Map String JSON)))))
+  (let kind (call json-string ([] fields "type")))
+  (if kind
+    (= ([] fields "type") (call schema-type kind true))
+  )
+  (let choices (call json-array ([] fields "enum")))
+  (if choices
+    (= ([] fields "enum") (++ choices (list (as null JSON))))
+  )
+  (let shapes (call json-array ([] fields "anyOf")))
+  (if shapes
+    (= ([] fields "anyOf") (++ shapes (list (call schema-field "null"))))
+  )
+  (return fields)
+)
+
+(fn-expr + (of schema-for T) JSON
+  (param type (of TypeInfo T))
+  (param descriptions (map String String) (= (call (of Map String String))))
+  (param is-strict Bool (= false))
+  (param keys JSONKeys (= (. JSONKeys snake)))
+  (call schema-of T (call SchemaSource descriptions is-strict keys ""))
+)
+
+(type _ SchemaSource (is Tuple)
+  (prop + descriptions (map String String))
+  (prop + is-strict Bool)
+  (prop + keys JSONKeys)
+  (prop + path String)
+  (fn-expr + at This
+    (param name String)
+    (call This descriptions is-strict keys (if-expr (== path "") name (str path "." name)))
+  )
+)
+
+(type _ SchemaDescriber
+  (prop _ source SchemaSource)
+  (prop _ properties (map String JSON))
+  (prop _ required (list String))
+  (prop _ symbols (list String))
+  (prop _ shapes (list JSON))
+  (fn-do + This _
+    (param source _)
+  )
+  (fn-do + (of field Value) _
+    (param name String)
+    (call add-field name (call schema-of Value (call (. source at) name)) (call is-optional-schema Value))
+  )
+  (fn-do + (of field Value) _
+    (param name String)
+    (param default Value)
+    (let schema (call schema-of Value (call (. source at) name)))
+    (let fields (call json-object schema))
+    (let encoded (call encode-json default (. source keys)))
+    (if (and fields (not (. source is-strict)) (is-not encoded Null))
+      (= ([] fields "default") encoded)
+    )
+    (call add-field name schema true)
+  )
+  (fn-do + symbol _
+    (param name String)
+    (+= symbols name)
+  )
+  (fn-do + case _
+    (param name String)
+    (+= shapes (call case-schema name (call (of Map String JSON)) (call (of List String))))
+  )
+  (fn-do + (of case Payload) _
+    (param name String)
+    (let schema (call schema-of Payload (call (. source at) name)))
+    (if (or (. Payload is-tuple) (. Payload is-struct))
+      (let fields (?? (call json-object schema) (call (of Map String JSON))))
+      (let given (?? (call json-object ([] fields "properties")) (call (of Map String JSON))))
+      (let needed (?? (call json-array ([] fields "required")) (call (of List JSON))))
+      (+= shapes (call case-schema name given (call (of List String) (in (?? (call json-string each) "") needed))))
+      (else
+        (+= shapes (call case-schema name (call (of Map String JSON) (:value schema)) (list "value")))
+      )
+    )
+  )
+  (fn-expr + schema JSON :get
+    (case? (. symbols length)
+      (call schema-enum symbols)
+    )
+    (case? (. shapes length)
+      (call (of Map String JSON) (block (entry "anyOf" shapes)))
+    )
+    (default
+      (call schema-object properties required)
+    )
+  )
+  (fn-do _ add-field _
+    (param name String)
+    (param schema JSON)
+    (param is-optional Bool)
+    (let key (call (. source keys key) name))
+    (let shown (if-expr (and is-optional (. source is-strict)) (call schema-nullable schema) schema))
+    (let fields (call json-object shown))
+    (let description ([] (. source descriptions) (. (call (. source at) name) path)))
+    (if (and fields description)
+      (= ([] fields "description") description)
+    )
+    (= ([] properties key) shown)
+    (if (or (. source is-strict) (not is-optional))
+      (+= required key)
+    )
+  )
+  (fn-do _ case-schema JSON
+    (param name String)
+    (param given (map String JSON))
+    (param needed (list String))
+    (let shown (call (of Map String JSON) (:type (call schema-enum (list name)))))
+    (for (in (tuple key value) given)
+      (= ([] shown key) value)
+    )
+    (return (call schema-object shown (++ (list "type") needed)))
+  )
+)
+
+(fn-expr _ (of is-optional-schema Item) Bool
+  (param type (of TypeInfo (of Optional Item)))
+  true
+)
+
+(fn-expr _ (of is-optional-schema T) Bool
+  (param type (of TypeInfo T))
+  false
+)
+
+(fn-expr _ schema-of JSON
+  (param type (of TypeInfo JSON))
+  (param source SchemaSource)
+  (call (of Map String JSON))
+)
+
+(fn-expr _ (of schema-of Item) JSON
+  (param type (of TypeInfo (of Optional Item)))
+  (param source SchemaSource)
+  (call schema-of Item source)
+)
+
+(fn-expr _ (of schema-of Item) JSON
+  (param type (of TypeInfo (of List Item)))
+  (param source SchemaSource)
+  (call schema-array (call schema-of Item source))
+)
+
+(fn-expr _ (of schema-of Item) JSON
+  (param type (of TypeInfo (of Map String Item)))
+  (param source SchemaSource)
+  (call (of Map String JSON)
+    (block
+      (:type "object")
+      (entry "additionalProperties" (call schema-of Item source))
+    )
+  )
+)
+
+(fn-do _ (of schema-of T) JSON
+  (param type (of TypeInfo T))
+  (param source SchemaSource)
+  (constraint is T Codable)
+  (let describer (call SchemaDescriber source))
+  (call (. T describe-to) describer)
+  (return (. describer schema))
+)
+
+(fn-expr _ schema-of JSON
+  (param type (of TypeInfo String))
+  (param source SchemaSource)
+  (call schema-string)
+)
+
+(fn-expr _ schema-of JSON
+  (param type (of TypeInfo Bool))
+  (param source SchemaSource)
+  (call schema-bool)
+)
+
+(fn-expr _ (of schema-of T) JSON
+  (param type (of TypeInfo T))
+  (param source SchemaSource)
+  (constraint is T Number)
+  (if-expr (. T is-integer) (call schema-int) (call schema-number))
+)

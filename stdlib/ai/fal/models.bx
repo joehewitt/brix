@@ -92,35 +92,34 @@
               (arg
                 (call AIModel
                   (block
-                    (arg "wan-2.7")
-                    (arg "Wan")
-                    (arg "Wan")
-                    (arg "2.7")
-                    (arg "Wan 2.7")
-                    (arg (list "fal-ai/wan/v2.7/text-to-video" "fal-ai/wan/v2.7/image-to-video" "fal-ai/wan/v2.7/reference-to-video"))
+                    (arg "happy-wan")
+                    (arg "HappyWan")
+                    (arg "HappyWan")
+                    (arg "")
+                    (arg "HappyWan")
+                    (arg (list "alibaba/happy-wan/text-to-video" "alibaba/happy-wan/image-to-video" "alibaba/happy-wan/reference-to-video"))
                   )
                 )
               )
-              (arg "An open model, 2 to 15 seconds at 720p or 1080p, with no generated sound. Takes a first and last frame, or reference images for 2 to 10 seconds.")
+              (arg "Long multi-shot clips with sound, 2 to 45 seconds up to 1080p. Takes a first and last frame, or reference images.")
               (arg
                 (call FalVideoDialect
                   (block
                     (:seconds-style (. FalSecondsStyle whole))
-                    (:durations (call (of List Int) (.. 2 15)))
+                    (:durations (call (of List Int) (.. 2 45)))
                     (:default-duration 5)
-                    (:ratios (list "16:9" "9:16" "1:1" "4:3" "3:4"))
-                    (:resolutions (list "720p" "1080p"))
+                    (:ratios (list "21:9" "16:9" "4:3" "1:1" "3:4" "9:16"))
+                    (:resolutions (list "480p" "720p" "1080p"))
                     (:default-resolution "1080p")
-                    (:negative-prompt "negative_prompt")
-                    (:seed "seed")
+                    (:audio "audio")
                   )
                 )
               )
               (arg
                 (list
-                  (call FalVideoRoute (. FalVideoMode text) "fal-ai/wan/v2.7/text-to-video" (:takes-ratio true))
-                  (call FalVideoRoute (. FalVideoMode image) "fal-ai/wan/v2.7/image-to-video" "image_url" "end_image_url")
-                  (call FalVideoRoute (. FalVideoMode references) "fal-ai/wan/v2.7/reference-to-video" (:references "reference_image_urls") (:takes-ratio true) (:durations (call (of List Int) (.. 2 10))))
+                  (call FalVideoRoute (. FalVideoMode text) "alibaba/happy-wan/text-to-video" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode image) "alibaba/happy-wan/image-to-video" "start_image_url" "end_image_url" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode references) "alibaba/happy-wan/reference-to-video" (:references "reference_image_urls") (:takes-ratio true))
                 )
               )
             )
@@ -239,7 +238,14 @@
       (arg (call (of List AIVideoTier) (in (call AIVideoTier each (call fal-resolution-title each)) (. offered dialect resolutions))))
       (arg (. offered dialect default-resolution))
       (arg (!= (. offered dialect seed) null))
+      (arg (!= ref-route null))
+      (arg (. offered dialect durations))
+      (arg (. offered dialect default-duration))
+      (arg (if-expr (and ref-route (> (. ref-route durations length) 0)) (. ref-route durations) (call (of List Int))))
     )
+  )
+  (where
+    (lazy ref-route (call fal-route-for (. offered routes) (. FalVideoMode references)))
   )
 )
 
@@ -406,21 +412,7 @@
   )
   (return-if null (if (not wanted)))
   (blank)
-  (let best ([] allowed 0))
-  (for (in each allowed)
-    (let gap (call fal-gap each wanted))
-    (let best-gap (call fal-gap best wanted))
-    (if (or (< gap best-gap) (and (== gap best-gap) (> each best)))
-      (= best each)
-    )
-  )
-  (return best)
-)
-
-(fn-expr _ fal-gap Int
-  (param a Int)
-  (param b Int)
-  (if-expr (> a b) (- a b) (- b a))
+  (return (call ai-video-nearest-duration allowed wanted))
 )
 
 (fn-expr _ fal-seconds-json JSON
@@ -525,7 +517,7 @@
 
 (fn-expr _ fal-resolution-lines Int
   (param name String)
-  (match name
+  (match (. name lowercased)
     (~ (seq "4k" (! .))
       2160
     )

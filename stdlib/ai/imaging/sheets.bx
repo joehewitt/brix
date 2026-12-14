@@ -103,10 +103,11 @@
   (param count Size)
   (param aspect F64 (= 1))
   (param padding F64 (= 0))
+  (param columns (? Size) (= null))
   (let best (? AISheet) null)
   (for (in canvas ai-sheet-canvases)
-    (for (in columns (.. 1 (call max count 1)))
-      (let made (call ai-sheet-fit canvas columns (call max count 1) aspect padding))
+    (for (in across (.. (?? columns 1) (?? columns (call max count 1))))
+      (let made (call ai-sheet-fit canvas across (call max count 1) aspect padding))
       (if (or (not best) (call ai-sheet-beats made best))
         (= best made)
       )
@@ -163,9 +164,11 @@
   (param sheet AISheet)
   (param painted Image)
   (param index Index)
+  (param is-full-size _ (= false))
   (let crop (call (. sheet crop) index))
-  (let canvas (call RasterCanvas (as (. crop width) I32) (as (. crop height) I32)))
-  (call (. painted draw) canvas (call Rect (- (. crop x)) (- (. crop y)) (. sheet width) (. sheet height)))
+  (let density (if-expr is-full-size (/ 1.0 (call ai-sheet-paint-scale sheet painted)) 1.0))
+  (let canvas (call RasterCanvas (call Dimensions (. crop width) (. crop height)) density))
+  (call (. painted draw) canvas (call ai-sheet-crop-rect sheet painted crop))
   (return canvas)
 )
 
@@ -173,20 +176,20 @@
   (param sheet AISheet)
   (param painted Image)
   (param is-clear _ (= false))
+  (param is-full-size _ (= false))
   (let slices (call (of List AIImage)))
   (for (in index (..< 0 (. sheet count)))
-    (let canvas (use (call ai-sheet-crop sheet painted index)))
+    (let canvas (use (call ai-sheet-crop sheet painted index is-full-size)))
     (if is-clear
       (call ai-sheet-clean canvas)
     )
     (let bytes (call (. canvas encode-png)))
-    (let crop (call (. sheet crop) index))
     (+= slices
       (call AIImage
         (block
           (arg (call AIFile (call AIBytesSource bytes) ai-format-png))
-          (arg (as (. crop width) Size))
-          (arg (as (. crop height) Size))
+          (arg (as (. canvas pixel-width) Size))
+          (arg (as (. canvas pixel-height) Size))
         )
       )
     )
@@ -360,6 +363,33 @@
   (where
     (lazy area (* (. made cell-width) (. made cell-height)))
     (lazy held (* (. best cell-width) (. best cell-height)))
+  )
+)
+
+(fn-expr _ ai-sheet-paint-scale F64
+  (param sheet AISheet)
+  (param painted Image)
+  (call max (/ (. sheet width) (. painted pixel-width)) (/ (. sheet height) (. painted pixel-height)))
+)
+
+(fn-expr _ ai-sheet-crop-rect Rect
+  (param sheet AISheet)
+  (param painted Image)
+  (param crop Rect)
+  (call Rect
+    (block
+      (arg (- (/ (. crop width) 2) (* center-x draw-width)))
+      (arg (- (/ (. crop height) 2) (* center-y draw-height)))
+      (arg draw-width)
+      (arg draw-height)
+    )
+  )
+  (where
+    (lazy scale (call ai-sheet-paint-scale sheet painted))
+    (lazy draw-width (* (. painted pixel-width) scale))
+    (lazy draw-height (* (. painted pixel-height) scale))
+    (lazy center-x (/ (+ (. crop x) (/ (. crop width) 2)) (. sheet width)))
+    (lazy center-y (/ (+ (. crop y) (/ (. crop height) 2)) (. sheet height)))
   )
 )
 

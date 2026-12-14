@@ -404,6 +404,9 @@
     (lazy provider owner)
     (= (. decoder parent) origin)
     (= (. decoder recorded) (. this recorded-parts))
+    (if host
+      (= (. host expects-announcements) true)
+    )
   )
   (fn-expr + session _ :get
     (. decoder session)
@@ -680,7 +683,7 @@
         (. call tool-name)
       )
     )
-    (let outcome (only-if (call (?. host take) hosted-name) (if hosted-name)))
+    (let outcome (only-if (call (?. host take) hosted-name (. call call-id)) (if hosted-name)))
     (if outcome
       (let made (. outcome result))
       (if made
@@ -970,6 +973,15 @@
     (for (in event (call (. decoder decode) (. notice method) (. notice params)))
       (do
         (inline (call (?. turn deliver) event))
+      )
+    )
+    (let hosting host)
+    (if (and update hosting (or (== kind "tool_call") (== kind "tool_call_update")))
+      (let tc-id (call json-string ([] update "toolCallId")))
+      (let state (only-if (call (. decoder tool-state-of) tc-id) (if tc-id)))
+      (let hosted-tool (only-if (call antigravity-hosted-tool-name state antigravity-tool-server) (if state)))
+      (if (and tc-id hosted-tool)
+        (call (. hosting announce-call) hosted-tool tc-id)
       )
     )
     (let current turn)
