@@ -463,7 +463,10 @@ abab
 - **Defaults.** `(param greeting String (= "Hello"))`{.brix} gives the parameter a default, which a
   call can leave out. The default is worked out by each call that leaves the argument out, when
   that call is made, so it can call functions and reads values as they are then. It is converted to
-  the parameter's type. A default cannot read the members of the object a method is called on.
+  the parameter's type. A default may read earlier parameters, taking the argument already worked
+  out once for each, whether given by the call or filled by an earlier default, but cannot assign
+  to, capture, or take the address of one. A default cannot read itself, later parameters, `this`,
+  or the members of the object a method is called on.
 - **Order.** A parameter without a default cannot follow one with a default.
 - **Optional parameters.** A parameter can be left out of a call only when it has a default. A
   parameter of an optional type, such as `(param nickname (? String))`{.brix}, still has to be

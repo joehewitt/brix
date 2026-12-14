@@ -563,3 +563,29 @@ A union whose cases have no payloads, such as
 `(type + Color (is Union) (variant red) (variant green) (variant blue))`{.brix}, serves as an enum
 whose values print as their names. Its arms are written `(case .red value)`{.brix}, as for any
 union.
+
+`cases` on such a type is the list of its values, in the order it declares them, and `named` finds
+one by its name, or gives `null`:
+
+```brix
+(main
+  (print (. Color cases))
+  (print (call (. Color named) "green"))
+  (print (call (. Color named) "mauve"))
+)
+
+(type + Color (is Union)
+  (variant red)
+  (variant green)
+  (variant blue)
+)
+```
+
+```output
+red, green, blue
+green
+unknown
+```
+
+A type that has a case holding a value has no such list: `Shape.circle holds a value, so Shape has
+no list of its cases`.

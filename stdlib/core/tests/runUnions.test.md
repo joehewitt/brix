@@ -6246,3 +6246,77 @@ Exception: Expected Number here, but this is U64, which becomes Number only when
 ```output
 true
 ```
+
+### A type's cases are a list of its values, in the order it declares them, and `named` finds one by its name.
+
+```brix
+(main
+  (print (. Color cases))
+  (for (in color (. Color cases))
+    (print (str (. color name) " " (. color case)))
+  )
+  (print (call (. Color named) "green"))
+  (print (== (call (. Color named) "mauve") null))
+  (print (call names Color))
+  (print (. (. Section cases) name))
+)
+
+(type + Color (is Union)
+  (variant red)
+  (variant green)
+)
+
+(type + Section (is Union)
+  (variant cases)
+)
+
+(fn-expr _ (of names T) String
+  (param type (of TypeInfo T))
+  (call (. " " join) (in (. each name) (. T cases)))
+)
+```
+
+```output
+red, green
+red 0
+green 1
+green
+true
+red green
+cases
+```
+
+```brix compile-error
+(main
+  (print (. Shape cases))
+)
+
+(type + Shape (is Union)
+  (variant empty)
+  (variant circle Float)
+)
+```
+
+```output
+Exception: Shape.circle holds a value, so Shape has no list of its cases
+<no file:3>
+      (print (. Shape cases))
+             ^^^^^^^^^^^^^^^
+```
+
+```brix compile-error
+(main
+  (print (. Point cases))
+)
+
+(type + Point (is Tuple)
+  (prop + x Int)
+)
+```
+
+```output
+Exception: Point is not a union, so it has no list of cases
+<no file:3>
+      (print (. Point cases))
+             ^^^^^^^^^^^^^^^
+```

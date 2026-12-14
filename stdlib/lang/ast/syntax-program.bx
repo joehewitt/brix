@@ -410,7 +410,6 @@
     (if (not target)
       (= target (call target-including suffix))
     )
-    (throw (call Error (str (call file-name path) " ends in \"." suffix "\", which isn't a platform")) (if (and suffix (not (call is-platform suffix)))))
     (throw (call Error (str (call file-name path) " isn't part of " (. (!! target) name) " builds")) (if (not (call (. (!! target) includes) suffix))))
     (blank)
     (if (!= (. resolver c-headers target-name) (. (!! target) name))
@@ -422,11 +421,11 @@
   )
   (fn-do _ module-platform (? String)
     (param path String)
-    ; The platform a module is built for, from the last part of its name. A module of a file family
-    ; that names none there is built for every platform, as `box.scroll.bx` is.
+    ; The platform a module is built for, from the last part of its name. A module that names none
+    ; there is built for every platform, as `box.scroll.bx` is in a file family and as an entry file
+    ; called `harbor.movie.bx` is.
     (let suffix (call platform-suffix path))
-    (return-if null (if (and suffix (not (call is-platform suffix)) (call (. resolver family-base) path))))
-    (return suffix)
+    (return (only-if suffix (if (and suffix (call is-platform suffix)))))
   )
   (fn-do _ import-present-module (? ModuleSource) (?! Error)
     (param loc MatchLocation)
@@ -443,11 +442,12 @@
             (str "Module \"" name "\" belongs to the file family of " (call file-name family) ", so only that family can import it")
           )
         )
+        (let written (call platform-suffix (as module-path String)))
+        (throw (call BrixSyntaxError loc platform-message (call source-of source-path) source-path) (if (and written (not family) (not (call is-platform written)))))
+        (blank)
+        (lazy platform-message (str "Module \"" name "\" ends in \"." written "\", which isn't a platform"))
         (let suffix (call module-platform (as module-path String)))
         (if (not (call (. (!! target) includes) suffix))
-          (throw (call BrixSyntaxError loc platform-message (call source-of source-path) source-path) (if (not (call is-platform (!! suffix)))))
-          (blank)
-          (lazy platform-message (str "Module \"" name "\" ends in \"." (!! suffix) "\", which isn't a platform"))
           (let importer (call module-platform (. scope-module path)))
           (if (not (call builds-together importer suffix))
             (throw

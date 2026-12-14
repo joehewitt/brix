@@ -83,6 +83,13 @@ number with the arrow keys undoes in one step. `mark-saved` records the save poi
 is false exactly at it, and becomes permanently true when the saved state can no longer be reached.
 `undo-title`, `redo-title`, `is-modified` and `revision` are trackable fields.
 
+`SnapshotHistoryEntry'State` and `TransitionHistoryEntry'State` are generic `CommandHistoryEntry`
+types for snapshot-based undo: both hold `before` and `after` values and an optional `coalesce-key`
+that coalesces consecutive entries with the same type, state type and key. `SnapshotHistoryEntry`
+takes an `apply(snapshot)` callback (called with `before` on undo and `after` on redo);
+`TransitionHistoryEntry` takes an `apply(from, to)` callback (called with `(after, before)` on undo
+and `(before, after)` on redo).
+
 ## Undo routing
 
 `UndoTarget` (`stdlib/ui/undo-target.bx`) is anything Undo and Redo can act on: `can-undo`,

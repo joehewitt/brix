@@ -6218,3 +6218,179 @@ Exception: An element that handles its events here takes its default slot conten
         (for (on flag pinged)
         ^^^^^^^^^^^^^^^^^^^^
 ```
+
+### A parameterized slot directly as the row of a keyed markup loop works both filled and unfilled, following item replacement under the same key while preserving the row.
+
+```brix
+(main
+  (let a (call (of List Entry) (list (call Entry 1 "a") (call Entry 2 "b"))))
+  (let b (call (of List Entry) (list (call Entry 1 "x") (call Entry 2 "y"))))
+  (<> Roster (id: filled)
+    (= items a)
+    (<> Text (slot: row) (param: item) (text: (str "*" (. item label))))
+  )
+  (<> Roster (id: plain)
+    (= items b)
+  )
+  (let filled-region (!! (. filled %first-child)))
+  (let filled-row (!! (. filled-region %first-child)))
+  (let plain-region (!! (. plain %first-child)))
+  (let plain-row (!! (. plain-region %first-child)))
+  (print (call texts filled))
+  (print (call texts plain))
+  (= ([] a 0) (call Entry 1 "A"))
+  (= ([] b 0) (call Entry 1 "X"))
+  (print (call texts filled))
+  (print (call texts plain))
+  (print (if-expr (== filled-row (!! (. filled-region %first-child))) "filled-kept" "filled-lost"))
+  (print (if-expr (== plain-row (!! (. plain-region %first-child))) "plain-kept" "plain-lost"))
+)
+
+(fn-do + texts String
+  (param node MarkupNode)
+  (let parts (list String))
+  (call gather node parts)
+  (return (call (. "," join) parts))
+)
+
+(fn-do + gather _
+  (param node MarkupNode)
+  (param parts (list String))
+  (for (in child (. node children))
+    (if (is child Text)
+      (+= parts (. (as child Text) text))
+      (else
+        (call gather child parts)
+      )
+    )
+  )
+)
+
+(type + Entry (is Tuple)
+  (prop + id Int)
+  (prop + label String)
+)
+
+(type + Text (is MarkupNode)
+  (prop + text String)
+  (fn-do + This _
+    (param text _)
+  )
+)
+
+(type + Roster (is MarkupNode)
+  (prop + items (list Entry) (= (call (of List Entry))))
+  (content
+    (for (in entry #items (keyed-by (. entry id)))
+      (+<> Text (id: row) (param: entry Entry)
+        (<> Text (text: (. entry label)))
+      )
+    )
+  )
+)
+```
+
+```output
+*a,*b
+x,y
+*A,*b
+X,y
+filled-kept
+plain-kept
+```
+
+### A parameterized slot with no fallback inside a keyed markup loop works both when filled and when left unfilled.
+
+```brix
+(main
+  (let a (call (of List Entry) (list (call Entry 1 "a") (call Entry 2 "b"))))
+  (let b (call (of List Entry) (list (call Entry 1 "x") (call Entry 2 "y"))))
+  (<> Panel (id: filled)
+    (= custom true)
+    (= items a)
+    (<> Text (slot: header) (param: entry) (text: (str "[" (. entry label) "]")))
+  )
+  (<> Panel (id: plain)
+    (= custom false)
+    (= items b)
+  )
+  (<> Panel (id: empty)
+    (= custom true)
+    (= items b)
+  )
+  (let region (!! (. filled %first-child)))
+  (let holder (!! (. region %first-child)))
+  (print (call texts filled))
+  (print (call texts plain))
+  (print (call texts empty))
+  (= ([] a 0) (call Entry 1 "Z"))
+  (= ([] b 0) (call Entry 1 "W"))
+  (print (call texts filled))
+  (print (call texts plain))
+  (print (call texts empty))
+  (print (if-expr (== holder (!! (. region %first-child))) "holder-kept" "holder-lost"))
+)
+
+(fn-do + texts String
+  (param node MarkupNode)
+  (let parts (list String))
+  (call gather node parts)
+  (return (call (. "," join) parts))
+)
+
+(fn-do + gather _
+  (param node MarkupNode)
+  (param parts (list String))
+  (for (in child (. node children))
+    (if (is child Text)
+      (+= parts (. (as child Text) text))
+      (else
+        (call gather child parts)
+      )
+    )
+  )
+)
+
+(type + Entry (is Tuple)
+  (prop + id Int)
+  (prop + label String)
+)
+
+(type + Text (is MarkupNode)
+  (prop + text String)
+  (fn-do + This _
+    (param text _)
+  )
+)
+
+(type + Holder (is MarkupNode))
+
+(type + Panel (is MarkupNode)
+  (prop + custom Bool (= false))
+  (prop + items (list Entry) (= (call (of List Entry))))
+  (content
+    (<> This
+      (for (in entry #items (keyed-by (. entry id)))
+        (<> Holder
+          (if #custom
+            (+<> Text (id: header) (param: entry Entry))
+            (else
+              (<> Text (text: (. entry label)))
+            )
+          )
+        )
+      )
+    )
+  )
+)
+```
+
+```output
+[a],[b]
+x,y
+
+[Z],[b]
+W,y
+
+holder-kept
+```

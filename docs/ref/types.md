@@ -1193,6 +1193,63 @@ through the type parameter, as `(. Storage Context)`{.brix}, and can make a valu
 `(call (. Storage Context))`{.brix}. A type that implements the interface without binding one of
 its associated types is an error: `Must implement associated type Context in Arena`.
 
+### Codable
+
+A type that implements `Codable` can be written to any format and read back. The compiler writes
+its three members from the type's fields or cases, so the type only names the interface:
+
+```brix
+(import /data/json)
+
+(main
+  (let clip (call Clip "intro" (:mode (. Mode loop)) (:tags (list "wide"))))
+  (print (call to-json (. clip mode)))
+  (print (. (call parse-json Clip "{\"title\": \"end\", \"frames\": 48}") frames))
+)
+
+(type + Mode (is Union)
+  (implements Codable)
+  (variant once)
+  (variant loop)
+)
+
+(type + Clip (is Tuple)
+  (implements Codable)
+  (prop + title String)
+  (prop + frames Int (= 24))
+  (prop + mode Mode (= (. Mode once)))
+  (prop + tags (list String) (= (call (of List String))))
+  (prop + preview Int @transient (= 0))
+)
+```
+
+```output
+"loop"
+48
+```
+
+`/data/json` is one such format; see [The Standard Library](standard-library.md#data). The type has
+to be a tuple, a struct or a union.
+
+- **Fields.** Each public stored property is a field. Lazy and computed properties are not fields,
+  and neither is a private one, nor one marked `@transient`. Those start with their own value in
+  what is read.
+- **Types.** A field written with `_` takes its type from a default that is text, a number or a
+  `Bool`. Any other needs its type written: `grade needs its type written for Codable to decode it`.
+- **Cases.** Each case of a union needs a name. One that holds a value holds a single one, so
+  several go in a tuple type of their own.
+- **Members of its own.** A member the type declares itself is used in place of the one the
+  compiler writes. A type of any other kind, such as a class, declares all three.
+
+The members call an encoder, a decoder or a describer, which a format supplies. It needs no
+interface, only these methods:
+
+| Member | Calls on a record's fields | Calls on a union's cases |
+| --- | --- | --- |
+| `(call (. value encode-to) encoder)` | `field` with the name and the value, and the default where there is one. | `symbol` with the name, where no case of the type holds a value. Otherwise `case` with the name, and the value where the case holds one. |
+| `(call (. Clip decode-from) decoder)` | `(of field Type)` with the name, and the default where there is one, for the value. | `symbol` or `case` for the name, `(of payload Type)` for the value, and `(of unknown-case Type)` with the list of names where none matches. |
+| `(call (. Clip describe-to) describer)` | `(of field Type)` with the name, and the default where there is one. | `symbol` or `case` with the name, or `(of case Type)` where it holds a value. |
+
 ## Types of alternatives
 
 A type built on several types stands for any one of them. In rows it is written with `||`, as

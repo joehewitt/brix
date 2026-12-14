@@ -191,6 +191,10 @@
   (fn-to-expr + String
     (call to-json this)
   )
+  (fn-to-expr + ''Value
+    (constraint is Value Codable)
+    (call decode-json Value this)
+  )
 )
 
 (fn-expr + json-text JSON (over: Char)
@@ -211,6 +215,19 @@
   (let writer (call ByteWriter))
   (call write-json-text writer value)
   (return (call (. (call (. writer finish)) slice-string)))
+)
+
+(fn-do + (of to-json T) String
+  (param value T)
+  (param keys JSONKeys)
+  (return (call to-json (call encode-json value keys)))
+)
+
+(fn-do _ (of write-json T) _
+  (param writer ByteWriter)
+  (param value T)
+  (constraint is T Codable)
+  (call write-json writer (call encode-json value))
 )
 
 (fn-do _ write-json _
@@ -401,6 +418,13 @@
   )
 )
 
+(fn-do + (of parse-json T) T (?! Error)
+  (param type (of TypeInfo T))
+  (param text String)
+  (param keys JSONKeys (= (. JSONKeys kebab)))
+  (return (call decode-json T (call parse-json text) keys))
+)
+
 (fn-expr + json-string (? String)
   (param value (? JSON))
   (match? value
@@ -555,4 +579,437 @@
     (param key String)
     (!= ([] fields key) null)
   )
+)
+
+(type + JSONError (is Error)
+  (prop + path String)
+  (prop + reason String)
+  (fn-do + This _
+    (param path _)
+    (param reason _)
+    (= message (if-expr (== path "") reason (str path ": " reason)))
+  )
+  (fn-expr + within JSONError
+    (param step String)
+    (call JSONError (if-expr (or (== path "") (call (. path starts-with) "[")) (str step path) (str step "." path)) reason)
+  )
+)
+
+(type + JSONKeys (is Union)
+  (variant kebab)
+  (variant snake)
+  (variant camel)
+  (fn-do + key String
+    (param name String)
+    (return-if name (if (== this (. JSONKeys kebab))))
+    (blank)
+    (let written "")
+    (let is-capital false)
+    (for (in letter name)
+      (if (!= letter '-')
+        (++= written (if-expr is-capital (. letter uppercase) letter))
+        (= is-capital false)
+        (else-if (== this (. JSONKeys camel))
+          (= is-capital true)
+        )
+        (else
+          (++= written '_')
+        )
+      )
+    )
+    (return written)
+  )
+)
+
+(extend + Codable
+  (fn-to-do + JSON
+    (return (call encode-json this))
+  )
+)
+
+(fn-expr + (of encode-json T) JSON
+  (param value T)
+  (param keys JSONKeys (= (. JSONKeys kebab)))
+  (call json-encoded T value keys)
+)
+
+(fn-expr + (of decode-json T) T (?! Error)
+  (param type (of TypeInfo T))
+  (param json JSON)
+  (param keys JSONKeys (= (. JSONKeys kebab)))
+  (call json-decoded T json keys)
+)
+
+(type + JSONEncoder
+  (prop + json JSON (= (call (of Map String JSON))))
+  (prop _ fields (map String JSON))
+  (prop _ keys JSONKeys)
+  (fn-do + This _
+    (param keys _)
+    (= json fields)
+  )
+  (fn-do + (of field Value) _
+    (param name String)
+    (param value Value)
+    (let encoded (call encode-json value keys))
+    (if (is-not encoded Null)
+      (= ([] fields (call (. keys key) name)) encoded)
+    )
+  )
+  (fn-do + (of field Value) _
+    (param name String)
+    (param value Value)
+    (param default Value)
+    (let encoded (call encode-json value keys))
+    (if (not (call is-same-json encoded (call encode-json default keys)))
+      (= ([] fields (call (. keys key) name)) encoded)
+    )
+  )
+  (fn-do + symbol _
+    (param name String)
+    (= json name)
+  )
+  (fn-do + case _
+    (param name String)
+    (= ([] fields "type") name)
+  )
+  (fn-do + (of case Payload) _
+    (param name String)
+    (param payload Payload)
+    (= ([] fields "type") name)
+    (let encoded (call encode-json payload keys))
+    (if (or (. Payload is-tuple) (. Payload is-struct))
+      (for (in (tuple key value) (?? (call json-object encoded) (call (of Map String JSON))))
+        (throw (call Panic (str (. Payload name) " has a field written as type, the key that names the case " name)) (if (== key "type")))
+        (= ([] fields key) value)
+      )
+      (else
+        (= ([] fields "value") encoded)
+      )
+    )
+  )
+)
+
+(type + JSONDecoder
+  (prop _ json JSON)
+  (prop _ keys JSONKeys)
+  (fn-do + This _
+    (param json _)
+    (param keys _)
+  )
+  (fn-do + (of field Value) Value (?! Error)
+    (param name String)
+    (let key (call (. keys key) name))
+    (let found ([] (call fields) key))
+    (return-if (call missing-json Value key) (if (== found null)))
+    (return (call value-at Value key found))
+  )
+  (fn-do + (of field Value) Value (?! Error)
+    (param name String)
+    (param default Value)
+    (let key (call (. keys key) name))
+    (let found ([] (call fields) key))
+    (return-if default (if (== found null)))
+    (return-if (call null-json Value default) (if (is found Null)))
+    (return (call value-at Value key found))
+  )
+  (fn-expr + symbol String (?! Error)
+    (call json-decoded String json keys)
+  )
+  (fn-expr + case String (?! Error)
+    (call (of field String) "type")
+  )
+  (fn-do + (of payload Value) Value (?! Error)
+    (if (or (. Value is-tuple) (. Value is-struct))
+      (return (call json-decoded Value json keys))
+    )
+    (return (call (of field Value) "value"))
+  )
+  (fn-do + (of unknown-case Value) Value (?! Error)
+    (param names (list String))
+    (let symbol (call json-string json))
+    (let found (?? symbol (call case)))
+    (let reason (str "expected one of " (call (. ", " join) names) ", found \"" found "\""))
+    (throw (call JSONError (if-expr symbol "" "type") reason))
+  )
+  (fn-do _ fields (map String JSON) (?! Error)
+    (let found (call json-object json))
+    (throw (call json-mismatch "an object" json) (if (not found)))
+    (return found)
+  )
+  (fn-do _ (of value-at Value) Value (?! Error)
+    (param type (of TypeInfo Value))
+    (param key String)
+    (param found JSON)
+    (return
+      (call json-decoded Value found keys
+        (block
+          (on-error (: error JSONError)
+            (throw (call (. error within) key))
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ is-same-json Bool
+  (param left JSON)
+  (param right JSON)
+  (let left-rows (call json-array left))
+  (let right-rows (call json-array right))
+  (if (and left-rows right-rows)
+    (return-if false (if (!= (. left-rows length) (. right-rows length))))
+    (for (in index (..< 0 (. left-rows length)))
+      (return-if false (if (not (call is-same-json ([] left-rows index) ([] right-rows index)))))
+    )
+    (return true)
+  )
+  (let left-fields (call json-object left))
+  (let right-fields (call json-object right))
+  (if (and left-fields right-fields)
+    (return-if false (if (!= (. left-fields length) (. right-fields length))))
+    (for (in (tuple key value) left-fields)
+      (let other ([] right-fields key))
+      (return-if false (if (or (== other null) (not (call is-same-json value other)))))
+    )
+    (return true)
+  )
+  (return (== left right))
+)
+
+(fn-expr _ json-mismatch JSONError
+  (param expected String)
+  (param found JSON)
+  (call JSONError "" (str "expected " expected ", found " (call json-kind found)))
+)
+
+(fn-expr _ json-kind String
+  (param value JSON)
+  (match value
+    (case Null
+      "null"
+    )
+    (case Bool
+      "Bool"
+    )
+    (case Int
+      "Int"
+    )
+    (case Float
+      "Float"
+    )
+    (case String
+      "String"
+    )
+    (case (list JSON)
+      "a list"
+    )
+    (default
+      "an object"
+    )
+  )
+)
+
+(fn-expr _ (of missing-json Item) (? Item)
+  (param type (of TypeInfo (of Optional Item)))
+  (param key String)
+  null
+)
+
+(fn-expr _ missing-json JSON
+  (param type (of TypeInfo JSON))
+  (param key String)
+  null
+)
+
+(fn-do _ (of missing-json T) T (?! JSONError)
+  (param type (of TypeInfo T))
+  (param key String)
+  (throw (call JSONError key "missing"))
+)
+
+(fn-expr _ (of null-json Item) (? Item)
+  (param type (of TypeInfo (of Optional Item)))
+  (param default (? Item))
+  null
+)
+
+(fn-expr _ null-json JSON
+  (param type (of TypeInfo JSON))
+  (param default JSON)
+  null
+)
+
+(fn-expr _ (of null-json T) T
+  (param type (of TypeInfo T))
+  (param default T)
+  default
+)
+
+(fn-expr _ json-encoded JSON
+  (param type (of TypeInfo JSON))
+  (param value JSON)
+  (param keys JSONKeys)
+  value
+)
+
+(fn-do _ (of json-encoded Item) JSON
+  (param type (of TypeInfo (of Optional Item)))
+  (param value (? Item))
+  (param keys JSONKeys)
+  (return-if null (if (== value null)))
+  (return (call json-encoded Item value keys))
+)
+
+(fn-expr _ (of json-encoded Item) JSON
+  (param type (of TypeInfo (of List Item)))
+  (param value (list Item))
+  (param keys JSONKeys)
+  (call (of List JSON) (in (call json-encoded Item each keys) value))
+)
+
+(fn-do _ (of json-encoded Item) JSON
+  (param type (of TypeInfo (of Map String Item)))
+  (param value (map String Item))
+  (param keys JSONKeys)
+  (let fields (map String JSON))
+  (for (in (tuple key item) value)
+    (= ([] fields key) (call json-encoded Item item keys))
+  )
+  (return fields)
+)
+
+(fn-do _ (of json-encoded T) JSON
+  (param type (of TypeInfo T))
+  (param value T)
+  (param keys JSONKeys)
+  (constraint is T Codable)
+  (let encoder (call JSONEncoder keys))
+  (call (. value encode-to) encoder)
+  (return (. encoder json))
+)
+
+(fn-expr _ json-encoded JSON
+  (param type (of TypeInfo String))
+  (param value String)
+  (param keys JSONKeys)
+  value
+)
+
+(fn-expr _ json-encoded JSON
+  (param type (of TypeInfo Bool))
+  (param value Bool)
+  (param keys JSONKeys)
+  value
+)
+
+(fn-do _ (of json-encoded T) JSON
+  (param type (of TypeInfo T))
+  (param value T)
+  (param keys JSONKeys)
+  (constraint is T Number)
+  (if (. T is-integer)
+    (return (as value Int))
+  )
+  (return (as value Float))
+)
+
+(fn-expr _ json-decoded JSON (?! Error)
+  (param type (of TypeInfo JSON))
+  (param json JSON)
+  (param keys JSONKeys)
+  json
+)
+
+(fn-do _ (of json-decoded Item) (? Item) (?! Error)
+  (param type (of TypeInfo (of Optional Item)))
+  (param json JSON)
+  (param keys JSONKeys)
+  (return-if null (if (is json Null)))
+  (return (call json-decoded Item json keys))
+)
+
+(fn-do _ (of json-decoded Item) (list Item) (?! Error)
+  (param type (of TypeInfo (of List Item)))
+  (param json JSON)
+  (param keys JSONKeys)
+  (let rows (call json-array json))
+  (throw (call json-mismatch "a list" json) (if (not rows)))
+  (let items (list Item))
+  (for (in index (..< 0 (. rows length)))
+    (+= items
+      (call json-decoded Item ([] rows index) keys
+        (block
+          (on-error (: error JSONError)
+            (throw (call (. error within) (str "[" index "]")))
+          )
+        )
+      )
+    )
+  )
+  (return items)
+)
+
+(fn-do _ (of json-decoded Item) (map String Item) (?! Error)
+  (param type (of TypeInfo (of Map String Item)))
+  (param json JSON)
+  (param keys JSONKeys)
+  (let fields (call json-object json))
+  (throw (call json-mismatch "an object" json) (if (not fields)))
+  (let items (map String Item))
+  (for (in (tuple key value) fields)
+    (= ([] items key)
+      (call json-decoded Item value keys
+        (block
+          (on-error (: error JSONError)
+            (throw (call (. error within) key))
+          )
+        )
+      )
+    )
+  )
+  (return items)
+)
+
+(fn-expr _ (of json-decoded T) T (?! Error)
+  (param type (of TypeInfo T))
+  (param json JSON)
+  (param keys JSONKeys)
+  (constraint is T Codable)
+  (call (. T decode-from) (call JSONDecoder json keys))
+)
+
+(fn-do _ json-decoded String (?! Error)
+  (param type (of TypeInfo String))
+  (param json JSON)
+  (param keys JSONKeys)
+  (let text (call json-string json))
+  (throw (call json-mismatch "String" json) (if (== text null)))
+  (return text)
+)
+
+(fn-do _ json-decoded Bool (?! Error)
+  (param type (of TypeInfo Bool))
+  (param json JSON)
+  (param keys JSONKeys)
+  (let value (call json-bool json))
+  (throw (call json-mismatch "Bool" json) (if (== value null)))
+  (return value)
+)
+
+(fn-do _ (of json-decoded T) T (?! Error)
+  (param type (of TypeInfo T))
+  (param json JSON)
+  (param keys JSONKeys)
+  (constraint is T Number)
+  (let number (call json-number json))
+  (throw (call json-mismatch (if-expr (. T is-integer) "Int" "Float") json) (if (== number null)))
+  (return-if (as number T) (if (not (. T is-integer))))
+  (blank)
+  (let whole (?? (call json-int json) (as number Int)))
+  (throw (call json-mismatch "Int" json) (if (!= (as whole Float) number)))
+  (let fits (and (== (as (as whole T) Int) whole) (or (. T is-signed) (>= whole 0))))
+  (throw (call JSONError "" (str "expected " (. T name) ", found " whole)) (if (not fits)))
+  (return (as whole T))
 )

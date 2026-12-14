@@ -298,7 +298,7 @@
     (= built-append (. ([] (. facts calls) appends) callee))
     (= built-item (call (. instances argument-type) built-append 0))
     (= built-reason reason)
-    (= spreading 0)
+    (= spreading (call SyntaxSite))
     (let count U32)
     (let room U32)
     (let leading true)
@@ -352,9 +352,9 @@
       (match? ([] (. tree nodes) feed)
         (case (call .node-feed-expression row)
           (if (. row is-spread)
-            (= spreading feed)
+            (= spreading (call site-of feed))
             (call emit-spread feed (. row item) (. row is-optional))
-            (= spreading 0)
+            (= spreading (call SyntaxSite))
             (else
               (let value
                 (call convert-matched
@@ -424,7 +424,7 @@
     )
     (call keep-state slot (. held operand) (. held type) feed)
     (let shifted lowered)
-    (= lowered (if-expr (call (. facts is-feed-below) (. unit reading) feed) feed 0))
+    (= lowered (if-expr (call (. facts is-feed-below) (. unit reading) feed) (call site-of feed) (call SyntaxSite)))
     (call emit-headed feed item 0 0 true)
     (= lowered shifted)
     (if (!= beyond no-block)
@@ -701,7 +701,7 @@
     (let layout (call layout-of sink-type id))
     (let kept (call (. ir add-local) layout))
     (call store-local kept (. sink operand) id)
-    (+= writes (call WriteEach id fact left right kept sink-type))
+    (+= writes (call WriteEach (call site-of id) fact left right kept sink-type))
     (let plan (call (. facts plan-of) (. unit reading) id))
     (let counted false)
     (match? ([] (. tree nodes) left)

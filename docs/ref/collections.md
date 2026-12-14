@@ -285,6 +285,7 @@ false
 | `(+= m other)`{.brix}, `(-= m other)`{.brix} | The same, changing `m`. `(+= m (tuple key value))`{.brix} adds one entry. |
 | `(call (. m clear))`{.brix} | Removes every entry, keeping the storage. |
 | `(not m)`{.brix} | `true` when the map is empty. |
+| `(== m other)`{.brix} | Whether both maps hold the same keys with equal values. |
 
 ### Looping over a map
 
@@ -354,7 +355,10 @@ first
 A map is shared like a list: assigning it gives another name for the same map. `+` and `-` make
 new maps, and `(call Map (. m items))`{.brix} copies one.
 
-Maps have no `==` of their own, so two maps are equal only when they are the same map.
+`==` compares two maps structurally: they are equal when they have the same number of entries and
+every key of one is present in the other with an equal value, regardless of insertion order or
+storage backing. Values are compared with their type's `==`, including one a type declares, and
+`!=` is the opposite of `==`.
 
 ## Arrays
 

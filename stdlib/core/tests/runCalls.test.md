@@ -3742,3 +3742,47 @@ Exception: No constructor of Packet accepts (U8) is-fin U8; its declared constru
       (let packet (call Packet b1 (:is-fin b1)))
                         ^^^^^^
 ```
+
+### A parameter default can read earlier parameters, evaluated once at the call.
+
+```brix
+(prop _ reads Int (= 0))
+
+(main
+  (print (call tail (call next-word) 1))
+  (print reads)
+  (print (call tail "hello" 1 3))
+  (let none (? Int))
+  (print (call tail (:end none) (:start 1) (:text "hello")))
+  (print (call chain))
+  (print (call chain (:b none) (:a 5)))
+)
+
+(fn-do _ next-word String
+  (+= reads 1)
+  (return "hello")
+)
+
+(fn-expr _ tail Int
+  (param text String)
+  (param start Int)
+  (param end Int (= (. text length)))
+  (- end start)
+)
+
+(fn-expr _ chain Int
+  (param a Int (= 10))
+  (param b Int (= (+ a 1)))
+  (param c Int (= (+ a b)))
+  (+ a b c)
+)
+```
+
+```output
+4
+1
+2
+4
+42
+22
+```

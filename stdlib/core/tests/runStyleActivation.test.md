@@ -383,7 +383,7 @@ Exception: Unknown style property annotation "@glowing"; only "@inherited" is su
 ```
 
 ```output
-Exception: Unknown property annotation "@inherited"; only "@hot" is supported on eager tuple fields
+Exception: Unknown property annotation "@inherited"; only "@hot" and "@transient" are supported on eager tuple fields
 <no file:30>
       (prop + glow I64 @inherited (= 0))
       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

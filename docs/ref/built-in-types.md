@@ -215,6 +215,7 @@ prints as `[TypeInfo Shape]`, and a generic type with its arguments joined by `'
 | `is-tuple`, `is-struct` | Whether it is a tuple, or a struct. |
 | `read-only` | False for a class, a struct and a table column, whose values can be changed in place. |
 | `base` | The type it is built on. A type with none is an error: `No base type`. |
+| `cases`, `named(name)` | The values of a union whose cases hold nothing, and the one with a name, or `null`; see Unions and enums. |
 | `properties` | Its stored properties, base class first, as a `PropertyList`. |
 | `compare(other)` | How a value of this type relates to `other`, as a `TypeRelation`. |
 | `compare-unified(other)` | How it relates to the type both have in common. |

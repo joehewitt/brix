@@ -49,6 +49,7 @@ These core modules must be imported by name:
 | `/core/gc` | `Weak`: a reference that does not keep its object alive. |
 | `/core/animatable` | `Animatable`: the interface of values that motion can move between. |
 | `/core/list-cursor` | `ListCursor`: a position in a list that steps and wraps. |
+| `/core/keyed-list` | Immutable keyed-list helpers (`index-by-key`, `find-by-key`, `replace-by-key`, `update-by-key`, `insert-after-key`, `move-by-key`, `move-after-key`, `remove-by-key`). |
 | `/core/dom` | `Node`: a generic tree of content nodes. |
 | `/core/pattern-helpers` | Helpers for grammars that keep state while they match. |
 | `/core/intrinsics` | Low-level operations, such as counting leading zero bits. |
@@ -132,7 +133,7 @@ format is its own module.
 
 | Module | Holds |
 | --- | --- |
-| `/data/json` | `JSON`, `parse-json` and `to-json`. |
+| `/data/json` | `JSON`, `parse-json` and `to-json`, and records as JSON. |
 | `/data/jsonl` | JSON Lines. |
 | `/data/jsonrpc` | JSON-RPC requests and responses. |
 | `/data/csv` | A grammar for CSV files. |
@@ -146,6 +147,83 @@ format is its own module.
 | `/data/sqlite` | `SQLite` databases, statements and rows. |
 | `/data/diff` | Line diffs. |
 | `/data/fuzzy` | Fuzzy matching and edit distance. |
+
+`/data/json` writes and reads a value of any [Codable](types.md#codable) type, and lists, maps and
+optionals of them. `(call encode-json value)`{.brix} gives `JSON` and
+`(call decode-json Type json)`{.brix} gives the value, as `(as value JSON)`{.brix} and
+`(as json Type)`{.brix} do, and `to-json` and `parse-json` go to and from text:
+
+```brix
+(import /data/json)
+
+(main
+  (let shot (call Shot "s1" (:start-frame 12) (:move (call (. Move pan) (call Pan 30)))))
+  (print (call to-json (. shot move)))
+  (print (call to-json (call Shot "s2") (. JSONKeys snake)))
+  (let read (call parse-json Shot "{\"id\": \"s3\", \"start_frame\": 4}" (. JSONKeys snake)))
+  (print (. read start-frame))
+  (print (== (as (as shot JSON) Shot) shot))
+  (call try-read "{\"shots\": [{\"id\": \"a\"}, {\"id\": \"b\", \"start-frame\": \"late\"}]}")
+  (call try-read "{\"shots\": [{}]}")
+  (call try-read "{\"shots\": [{\"id\": \"a\", \"move\": {\"type\": \"spin\"}}]}")
+)
+
+(fn-do _ try-read _
+  (param text String)
+  (let reel (catch (call parse-json Reel text)))
+  (if (= (| (: failure Error)) reel)
+    (print (. failure message))
+  )
+)
+
+(type + Pan (is Tuple)
+  (implements Codable)
+  (prop + degrees Float)
+)
+
+(type + Move (is Union)
+  (implements Codable)
+  (variant hold)
+  (variant pan Pan)
+  (variant custom String)
+)
+
+(type + Shot (is Tuple)
+  (implements Codable)
+  (prop + id String)
+  (prop + start-frame Int (= 0))
+  (prop + move Move (= (. Move hold)))
+  (prop + note (? String))
+)
+
+(type + Reel (is Tuple)
+  (implements Codable)
+  (prop + shots (list Shot))
+)
+```
+
+```output
+{"type": "pan", "degrees": 30}
+{"id": "s2"}
+4
+true
+shots[1].start-frame: expected Int, found String
+shots[0].id: missing
+shots[0].move.type: expected one of hold, pan, custom, found "spin"
+```
+
+- **Keys** are the fields' names. `(. JSONKeys snake)`{.brix}, given last, makes them `start_frame`,
+  and `(. JSONKeys camel)`{.brix} `startFrame`. A map's own keys and the names of cases are never
+  changed.
+- **Left out.** A field that equals its default is not written, and neither is an optional that
+  holds nothing.
+- **Missing.** A key that is missing, or `null`, gives the field its default, and an optional
+  without one `null`. Any other is an error. Keys that name no field are ignored.
+- **Unions.** A union whose cases hold no values is the name of its case. Any other is an object
+  with the name under `type`, beside the fields of the record the case holds, or with any other
+  value under `value`. Such a record cannot have a field of its own written as `type`.
+- **Errors.** A `JSONError` says what was wrong and where, and holds them apart in `path` and
+  `reason`.
 
 ### regex
 
@@ -359,6 +437,50 @@ errors, and `/ai/mcp` serves tools over MCP. Each provider lists the models it o
 `/ai/openai/responses`, and `/ai/imaging` adds a toolkit that draws. `/ai/services` connects the
 default setup, gives each chat service a `brand` naming its provider, and finds any provider's model
 by ID or name with `ai-model` and `ai-model-named`.
+
+A tool's arguments can be a [Codable](types.md#codable) record. `ai-tool` makes a tool from the
+record's type and a function that takes one, and a toolkit that lists such tools needs no `run` of
+its own. `schema-for` gives the schema alone, and `ai-arguments` reads a call's arguments:
+
+```brix
+(import /ai/model)
+(import /data/json)
+
+(main
+  (let kit (call NoteToolkit))
+  (let request (call AIRequest "model" (call (of List AIMessage))))
+  (let sent (call (of Map String JSON) (entry "note_text" "Buy tea")))
+  (print (. (call (. kit run) request (call AIToolCallPart "p1" "c1" "add_note" sent)) output))
+)
+
+(type + NoteArguments (is Tuple)
+  (implements Codable)
+  (prop + note-text String)
+  (prop + is-pinned Bool (= false))
+)
+
+(type + NoteToolkit
+  (implements AIToolkit)
+  (fn-expr + tools (list AITool)
+    (list
+      (call ai-tool NoteArguments "add_note" "Adds a note."
+        (block
+          (:handler (=> (request arguments) (call AIToolkitResult (str "Added " (. arguments note-text)))))
+          (:descriptions (call (of Map String String) (entry "is-pinned" "Whether it stays on top")))
+        )
+      )
+    )
+  )
+  (fn-expr + context (? String)
+    (param request AIRequest)
+    null
+  )
+)
+```
+
+```output
+Added Buy tea
+```
 
 ## Embedding
 

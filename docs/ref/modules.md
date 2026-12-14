@@ -15,9 +15,10 @@ visibility, the values a file holds, the order in which files start, and how a p
   folder with neither is a missing module, so `(import /os)`{.brix} fails, while
   `(import /os/path)`{.brix} finds `os/path.bx`.
 - **Platform modules.** A file named with a platform after a dot, as in `input.macos.bx`, is part
-  of that platform's builds only. Importing it for another platform imports nothing. Any other
-  suffix is an error, except in a file family. Platforms lists the platforms and the families of
-  them.
+  of that platform's builds only. Importing it for another platform imports nothing. Importing a
+  file with any other suffix is an error, except in a file family. An entry file may have any
+  suffix, as in `harbor.movie.bx`, and is built for every platform when its suffix names none.
+  Platforms lists the platforms and the families of them.
 - **File families.** A file named after another beside it, then a dot and more name, as
   `box.scroll.bx` is beside `box.bx`, belongs to the file family of that file, its base.
   - **The name** after the base's may have several parts, and may end with a platform, as

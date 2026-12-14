@@ -3441,7 +3441,7 @@ Exception: Property annotation "@hot" requires an eager stored field on a tuple-
 ```
 
 ```output
-Exception: Unknown property annotation "@cold"; only "@hot" is supported on eager tuple fields
+Exception: Unknown property annotation "@cold"; only "@hot" and "@transient" are supported on eager tuple fields
 <no file:7>
       (prop + field I32 @cold)
       ^^^^^^^^^^^^^^^^^^^^^^^^

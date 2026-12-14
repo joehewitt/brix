@@ -5572,3 +5572,106 @@ matched
 ```output
 5
 ```
+
+### An optional chain receiver pin does not collide with tuple defaults from another module.
+
+```brix
+(import ./lib/update)
+
+(main
+  (let stage (? Stage) (call Stage))
+  (print (call (?. stage count) (call Update (:id "a")) 1))
+  (print (call (?. stage count) (call Update (:id "b")) 2))
+  (print (call (?. stage count) (call Update (:id "c")) 3))
+  (print (call (?. stage count) (call Update (:id "d")) 4))
+  (print (call (?. stage count) (call Update (:id "e")) 5))
+  (print (call (?. stage count) (call Update (:id "f")) 6))
+  (print (call (?. stage count) (call Update (:id "g")) 7))
+  (print (call (?. stage count) (call Update (:id "h")) 8))
+  (print (call (?. stage count) (call Update (:id "i")) 9))
+)
+
+(type _ Stage
+  (fn-expr + count Size
+    (param u Update)
+    (param tag Int)
+    (+ (. u a length) (. u b length) (. u c length) (. u d length) (. u e length) (. u f length) (. u g length) (. u h length) (. u i length) (. u j length) (as tag Size))
+  )
+)
+```
+
+```brix file=lib/update.bx
+(type + Update (is Tuple)
+  (prop + id String)
+  (prop + a (list String) (= (call (of List String))))
+  (prop + b (list String) (= (call (of List String))))
+  (prop + c (list String) (= (call (of List String))))
+  (prop + d (list String) (= (call (of List String))))
+  (prop + e (list String) (= (call (of List String))))
+  (prop + f (list String) (= (call (of List String))))
+  (prop + g (list String) (= (call (of List String))))
+  (prop + h (list String) (= (call (of List String))))
+  (prop + i (list String) (= (call (of List String))))
+  (prop + j (list String) (= (call (of List String))))
+)
+```
+
+```output
+1
+2
+3
+4
+5
+6
+7
+8
+9
+```
+
+### An optional chain receiver pin of the same type does not replace a tuple default from another module.
+
+```brix
+(import ./lib/labels)
+
+(main
+  (let label (? String) "outer")
+  (print (call (?. label describe) (call Labels (:id "a"))))
+  (print (call (?. label describe) (call Labels (:id "b"))))
+  (print (call (?. label describe) (call Labels (:id "c"))))
+  (print (call (?. label describe) (call Labels (:id "d"))))
+  (print (call (?. label describe) (call Labels (:id "e"))))
+)
+
+(extend _ String
+  (fn-expr + describe String
+    (param u Labels)
+    (str this ":" (. u s1) (. u s2) (. u s3) (. u s4) (. u s5) (. u s6) (. u s7) (. u s8) (. u s9) (. u s10) (. u s11) (. u s12))
+  )
+)
+```
+
+```brix file=lib/labels.bx
+(type + Labels (is Tuple)
+  (prop + id String)
+  (prop + s1 String (= "1"))
+  (prop + s2 String (= "2"))
+  (prop + s3 String (= "3"))
+  (prop + s4 String (= "4"))
+  (prop + s5 String (= "5"))
+  (prop + s6 String (= "6"))
+  (prop + s7 String (= "7"))
+  (prop + s8 String (= "8"))
+  (prop + s9 String (= "9"))
+  (prop + s10 String (= "0"))
+  (prop + s11 String (= "a"))
+  (prop + s12 String (= "b"))
+)
+```
+
+```output
+outer:1234567890ab
+outer:1234567890ab
+outer:1234567890ab
+outer:1234567890ab
+outer:1234567890ab
+```

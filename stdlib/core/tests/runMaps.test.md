@@ -1495,3 +1495,221 @@ negative
 half
 true
 ```
+
+### Structural equality compares maps by keys and values regardless of order or capacity.
+
+```brix
+(main
+  (let empty-a (call (of Map String Int)))
+  (let empty-b (call (of Map String Int)))
+  (print (== empty-a empty-b))
+  (print (!= empty-a empty-b))
+  (blank)
+  (let first (call (of Map String Int)))
+  (= ([] first "a") 1)
+  (= ([] first "b") 2)
+  (= ([] first "c") 3)
+  (let second (call (of Map String Int)))
+  (call (. second reserve) 64)
+  (= ([] second "c") 3)
+  (= ([] second "tmp") 99)
+  (-= ([] second "tmp"))
+  (= ([] second "a") 1)
+  (= ([] second "b") 2)
+  (print (== first second))
+  (print (!= first second))
+  (print (== empty-a first))
+  (print (!= empty-a first))
+  (blank)
+  (let diff-value (call (of Map String Int)))
+  (= ([] diff-value "a") 1)
+  (= ([] diff-value "b") 20)
+  (= ([] diff-value "c") 3)
+  (print (== first diff-value))
+  (print (!= first diff-value))
+  (blank)
+  (let diff-key (call (of Map String Int)))
+  (= ([] diff-key "a") 1)
+  (= ([] diff-key "b") 2)
+  (= ([] diff-key "d") 3)
+  (print (== first diff-key))
+  (print (!= first diff-key))
+  (blank)
+  (let shorter (call (of Map String Int)))
+  (= ([] shorter "a") 1)
+  (= ([] shorter "b") 2)
+  (print (== first shorter))
+  (print (!= first shorter))
+  (print (== shorter first))
+)
+```
+
+```output
+true
+false
+true
+false
+false
+true
+false
+true
+false
+true
+false
+true
+false
+```
+
+### Structural map equality works inside nested maps, lists, tuples, structs, optionals, and recursive unions.
+
+```brix
+(main
+  (let inner-a (call (of Map String Int) (block (:x 1) (:y 2))))
+  (let inner-b (call (of Map String Int) (block (:y 2) (:x 1))))
+  (let inner-c (call (of Map String Int) (block (:x 1) (:y 9))))
+  (let nested-a (call (of Map String (map String Int)) (block (:one inner-a))))
+  (let nested-b (call (of Map String (map String Int)) (block (:one inner-b))))
+  (let nested-c (call (of Map String (map String Int)) (block (:one inner-c))))
+  (print (== nested-a nested-b))
+  (print (!= nested-a nested-b))
+  (print (== nested-a nested-c))
+  (print (!= nested-a nested-c))
+  (blank)
+  (let list-map-a (call (of Map String (list Int)) (block (:nums (list 1 2 3)))))
+  (let list-map-b (call (of Map String (list Int)) (block (:nums (list 1 2 3)))))
+  (let list-map-c (call (of Map String (list Int)) (block (:nums (list 1 3 2)))))
+  (print (== list-map-a list-map-b))
+  (print (== list-map-a list-map-c))
+  (print (== (list inner-a) (list inner-b)))
+  (print (!= (list inner-a) (list inner-c)))
+  (blank)
+  (print (== (call MapPair "k" inner-a) (call MapPair "k" inner-b)))
+  (print (!= (call MapPair "k" inner-a) (call MapPair "k" inner-c)))
+  (print (== (call MapHolder inner-a) (call MapHolder inner-b)))
+  (print (!= (call MapHolder inner-a) (call MapHolder inner-c)))
+  (blank)
+  (let opt-a (? (map String Int)) inner-a)
+  (let opt-b (? (map String Int)) inner-b)
+  (let opt-none (? (map String Int)) null)
+  (print (== opt-a opt-b))
+  (print (== opt-a opt-none))
+  (print (== opt-none null))
+  (blank)
+  (let tree-a MapTreeValue (call (of Map String MapTreeValue) (block (:items (as (list (as 1 MapTreeValue) (as 2 MapTreeValue)) MapTreeValue)) (:tag (as "ok" MapTreeValue)))))
+  (let tree-b MapTreeValue (call (of Map String MapTreeValue) (block (:tag (as "ok" MapTreeValue)) (:items (as (list (as 1 MapTreeValue) (as 2 MapTreeValue)) MapTreeValue)))))
+  (let tree-c MapTreeValue (call (of Map String MapTreeValue) (block (:tag (as "no" MapTreeValue)) (:items (as (list (as 1 MapTreeValue) (as 2 MapTreeValue)) MapTreeValue)))))
+  (print (== tree-a tree-b))
+  (print (!= tree-a tree-c))
+)
+
+(type + MapPair (is Tuple)
+  (prop + label String)
+  (prop + values (map String Int))
+)
+
+(type + MapHolder (is Struct)
+  (prop + values (map String Int))
+)
+
+(type + MapTreeValue (is Union)
+  (variant Int)
+  (variant String)
+  (variant (list MapTreeValue))
+  (variant (map String MapTreeValue))
+)
+```
+
+```output
+true
+false
+false
+true
+true
+false
+true
+true
+true
+true
+true
+true
+true
+false
+true
+true
+true
+```
+
+### Map equality distinguishes absent keys from present optional nulls and compares across backings, custom types, and NaN.
+
+```brix
+(import /core/arena)
+(blank)
+
+(main
+  (let opt-a (call (of Map String (? Int))))
+  (= ([] opt-a "a") null)
+  (let opt-b (call (of Map String (? Int))))
+  (= ([] opt-b "a") null)
+  (let opt-c (call (of Map String (? Int))))
+  (= ([] opt-c "b") null)
+  (let opt-d (call (of Map String (? Int))))
+  (= ([] opt-d "a") 0)
+  (print (== opt-a opt-b))
+  (print (== opt-a opt-c))
+  (print (== opt-a opt-d))
+  (blank)
+  (let arena (call Arena))
+  (finally
+    (call (. arena release))
+  )
+  (let gc-map (call (of Map EqKey EqBox)))
+  (= ([] gc-map (call EqKey 1u32)) (call EqBox 10))
+  (= ([] gc-map (call EqKey 2u32)) (call EqBox 20))
+  (let arena-map (call (of Map EqKey EqBox) arena))
+  (= ([] arena-map (call EqKey 2u32)) (call EqBox 20))
+  (= ([] arena-map (call EqKey 1u32)) (call EqBox 10))
+  (print (== gc-map arena-map))
+  (print (== arena-map gc-map))
+  (= ([] arena-map (call EqKey 2u32)) (call EqBox 21))
+  (print (!= gc-map arena-map))
+  (blank)
+  (let nan-a (call (of Map String F64)))
+  (= ([] nan-a "x") (/ 0.0 0.0))
+  (let nan-b (call (of Map String F64)))
+  (= ([] nan-b "x") (/ 0.0 0.0))
+  (print (== nan-a nan-b))
+  (print (!= nan-a nan-b))
+)
+
+(type + EqKey (is Struct)
+  (implements Hashable)
+  (prop + id U32)
+  (fn-expr + (infix this == (param other EqKey)) Bool
+    (== id (. other id))
+  )
+  (fn-expr + hash Hash :get
+    0u32
+  )
+)
+
+(type + EqBox
+  (prop + value Int)
+  (fn-do + This _
+    (param value _)
+  )
+  (fn-expr + (infix this == (param other EqBox)) Bool
+    (== value (. other value))
+  )
+)
+```
+
+```output
+true
+false
+false
+true
+true
+true
+false
+true
+```

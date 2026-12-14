@@ -2091,8 +2091,8 @@
   )
   (fn-do _ check-annotations _
     (param property PropertyDecl)
-    ; `@hot` marks an eager stored field of a tuple-layout type that does not hold a delegate;
-    ; no other annotation is known outside a style.
+    ; `@hot` and `@transient` mark an eager stored field of a tuple-layout type that does not hold
+    ; a delegate; no other annotation is known outside a style.
     (let annotations (call (of RowRange Atom)))
     (match? ([] (. tree nodes) (. property syntax))
       (case (call .node-property-syntax row)
@@ -2115,7 +2115,7 @@
     (let tuple-layout (call intrinsic-is-tuple-like kind))
     (for (in offset (..< 0 (. annotations count)))
       (let annotation ([] (. tree atoms) (+ (. annotations start) offset)))
-      (if (== (. annotation text) "hot")
+      (if (or (== (. annotation text) "hot") (== (. annotation text) "transient"))
         (let eager (and (not (. property is-lazy)) (== (. property delegates count) 0)))
         (if (or (not tuple-layout) (not eager))
           (call report-annotation (. property syntax) annotation)
@@ -2132,10 +2132,9 @@
     (param syntax SyntaxId)
     (param annotation Atom)
     (let label (. annotation text))
-    (let message (str "Unknown property annotation \"@" label "\"; only \"@hot\" is supported on eager "))
-    (++= message "tuple fields")
-    (if (== label "hot")
-      (= message "Property annotation \"@hot\" requires an eager stored field on a tuple-layout type")
+    (let message (str "Unknown property annotation \"@" label "\"; only \"@hot\" and \"@transient\" are supported on eager tuple fields"))
+    (if (or (== label "hot") (== label "transient"))
+      (= message (str "Property annotation \"@" label "\" requires an eager stored field on a tuple-layout type"))
     )
     (call (. frame diagnose) syntax .stated (call (. program store-atom) message))
   )
