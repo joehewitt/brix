@@ -322,8 +322,10 @@
         (case (list JSON))
       )
     )
+    (let has-input-images false)
     (for (in value (?? listed (call (of List JSON))))
       (let id (call ai-image-id-text value))
+      (= has-input-images true)
       (if (not (has ids id))
         (+= sources (call input request id))
         (+= ids id)
@@ -343,11 +345,14 @@
         fixed-ratio
         (if-expr (!= explicit-shape null)
           explicit-shape
-          (if-expr recipe-ratio
-            recipe-ratio
-            (if-expr (> (. sources length) 0)
-              (. AIAspectRatio automatic)
-              (?? (call (?. defaults default-shape)) (. AIAspectRatio automatic))
+          (if-expr has-input-images
+            (. AIAspectRatio automatic)
+            (if-expr recipe-ratio
+              recipe-ratio
+              (if-expr (> (. sources length) 0)
+                (. AIAspectRatio automatic)
+                (?? (call (?. defaults default-shape)) (. AIAspectRatio automatic))
+              )
             )
           )
         )
@@ -946,7 +951,7 @@
     (= ([] properties "style_description") (call schema-string "New style look" true))
   )
   (if has-objects
-    (= ([] properties "object") (call schema-string "ID to revise/add variants; null for new subject" true))
+    (= ([] properties "object") (call schema-string "ID to revise/add; null for new" true))
     (= ([] properties "title") (call schema-string "2-5 word title (new only)" true))
   )
   (if has-sessions
@@ -1199,7 +1204,7 @@
 (fn-expr _ ai-image-tool-description _
   (param has-objects Bool (= false))
   (paragraph
-    (str "Make/edit images (show IDs only if asked). For variants of one subject, use count 1-" ai-image-full-limit "+directions" (if-expr has-objects "; repeat with same object for more" "") ". quick only if asked for rough/draft thumbnails. Default model/shape/quality; see image_models.")
+    (str "Make/edit images (IDs only if asked). Variants: count 1-" ai-image-full-limit "+directions" (if-expr has-objects "; same object for more" "") ". quick: rough drafts only. See image_models.")
   )
 )
 
@@ -1209,11 +1214,11 @@
       (:reply (call ai-reply-schema))
       (:prompt (call schema-string "Prompt or edits"))
       (:images (call schema-string-array "Reference/edit IDs"))
-      (:count (call schema-int (str "1-" ai-image-full-limit " full renders on one canvas (1-" ai-image-quick-limit " if quick)")))
-      (:quick (call schema-bool "Sliced draft sheet (only if asked for rough drafts)"))
-      (:directions (call schema-string-array "One note per variant (match count)"))
+      (:count (call schema-int (str "1-" ai-image-full-limit " renders (1-" ai-image-quick-limit " if quick)")))
+      (:quick (call schema-bool "Draft sheet (rough drafts only)"))
+      (:directions (call schema-string-array "Note per variant (match count)"))
       (:model (call schema-string (str ai-image-default " or service:model") true))
-      (:shape (call schema-enum ai-image-shapes))
+      (:shape (call schema-enum ai-image-shapes "Omit or auto when editing to preserve input framing/aspect ratio; landscape/portrait/square only to create or reframe"))
       (:background (call schema-enum ai-image-backgrounds "transparent for alpha"))
       (:width (call schema-int null true))
       (:height (call schema-int null true))
