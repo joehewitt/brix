@@ -1,4 +1,5 @@
 (import ./box)
+(import ./events)
 (import ./position)
 (import ./primitives)
 (export ./process-view)
@@ -72,6 +73,7 @@
   (prop + last-output String)
   (prop + sampling ImageSampling (= (. ImageSampling smooth)))
   (prop + is-proxy-painted Bool)
+  (prop + view-focus-mode (? FocusMode) (= null))
   (event + app-message SwapAppMessage)
   (event + output SwapOutput)
   (event + swapped SwapSettled)
@@ -85,7 +87,7 @@
   (prop _ next-generation U64)
   (prop _ is-mounted Bool)
   (prop _ is-closed Bool)
-  (depends sync-view-options sampling is-proxy-painted)
+  (depends sync-view-options sampling is-proxy-painted view-focus-mode)
   (fn-expr + hit-contains Bool
     (param point Point)
     (and is-effectively-enabled (call (. super hit-contains) point))
@@ -227,6 +229,9 @@
     (= (. view bottom) (call (. PositionOffset coord) 0))
     (= (. view sampling) sampling)
     (= (. view is-proxy-painted) is-proxy-painted)
+    (if view-focus-mode
+      (= (. view focus-mode) view-focus-mode)
+    )
     (let slot (call SwapSlot gen executable view owned))
     (= staging slot)
     (= staging-generation gen)
@@ -374,11 +379,17 @@
     (if cur
       (= (. (. cur view) sampling) sampling)
       (= (. (. cur view) is-proxy-painted) is-proxy-painted)
+      (if view-focus-mode
+        (= (. (. cur view) focus-mode) view-focus-mode)
+      )
     )
     (let stg staging)
     (if stg
       (= (. (. stg view) sampling) sampling)
       (= (. (. stg view) is-proxy-painted) is-proxy-painted)
+      (if view-focus-mode
+        (= (. (. stg view) focus-mode) view-focus-mode)
+      )
     )
   )
   (fn-do _ detach-and-close _
