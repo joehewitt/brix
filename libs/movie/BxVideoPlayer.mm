@@ -39,6 +39,7 @@ static const int64_t kBxScrubToleranceNanos = 80000000;
 static const int64_t kBxSeekSlackNanos = 50000000;
 static const int64_t kBxSeekStallNanos = 120000000;
 static const int64_t kBxChaseWaitNanos = 20000000;
+static const int64_t kBxFrameSlackFlicks = 1411200;
 static const size_t kBxQueueLimit = 8;
 static const size_t kBxShownRing = 8;
 static const double kBxLoopSpanSeconds = 1800;
@@ -1055,6 +1056,22 @@ extern "C" bool
 brixVideoPlayerIsSeeking(void* ptr) {
     BxVideoPlayer* player = getPlayer(ptr);
     return player && player->seekTarget.load() >= 0;
+}
+
+extern "C" bool
+brixVideoPlayerHasCurrentFrame(void* ptr) {
+    BxVideoPlayer* player = getPlayer(ptr);
+    if (!player || player->seekTarget.load() >= 0 || player->asset->video.empty()) {
+        return false;
+    }
+    int64_t position = brixVideoPlayerGetPosition(ptr);
+    const BxMediaVideoTrack& track = player->asset->video.front();
+    std::lock_guard<std::mutex> guard(player->frames);
+    const BxVideoFrame& newest = player->queue.empty() ? player->current : player->queue.back();
+    if (!newest.buffer) {
+        return false;
+    }
+    return bxMediaFrameIndexAt(track, newest.time + kBxFrameSlackFlicks) == bxMediaFrameIndexAt(track, position + kBxFrameSlackFlicks);
 }
 
 extern "C" int64_t

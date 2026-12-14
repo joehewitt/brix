@@ -47,6 +47,7 @@ extern "C" BRIX_WITHOUT_GC int32_t brixVideoPlayerGetStatus(void* player);
 extern "C" const char* brixVideoPlayerGetError(void* player);
 extern "C" BRIX_WITHOUT_GC int64_t brixVideoPlayerGetPosition(void* player);
 extern "C" BRIX_WITHOUT_GC bool brixVideoPlayerIsSeeking(void* player);
+extern "C" BRIX_WITHOUT_GC bool brixVideoPlayerHasCurrentFrame(void* player);
 extern "C" BRIX_WITHOUT_GC int64_t brixVideoPlayerGetSeekNanos(void* player);
 
 extern "C" BRIX_WITHOUT_GC uint64_t brixVideoPlayerTakeFrame(void* player, int64_t targetNanos);

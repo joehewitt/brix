@@ -1,11 +1,11 @@
 (import ./model)
-(import /data/json)
 (import /graphics/shader)
 (import /graphics/shader-declarations)
 (import /math)
 (blank)
 
 (type + MovieGrade (is Tuple)
+  (implements Codable)
   (prop + exposure Float (= 0.0))
   (prop + contrast Float (= 0.0))
   (prop + saturation Float (= 0.0))
@@ -201,33 +201,6 @@
     (+= out f)
   )
   (return out)
-)
-
-(fn-do + movie-grade-to-json (map String JSON)
-  (param grade MovieGrade)
-  (return
-    (call (of Map String JSON)
-      (block
-        (:exposure (. grade exposure))
-        (:contrast (. grade contrast))
-        (:saturation (. grade saturation))
-        (:temperature (. grade temperature))
-        (entry "filmLook" (. grade film-look))
-      )
-    )
-  )
-)
-
-(fn-do + parse-movie-grade MovieGrade
-  (param val (? JSON))
-  (let obj (call json-object val))
-  (return-if (call MovieGrade) (if (not obj)))
-  (let exp (as (?? (call json-number ([] obj "exposure")) 0.0) Float))
-  (let con (as (?? (call json-number ([] obj "contrast")) 0.0) Float))
-  (let sat (as (?? (call json-number ([] obj "saturation")) 0.0) Float))
-  (let temp (as (?? (call json-number ([] obj "temperature")) 0.0) Float))
-  (let look (?? (call json-string ([] obj "filmLook")) (call json-string ([] obj "film-look")) ""))
-  (return (call MovieGrade exp con sat temp look))
 )
 
 (fn-expr + movie-grade-look-names (list String)

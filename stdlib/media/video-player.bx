@@ -34,6 +34,7 @@
   (prop + volume F64 (= 1))
   (prop + is-muted Bool)
   (prop + is-seeking Bool)
+  (prop + has-current-frame Bool)
   (prop + is-full-screen Bool)
   (prop + error (? MediaError))
   (prop + frame-signal U64)
@@ -107,6 +108,7 @@
     (let last (call max 0i64 (- (as duration I64) 1)))
     (= position (as (call min (call max 0i64 (as time I64)) last) Flicks))
     (= is-seeking true)
+    (= has-current-frame false)
     (call C:brixVideoPlayerSeek engine (as position I64) exact)
   )
   (fn-do + step _
@@ -129,6 +131,7 @@
     (blank)
     (= position (as (call C:brixVideoPlayerGetPosition engine) Flicks))
     (= is-seeking (call C:brixVideoPlayerIsSeeking engine))
+    (= has-current-frame (call C:brixVideoPlayerHasCurrentFrame engine))
   )
   (fn-do + take-frame U64
     (param target Nanoseconds)
@@ -190,6 +193,7 @@
     (= shown-frame null)
     (= shown-time null)
     (= is-seeking false)
+    (= has-current-frame false)
     (+= engine-revision 1)
     (if (or (== status (. VideoPlayerStatus playing)) (== status (. VideoPlayerStatus paused)) (== status (. VideoPlayerStatus loading)))
       (= status (. VideoPlayerStatus idle))
