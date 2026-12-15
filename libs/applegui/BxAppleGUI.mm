@@ -12767,40 +12767,6 @@ guiTextInputTextOrigin(BxGuiTextInputHost* input) {
         }
         return NSMakePoint(NSMinX(title) + 2.0, top + input.textTopInset + input.baselineOffset);
     }
-    NSText* editor = [control currentEditor];
-    if ([editor isKindOfClass:[NSTextView class]]) {
-        NSTextView* textView = static_cast<NSTextView*>(editor);
-        NSLayoutManager* layoutManager = [textView layoutManager];
-        NSTextContainer* container = [textView textContainer];
-        [layoutManager ensureLayoutForTextContainer:container];
-        NSPoint origin = [textView textContainerOrigin];
-        NSPoint point;
-        if ([layoutManager numberOfGlyphs] > 0) {
-            NSRect fragment = [layoutManager lineFragmentRectForGlyphAtIndex:0 effectiveRange:nullptr];
-            NSPoint location = [layoutManager locationForGlyphAtIndex:0];
-            point = NSMakePoint(
-                origin.x + fragment.origin.x + location.x,
-                origin.y + fragment.origin.y + location.y
-            );
-        } else {
-            NSRect fragment = [layoutManager extraLineFragmentRect];
-            point = NSMakePoint(
-                origin.x + fragment.origin.x + [container lineFragmentPadding],
-                origin.y + fragment.origin.y + [layoutManager defaultBaselineOffsetForFont:font]
-            );
-        }
-        NSView* holder = [textView superview];
-        if ([holder isKindOfClass:[NSClipView class]]) {
-            NSPoint scrolled = [holder bounds].origin;
-            point.x += scrolled.x;
-            point.y += scrolled.y;
-        }
-        NSPoint converted = [control convertPoint:point fromView:textView];
-        if (![control isFlipped]) {
-            converted.y = NSHeight(bounds) - converted.y;
-        }
-        return converted;
-    }
     NSRect title = [[control cell] titleRectForBounds:bounds];
     CGFloat top = [control isFlipped] ? NSMinY(title) : NSHeight(bounds) - NSMaxY(title);
     return NSMakePoint(NSMinX(title) + 2.0, top + input.textTopInset + [font ascender]);
