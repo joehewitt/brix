@@ -339,14 +339,34 @@
   (fn-do + assign-placed _
     (param slot SlotId)
     (param made TypeId)
-    ; Gives the local declared for a markup element's name the element's object, in the function
-    ; that declares it.
+    (param element SyntaxId (= 0))
+    (do
+      (inline (call record-placed slot made element))
+    )
+  )
+  (fn-do + record-placed Checker
+    (param slot SlotId)
+    (param made TypeId)
+    (param element SyntaxId)
+    (let previous (call (. frame declared-of) slot))
+    (let owner this)
     (if (and outer (call (. frame is-captured) slot))
-      (call (. outer assign-placed) slot made)
+      (= owner (call (. outer record-placed) slot made element))
       (else
         (call (. frame assign) slot made)
+        (if (and (!= element 0) (not placed-recording))
+          (call check-foreseen slot made element)
+        )
       )
     )
+    (if placed-recording
+      (+= placed-owners owner)
+      (+= placed-slots slot)
+      (+= placed-types made)
+      (+= placed-previous previous)
+      (+= placed-elements element)
+    )
+    (return owner)
   )
   (fn-do _ store-event Bool
     (param rhs SyntaxId)

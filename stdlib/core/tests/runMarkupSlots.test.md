@@ -6394,3 +6394,319 @@ W,y
 
 holder-kept
 ```
+
+### A slot mounted earlier cannot read a named element from a slot mounted later, even when written below it.
+
+```brix compile-error
+(main
+  (<> Base (id: base)
+    (<> Field (id: entry))
+    (<> Picker (id: pick) (slot: accessory)
+      (= field entry)
+    )
+  )
+  (print (str "picker field " (!= (. pick field) null)))
+)
+
+(type + Field (is MarkupNode)
+  (prop + n _ (= 1))
+)
+
+(type + Picker (is MarkupNode)
+  (prop + field (? Field) (= null))
+)
+
+(type + Base (is MarkupNode)
+  (content
+    (<> MarkupNode
+      (+<> MarkupNode (id: accessory))
+    )
+    (<> MarkupNode
+      (+<> MarkupNode)
+    )
+  )
+)
+```
+
+```output
+Exception: Named markup element "entry" is read before its markup constructs it
+<no file:6>
+          (= field entry)
+                   ^^^^^
+```
+
+### A subclass's content filling an earlier-mounted slot cannot read a named element from a later-mounted slot, tracked or not.
+
+```brix compile-error
+(main
+  (<> Sub (id: sub))
+)
+
+(type + Field (is MarkupNode)
+  (prop + n _ (= 1))
+)
+
+(type + Picker (is MarkupNode)
+  (prop + field (? Field) (= null))
+)
+
+(type + Base (is MarkupNode)
+  (content
+    (<> MarkupNode
+      (+<> MarkupNode (id: accessory))
+    )
+    (<> MarkupNode
+      (+<> MarkupNode)
+    )
+  )
+)
+
+(type + Sub (is Base)
+  (content
+    (<> This
+      (<> Field (id: entry))
+      (<> Picker (id: pick) (slot: accessory)
+        (= field #entry)
+      )
+    )
+  )
+)
+```
+
+```output
+Exception: Named markup element "entry" is read before its markup constructs it
+<no file:30>
+            (= field #entry)
+                     ^^^^^^
+```
+
+### A slot mounted later reads a named element from a slot mounted unconditionally before it, even when written above it.
+
+```brix
+(main
+  (<> Base (id: base)
+    (<> Field (id: entry)
+      (= picker pick)
+    )
+    (<> Picker (id: pick) (slot: accessory))
+  )
+  (print (str "entry picker " (!= (. entry picker) null)))
+)
+
+(type + Field (is MarkupNode)
+  (prop + picker (? Picker) (= null))
+)
+
+(type + Picker (is MarkupNode)
+  (prop + n _ (= 1))
+)
+
+(type + Base (is MarkupNode)
+  (content
+    (<> MarkupNode
+      (+<> MarkupNode (id: accessory))
+    )
+    (<> MarkupNode
+      (+<> MarkupNode)
+    )
+  )
+)
+```
+
+```output
+entry picker true
+```
+
+### A slot cannot read a named element from a slot whose outlet is conditional.
+
+```brix compile-error
+(main
+  (<> Base (id: base)
+    (<> Field (id: entry))
+    (<> Picker (id: pick) (slot: accessory)
+      (= field entry)
+    )
+  )
+)
+
+(type + Field (is MarkupNode)
+  (prop + n _ (= 1))
+)
+
+(type + Picker (is MarkupNode)
+  (prop + field (? Field) (= null))
+)
+
+(type + Base (is MarkupNode)
+  (prop + show _ (= false))
+  (content
+    (if #show
+      (+<> MarkupNode)
+    )
+    (+<> MarkupNode (id: accessory))
+  )
+)
+```
+
+```output
+Exception: Named markup element "entry" is read before its markup constructs it
+<no file:6>
+          (= field entry)
+                   ^^^^^
+```
+
+### Forwarded slots follow the inner component's mount order.
+
+```brix compile-error
+(main
+  (<> Outer
+    (<> Field (id: entry) (slot: first))
+    (<> Picker (slot: second)
+      (= field entry)
+    )
+  )
+)
+
+(type + Field (is MarkupNode)
+  (prop + n _ (= 1))
+)
+
+(type + Picker (is MarkupNode)
+  (prop + field (? Field) (= null))
+)
+
+(type + Inner (is MarkupNode)
+  (content
+    (+<> MarkupNode (id: second))
+    (+<> MarkupNode (id: first))
+  )
+)
+
+(type + Outer (is MarkupNode)
+  (content
+    (<> Inner
+      (<+ first)
+      (<+ second)
+    )
+  )
+)
+```
+
+```output
+Exception: Named markup element "entry" is read before its markup constructs it
+<no file:6>
+          (= field entry)
+                   ^^^^^
+```
+
+### A closure in an earlier-mounted slot reads a named element from a later-mounted slot when it runs.
+
+```brix
+(main
+  (<> Base (id: base)
+    (<> Field (id: entry) (= n 10))
+    (<> Picker (id: pick) (slot: accessory)
+      (= run (=> () :do (print (str "main " (. entry n)))))
+    )
+  )
+  (call (!! (. pick run)))
+  (<> Sub (id: sub))
+  (call (. sub go))
+)
+
+(type + Doer (is (fn-type Void)))
+
+(type + Field (is MarkupNode)
+  (prop + n _ (= 1))
+)
+
+(type + Picker (is MarkupNode)
+  (prop + run (? Doer) (= null))
+)
+
+(type + Base (is MarkupNode)
+  (content
+    (<> MarkupNode
+      (+<> MarkupNode (id: accessory))
+    )
+    (<> MarkupNode
+      (+<> MarkupNode)
+    )
+  )
+)
+
+(type + Sub (is Base)
+  (content
+    (<> This
+      (<> Field (id: entry) (= n 20))
+      (<> Picker (id: pick) (slot: accessory)
+        (= run (=> () :do (print (str "sub " (. entry n)))))
+      )
+    )
+  )
+  (fn-do + go _
+    (call (!! (. pick run)))
+  )
+)
+```
+
+```output
+main 10
+sub 20
+```
+
+### A closure in an earlier-mounted slot panics if invoked before a later-mounted slot constructs its element.
+
+```brix crash
+(main
+  (<> Base (id: base)
+    (<> Field (id: entry) (= n 10))
+    (<> Picker (id: pick) (slot: accessory)
+      (= run (=> () :do (print (str "early " (. entry n)))))
+    )
+  )
+)
+
+(type + Doer (is (fn-type Void)))
+
+(type + Field (is MarkupNode)
+  (prop + n _ (= 1))
+)
+
+(type + Picker (is MarkupNode)
+  (prop + run (? Doer) (= null))
+)
+
+(type + Base (is MarkupNode)
+  (content
+    (<> MarkupNode
+      (+<> Picker (id: accessory))
+    )
+    (do
+      (let f (. accessory run))
+      (if f
+        (call f)
+      )
+    )
+    (<> MarkupNode
+      (+<> MarkupNode)
+    )
+  )
+)
+```
+
+```stderr
+Unhandled panic: Named markup element "entry" is read before its markup constructs it
+<no file:6>
+
+Task 1
+
+Stack trace:
+  0  __source__:run no file:6:49
+  1  __source__:runCasting no file:6:7
+  2  __source__:content no file:29:9
+  3  __source__:Base:Base no file:21:1
+  4  __source__:main no file:3:3
+  5  __source__:init.__source__ no file
+  6  __source__:brix.main no file
+```

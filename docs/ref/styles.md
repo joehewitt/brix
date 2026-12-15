@@ -695,6 +695,15 @@ after plain normal
   Generated content can be inside a state, so it comes and goes with it, and building an element
   the rule reaches raises only an error that the content's own markup can raise. The content a rule
   generates does not take generated content from that rule again.
+- **A component whose markup makes it again**, directly or through other classes, as a tree's node
+  makes its child nodes, brings the nested rules of its rules into view at each level. Beneath such
+  a component each of those rules applies once, not once for each level around it: content three
+  levels deep generates a rule's content once, and takes the values of the rule around it from the
+  nearest level. A rule nested in a state applies while the state holds on any of the levels around
+  the content, so opening the outermost level reaches every level beneath it. Elements written
+  nested in one another, as `(<> Card (• framed) (<> Card (• framed) …))` is, keep a copy of a
+  nested rule for each, so a nested rule that generates content generates it twice in what both
+  hold.
 
 ## Rules on any class
 

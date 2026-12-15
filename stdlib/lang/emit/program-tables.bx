@@ -7606,7 +7606,8 @@
   (fn-do _ declare-scope-cells _
     ; A function for each row of `scope-cells` made where it is bound, which evaluates the state of
     ; its `when` again in the live action it runs in and gives the cell it is given whether it holds,
-    ; in the module of the `when`, with what the action that runs it keeps laid out. It may panic, as
+    ; in the module of the `when`, with what the action that runs it keeps laid out, which for a
+    ; cell that joins cells includes the cells it joins. It may panic, as
     ; noting a read may. A cell an instance is given, keeps or reads has none, nor has one found on
     ; the way to a slot outlet, which no instance makes, nor one an edit retired (`is-retired`). The
     ; rows are declared in the order `cell-order` gives them.
@@ -7638,6 +7639,10 @@
       (+= held (. row owner))
       (+= children managed-layout)
       (+= held cell)
+      (for (in _ (call joined-sources index))
+        (+= children managed-layout)
+        (+= held cell)
+      )
       (= ([] cell-layouts index) (call (. layouts environment) children held (str "style-scope-state." number)))
     )
   )
@@ -7645,7 +7650,8 @@
     (param row U32)
     (param other U32)
     ; Orders two rows of `scope-cells` made at a site of an instance: by the place of their `when` in
-    ; source order, then by the stable key of the instance, by the site, and by where each is made.
+    ; source order, then by the stable key of the instance, by the site, by where each is made, and
+    ; by the cells each joins (`joined-order`).
     (case? (!= placed (. Comparison equal))
       placed
     )
@@ -7658,8 +7664,11 @@
     (case? (!= (. made module) (. given module))
       (call ordered (. made module) (. given module))
     )
-    (default
+    (case? (!= (. made site) (. given site))
       (call ordered (. made site) (. given site))
+    )
+    (default
+      (call joined-order row other)
     )
     (where
       (lazy cell ([] (. facts scope-cells) row))
@@ -7668,6 +7677,72 @@
       (lazy made ([] (. instances state-keys) (. cell key)))
       (lazy given ([] (. instances state-keys) (. against key)))
     )
+  )
+  (fn-do + joined-sources (list U32)
+    (param index U32)
+    (let row ([] (. facts scope-cells) index))
+    (let cells (list U32))
+    (if (!= (. row either) (. U32 max))
+      (call (. facts link-cells) (. row either) cells)
+      (call (. facts link-cells) (. row or-else) cells)
+    )
+    (return cells)
+  )
+  (fn-do _ joined-order Comparison
+    (param row U32)
+    (param other U32)
+    (let cells (call joined-sources row))
+    (let against (call joined-sources other))
+    (if (!= (. cells length) (. against length))
+      (return (call ordered (as (. cells length) U64) (as (. against length) U64)))
+    )
+    (let split (call (. facts link-count) (. ([] (. facts scope-cells) row) either)))
+    (let other-split (call (. facts link-count) (. ([] (. facts scope-cells) other) either)))
+    (if (!= split other-split)
+      (return (call ordered split other-split))
+    )
+    (for (in position (..< 0 (. cells length)))
+      (let order (call source-order ([] cells position) ([] against position)))
+      (if (!= order (. Comparison equal))
+        (return order)
+      )
+    )
+    (return (. Comparison equal))
+  )
+  (fn-do _ source-order Comparison
+    (param row U32)
+    (param other U32)
+    (let cell ([] (. facts scope-cells) row))
+    (let against ([] (. facts scope-cells) other))
+    (if (!= (. cell argument) (. against argument))
+      (return (call ordered (. cell argument) (. against argument)))
+    )
+    (if (!= (. cell kept) (. against kept))
+      (return (call ordered (. cell kept) (. against kept)))
+    )
+    (if (!= (. cell read) (. against read))
+      (return (if-expr (. cell read) (. Comparison greater) (. Comparison lesser)))
+    )
+    (if (!= (. cell site) (. against site))
+      (return (call ordered (. cell site) (. against site)))
+    )
+    (let known (< (as (. cell key) Size) (. instances state-keys length)))
+    (let other-known (< (as (. against key) Size) (. instances state-keys length)))
+    (if (or (not known) (not other-known))
+      (return (call ordered (if-expr known 0 1) (if-expr other-known 0 1)))
+    )
+    (let made ([] (. instances state-keys) (. cell key)))
+    (let given ([] (. instances state-keys) (. against key)))
+    (if (!= (. made module) (. given module))
+      (return (call ordered (. made module) (. given module)))
+    )
+    (if (!= (. made site) (. given site))
+      (return (call ordered (. made site) (. given site)))
+    )
+    (if (!= (. made when) (. given when))
+      (return (call ordered (. made when) (. given when)))
+    )
+    (return (call place-order (. cell module) (. cell when) (. against module) (. against when)))
   )
   (fn-do _ declare-kept-cells _
     (let instance-count (. instances length))

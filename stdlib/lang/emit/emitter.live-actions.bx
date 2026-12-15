@@ -269,16 +269,25 @@
     (param index U32)
     (param subject Operand)
     ; Binds a state cell `make-cells` made to an object, read as of the cell's `owner`: the cell is
-    ; given its value once in a live action of its own to gather what it reads (`set-cell`), and a
-    ; live action with those trackers runs the cell's function (`emit-scope-cell`) with what it
-    ; keeps: the object and the cell. The object owns that action (`attach-action`), since the
-    ; trackers hold it only weakly.
+    ; given its value once in a live action of its own to gather what it reads (`set-cell`, or
+    ; `set-joined` for one that joins cells), and a live action with those trackers runs the cell's
+    ; function (`emit-scope-cell`) with what it keeps: the object, the cell and the cells it joins.
+    ; The object owns that action (`attach-action`), since the trackers hold it only weakly.
     (let held ([] (. facts scope-cells) index))
     (let own-unit unit)
     (= unit (= (. unit source-module) (. held module)))
     (let site (. held when))
     (let local (call cell-local index))
-    (if (== local no-local)
+    (let missing (== local no-local))
+    (let sources (list LocalId))
+    (for (in source (call (. tables joined-sources) index))
+      (let found (call cell-local source))
+      (if (== found no-local)
+        (= missing true)
+      )
+      (+= sources found)
+    )
+    (if missing
       (call refuse .refused-statement site)
       (= unit own-unit)
       (return)
@@ -286,7 +295,16 @@
     (let code ([] (. tables cell-functions) index))
     (let trackers (call open-trackers site))
     (+= live-actions (call LiveTrackers trackers trackers))
-    (call set-cell held subject (. held owner) (call load-local local site))
+    (if (== (. held either) (. U32 max))
+      (call set-cell held subject (. held owner) (call load-local local site))
+      (else
+        (let loaded (list Operand))
+        (for (in source sources)
+          (+= loaded (call load-local source site))
+        )
+        (call set-joined held loaded (call load-local local site))
+      )
+    )
     (call (. live-actions pop))
     (let layout ([] (. tables cell-layouts) index))
     (let size (. ([] (. tables layouts rows) layout) size))
@@ -305,6 +323,17 @@
         (arg site)
       )
     )
+    (for (in position (..< 0 (. sources length)))
+      (call store
+        (block
+          (arg (call load-local kept site))
+          (arg (. (call (. tables layouts field) layout (+ (as position U32) 2)) offset))
+          (arg (call load-local ([] sources position) site))
+          (arg true)
+          (arg site)
+        )
+      )
+    )
     (let action
       (call make-action
         (block
@@ -317,6 +346,52 @@
     )
     (call attach-action subject (. action operand) site)
     (= unit own-unit)
+  )
+  (fn-do _ set-joined _
+    (param held ScopeCell)
+    (param sources (list Operand))
+    (param target Operand)
+    (let site (. held when))
+    (let either-whens (call link-whens (. held either)))
+    (let or-else-whens (call link-whens (. held or-else)))
+    (let either-cells (list Operand))
+    (let or-else-cells (list Operand))
+    (for (in position (..< 0 (. sources length)))
+      (if (< position (. either-whens length))
+        (+= either-cells ([] sources position))
+        (else
+          (+= or-else-cells ([] sources position))
+        )
+      )
+    )
+    (let holds (call (. ir add-local) (call layout-of (. types bool-type) site)))
+    (let other (call (. ir reserve-block)))
+    (let done (call (. ir reserve-block)))
+    (call store-local holds (call gate-conditions either-whens target (. held owner) either-cells false) site)
+    (call branch (call load-local holds site) done other)
+    (call (. ir start-block) other)
+    (call store-local holds (call gate-conditions or-else-whens target (. held owner) or-else-cells false) site)
+    (call jump done)
+    (call (. ir start-block) done)
+    (let cell (call (. tables cell-type)))
+    (let found (call property-of cell (call (. program store-atom) "is-on")))
+    (if (not found)
+      (call refuse .refused-statement site)
+      (return)
+    )
+    (let field (call held-field site cell found))
+    (call put-property target field ([] (. types properties) found) (call load-local holds site) site)
+  )
+  (fn-do _ link-whens (list StyleWhen)
+    (param link U32)
+    (let cells (list U32))
+    (call (. facts link-cells) link cells)
+    (let whens (list StyleWhen))
+    (for (in cell cells)
+      (let held ([] (. facts scope-cells) cell))
+      (+= whens (call StyleWhen (. held module) (. held when) cell))
+    )
+    (return whens)
   )
   (fn-do _ set-cell _
     (param held ScopeCell)
@@ -1964,8 +2039,9 @@
   )
   (fn-do + emit-scope-cell _
     ; The function the action that keeps a state cell runs, given what it keeps: whether the state
-    ; of its `when` holds on the object is evaluated again, with the trackers of the action that
-    ; runs it noting what it reads, and the cell is given it (`set-cell`).
+    ; of its `when` holds on the object, or for a cell that joins cells whether they hold, is
+    ; evaluated again, with the trackers of the action that runs it noting what it reads, and the
+    ; cell is given it (`set-cell`, `set-joined`).
     (let held ([] (. facts scope-cells) (. function place)))
     (let layout ([] (. tables cell-layouts) (. function place)))
     (let live (. instances live))
@@ -1981,12 +2057,21 @@
     (let kept (call make-operand .operand-argument 0))
     (let subject (call load kept (. (call (. tables layouts field) layout 0) offset) managed-layout site))
     (let cell (call load kept (. (call (. tables layouts field) layout 1) offset) managed-layout site))
+    (let sources (list Operand))
+    (for (in position (..< 0 (. (call (. tables joined-sources) (. function place)) length)))
+      (+= sources (call load kept (. (call (. tables layouts field) layout (+ (as position U32) 2)) offset) managed-layout site))
+    )
     (let previous (call (. ir add-local) managed-layout))
     (call store-local previous (. (call call-instance (. live previous) site (. pending length)) operand) site)
     (let next (call (. ir add-local) managed-layout))
     (call store-local next (. (call call-instance (. live next) site (. pending length)) operand) site)
     (+= live-actions (call LiveTrackers previous next))
-    (call set-cell held subject (. held owner) cell)
+    (if (== (. held either) (. U32 max))
+      (call set-cell held subject (. held owner) cell)
+      (else
+        (call set-joined held sources cell)
+      )
+    )
     (call (. live-actions pop))
     (call return-value (call make-operand .operand-void 0) site)
   )

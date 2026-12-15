@@ -133,7 +133,11 @@ rows belong to the body around the element, so the names given there do too, whi
   where its row runs instead, after the elements made where the body starts. Those elements, the
   rows above it, and the arms of an `if` or `match` or the body of a `for` written above it are
   built before it, so reading its name there is `Named markup element "t" is read before its
-  markup constructs it`; a function written there reads it when it runs.
+  markup constructs it`; a function written there reads it when it runs. Each slot is built where
+  its outlet stands in the component's `content`, in the component's order, and its rows are built
+  in order, so a row cannot read a name built later in the same slot, in a slot mounted after it, or
+  in a conditional or repeated slot; a function written there reads it when it runs, and panics if
+  it runs before the element is made.
 - **Elsewhere**, the element is made where its row runs. A statement above the element that reads
   the name makes the element there, once. A function written above the element, or as one of its
   own attributes, reads the name when it runs, and panics if it runs before the element is made;

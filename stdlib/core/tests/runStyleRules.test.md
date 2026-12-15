@@ -5710,3 +5710,278 @@ node TextStyle.ink layer=2 order=0 kind=static bits=70
 node TextStyle.ink layer=2 order=1 kind=static bits=80
 node TextStyle seg=owned gen=1 mask=1 ink=80
 ```
+
+### A component whose markup makes it again takes each rule its rules bring into view once at every level: the nearest level's values, generated content once, and a rule in a "when" while the state holds on any level around it.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> BatchDemo (id: demo)
+    (<> Nest (id: top)
+      (= depth 2)
+      (= open-depth 1)
+    )
+  )
+  (blank)
+  (call (. demo markup-batch-queue checkpoint))
+  (print "middle open")
+  (call show top 1)
+  (blank)
+  (= (. top open-depth) -1)
+  (= (. top is-open) true)
+  (call (. demo markup-batch-queue checkpoint))
+  (print "top open")
+  (call show top 1)
+  (blank)
+  (= (. top is-open) false)
+  (call (. demo markup-batch-queue checkpoint))
+  (print "closed")
+  (call show top 1)
+  (blank)
+  (= (. top open-depth) 0)
+  (call (. demo markup-batch-queue checkpoint))
+  (print "bottom open")
+  (call show top 1)
+)
+
+(fn-do _ show _
+  (param nest Box)
+  (param level I64)
+  (let part (!! (. nest %first-child)))
+  (let marks I64)
+  (let mark (. part %first-child))
+  (while (!= mark null)
+    (+= marks 1)
+    (= mark (. mark %next-sibling))
+  )
+  (print (str level " nest " (call style-computed-snapshot nest)))
+  (print (str level " part " (call style-computed-snapshot part) " marks=" marks))
+  (let group (. (!! (. part %next-sibling)) %first-child))
+  (if (!= group null)
+    (call show (!! (. group %first-child)) (+ level 1))
+  )
+)
+
+(type + TintStyle (is Style)
+  (prop + ink I64 (= 0))
+  (prop + tone I64 (= 0))
+  (prop + shade I64 (= 0))
+  (prop + weight I64 (= 0))
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + Nest (is Box)
+  (using TintStyle)
+  (prop + depth I64 (= 0))
+  (prop + open-depth I64 (= -1))
+  (prop + is-open _ (= false))
+  (blank)
+  (rule Nest
+    (rule part
+      (= ink 3)
+      (<> Mark (slot: first-child))
+    )
+    (rule Nest
+      (= weight 4)
+    )
+    (when-style #is-open
+      (rule part
+        (= tone 7)
+      )
+    )
+  )
+  (content
+    (<> This
+      (<> Segment (• part))
+      (if (> #depth 0)
+        (<> Group (• tint (* #depth 10))
+          (<> Nest
+            (= depth (- #depth 1))
+            (= open-depth #open-depth)
+            (= is-open (== #open-depth (- #depth 1)))
+          )
+        )
+      )
+    )
+  )
+)
+
+(type + Group (is Box)
+  (using TintStyle)
+  (rule tint
+    (param value I64)
+    (rule part
+      (= shade value)
+    )
+  )
+)
+
+(type + Segment (is Box)
+  (using TintStyle)
+  (rule part
+    (= ink 1)
+  )
+)
+
+(type + Mark (is Box))
+```
+
+```output
+middle open
+1 nest initial
+1 part node TintStyle seg=owned gen=1 mask=1 ink=3 tone=0 shade=0 weight=0 marks=1
+2 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+2 part node TintStyle seg=owned gen=1 mask=7 ink=3 tone=7 shade=20 weight=0 marks=1
+3 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+3 part node TintStyle seg=owned gen=1 mask=7 ink=3 tone=7 shade=10 weight=0 marks=1
+top open
+1 nest initial
+1 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=7 shade=0 weight=0 marks=1
+2 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+2 part node TintStyle seg=owned gen=1 mask=7 ink=3 tone=7 shade=20 weight=0 marks=1
+3 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+3 part node TintStyle seg=owned gen=1 mask=7 ink=3 tone=7 shade=10 weight=0 marks=1
+closed
+1 nest initial
+1 part node TintStyle seg=owned gen=3 mask=2 ink=3 tone=0 shade=0 weight=0 marks=1
+2 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+2 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 shade=20 weight=0 marks=1
+3 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+3 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 shade=10 weight=0 marks=1
+bottom open
+1 nest initial
+1 part node TintStyle seg=owned gen=3 mask=2 ink=3 tone=0 shade=0 weight=0 marks=1
+2 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+2 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 shade=20 weight=0 marks=1
+3 nest node TintStyle seg=owned gen=1 mask=8 ink=0 tone=0 shade=0 weight=4
+3 part node TintStyle seg=owned gen=3 mask=2 ink=3 tone=7 shade=10 weight=0 marks=1
+```
+
+### A component whose markup makes it again through another class takes each rule its rules bring into view once at every level, and a rule in a "when" follows the outermost level's state.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> BatchDemo (id: demo)
+    (<> Outline (id: top)
+      (= depth 2)
+      (= is-open true)
+    )
+  )
+  (blank)
+  (call (. demo markup-batch-queue checkpoint))
+  (print "open")
+  (call show top 1)
+  (blank)
+  (= (. top is-open) false)
+  (call (. demo markup-batch-queue checkpoint))
+  (print "closed")
+  (call show top 1)
+)
+
+(fn-do _ show _
+  (param outline Box)
+  (param level I64)
+  (let part (!! (. outline %first-child)))
+  (let marks I64)
+  (let mark (. part %first-child))
+  (while (!= mark null)
+    (+= marks 1)
+    (= mark (. mark %next-sibling))
+  )
+  (print (str level " part " (call style-computed-snapshot part) " marks=" marks))
+  (let entry (. (!! (. part %next-sibling)) %first-child))
+  (if (!= entry null)
+    (call show (!! (. entry %first-child)) (+ level 1))
+  )
+)
+
+(type + TintStyle (is Style)
+  (prop + ink I64 (= 0))
+  (prop + tone I64 (= 0))
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + Outline (is Box)
+  (using TintStyle)
+  (prop + depth I64 (= 0))
+  (prop + is-open _ (= false))
+  (blank)
+  (rule Outline
+    (rule part
+      (= ink 3)
+      (<> Mark (slot: first-child))
+    )
+    (when-style #is-open
+      (rule part
+        (= tone 7)
+      )
+    )
+  )
+  (content
+    (<> This
+      (<> Segment (• part))
+      (if (> #depth 0)
+        (<> Entry
+          (= depth (- #depth 1))
+        )
+      )
+    )
+  )
+)
+
+(type + Entry (is Box)
+  (prop + depth I64 (= 0))
+  (content
+    (<> This
+      (<> Outline
+        (= depth #depth)
+      )
+    )
+  )
+)
+
+(type + Segment (is Box)
+  (using TintStyle)
+  (rule part
+    (= ink 1)
+  )
+)
+
+(type + Mark (is Box))
+```
+
+```output
+open
+1 part node TintStyle seg=owned gen=1 mask=3 ink=3 tone=7 marks=1
+2 part node TintStyle seg=owned gen=1 mask=3 ink=3 tone=7 marks=1
+3 part node TintStyle seg=owned gen=1 mask=3 ink=3 tone=7 marks=1
+closed
+1 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 marks=1
+2 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 marks=1
+3 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 marks=1
+```
