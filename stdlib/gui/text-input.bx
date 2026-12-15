@@ -339,15 +339,18 @@
     )
     (if fits-text
       (let fitting-height (call native-line-fitting-height))
-      (let width (if-expr is-focused (+ (. content width) (call fitted-editing-slack)) (. content width)))
-      (call set-native-frame left top width fitting-height native-origin transform)
+      (let slack (if-expr is-focused (call fitted-editing-slack) 0))
+      (let lead (call text-input-fitted-lead slack $text-alignment))
+      (let start (- left lead))
+      (let width (+ (. content width) slack))
+      (call set-native-frame start top width fitting-height native-origin transform)
       (let text-x Length (/ (call C:brixGuiTextInputGetTextOriginX (!! native)) zoom))
       (let baseline Length (/ (call C:brixGuiTextInputGetTextBaseline (!! native)) zoom))
-      (= native-offset-x (- 0 text-x))
+      (= native-offset-x (- 0 text-x lead))
       (= native-offset-y (- fitted-ascent baseline))
       (call set-native-frame
         (block
-          (arg (- left text-x))
+          (arg (- start text-x))
           (arg (- (+ top fitted-ascent) baseline))
           (arg (+ width (* text-x 2)))
           (arg fitting-height)
@@ -1080,6 +1083,22 @@
         (arg (. request wrap))
         (arg (. request line-spacing))
       )
+    )
+  )
+)
+
+(fn-expr _ text-input-fitted-lead Length
+  (param slack Length)
+  (param alignment TextAlignment)
+  (match alignment
+    (case (. TextAlignment right)
+      slack
+    )
+    (case (. TextAlignment center)
+      (/ slack 2)
+    )
+    (default
+      0
     )
   )
 )

@@ -1,9 +1,13 @@
 (import ./icons/lucide-icon)
+(export ./property-values)
+(import ./property-values)
 (import /data/json)
 (import /graphics/primitives)
 (import /math)
+(import /stream/aggregate)
+(import /ui/value-change-phase)
 (blank)
-(prop + panel-protocol-version Int (= 3))
+(prop + panel-protocol-version Int (= 4))
 (prop + panel-state-variable _ (= "BRIX_PANEL_STATE"))
 (prop + panel-files-variable _ (= "BRIX_PANEL_FILES"))
 (prop + panel-state-max-bytes Size (= 65536))
@@ -123,15 +127,23 @@
 (type + PanelControlKind (is Union)
   (variant slider)
   (variant number)
+  (variant angle)
   (variant color)
   (variant gradient)
   (variant toggle)
+  (variant check)
   (variant segments)
   (variant choice)
   (variant text)
   (variant point)
+  (variant pair)
+  (variant insets)
+  (variant timing)
   (variant seed)
   (variant button)
+  (variant note)
+  (variant problem)
+  (variant stack)
   (variant surface)
 )
 
@@ -150,6 +162,16 @@
   (prop + enabled Bool (= true))
   (prop + is-mixed Bool)
   (prop + height (? F64) (= null))
+  (prop + placeholder (? String) (= null))
+  (prop + wraps Bool)
+  (prop + parts (list String))
+  (prop + link (? PropertyLink) (= null))
+  (prop + is-linked Bool)
+  (prop + items (list PanelSection))
+  (prop + presets (list PanelSegment))
+  (prop + preset (? String) (= null))
+  (prop + is-bypassed (? Bool) (= null))
+  (prop + can-remove Bool)
 )
 
 (type + PanelSection (is Tuple)
@@ -160,6 +182,8 @@
   (prop + can-remove Bool)
   (prop + presets (list PanelSegment))
   (prop + preset (? String) (= null))
+  (prop + adds (list PanelSegment))
+  (prop + is-collapsed (? Bool) (= null))
 )
 
 (type + PanelSidebar (is Tuple)
@@ -175,6 +199,9 @@
   (variant remove)
   (variant add)
   (variant preset)
+  (variant move)
+  (variant link)
+  (variant collapse)
 )
 
 (type + PanelEditPhase (is Union)
@@ -188,6 +215,25 @@
   (prop + op PanelEditOp (= (. PanelEditOp set)))
   (prop + value (? String) (= null))
   (prop + phase PanelEditPhase (= (. PanelEditPhase ended)))
+  (fn-expr + move-index (? Index) :get
+    (only-if (as number Index) (if (and number (== op (. PanelEditOp move)) (>= number 0))))
+    (where
+      (lazy number (call parse-property-number value))
+    )
+  )
+  (fn-expr + value-phase ValueChangePhase :get
+    (match phase
+      (case .began
+        (. ValueChangePhase began)
+      )
+      (case .changed
+        (. ValueChangePhase changed)
+      )
+      (default
+        (. ValueChangePhase ended)
+      )
+    )
+  )
 )
 
 (type + PanelSlotOffer (is Tuple)
@@ -306,24 +352,6 @@
   (call PanelChromeItem (. PanelChromeItemKind label) id label tip false true icon null (call (of List PanelSegment)))
 )
 
-(fn-expr + panel-chrome-item-kind-name String
-  (param kind PanelChromeItemKind)
-  (match kind
-    (case .button
-      "button"
-    )
-    (case .toggle
-      "toggle"
-    )
-    (case .segments
-      "segments"
-    )
-    (default
-      "label"
-    )
-  )
-)
-
 (fn-expr + panel-chrome-item-kind-from (? PanelChromeItemKind)
   (param name String)
   (match name
@@ -345,162 +373,54 @@
   )
 )
 
-(fn-expr + panel-control-kind-name String
-  (param kind PanelControlKind)
-  (match kind
-    (case .slider
-      "slider"
-    )
-    (case .number
-      "number"
-    )
-    (case .color
-      "color"
-    )
-    (case .gradient
-      "gradient"
-    )
-    (case .toggle
-      "toggle"
-    )
-    (case .segments
-      "segments"
-    )
-    (case .choice
-      "choice"
-    )
-    (case .text
-      "text"
-    )
-    (case .point
-      "point"
-    )
-    (case .seed
-      "seed"
-    )
-    (case .button
-      "button"
-    )
-    (default
-      "surface"
-    )
-  )
+(fn-expr + panel-control-kinds (list PanelControlKind)
+  (item (. PanelControlKind slider))
+  (item (. PanelControlKind number))
+  (item (. PanelControlKind angle))
+  (item (. PanelControlKind color))
+  (item (. PanelControlKind gradient))
+  (item (. PanelControlKind toggle))
+  (item (. PanelControlKind check))
+  (item (. PanelControlKind segments))
+  (item (. PanelControlKind choice))
+  (item (. PanelControlKind text))
+  (item (. PanelControlKind point))
+  (item (. PanelControlKind pair))
+  (item (. PanelControlKind insets))
+  (item (. PanelControlKind timing))
+  (item (. PanelControlKind seed))
+  (item (. PanelControlKind button))
+  (item (. PanelControlKind note))
+  (item (. PanelControlKind problem))
+  (item (. PanelControlKind stack))
+  (item (. PanelControlKind surface))
 )
 
 (fn-expr + panel-control-kind-from (? PanelControlKind)
   (param name String)
-  (match name
-    (case= "slider"
-      (. PanelControlKind slider)
-    )
-    (case= "number"
-      (. PanelControlKind number)
-    )
-    (case= "color"
-      (. PanelControlKind color)
-    )
-    (case= "gradient"
-      (. PanelControlKind gradient)
-    )
-    (case= "toggle"
-      (. PanelControlKind toggle)
-    )
-    (case= "segments"
-      (. PanelControlKind segments)
-    )
-    (case= "choice"
-      (. PanelControlKind choice)
-    )
-    (case= "text"
-      (. PanelControlKind text)
-    )
-    (case= "point"
-      (. PanelControlKind point)
-    )
-    (case= "seed"
-      (. PanelControlKind seed)
-    )
-    (case= "button"
-      (. PanelControlKind button)
-    )
-    (case= "surface"
-      (. PanelControlKind surface)
-    )
-    (default
-      null
-    )
-  )
+  (call first (in each (call panel-control-kinds) (when (== (. each name) name))))
 )
 
-(fn-expr + panel-edit-op-name String
-  (param op PanelEditOp)
-  (match op
-    (case .set
-      "set"
-    )
-    (case .reset
-      "reset"
-    )
-    (case .bypass
-      "bypass"
-    )
-    (case .remove
-      "remove"
-    )
-    (case .add
-      "add"
-    )
-    (default
-      "preset"
-    )
-  )
+(fn-expr + panel-edit-ops (list PanelEditOp)
+  (item (. PanelEditOp set))
+  (item (. PanelEditOp reset))
+  (item (. PanelEditOp bypass))
+  (item (. PanelEditOp remove))
+  (item (. PanelEditOp add))
+  (item (. PanelEditOp preset))
+  (item (. PanelEditOp move))
+  (item (. PanelEditOp link))
+  (item (. PanelEditOp collapse))
 )
 
 (fn-expr + panel-edit-op-from (? PanelEditOp)
   (param name String)
-  (match name
-    (case= "set"
-      (. PanelEditOp set)
-    )
-    (case= "reset"
-      (. PanelEditOp reset)
-    )
-    (case= "bypass"
-      (. PanelEditOp bypass)
-    )
-    (case= "remove"
-      (. PanelEditOp remove)
-    )
-    (case= "add"
-      (. PanelEditOp add)
-    )
-    (case= "preset"
-      (. PanelEditOp preset)
-    )
-    (default
-      null
-    )
-  )
-)
-
-(fn-expr + panel-edit-phase-name String
-  (param phase PanelEditPhase)
-  (match phase
-    (case .began
-      "began"
-    )
-    (case .changed
-      "changed"
-    )
-    (default
-      "ended"
-    )
-  )
+  (call first (in each (call panel-edit-ops) (when (== (. each name) name))))
 )
 
 (fn-expr + panel-edit-phase-from (? PanelEditPhase)
   (param name String)
-  (match name
+  (match? name
     (case= "began"
       (. PanelEditPhase began)
     )
@@ -510,25 +430,28 @@
     (case= "ended"
       (. PanelEditPhase ended)
     )
+  )
+)
+
+(fn-expr + panel-edit-phase-of PanelEditPhase
+  (param phase ValueChangePhase)
+  (match phase
+    (case= .began
+      (. PanelEditPhase began)
+    )
+    (case= .changed
+      (. PanelEditPhase changed)
+    )
     (default
-      null
+      (. PanelEditPhase ended)
     )
   )
 )
 
-(fn-expr + panel-asset-op-name String
-  (param op PanelAssetOp)
-  (match op
-    (case .select
-      "select"
-    )
-    (case .open
-      "open"
-    )
-    (default
-      "category"
-    )
-  )
+(fn-expr + panel-move-edit PanelEdit
+  (param target String)
+  (param index Index)
+  (call PanelEdit target (. PanelEditOp move) (str index))
 )
 
 (fn-expr + panel-asset-op-from (? PanelAssetOp)
@@ -549,21 +472,6 @@
   )
 )
 
-(fn-expr + panel-pane-kind-name String
-  (param kind PanelPaneKind)
-  (match kind
-    (case .sidebar
-      "sidebar"
-    )
-    (case .assets
-      "assets"
-    )
-    (default
-      "surface"
-    )
-  )
-)
-
 (fn-expr + panel-pane-kind-from (? PanelPaneKind)
   (param name String)
   (match name
@@ -578,24 +486,6 @@
     )
     (default
       null
-    )
-  )
-)
-
-(fn-expr + panel-pane-dock-name String
-  (param dock PanelPaneDock)
-  (match dock
-    (case .left
-      "left"
-    )
-    (case .right
-      "right"
-    )
-    (case .bottom
-      "bottom"
-    )
-    (case .drawer
-      "drawer"
     )
   )
 )
@@ -772,26 +662,16 @@
 
 (fn-do + panel-sidebar-json String
   (param sidebar PanelSidebar)
-  (let sections (call (of List JSON)))
-  (for (in section (. sidebar sections))
-    (+= sections (call encode-section-json section))
-  )
   (let fields
     (call (of Map String JSON)
       (block
         (:panel "sidebar")
         (entry? "title" (. sidebar title))
-        (:sections sections)
+        (:sections (call encode-section-list (. sidebar sections)))
       )
     )
   )
-  (if (> (. sidebar adds length) 0)
-    (let adds (call (of List JSON)))
-    (for (in seg (. sidebar adds))
-      (+= adds (call encode-segment-json seg))
-    )
-    (= ([] fields "adds") adds)
-  )
+  (call put-segment-list fields "adds" (. sidebar adds))
   (return (call to-json fields))
 )
 
@@ -926,9 +806,9 @@
         (block
           (:panel "edit")
           (:target (. edit target))
-          (:op (call panel-edit-op-name (. edit op)))
+          (:op (. edit op name))
           (entry? "value" (. edit value))
-          (:phase (call panel-edit-phase-name (. edit phase)))
+          (:phase (. edit phase name))
         )
       )
     )
@@ -941,7 +821,7 @@
     (call (of Map String JSON)
       (block
         (:panel "asset")
-        (:op (call panel-asset-op-name (. event op)))
+        (:op (. event op name))
         (entry? "category" (. event category))
       )
     )
@@ -1047,21 +927,8 @@
     )
     (case= "sidebar"
       (let title (call json-string ([] obj "title")))
-      (let sections (call (of List PanelSection)))
-      (for (in item (?? (call json-array ([] obj "sections")) (call (of List JSON))))
-        (let parsed (call parse-section-json item))
-        (if parsed
-          (+= sections parsed)
-        )
-      )
-      (let adds (call (of List PanelSegment)))
-      (for (in item (?? (call json-array ([] obj "adds")) (call (of List JSON))))
-        (let seg (call parse-segment-json item))
-        (if seg
-          (+= adds seg)
-        )
-      )
-      (return (call (. PanelMessage sidebar) (call PanelSidebar title sections adds)))
+      (let sections (call parse-section-list ([] obj "sections")))
+      (return (call (. PanelMessage sidebar) (call PanelSidebar title sections (call parse-segment-list ([] obj "adds")))))
     )
     (case= "assets"
       (throw (call Error (str "Panel assets message exceeds maximum size of " panel-assets-max-bytes " bytes")) (if (> (. text size) panel-assets-max-bytes)))
@@ -1256,8 +1123,8 @@
     (call (of Map String JSON)
       (block
         (:id (. pane id))
-        (:kind (call panel-pane-kind-name (. pane kind)))
-        (:dock (call panel-pane-dock-name (. pane dock)))
+        (:kind (. pane kind name))
+        (:dock (. pane dock name))
         (entry? "width" (. pane width))
         (entry? "height" (. pane height))
       )
@@ -1367,7 +1234,7 @@
   (let fields
     (call (of Map String JSON)
       (block
-        (:kind (call panel-chrome-item-kind-name (. item kind)))
+        (:kind (. item kind name))
         (:id (. item id))
         (entry? "label" (. item label))
         (entry? "tip" (. item tip))
@@ -1423,12 +1290,37 @@
   (return (call PanelChromeItem kind id label tip is-on enabled icon value segs))
 )
 
+(fn-do _ put-segment-list _
+  (param fields (map String JSON))
+  (param key String)
+  (param segments (list PanelSegment))
+  (return-if (if (== (. segments length) 0)))
+  (blank)
+  (let rows (call (of List JSON)))
+  (for (in segment segments)
+    (+= rows (call encode-segment-json segment))
+  )
+  (= ([] fields key) rows)
+)
+
+(fn-do _ parse-segment-list (list PanelSegment)
+  (param raw (? JSON))
+  (let segments (call (of List PanelSegment)))
+  (for (in item (?? (call json-array raw) (call (of List JSON))))
+    (let segment (call parse-segment-json item))
+    (if segment
+      (+= segments segment)
+    )
+  )
+  (return segments)
+)
+
 (fn-do _ encode-control-json (map String JSON)
   (param control PanelControl)
   (let fields
     (call (of Map String JSON)
       (block
-        (:kind (call panel-control-kind-name (. control kind)))
+        (:kind (. control kind name))
         (:id (. control id))
         (entry? "label" (. control label))
         (entry? "tip" (. control tip))
@@ -1439,21 +1331,35 @@
         (entry? "step" (. control step))
         (entry? "unit" (. control unit))
         (entry? "height" (. control height))
+        (entry? "placeholder" (. control placeholder))
+        (entry? "link" (?. (. control link) name))
+        (entry? "preset" (. control preset))
+        (entry? "bypassed" (. control is-bypassed))
       )
     )
   )
-  (if (> (. control choices length) 0)
-    (let choices (call (of List JSON)))
-    (for (in seg (. control choices))
-      (+= choices (call encode-segment-json seg))
-    )
-    (= ([] fields "choices") choices)
-  )
+  (call put-segment-list fields "choices" (. control choices))
+  (call put-segment-list fields "presets" (. control presets))
   (if (not (. control enabled))
     (= ([] fields "enabled") false)
   )
   (if (. control is-mixed)
     (= ([] fields "mixed") true)
+  )
+  (if (. control wraps)
+    (= ([] fields "wraps") true)
+  )
+  (if (. control is-linked)
+    (= ([] fields "linked") true)
+  )
+  (if (. control can-remove)
+    (= ([] fields "removable") true)
+  )
+  (if (> (. control parts length) 0)
+    (= ([] fields "parts") (call encode-string-list (. control parts)))
+  )
+  (if (> (. control items length) 0)
+    (= ([] fields "items") (call encode-section-list (. control items)))
   )
   (return fields)
 )
@@ -1462,38 +1368,68 @@
   (param raw JSON)
   (let row (call json-object raw))
   (return-if null (if (not row)))
-  (let kind-name (call json-string ([] row "kind")))
-  (return-if null (if (not kind-name)))
-  (let kind (call panel-control-kind-from kind-name))
+  (let kind (call panel-control-kind-from (?? (call json-string ([] row "kind")) "")))
   (return-if null (if (not kind)))
   (let id (call json-string ([] row "id")))
   (return-if null (if (or (not id) (== (. id length) 0))))
-  (let label (call json-string ([] row "label")))
-  (let tip (call json-string ([] row "tip")))
-  (let value (call json-string ([] row "value")))
-  (let default-value (call json-string ([] row "default")))
-  (let minimum (call json-number ([] row "minimum")))
-  (let maximum (call json-number ([] row "maximum")))
-  (let step (call json-number ([] row "step")))
-  (let unit (call json-string ([] row "unit")))
-  (let choices (call (of List PanelSegment)))
-  (for (in seg-raw (?? (call json-array ([] row "choices")) (call (of List JSON))))
-    (let seg (call parse-segment-json seg-raw))
-    (if seg
-      (+= choices seg)
+  (return
+    (call PanelControl
+      (block
+        (arg kind)
+        (arg id)
+        (:label (call json-string ([] row "label")))
+        (:tip (call json-string ([] row "tip")))
+        (:value (call json-string ([] row "value")))
+        (:default (call json-string ([] row "default")))
+        (:minimum (call json-number ([] row "minimum")))
+        (:maximum (call json-number ([] row "maximum")))
+        (:step (call json-number ([] row "step")))
+        (:unit (call json-string ([] row "unit")))
+        (:choices (call parse-segment-list ([] row "choices")))
+        (:enabled (?? (call json-bool ([] row "enabled")) true))
+        (:is-mixed (?? (call json-bool ([] row "mixed")) false))
+        (:height (call json-number ([] row "height")))
+        (:placeholder (call json-string ([] row "placeholder")))
+        (:wraps (?? (call json-bool ([] row "wraps")) false))
+        (:parts (call parse-string-list ([] row "parts")))
+        (:link (call property-link-from (?? (call json-string ([] row "link")) "")))
+        (:is-linked (?? (call json-bool ([] row "linked")) false))
+        (:items (call parse-section-list ([] row "items")))
+        (:presets (call parse-segment-list ([] row "presets")))
+        (:preset (call json-string ([] row "preset")))
+        (:is-bypassed (call json-bool ([] row "bypassed")))
+        (:can-remove (?? (call json-bool ([] row "removable")) false))
+      )
     )
   )
-  (let enabled (?? (call json-bool ([] row "enabled")) true))
-  (let is-mixed (?? (call json-bool ([] row "mixed")) false))
-  (let height (call json-number ([] row "height")))
-  (return (call PanelControl kind id label tip value default-value minimum maximum step unit choices enabled is-mixed height))
+)
+
+(fn-do _ encode-section-list (list JSON)
+  (param sections (list PanelSection))
+  (let rows (call (of List JSON)))
+  (for (in section sections)
+    (+= rows (call encode-section-json section))
+  )
+  (return rows)
+)
+
+(fn-do _ parse-section-list (list PanelSection)
+  (param raw (? JSON))
+  (let sections (call (of List PanelSection)))
+  (for (in item (?? (call json-array raw) (call (of List JSON))))
+    (let section (call parse-section-json item))
+    (if section
+      (+= sections section)
+    )
+  )
+  (return sections)
 )
 
 (fn-do _ encode-section-json (map String JSON)
   (param section PanelSection)
   (let controls (call (of List JSON)))
-  (for (in ctrl (. section controls))
-    (+= controls (call encode-control-json ctrl))
+  (for (in control (. section controls))
+    (+= controls (call encode-control-json control))
   )
   (let fields
     (call (of Map String JSON)
@@ -1502,23 +1438,16 @@
         (:title (. section title))
         (:controls controls)
         (entry? "preset" (. section preset))
+        (entry? "bypassed" (. section is-bypassed))
+        (entry? "collapsed" (. section is-collapsed))
       )
     )
-  )
-  (let bypassed (. section is-bypassed))
-  (if (!= bypassed null)
-    (= ([] fields "bypassed") bypassed)
   )
   (if (. section can-remove)
     (= ([] fields "removable") true)
   )
-  (if (> (. section presets length) 0)
-    (let presets (call (of List JSON)))
-    (for (in seg (. section presets))
-      (+= presets (call encode-segment-json seg))
-    )
-    (= ([] fields "presets") presets)
-  )
+  (call put-segment-list fields "presets" (. section presets))
+  (call put-segment-list fields "adds" (. section adds))
   (return fields)
 )
 
@@ -1528,25 +1457,28 @@
   (return-if null (if (not row)))
   (let id (call json-string ([] row "id")))
   (return-if null (if (or (not id) (== (. id length) 0))))
-  (let title (?? (call json-string ([] row "title")) ""))
   (let controls (call (of List PanelControl)))
-  (for (in ctrl-raw (?? (call json-array ([] row "controls")) (call (of List JSON))))
-    (let ctrl (call parse-control-json ctrl-raw))
-    (if ctrl
-      (+= controls ctrl)
+  (for (in item (?? (call json-array ([] row "controls")) (call (of List JSON))))
+    (let control (call parse-control-json item))
+    (if control
+      (+= controls control)
     )
   )
-  (let is-bypassed (call json-bool ([] row "bypassed")))
-  (let can-remove (?? (call json-bool ([] row "removable")) false))
-  (let presets (call (of List PanelSegment)))
-  (for (in seg-raw (?? (call json-array ([] row "presets")) (call (of List JSON))))
-    (let seg (call parse-segment-json seg-raw))
-    (if seg
-      (+= presets seg)
+  (return
+    (call PanelSection
+      (block
+        (arg id)
+        (arg (?? (call json-string ([] row "title")) ""))
+        (arg controls)
+        (:is-bypassed (call json-bool ([] row "bypassed")))
+        (:can-remove (?? (call json-bool ([] row "removable")) false))
+        (:presets (call parse-segment-list ([] row "presets")))
+        (:preset (call json-string ([] row "preset")))
+        (:adds (call parse-segment-list ([] row "adds")))
+        (:is-collapsed (call json-bool ([] row "collapsed")))
+      )
     )
   )
-  (let preset (call json-string ([] row "preset")))
-  (return (call PanelSection id title controls is-bypassed can-remove presets preset))
 )
 
 (fn-do _ encode-asset-category-json (map String JSON)

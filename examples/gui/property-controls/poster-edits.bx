@@ -1,0 +1,990 @@
+(import ./poster-model)
+(import /graphics/color)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /gui/icons/lucide/text-align-center)
+(import /gui/icons/lucide/text-align-end)
+(import /gui/icons/lucide/text-align-start)
+(import /gui/panel-controls)
+(import /math)
+(import /stream/aggregate)
+(blank)
+(prop _ least-contrast F64 (= 2.2))
+(prop _ start-glyph (list Coord) (:= (. (call LucideTextAlignStart) glyph)))
+(prop _ center-glyph (list Coord) (:= (. (call LucideTextAlignCenter) glyph)))
+(prop _ end-glyph (list Coord) (:= (. (call LucideTextAlignEnd) glyph)))
+
+(fn-do + poster-sidebar PanelSidebar
+  (param design PosterDesign)
+  (param folded (list String))
+  (param is-mixed Bool (= false))
+  (param is-disabled Bool (= false))
+  (param is-playing Bool (= false))
+  (let base (call poster-defaults design))
+  (let look (call PosterLook base (call poster-theme (. design preset)) folded (not is-disabled) is-mixed))
+  (let sections (call (of List PanelSection)))
+  (+= sections (call card-section design look))
+  (+= sections (call title-section design look))
+  (+= sections (call motif-section design look))
+  (+= sections (call shapes-section design look))
+  (+= sections (call motion-section design look is-playing))
+  (+= sections (call history-section look))
+  (return (call PanelSidebar null sections))
+)
+
+(fn-do + find-control (? PanelControl)
+  (param sections (list PanelSection))
+  (param id String)
+  (for (in section sections)
+    (for (in control (. section controls))
+      (return-if control (if (== (. control id) id)))
+      (blank)
+      (let inner (call find-control (. control items) id))
+      (return-if inner (if inner))
+    )
+  )
+  (return null)
+)
+
+(fn-expr + poster-edited (? PosterDesign)
+  (param design PosterDesign)
+  (param sidebar PanelSidebar)
+  (param edit PanelEdit)
+  (case? (call (. target starts-with) "layer.")
+    (call layer-edited design sidebar edit)
+  )
+  (default
+    (match? op
+      (case .preset
+        (call preset-edited design target value)
+      )
+      (case .link
+        (call link-edited design target (== value "true"))
+      )
+      (case .add
+        (call layer-added design value)
+      )
+      (case .bypass
+        (call grain-bypassed design target value)
+      )
+      (case .reset
+        (call field-edited design target (?. (call find-control (. sidebar sections) target) default))
+      )
+      (case .set
+        (call field-edited design target (. edit value))
+      )
+    )
+  )
+  (where
+    (lazy target (. edit target))
+    (lazy op (. edit op))
+    (lazy value (?? (. edit value) ""))
+  )
+)
+
+(fn-do + poster-edit-title String
+  (param design PosterDesign)
+  (param sidebar PanelSidebar)
+  (param edit PanelEdit)
+  (let value (?? (. edit value) ""))
+  (let name (call edit-name design sidebar (. edit target)))
+  (match (. edit op)
+    (case .add
+      (return (str "Add " (?? (?. (call shape-kind-from value) title) "Shape")))
+    )
+    (case .remove
+      (return (str "Remove " name))
+    )
+    (case .move
+      (return "Reorder Shapes")
+    )
+    (case .bypass
+      (return (str (if-expr (== value "true") "Hide " "Show ") name))
+    )
+    (case .link
+      (return (str (if-expr (== value "true") "Link " "Unlink ") name))
+    )
+    (case .preset
+      (return (str "Apply " (call preset-title (. edit target) value)))
+    )
+    (case .reset
+      (return (str "Reset " name))
+    )
+    (default
+      (return (if-expr (call (. (. edit target) starts-with) "history.") name (str "Change " name)))
+    )
+  )
+)
+
+(fn-do + poster-shuffled PosterDesign
+  (param design PosterDesign)
+  (let seed (call floor (* (call poster-hash (. design seed) 3.0) 997)))
+  (let next design)
+  (= next (= (. next seed) seed))
+  (= next (= (. next focus) (call Point (+ 0.25 (* 0.5 (call poster-hash seed 1.0))) (+ 0.2 (* 0.45 (call poster-hash seed 2.0))))))
+  (= next (= (. next tilt) (call round (- (* 90 (call poster-hash seed 4.0)) 45))))
+  (let layers (call (of List PosterLayer)))
+  (for (in index (..< 0 (. design layers length)))
+    (let spun ([] (. design layers) index))
+    (= spun (= (. spun spin) (call round (- (* 360 (call poster-hash seed (+ 5.0 (as index F64)))) 180))))
+    (+= layers spun)
+  )
+  (= next (= (. next layers) layers))
+  (return next)
+)
+
+(type _ PosterLook (is Tuple)
+  (prop + base PosterDesign)
+  (prop + theme PosterTheme)
+  (prop + folded (list String))
+  (prop + on Bool)
+  (prop + mixed Bool)
+  (fn-expr + folds Bool
+    (param id String)
+    (has folded id)
+  )
+)
+
+(fn-do _ grain-bypassed (? PosterDesign)
+  (param design PosterDesign)
+  (param target String)
+  (param value String)
+  (return-if null (if (!= target "motif.grain")))
+  (blank)
+  (let next design)
+  (= next (= (. next has-grain) (!= value "true")))
+  (return next)
+)
+
+(fn-do _ card-section PanelSection
+  (param design PosterDesign)
+  (param look PosterLook)
+  (let base (. look base))
+  (let controls (call (of List PanelControl)))
+  (let size
+    (call panel-pair-control
+      (block
+        (arg "card.size")
+        (arg "Size")
+        (arg (. design size))
+        (:default (. base size))
+        (:minimum poster-size-least)
+        (:maximum poster-size-most)
+        (:step 1)
+        (:link (. PropertyLink aspect))
+        (:is-linked (. design keeps-aspect))
+        (:tip "Width and height of the card")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls size)
+  (let corner
+    (call panel-number-control
+      (block
+        (arg "card.corner")
+        (arg "Corner")
+        (arg (. design corner))
+        (:default (. base corner))
+        (:minimum 0)
+        (:maximum 160)
+        (:step 1)
+        (:unit "px")
+        (:tip "Corner radius; drag the label to scrub")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (let corners (call poster-corners))
+  (+= controls
+    (call panel-control-with-actions
+      (block
+        (arg corner)
+        (arg corners)
+        (arg (call matching-preset corners (call property-value-text (. design corner))))
+      )
+    )
+  )
+  (+= controls
+    (call panel-insets-control
+      (block
+        (arg "card.padding")
+        (arg "Padding")
+        (arg (. design padding))
+        (:default (. base padding))
+        (:minimum 0)
+        (:maximum 200)
+        (:step 1)
+        (:unit "px")
+        (:is-linked (. design pads-evenly))
+        (:tip "Space between the card edge and the title")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-gradient-control
+      (block
+        (arg "card.backdrop")
+        (arg "Backdrop")
+        (arg (. design backdrop))
+        (:default (. base backdrop))
+        (:tip "Click the bar to add a stop, drag stops to move them")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (if (call poster-is-crowded design)
+    (+= controls
+      (call panel-problem-control
+        (block
+          (arg "card.crowded")
+          (arg "Padding leaves little room for the title. Shrink it or grow the card.")
+          (arg "Crowded")
+        )
+      )
+    )
+  )
+  (return
+    (call PanelSection
+      (block
+        (arg "card")
+        (arg "Card")
+        (arg controls)
+        (:presets (call theme-segments))
+        (:preset (. design preset))
+        (:is-collapsed (call (. look folds) "card"))
+      )
+    )
+  )
+)
+
+(fn-do _ title-section PanelSection
+  (param design PosterDesign)
+  (param look PosterLook)
+  (let base (. look base))
+  (let controls (call (of List PanelControl)))
+  (+= controls
+    (call panel-text-control
+      (block
+        (arg "type.title")
+        (arg "Text")
+        (arg (. design title))
+        (:default (. base title))
+        (:placeholder "Untitled")
+        (:tip "Return or leaving the field commits, Escape reverts")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-segments-control
+      (block
+        (arg "type.align")
+        (arg "Align")
+        (arg (. design align name))
+        (arg (call align-segments))
+        (:default (. base align name))
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-color-control
+      (block
+        (arg "type.ink")
+        (arg "Ink")
+        (arg (. design ink))
+        (:default (. base ink))
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-check-control
+      (block
+        (arg "type.shout")
+        (arg "Uppercase")
+        (arg (. design shouts))
+        (:default (. base shouts))
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (if (< (call poster-contrast design) least-contrast)
+    (+= controls
+      (call panel-problem-control
+        (block
+          (arg "type.contrast")
+          (arg "The ink is hard to read on this backdrop. Try a lighter or darker ink.")
+          (arg "Low contrast")
+        )
+      )
+    )
+  )
+  (return (call PanelSection "type" "Title" controls (:is-collapsed (call (. look folds) "type"))))
+)
+
+(fn-do _ motif-section PanelSection
+  (param design PosterDesign)
+  (param look PosterLook)
+  (let base (. look base))
+  (let controls (call (of List PanelControl)))
+  (+= controls
+    (call panel-point-control
+      (block
+        (arg "motif.focus")
+        (arg "Focus")
+        (arg (. design focus))
+        (:default (. base focus))
+        (:minimum 0)
+        (:maximum 1)
+        (:step 0.01)
+        (:tip "Where the shapes gather on the card")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-angle-control
+      (block
+        (arg "motif.tilt")
+        (arg "Tilt")
+        (arg (. design tilt))
+        (:default (. base tilt))
+        (:minimum -180)
+        (:maximum 180)
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (let grain
+    (call panel-slider-control
+      (block
+        (arg "motif.grain")
+        (arg "Grain")
+        (arg (. design grain))
+        (:default (. base grain))
+        (:minimum 0)
+        (:maximum 1)
+        (:step 0.01)
+        (:tip "Speckles scattered by the seed")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls (call panel-control-with-actions grain (:is-bypassed (not (. design has-grain)))))
+  (+= controls
+    (call panel-seed-control
+      (block
+        (arg "motif.seed")
+        (arg "Seed")
+        (arg (. design seed))
+        (:default (. base seed))
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-toggle-control
+      (block
+        (arg "motif.guides")
+        (arg "Guides")
+        (arg (. design has-guides))
+        (:default (. base has-guides))
+        (:tip "Show the padding box, thirds and focus")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (return (call PanelSection "motif" "Motif" controls (:is-collapsed (call (. look folds) "motif"))))
+)
+
+(fn-do _ shapes-section PanelSection
+  (param design PosterDesign)
+  (param look PosterLook)
+  (let items (call (of List PanelSection)))
+  (for (in layer (. design layers))
+    (+= items (call layer-item layer look))
+  )
+  (let controls (call (of List PanelControl)))
+  (if (. items length)
+    (+= controls (call panel-stack-control "shapes.stack" items (:enabled (. look on))))
+    (else
+      (+= controls (call panel-note-control "shapes.empty" "No shapes yet. Add one with the + button."))
+    )
+  )
+  (+= controls
+    (call panel-note-control
+      (block
+        (arg "shapes.hint")
+        (arg "Drag a grip to reorder. The top shape paints in front.")
+      )
+    )
+  )
+  (return
+    (call PanelSection
+      (block
+        (arg "shapes")
+        (arg "Shapes")
+        (arg controls)
+        (:adds (call shape-segments))
+        (:is-collapsed (call (. look folds) "shapes"))
+      )
+    )
+  )
+)
+
+(fn-do _ layer-item PanelSection
+  (param layer PosterLayer)
+  (param look PosterLook)
+  (let base (call layer-default layer (. look theme)))
+  (let id (. layer id))
+  (let controls (call (of List PanelControl)))
+  (+= controls
+    (call panel-choice-control
+      (block
+        (arg (str id ".kind"))
+        (arg null)
+        (arg (. layer kind name))
+        (arg (call shape-segments))
+        (:tip "Shape")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-color-control
+      (block
+        (arg (str id ".color"))
+        (arg "Color")
+        (arg (. layer color))
+        (:default (. base color))
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-slider-control
+      (block
+        (arg (str id ".scale"))
+        (arg "Size")
+        (arg (. layer scale))
+        (:default (. base scale))
+        (:minimum 0.05)
+        (:maximum 1)
+        (:step 0.01)
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-angle-control
+      (block
+        (arg (str id ".spin"))
+        (arg "Spin")
+        (arg (. layer spin))
+        (:default (. base spin))
+        (:minimum -180)
+        (:maximum 180)
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (return
+    (call PanelSection
+      (block
+        (arg id)
+        (arg "")
+        (arg controls)
+        (:is-bypassed (not (. layer is-on)))
+        (:can-remove true)
+        (:is-collapsed (call (. look folds) id))
+      )
+    )
+  )
+)
+
+(fn-do _ motion-section PanelSection
+  (param design PosterDesign)
+  (param look PosterLook)
+  (param is-playing Bool)
+  (let base (. look base))
+  (let controls (call (of List PanelControl)))
+  (let timing
+    (call panel-timing-control
+      (block
+        (arg "motion.timing")
+        (arg "Timing")
+        (arg (. design timing))
+        (:default (. base timing))
+        (:maximum 4)
+        (:tip "Each shape waits for the delay plus its stagger, then animates for the duration")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (let timings (call poster-timings))
+  (+= controls
+    (call panel-control-with-actions
+      (block
+        (arg timing)
+        (arg timings)
+        (arg (call matching-preset timings (call property-value-text (. design timing))))
+      )
+    )
+  )
+  (+= controls
+    (call panel-choice-control
+      (block
+        (arg "motion.style")
+        (arg "Style")
+        (arg (. design motion name))
+        (arg (call motion-segments))
+        (:default (. base motion name))
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-check-control
+      (block
+        (arg "motion.loop")
+        (arg "Loop")
+        (arg (. design loops))
+        (:default (. base loops))
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-toggle-control
+      (block
+        (arg "motion.play")
+        (arg "Play")
+        (arg is-playing)
+        (:tip "Run the timing on the stage")
+        (:enabled (. look on))
+        (:is-mixed (. look mixed))
+      )
+    )
+  )
+  (+= controls
+    (call panel-button-control
+      (block
+        (arg "motion.replay")
+        (arg "Replay")
+        (arg "replay")
+        (arg "Start the animation over")
+        (arg (. look on))
+      )
+    )
+  )
+  (return (call PanelSection "motion" "Motion" controls (:is-collapsed (call (. look folds) "motion"))))
+)
+
+(fn-do _ history-section PanelSection
+  (param look PosterLook)
+  (let controls (call (of List PanelControl)))
+  (+= controls
+    (call panel-note-control
+      (block
+        (arg "history.note")
+        (arg
+          (paragraph
+            "A whole drag is one undo step. Scrub a number, move a gradient stop or the focus, then press ⌘Z; ⇧⌘Z redoes."
+          )
+        )
+      )
+    )
+  )
+  (+= controls
+    (call panel-button-control
+      (block
+        (arg "history.shuffle")
+        (arg "Shuffle")
+        (arg "shuffle")
+        (arg "New seed, focus, tilt and spins in one step")
+        (arg (. look on))
+      )
+    )
+  )
+  (+= controls
+    (call panel-button-control
+      (block
+        (arg "history.revert")
+        (arg "Revert to Preset")
+        (arg "revert")
+        (arg "Put every value back to the preset")
+        (arg (. look on))
+      )
+    )
+  )
+  (return (call PanelSection "history" "History" controls (:is-collapsed (call (. look folds) "history"))))
+)
+
+(fn-expr _ theme-segments (list PanelSegment)
+  (call (of List PanelSegment) (in (call PanelSegment (. each name) (. each title)) (call poster-themes)))
+)
+
+(fn-expr _ shape-segments (list PanelSegment)
+  (call (of List PanelSegment) (in (call PanelSegment (. each name) (. each title)) (call shape-kinds)))
+)
+
+(fn-expr _ motion-segments (list PanelSegment)
+  (call (of List PanelSegment) (in (call PanelSegment (. each name) (. each title)) (call poster-motions)))
+)
+
+(fn-expr _ align-segments (list PanelSegment)
+  (item (call PanelSegment "start" (:tip "Align Left") (:icon start-glyph)))
+  (item (call PanelSegment "center" (:tip "Align Center") (:icon center-glyph)))
+  (item (call PanelSegment "end" (:tip "Align Right") (:icon end-glyph)))
+)
+
+(fn-expr _ matching-preset (? String)
+  (param presets (list PanelSegment))
+  (param value String)
+  (only-if value (if (call some presets (:where (== (. each value) value)))))
+)
+
+(fn-expr _ edit-name String
+  (param design PosterDesign)
+  (param sidebar PanelSidebar)
+  (param target String)
+  (case? (call (. target starts-with) "layer.")
+    (str kind part)
+  )
+  (case? (> (. label length) 0)
+    label
+  )
+  (default
+    (?? (?. section title) "Poster")
+  )
+  (where
+    (lazy sections (. sidebar sections))
+    (lazy label (?? (?. (call find-control sections target) label) ""))
+    (lazy parts (call List (call (. target split) ".")))
+    (lazy index (call layer-index design (str ([] parts 0) "." ([] parts 1))))
+    (lazy kind (if-expr (!= index null) (. ([] (. design layers) index) kind title) "Shape"))
+    (lazy part (if-expr (> (. label length) 0) (str " " label) field))
+    (lazy field (if-expr (> (. parts length) 2) " Shape" ""))
+    (lazy section (call first (in each sections (when (== (. each id) target)))))
+  )
+)
+
+(fn-expr _ preset-title String
+  (param target String)
+  (param value String)
+  (str (?? (?. found label) "Preset") " Preset")
+  (where
+    (lazy choices
+      (match target
+        (case= "card"
+          (call theme-segments)
+        )
+        (case= "card.corner"
+          (call poster-corners)
+        )
+        (default
+          (call poster-timings)
+        )
+      )
+    )
+    (lazy found (call first (in each choices (when (== (. each value) value)))))
+  )
+)
+
+(fn-do _ preset-edited (? PosterDesign)
+  (param design PosterDesign)
+  (param target String)
+  (param value String)
+  (let next design)
+  (match target
+    (case= "card"
+      (return-if null (if (not (call some (call poster-themes) (:where (== (. each name) value))))))
+      (blank)
+      (= next (call poster-themed design (call poster-theme value)))
+    )
+    (case= "card.corner"
+      (let corner (call parse-property-number value))
+      (return-if null (if (== corner null)))
+      (blank)
+      (= next (= (. next corner) corner))
+    )
+    (case= "motion.timing"
+      (let timing (call parse-property-timing value))
+      (return-if null (if (== timing null)))
+      (blank)
+      (= next (= (. next timing) timing))
+    )
+    (default
+      (return null)
+    )
+  )
+  (return next)
+)
+
+(fn-do _ link-edited (? PosterDesign)
+  (param design PosterDesign)
+  (param target String)
+  (param is-linked Bool)
+  (let next design)
+  (match target
+    (case= "card.size"
+      (= next (= (. next keeps-aspect) is-linked))
+    )
+    (case= "card.padding"
+      (= next (= (. next pads-evenly) is-linked))
+    )
+    (default
+      (return null)
+    )
+  )
+  (return next)
+)
+
+(fn-do _ layer-added (? PosterDesign)
+  (param design PosterDesign)
+  (param value String)
+  (let kind (call shape-kind-from value))
+  (return-if null (if (== kind null)))
+  (blank)
+  (let theme (call poster-theme (. design preset)))
+  (let fresh (call PosterLayer (str "layer." (. design serial)) kind (call (. theme color) kind) (. kind scale) 0 true))
+  (let layers (call (of List PosterLayer)))
+  (+= layers fresh)
+  (++= layers (. design layers))
+  (let next design)
+  (= next (= (. next layers) layers))
+  (= next (= (. next serial) (+ (. design serial) 1)))
+  (return next)
+)
+
+(fn-do _ layer-index (? Index)
+  (param design PosterDesign)
+  (param id String)
+  (for (in index (..< 0 (. design layers length)))
+    (return-if index (if (== (. ([] (. design layers) index) id) id)))
+  )
+  (return null)
+)
+
+(fn-do _ layer-replaced PosterDesign
+  (param design PosterDesign)
+  (param layer PosterLayer)
+  (let next design)
+  (= next (= (. next layers) (call List (in (if-expr (== (. each id) (. layer id)) layer each) (. design layers)))))
+  (return next)
+)
+
+(fn-do _ layer-edited (? PosterDesign)
+  (param design PosterDesign)
+  (param sidebar PanelSidebar)
+  (param edit PanelEdit)
+  (let parts (call List (call (. (. edit target) split) ".")))
+  (return-if null (if (< (. parts length) 2)))
+  (blank)
+  (let id (str ([] parts 0) "." ([] parts 1)))
+  (let field (if-expr (> (. parts length) 2) ([] parts 2) ""))
+  (let index (call layer-index design id))
+  (return-if null (if (== index null)))
+  (blank)
+  (let layer ([] (. design layers) index))
+  (let op (. edit op))
+  (let next design)
+  (if (== op (. PanelEditOp remove))
+    (= next (= (. next layers) (call List (in each (. design layers) (when (!= (. each id) id))))))
+    (return next)
+  )
+  (if (== op (. PanelEditOp move))
+    (let to (. edit move-index))
+    (return-if null (if (== to null)))
+    (blank)
+    (let items (call List (in each (. design layers) (when (!= (. each id) id)))))
+    (call (. items insert) layer (call min to (. items length)))
+    (= next (= (. next layers) items))
+    (return next)
+  )
+  (if (== op (. PanelEditOp bypass))
+    (let shown layer)
+    (= shown (= (. shown is-on) (!= (. edit value) "true")))
+    (return (call layer-replaced design shown))
+  )
+  (return-if null (if (and (!= op (. PanelEditOp set)) (!= op (. PanelEditOp reset)))))
+  (blank)
+  (let is-reset (== op (. PanelEditOp reset)))
+  (let text (if-expr is-reset (?. (call find-control (. sidebar sections) (. edit target)) default) (. edit value)))
+  (let changed (call layer-field-edited layer field text))
+  (return-if null (if (== changed null)))
+  (blank)
+  (return (call layer-replaced design changed))
+)
+
+(fn-do _ layer-field-edited (? PosterLayer)
+  (param layer PosterLayer)
+  (param field String)
+  (param text (? String))
+  (let next layer)
+  (match field
+    (case= "kind"
+      (let kind (call shape-kind-from (?? text "")))
+      (return-if null (if (== kind null)))
+      (blank)
+      (= next (= (. next kind) kind))
+    )
+    (case= "color"
+      (let color (call parse-property-color text))
+      (return-if null (if (== color null)))
+      (blank)
+      (= next (= (. next color) color))
+    )
+    (case= "scale"
+      (let scale (call parse-property-number text))
+      (return-if null (if (== scale null)))
+      (blank)
+      (= next (= (. next scale) (call clamp scale 0.05 1.0)))
+    )
+    (case= "spin"
+      (let spin (call parse-property-number text))
+      (return-if null (if (== spin null)))
+      (blank)
+      (= next (= (. next spin) (call clamp spin -180.0 180.0)))
+    )
+    (default
+      (return null)
+    )
+  )
+  (return next)
+)
+
+(fn-do _ field-edited (? PosterDesign)
+  (param design PosterDesign)
+  (param target String)
+  (param text (? String))
+  (let next design)
+  (let number (call parse-property-number text))
+  (let flag (call parse-property-flag text))
+  (match target
+    (case= "card.size"
+      (let size (call parse-property-point text))
+      (return-if null (if (== size null)))
+      (blank)
+      (= next (= (. next size) (call Point (call poster-side (. size x)) (call poster-side (. size y)))))
+    )
+    (case= "card.corner"
+      (return-if null (if (== number null)))
+      (blank)
+      (= next (= (. next corner) (call clamp number 0.0 160.0)))
+    )
+    (case= "card.padding"
+      (let padding (call parse-property-insets text))
+      (return-if null (if (== padding null)))
+      (blank)
+      (= next (= (. next padding) (. padding clamped)))
+    )
+    (case= "card.backdrop"
+      (let backdrop (call parse-property-gradient text))
+      (return-if null (if (== backdrop null)))
+      (blank)
+      (= next (= (. next backdrop) backdrop))
+    )
+    (case= "type.title"
+      (= next (= (. next title) (?? text "")))
+    )
+    (case= "type.align"
+      (let align (call poster-align-from (?? text "")))
+      (return-if null (if (== align null)))
+      (blank)
+      (= next (= (. next align) align))
+    )
+    (case= "type.ink"
+      (let ink (call parse-property-color text))
+      (return-if null (if (== ink null)))
+      (blank)
+      (= next (= (. next ink) ink))
+    )
+    (case= "type.shout"
+      (return-if null (if (== flag null)))
+      (blank)
+      (= next (= (. next shouts) flag))
+    )
+    (case= "motif.focus"
+      (let focus (call parse-property-point text))
+      (return-if null (if (== focus null)))
+      (blank)
+      (= next (= (. next focus) (call Point (call clamp (. focus x) 0.0 1.0) (call clamp (. focus y) 0.0 1.0))))
+    )
+    (case= "motif.tilt"
+      (return-if null (if (== number null)))
+      (blank)
+      (= next (= (. next tilt) (call clamp number -180.0 180.0)))
+    )
+    (case= "motif.grain"
+      (return-if null (if (== number null)))
+      (blank)
+      (= next (= (. next grain) (call clamp number 0.0 1.0)))
+    )
+    (case= "motif.seed"
+      (return-if null (if (== number null)))
+      (blank)
+      (= next (= (. next seed) number))
+    )
+    (case= "motif.guides"
+      (return-if null (if (== flag null)))
+      (blank)
+      (= next (= (. next has-guides) flag))
+    )
+    (case= "motion.timing"
+      (let timing (call parse-property-timing text))
+      (return-if null (if (== timing null)))
+      (blank)
+      (= next (= (. next timing) timing))
+    )
+    (case= "motion.style"
+      (let motion (call poster-motion-from (?? text "")))
+      (return-if null (if (== motion null)))
+      (blank)
+      (= next (= (. next motion) motion))
+    )
+    (case= "motion.loop"
+      (return-if null (if (== flag null)))
+      (blank)
+      (= next (= (. next loops) flag))
+    )
+    (case= "history.shuffle"
+      (= next (call poster-shuffled design))
+    )
+    (case= "history.revert"
+      (= next (call poster-defaults design))
+    )
+    (default
+      (return null)
+    )
+  )
+  (return next)
+)
+
+(fn-expr _ poster-side F64
+  (param side F64)
+  (call clamp side poster-size-least poster-size-most)
+)

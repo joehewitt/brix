@@ -1,0 +1,422 @@
+(import /graphics/color)
+(import /graphics/gradient)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /graphics/text)
+(import /gui/gradient-field)
+(import /gui/panel-controls)
+(import /math)
+(import /stream/aggregate)
+(import /units)
+(blank)
+(prop + poster-size-least F64 (= 160))
+(prop + poster-size-most F64 (= 720))
+(prop + poster-hold F64 (= 0.6))
+
+(type + ShapeKind (is Union)
+  (variant orb)
+  (variant ring)
+  (variant bars)
+  (variant spark)
+  (fn-expr + title String :get
+    (match this
+      (case .orb
+        "Orb"
+      )
+      (case .ring
+        "Ring"
+      )
+      (case .bars
+        "Bars"
+      )
+      (default
+        "Spark"
+      )
+    )
+  )
+  (fn-expr + slot Index :get
+    (match this
+      (case .orb
+        0
+      )
+      (case .ring
+        1
+      )
+      (case .bars
+        2
+      )
+      (default
+        3
+      )
+    )
+  )
+  (fn-expr + scale F64 :get
+    (match this
+      (case .orb
+        0.42
+      )
+      (case .ring
+        0.62
+      )
+      (case .bars
+        0.5
+      )
+      (default
+        0.24
+      )
+    )
+  )
+)
+
+(type + PosterAlign (is Union)
+  (variant start)
+  (variant center)
+  (variant end)
+  (fn-expr + alignment TextAlignment :get
+    (match this
+      (case .start
+        (. TextAlignment left)
+      )
+      (case .center
+        (. TextAlignment center)
+      )
+      (default
+        (. TextAlignment right)
+      )
+    )
+  )
+)
+
+(type + PosterMotion (is Union)
+  (variant rise)
+  (variant swing)
+  (variant drift)
+  (variant pop)
+  (fn-expr + title String :get
+    (match this
+      (case .rise
+        "Rise"
+      )
+      (case .swing
+        "Swing"
+      )
+      (case .drift
+        "Drift"
+      )
+      (default
+        "Pop"
+      )
+    )
+  )
+)
+
+(type + PosterLayer (is Tuple)
+  (prop + id String)
+  (prop + kind ShapeKind)
+  (prop + color RGBA)
+  (prop + scale F64 (= 0.5))
+  (prop + spin F64 (= 0))
+  (prop + is-on Bool (= true))
+)
+
+(type + PosterTheme (is Tuple)
+  (prop + name String)
+  (prop + title String)
+  (prop + backdrop GradientValue)
+  (prop + ink RGBA)
+  (prop + palette (list RGBA))
+  (fn-expr + color RGBA
+    (param kind ShapeKind)
+    ([] palette (. kind slot))
+  )
+)
+
+(type + PosterDesign (is Tuple)
+  (prop + preset String (= "dusk"))
+  (prop + title String (= "Night Signal"))
+  (prop + align PosterAlign (= (. PosterAlign start)))
+  (prop + ink RGBA (= (. (call dusk-theme) ink)))
+  (prop + shouts Bool (= true))
+  (prop + size Point (= (call Point 360 480)))
+  (prop + keeps-aspect Bool (= true))
+  (prop + corner F64 (= 20))
+  (prop + padding Insets (= (call Insets 32 32 32 32)))
+  (prop + pads-evenly Bool (= true))
+  (prop + backdrop GradientValue (= (. (call dusk-theme) backdrop)))
+  (prop + focus Point (= (call Point 0.62 0.36)))
+  (prop + tilt F64)
+  (prop + seed F64 (= 7))
+  (prop + grain F64 (= 0.4))
+  (prop + has-grain Bool (= true))
+  (prop + layers (list PosterLayer) (= (call starter-layers (call dusk-theme))))
+  (prop + timing TimingValue (= (call TimingValue 0.9 0.15 0.18)))
+  (prop + motion PosterMotion (= (. PosterMotion rise)))
+  (prop + loops Bool (= true))
+  (prop + has-guides Bool)
+  (prop + serial Int (= 4))
+  (fn-expr + total F64 :get
+    (+ (. timing delay) (* (. timing stagger) (as (call max 0 (- live 1)) F64)) (. timing duration) poster-hold)
+    (where
+      (lazy live (call count (in each layers (when (. each is-on)))))
+    )
+  )
+)
+
+(fn-expr + shape-kinds (list ShapeKind)
+  (item (. ShapeKind orb))
+  (item (. ShapeKind ring))
+  (item (. ShapeKind bars))
+  (item (. ShapeKind spark))
+)
+
+(fn-expr + shape-kind-from (? ShapeKind)
+  (param name String)
+  (call first (in each (call shape-kinds) (when (== (. each name) name))))
+)
+
+(fn-expr + poster-aligns (list PosterAlign)
+  (item (. PosterAlign start))
+  (item (. PosterAlign center))
+  (item (. PosterAlign end))
+)
+
+(fn-expr + poster-align-from (? PosterAlign)
+  (param name String)
+  (call first (in each (call poster-aligns) (when (== (. each name) name))))
+)
+
+(fn-expr + poster-motions (list PosterMotion)
+  (item (. PosterMotion rise))
+  (item (. PosterMotion swing))
+  (item (. PosterMotion drift))
+  (item (. PosterMotion pop))
+)
+
+(fn-expr + poster-motion-from (? PosterMotion)
+  (param name String)
+  (call first (in each (call poster-motions) (when (== (. each name) name))))
+)
+
+(fn-expr + poster-color RGBA
+  (param hex String)
+  (?? (catch? (call RGBA hex)) (call RGBA 0 0 0 1))
+)
+
+(fn-expr + poster-stop GradientStop
+  (param offset F64)
+  (param hex String)
+  (call GradientStop offset (call poster-color hex))
+)
+
+(fn-expr + dusk-theme PosterTheme
+  (call PosterTheme
+    (block
+      (arg "dusk")
+      (arg "Dusk")
+      (arg
+        (call GradientValue
+          (block
+            (arg (list (call poster-stop 0 "#1e1b4b") (call poster-stop 0.55 "#7c3aed") (call poster-stop 1 "#f472b6")))
+            (arg (. GradientKind linear))
+            (arg 120)
+          )
+        )
+      )
+      (arg (call poster-color "#fdf4ff"))
+      (arg
+        (call List
+          (block
+            (item (call poster-color "#fbbf24"))
+            (item (call poster-color "#f9a8d4"))
+            (item (call poster-color "#c4b5fd"))
+            (item (call poster-color "#fef3c7"))
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + mint-theme PosterTheme
+  (call PosterTheme
+    (block
+      (arg "mint")
+      (arg "Mint")
+      (arg
+        (call GradientValue
+          (block
+            (arg (list (call poster-stop 0 "#022c22") (call poster-stop 0.6 "#0f766e") (call poster-stop 1 "#5eead4")))
+            (arg (. GradientKind linear))
+            (arg 160)
+          )
+        )
+      )
+      (arg (call poster-color "#ecfeff"))
+      (arg
+        (call List
+          (block
+            (item (call poster-color "#a7f3d0"))
+            (item (call poster-color "#2dd4bf"))
+            (item (call poster-color "#ccfbf1"))
+            (item (call poster-color "#fef08a"))
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + ember-theme PosterTheme
+  (call PosterTheme
+    (block
+      (arg "ember")
+      (arg "Ember")
+      (arg
+        (call GradientValue
+          (block
+            (arg (list (call poster-stop 0 "#fde68a") (call poster-stop 0.45 "#f97316") (call poster-stop 1 "#7f1d1d")))
+            (arg (. GradientKind radial))
+            (arg 0)
+          )
+        )
+      )
+      (arg (call poster-color "#1c0a00"))
+      (arg
+        (call List
+          (block
+            (item (call poster-color "#7f1d1d"))
+            (item (call poster-color "#fff7ed"))
+            (item (call poster-color "#451a03"))
+            (item (call poster-color "#fffbeb"))
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + mono-theme PosterTheme
+  (call PosterTheme
+    (block
+      (arg "mono")
+      (arg "Mono")
+      (arg
+        (call GradientValue
+          (block
+            (arg (list (call poster-stop 0 "#0b0f19") (call poster-stop 0.5 "#4b5563") (call poster-stop 1 "#0b0f19")))
+            (arg (. GradientKind conic))
+            (arg 30)
+          )
+        )
+      )
+      (arg (call poster-color "#f9fafb"))
+      (arg
+        (call List
+          (block
+            (item (call poster-color "#f9fafb"))
+            (item (call poster-color "#9ca3af"))
+            (item (call poster-color "#e5e7eb"))
+            (item (call poster-color "#ffffff"))
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + poster-themes (list PosterTheme)
+  (item (call dusk-theme))
+  (item (call mint-theme))
+  (item (call ember-theme))
+  (item (call mono-theme))
+)
+
+(fn-expr + poster-theme PosterTheme
+  (param name String)
+  (?? (call first (in each (call poster-themes) (when (== (. each name) name)))) (call dusk-theme))
+)
+
+(fn-expr + starter-layers (list PosterLayer)
+  (param theme PosterTheme)
+  (item (call PosterLayer "layer.1" (. ShapeKind spark) (call (. theme color) (. ShapeKind spark)) 0.24 15))
+  (item (call PosterLayer "layer.2" (. ShapeKind ring) (call (. theme color) (. ShapeKind ring)) 0.62 0))
+  (item (call PosterLayer "layer.3" (. ShapeKind orb) (call (. theme color) (. ShapeKind orb)) 0.42 0))
+)
+
+(fn-expr + layer-default PosterLayer
+  (param layer PosterLayer)
+  (param theme PosterTheme)
+  (call PosterLayer (. layer id) (. layer kind) (call (. theme color) (. layer kind)) (. layer kind scale) 0 (. layer is-on))
+)
+
+(fn-do + poster-themed PosterDesign
+  (param design PosterDesign)
+  (param theme PosterTheme)
+  (let next design)
+  (= next (= (. next preset) (. theme name)))
+  (= next (= (. next backdrop) (. theme backdrop)))
+  (= next (= (. next ink) (. theme ink)))
+  (= next (= (. next layers) (call List (in (call layer-recolored each theme) (. design layers)))))
+  (return next)
+)
+
+(fn-expr + poster-defaults PosterDesign
+  (param design PosterDesign)
+  (call poster-themed (call PosterDesign) (call poster-theme (. design preset)))
+)
+
+(fn-expr + poster-corners (list PanelSegment)
+  (item (call PanelSegment "0" "Sharp"))
+  (item (call PanelSegment "20" "Soft"))
+  (item (call PanelSegment "56" "Round"))
+)
+
+(fn-expr + poster-timings (list PanelSegment)
+  (item (call PanelSegment "0.45,0,0.06" "Snappy"))
+  (item (call PanelSegment "0.9,0.15,0.18" "Gentle"))
+  (item (call PanelSegment "0.8,0,0.45" "Cascade"))
+)
+
+(fn-expr + poster-hash F64
+  (param seed F64)
+  (param index F64)
+  (- raw (call floor raw))
+  (where
+    (lazy raw (* (call sin (+ (* index 12.9898) (* seed 78.233))) 43758.5453))
+  )
+)
+
+(fn-expr + poster-luminance F64
+  (param color RGBA)
+  (+ (* 0.2126 (call linear (. color red))) (* 0.7152 (call linear (. color green))) (* 0.0722 (call linear (. color blue))))
+  (where
+    (lazy linear (=> (channel) (%% (as channel F64) 2.2)))
+  )
+)
+
+(fn-expr + poster-contrast F64
+  (param design PosterDesign)
+  (/ (+ (call max ink back) 0.05) (+ (call min ink back) 0.05))
+  (where
+    (lazy stops (. design backdrop stops))
+    (lazy ink (call poster-luminance (. design ink)))
+    (lazy back (/ (+ (call shade 0.2) (call shade 0.5) (call shade 0.8)) 3))
+    (lazy shade (=> (at) (call poster-luminance (call gradient-color-at stops at))))
+  )
+)
+
+(fn-expr + poster-is-crowded Bool
+  (param design PosterDesign)
+  (or (> (. pad horizontal) (- (. design size x) 80)) (> (. pad vertical) (- (. design size y) 80)))
+  (where
+    (lazy pad (. design padding))
+  )
+)
+
+(fn-do _ layer-recolored PosterLayer
+  (param layer PosterLayer)
+  (param theme PosterTheme)
+  (let next layer)
+  (= next (= (. next color) (call (. theme color) (. layer kind))))
+  (return next)
+)

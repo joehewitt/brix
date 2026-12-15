@@ -52,7 +52,7 @@
 
 (fn-do _ hello-views-card-tests TestCase
   (param t TestCase)
-  (call (. t expect) "protocol version is 3" 3 panel-protocol-version)
+  (call (. t expect) "protocol version is 4" 4 panel-protocol-version)
   (call (. t expect) "files variable matches spec" "BRIX_PANEL_FILES" panel-files-variable)
 
   (let map-icon (. (call LucideMap) glyph))
@@ -78,7 +78,7 @@
   (if parsed-hello
     (match parsed-hello
       (case (call .hello got)
-        (call (. t expect) "hello version" 3 (. got version))
+        (call (. t expect) "hello version" 4 (. got version))
         (call (. t expect) "hello title" "Demo Panel" (?? (. got title) ""))
         (call (. t expect) "hello switches-views" true (. got switches-views))
         (call (. t expect) "hello view count" 2 (. got views length))
@@ -88,7 +88,7 @@
         (call (. t check) "first view icon round-trips" (== (. ([] (. got views) 0) icon) map-icon))
         (call (. t check) "second view icon round-trips" (== (. ([] (. got views) 1) icon) play-icon))
         (call (. t expect) "hello without panes declares none" 0 (. got panes length))
-        (call (. t check) "v3 hello has no version problem" (== (call panel-hello-problem got) null))
+        (call (. t check) "v4 hello has no version problem" (== (call panel-hello-problem got) null))
       )
       (default
         (call (. t check) "expected PanelMessage.hello" false)
@@ -118,15 +118,15 @@
     )
   )
 
-  (let v4-parsed (call parse-panel-message "{\"panel\":\"hello\",\"version\":4}"))
-  (if v4-parsed
-    (match v4-parsed
+  (let v5-parsed (call parse-panel-message "{\"panel\":\"hello\",\"version\":5}"))
+  (if v5-parsed
+    (match v5-parsed
       (case (call .hello future)
         (let prob (call panel-hello-problem future))
-        (call (. t expect) "v4 problem wording" "built against panel protocol 4" (?? (?. prob text) ""))
+        (call (. t expect) "v5 problem wording" "built against panel protocol 5" (?? (?. prob text) ""))
       )
       (default
-        (call (. t check) "expected hello for v4 mismatch" false)
+        (call (. t check) "expected hello for v5 mismatch" false)
       )
     )
   )
@@ -183,6 +183,15 @@
       (call PanelControl (. PanelControlKind seed) "noise.seed" "Seed" null "42" "1")
       (call PanelControl (. PanelControlKind button) "reset-all" "Reset All" "Restore defaults")
       (call PanelControl (. PanelControlKind surface) "curve-editor" "Curve" null null null null null null null (call (of List PanelSegment)) true false 180.0)
+      (call panel-angle-control "turn" "Turn" 45 (:default 0))
+      (call panel-check-control "clip" "Clip" true)
+      (call panel-pair-control "size" "Size" (call Point 320 240) (:link (. PropertyLink aspect)) (:is-linked true) (:parts (list "W" "H")))
+      (call panel-insets-control "pad" "Padding" (call Insets 1 2 3 4))
+      (call panel-timing-control "intro" "Intro" (call TimingValue 0.8 0.2 0.05))
+      (call panel-note-control "hint" "Pick a layer.")
+      (call panel-problem-control "error" "Line 3 is wrong." "Build failed")
+      (call panel-control-with-actions (call panel-text-control "label" "Label" "Hi" (:placeholder "Name") (:wraps true)) (list (call PanelSegment "short" "Short")) "short" false true)
+      (call panel-stack-control "effects" (list (call PanelSection "glow" "Glow" (list (call panel-slider-control "glow.r" "Radius" 0.5)) (:is-collapsed true))) null)
     )
   )
   (let sections
@@ -219,7 +228,7 @@
         (call (. t expect) "section 0 presets count" 2 (. s0 presets length))
         (call (. t expect) "section 1 bypassed true preserved" true (!! (. s1 is-bypassed)))
         (call (. t check) "section 2 bypassed null preserved" (== (. s2 is-bypassed) null))
-        (call (. t expect) "all 12 control kinds round-trip" 12 (. s0 controls length))
+        (call (. t expect) "every control kind round-trips" 21 (. s0 controls length))
         (call (. t expect) "control 0 kind" (. PanelControlKind slider) (. ([] (. s0 controls) 0) kind))
         (call (. t expect) "control 0 minimum" 0.0 (?? (. ([] (. s0 controls) 0) minimum) -1.0))
         (call (. t expect) "control 0 maximum" 64.0 (?? (. ([] (. s0 controls) 0) maximum) -1.0))
@@ -231,6 +240,11 @@
         (call (. t expect) "control 7 enabled false" false (. ([] (. s0 controls) 7) enabled))
         (call (. t expect) "control 11 surface kind" (. PanelControlKind surface) (. ([] (. s0 controls) 11) kind))
         (call (. t expect) "control 11 surface height" 180.0 (?? (. ([] (. s0 controls) 11) height) 0.0))
+        (call (. t expect) "a pair keeps its link" (. PropertyLink aspect) (?? (. ([] (. s0 controls) 14) link) (. PropertyLink value)))
+        (call (. t expect) "a pair keeps its parts" (list "W" "H") (. ([] (. s0 controls) 14) parts))
+        (call (. t expect) "a control keeps its preset" "short" (?? (. ([] (. s0 controls) 19) preset) ""))
+        (call (. t expect) "a stack keeps its items" 1 (. ([] (. s0 controls) 20) items length))
+        (call (. t check) "a stacked section keeps its fold" (?? (. ([] (. ([] (. s0 controls) 20) items) 0) is-collapsed) false))
         (call (. t expect) "full sidebar equality" sidebar got)
       )
       (default
@@ -448,15 +462,20 @@
       (call PanelEdit "blur" (. PanelEditOp remove) null (. PanelEditPhase ended))
       (call PanelEdit "sidebar" (. PanelEditOp add) "shadow" (. PanelEditPhase ended))
       (call PanelEdit "blur" (. PanelEditOp preset) "soft" (. PanelEditPhase ended))
+      (call panel-move-edit "blur" 2)
+      (call PanelEdit "size" (. PanelEditOp link) "true" (. PanelEditPhase ended))
+      (call PanelEdit "blur" (. PanelEditOp collapse) "false" (. PanelEditPhase ended))
     )
   )
+  (call (. t expect) "a move edit carries its index" 2 (?? (. (call panel-move-edit "blur" 2) move-index) 0))
+  (call (. t check) "a set edit has no move index" (== (. (call PanelEdit "blur" (. PanelEditOp set) "2") move-index) null))
   (for (in expected edit-cases)
     (let decoded (call parse-panel-command (call panel-command-json (call (. PanelCommand edit) expected))))
     (call (. t check) (str "edit command decodes for " (. expected target)) (!= decoded null))
     (if decoded
       (match decoded
         (case (call .edit got)
-          (call (. t expect) (str "edit round-trip " (call panel-edit-op-name (. expected op))) expected got)
+          (call (. t expect) (str "edit round-trip " (. expected op name)) expected got)
         )
         (default
           (call (. t check) "expected PanelCommand.edit" false)
@@ -490,7 +509,7 @@
     (if decoded
       (match decoded
         (case (call .asset got)
-          (call (. t expect) (str "asset event round-trip " (call panel-asset-op-name (. expected op))) expected got)
+          (call (. t expect) (str "asset event round-trip " (. expected op name)) expected got)
         )
         (default
           (call (. t check) "expected PanelCommand.asset" false)
@@ -599,7 +618,7 @@
   (if parsed-hello
     (match parsed-hello
       (case (call .hello h)
-        (call (. t expect) "PanelWindow sends protocol v3 hello" 3 (. h version))
+        (call (. t expect) "PanelWindow sends protocol v4 hello" 4 (. h version))
         (call (. t expect) "PanelWindow sends switches-views" true (. h switches-views))
         (call (. t expect) "PanelWindow sends views list" 2 (. h views length))
         (call (. t expect) "PanelWindow hello carries panes set before open" early-panes (. h panes))

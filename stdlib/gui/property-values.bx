@@ -1,0 +1,307 @@
+(import ./preview-value)
+(import /data/json)
+(import /graphics/color)
+(import /graphics/gradient)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /math)
+(import /units)
+
+(type + PropertyLink (is Union)
+  (variant aspect)
+  (variant value)
+)
+
+(type + GradientKind (is Union)
+  (variant linear)
+  (variant radial)
+  (variant conic)
+  (fn-expr + title String :get
+    (match this
+      (case .linear
+        "Linear"
+      )
+      (case .radial
+        "Radial"
+      )
+      (default
+        "Conic"
+      )
+    )
+  )
+  (fn-expr + has-angle Bool :get
+    (match this
+      (case .radial
+        false
+      )
+      (default
+        true
+      )
+    )
+  )
+)
+
+(type + GradientValue (is Tuple)
+  (prop + stops (list GradientStop))
+  (prop + kind GradientKind (= (. GradientKind linear)))
+  (prop + angle F64 (= 0))
+)
+
+(type + TimingValue (is Tuple)
+  (prop + duration F64)
+  (prop + delay F64 (= 0))
+  (prop + stagger F64 (= 0))
+  (fn-expr + part F64
+    (param index Index)
+    (match index
+      (case= 0
+        duration
+      )
+      (case= 1
+        delay
+      )
+      (default
+        stagger
+      )
+    )
+  )
+  (fn-expr + with-part TimingValue
+    (param index Index)
+    (param seconds F64)
+    (match index
+      (case= 0
+        (call TimingValue seconds delay stagger)
+      )
+      (case= 1
+        (call TimingValue duration seconds stagger)
+      )
+      (default
+        (call TimingValue duration delay seconds)
+      )
+    )
+  )
+)
+
+(fn-expr + gradient-kinds (list GradientKind)
+  (item (. GradientKind linear))
+  (item (. GradientKind radial))
+  (item (. GradientKind conic))
+)
+
+(fn-expr + gradient-kind-from (? GradientKind)
+  (param name String)
+  (match? name
+    (case= "linear"
+      (. GradientKind linear)
+    )
+    (case= "radial"
+      (. GradientKind radial)
+    )
+    (case= "conic"
+      (. GradientKind conic)
+    )
+  )
+)
+
+(fn-expr + timing-parts (list String)
+  (item "Duration")
+  (item "Delay")
+  (item "Stagger")
+)
+
+(fn-expr + property-link-from (? PropertyLink)
+  (param name String)
+  (match? name
+    (case= "aspect"
+      (. PropertyLink aspect)
+    )
+    (case= "value"
+      (. PropertyLink value)
+    )
+  )
+)
+
+(fn-do + property-value-text String
+  (param value F64)
+  (return-if (str (as value Int)) (if (and (== value (call floor value)) (< (call abs value) 1000000000000.0))))
+  (blank)
+  (return (str value))
+)
+
+(fn-expr + property-value-text String
+  (param value Bool)
+  (if-expr value "true" "false")
+)
+
+(fn-expr + property-value-text String
+  (param value RGBA)
+  (call preview-color-text value)
+)
+
+(fn-expr + property-value-text String
+  (param value Point)
+  (str (call property-value-text (. value x)) "," (call property-value-text (. value y)))
+)
+
+(fn-expr + property-value-text String
+  (param value Insets)
+  (call (. "," join) (in (call property-value-text each) (list (. value top) (. value right) (. value bottom) (. value left))))
+)
+
+(fn-expr + property-value-text String
+  (param value TimingValue)
+  (call (. "," join) (in (call property-value-text each) (list (. value duration) (. value delay) (. value stagger))))
+)
+
+(fn-expr + property-value-text String
+  (param value GradientValue)
+  (call to-json fields)
+  (where
+    (lazy stops (call (of List JSON) (in (call gradient-stop-json each) (. value stops))))
+    (lazy fields
+      (call (of Map String JSON)
+        (block
+          (entry "kind" (. value kind name))
+          (entry "angle" (. value angle))
+          (entry "stops" stops)
+        )
+      )
+    )
+  )
+)
+
+(fn-do + parse-property-number (? F64)
+  (param text (? String))
+  (return-if null (if (not text)))
+  (blank)
+  (return (call json-number (catch? (call parse-json (call (. text trim))))))
+)
+
+(fn-expr + parse-property-flag (? Bool)
+  (param text (? String))
+  (match? (?? text "")
+    (case= "true"
+      true
+    )
+    (case= "false"
+      false
+    )
+  )
+)
+
+(fn-do + parse-property-color (? RGBA)
+  (param text (? String))
+  (return-if null (if (not text)))
+  (blank)
+  (return (catch? (call RGBA text)))
+)
+
+(fn-do + parse-property-point (? Point)
+  (param text (? String))
+  (let numbers (call parse-property-numbers text))
+  (return-if null (if (!= (. numbers length) 2)))
+  (blank)
+  (return (call Point ([] numbers 0) ([] numbers 1)))
+)
+
+(fn-do + parse-property-insets (? Insets)
+  (param text (? String))
+  (let numbers (call parse-property-numbers text))
+  (return-if null (if (!= (. numbers length) 4)))
+  (blank)
+  (return (call Insets ([] numbers 0) ([] numbers 1) ([] numbers 2) ([] numbers 3)))
+)
+
+(fn-do + parse-property-timing (? TimingValue)
+  (param text (? String))
+  (let numbers (call parse-property-numbers text))
+  (let count (. numbers length))
+  (return-if null (if (or (< count 1) (> count 3))))
+  (blank)
+  (return
+    (call TimingValue
+      (block
+        (arg ([] numbers 0))
+        (arg (if-expr (> count 1) ([] numbers 1) 0.0))
+        (arg (if-expr (> count 2) ([] numbers 2) 0.0))
+      )
+    )
+  )
+)
+
+(fn-do + parse-property-gradient (? GradientValue)
+  (param text (? String))
+  (return-if null (if (not text)))
+  (blank)
+  (let fields (call json-object (catch? (call parse-json text))))
+  (return-if null (if (not fields)))
+  (blank)
+  (let kind (call gradient-kind-from (?? (call json-string ([] fields "kind")) "linear")))
+  (return-if null (if (not kind)))
+  (blank)
+  (let stops (call (of List GradientStop)))
+  (for (in item (?? (call json-array ([] fields "stops")) (call (of List JSON))))
+    (let stop (call json-object item))
+    (let offset (call json-number ([] (?? stop (call (of Map String JSON))) "offset")))
+    (let color (call parse-property-color (call json-string ([] (?? stop (call (of Map String JSON))) "color"))))
+    (if (and (!= offset null) color)
+      (+= stops (call GradientStop (as (call clamp offset 0.0 1.0) Ratio) color))
+    )
+  )
+  (return (call GradientValue stops kind (?? (call json-number ([] fields "angle")) 0)))
+)
+
+(fn-do + property-precision Size
+  (param step (? F64))
+  (return-if 2 (if (or (not step) (<= step 0))))
+  (blank)
+  (let scaled step)
+  (for (in places (..< 0 4))
+    (return-if places (if (< (call abs (- scaled (call round scaled))) 0.000001)))
+    (blank)
+    (*= scaled 10)
+  )
+  (return 4)
+)
+
+(fn-do + property-step F64
+  (param step (? F64))
+  (param minimum (? F64))
+  (param maximum (? F64))
+  (return-if step (if (and step (> step 0))))
+  (return-if 1 (if (or (== minimum null) (== maximum null))))
+  (blank)
+  (let span (- maximum minimum))
+  (return (if-expr (<= span 1) 0.01 (if-expr (<= span 10) 0.1 1.0)))
+)
+
+(fn-expr + property-number-title String
+  (param value F64)
+  (param step (? F64) (= null))
+  (param unit String (= ""))
+  (str (call (. value places) (call property-precision step)) unit)
+)
+
+(fn-expr _ gradient-stop-json JSON
+  (param stop GradientStop)
+  (call (of Map String JSON)
+    (block
+      (entry "offset" (as (. stop offset) F64))
+      (entry "color" (call preview-color-text (. stop color)))
+    )
+  )
+)
+
+(fn-do _ parse-property-numbers (list F64)
+  (param text (? String))
+  (let numbers (call (of List F64)))
+  (return-if numbers (if (not text)))
+  (blank)
+  (for (in part (call (. text split) ","))
+    (let number (call parse-property-number part))
+    (return-if (call (of List F64)) (if (== number null)))
+    (blank)
+    (+= numbers number)
+  )
+  (return numbers)
+)

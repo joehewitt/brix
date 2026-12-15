@@ -84,6 +84,14 @@
         (= border-color gui-disabled-text-color)
       )
     )
+    (blank)
+    (when-style #is-mixed
+      (rule SliderFill (• bg transparent))
+      (blank)
+      (rule SliderThumb (• bg gui-track-color)
+        (= border-color gui-muted-text-color)
+      )
+    )
   )
   (blank)
   (rule SliderTrack (• bg gui-track-color) (• h slider-thumb-size)
@@ -123,6 +131,8 @@
   (prop + value F64 (= 0))
   (prop + default-value (? F64))
   (prop + step F64)
+  (prop + is-mixed _ (= false))
+  (prop + resets-anywhere _ (= false))
   (prop + orientation _ (= (. Orientation horizontal)))
   (prop + is-vertical _ (= (== #orientation (. Orientation vertical))))
   (prop + is-operable _ (= true))
@@ -262,7 +272,7 @@
       (if (!= value next)
         (= value next)
       )
-      (return-if (if (or (== phase (. ValueChangePhase discrete)) (== phase (. ValueChangePhase changed)))))
+      (return-if (if (and (not is-mixed) (or (== phase (. ValueChangePhase discrete)) (== phase (. ValueChangePhase changed))))))
       (else
         (let change (call (of ValueChange F64) old next phase))
         (<- value-changing change)
@@ -271,6 +281,7 @@
         (= value next)
       )
     )
+    (= is-mixed false)
     (<- value-changed (call (of ValueChange F64) old next phase))
   )
   (fn-do _ accept-pointer-position _
@@ -358,7 +369,7 @@
   )
   (fn-expr _ resets Bool
     (param press PointerDownEvent)
-    (and (!= default-value null) (>= (. press click-count) 2) (call event-target-is-thumb press))
+    (and (!= default-value null) (>= (. press click-count) 2) (or resets-anywhere (call event-target-is-thumb press)))
   )
   (fn-expr _ event-target-is-thumb _
     (param event GUIEvent)
