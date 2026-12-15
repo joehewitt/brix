@@ -1,0 +1,515 @@
+(import ./command-target)
+(import ./document)
+(import /graphics/network)
+(import /graphics/point)
+(import /math)
+(import /stream/aggregate)
+(import /stream/combine)
+(import /ui)
+
+(type + DrawingPointTranslationRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + points (list Index))
+  (prop + offset Point)
+)
+
+(type + DrawingPointTranslationCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPointTranslationRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.translate-points"
+  )
+  (fn-expr + title _
+    (param record DrawingPointTranslationRecord)
+    (if-expr (== (. record points length) 1) "Move point" "Move points")
+  )
+  (fn-do + execute _
+    (param record DrawingPointTranslationRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let offset (call (. document local-vector) (. record shape-id) (. record offset)))
+    (for (in point (call drawing-vertices-numbered network (. record points)))
+      (call (. network move-vertex) point (+ (. (call (. network vertex) point) position) offset))
+    )
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do + replacing _
+    (param record DrawingPointTranslationRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "offset"
+        (let offset (call drawing-value-point value))
+        (return-if (call DrawingPointTranslationRecord (. record shape-id) (. record points) offset) (if offset))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingPointMoveToRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + number Index)
+  (prop + position Point)
+)
+
+(type + DrawingPointMoveToCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPointMoveToRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.move-point-to"
+  )
+  (fn-expr + title _
+    (param record DrawingPointMoveToRecord)
+    "Move point"
+  )
+  (fn-do + execute _
+    (param record DrawingPointMoveToRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let vertex (call drawing-vertex-numbered network (. record number)))
+    (return-if (if (== vertex null)))
+    (blank)
+    (call (. network move-vertex) vertex (call (. document local-point) (. record shape-id) (. record position)))
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do + replacing _
+    (param record DrawingPointMoveToRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "position"
+        (let position (call drawing-value-point value))
+        (return-if (call DrawingPointMoveToRecord (. record shape-id) (. record number) position) (if position))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingDeletePointsRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + points (list Index))
+)
+
+(type + DrawingDeletePointsCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingDeletePointsRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.delete-points"
+  )
+  (fn-expr + title _
+    (param record DrawingDeletePointsRecord)
+    (if-expr (== (. record points length) 1) "Delete point" "Delete points")
+  )
+  (fn-do + execute _
+    (param record DrawingDeletePointsRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (for (in point (call drawing-vertices-numbered network (. record points)))
+      (call (. network remove-vertex) point)
+    )
+    (if (== (. network vertex-count) 0)
+      (call (. document delete) (. record shape-id))
+      (else
+        (call (. document set-network) (. record shape-id) network)
+      )
+    )
+  )
+)
+
+(type + DrawingHandleRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + segment Index)
+  (prop + at-end Bool)
+  (prop + value Point)
+  (prop + mode String)
+)
+
+(type + DrawingHandleCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingHandleRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.handle"
+  )
+  (fn-expr + title _
+    (param record DrawingHandleRecord)
+    "Edit handle"
+  )
+  (fn-do + execute _
+    (param record DrawingHandleRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let edge (call drawing-segment-numbered network (. record segment)))
+    (return-if (if (== edge null)))
+    (blank)
+    (call (. network set-handle)
+      (block
+        (arg (call NetworkEnd edge (. record at-end)))
+        (arg (call (. document local-vector) (. record shape-id) (. record value)))
+        (arg (== (. record mode) "Independent"))
+      )
+    )
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do + replacing _
+    (param record DrawingHandleRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "handle"
+        (let handle (call drawing-value-point value))
+        (if handle
+          (return
+            (call DrawingHandleRecord
+              (block
+                (arg (. record shape-id))
+                (arg (. record segment))
+                (arg (. record at-end))
+                (arg handle)
+                (arg (. record mode))
+              )
+            )
+          )
+        )
+      )
+      (case= "mode"
+        (let mode (call drawing-value-text value))
+        (return-if (call DrawingHandleRecord (. record shape-id) (. record segment) at-end (. record value) mode) (if mode))
+        (blank)
+        (lazy at-end (. record at-end))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingBendRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + segment Index)
+  (prop + parameter Float)
+  (prop + offset Point)
+)
+
+(type + DrawingBendCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingBendRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.bend"
+  )
+  (fn-expr + title _
+    (param record DrawingBendRecord)
+    "Bend curve"
+  )
+  (fn-do + execute _
+    (param record DrawingBendRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let edge (call drawing-segment-numbered network (. record segment)))
+    (return-if (if (== edge null)))
+    (blank)
+    (call (. network bend)
+      (block
+        (arg edge)
+        (arg (. record parameter))
+        (arg (call (. document local-vector) (. record shape-id) (. record offset)))
+      )
+    )
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do + replacing _
+    (param record DrawingBendRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "offset"
+        (let offset (call drawing-value-point value))
+        (return-if (call DrawingBendRecord (. record shape-id) (. record segment) (. record parameter) offset) (if offset))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingInsertRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + segment Index)
+  (prop + parameter Float)
+  (prop + offset Point)
+)
+
+(type + DrawingInsertCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingInsertRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.insert-point"
+  )
+  (fn-expr + title _
+    (param record DrawingInsertRecord)
+    "Add point"
+  )
+  (fn-do + execute _
+    (param record DrawingInsertRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let edge (call drawing-segment-numbered network (. record segment)))
+    (return-if (if (== edge null)))
+    (blank)
+    (let point (call (. network split) edge (call max 0.001 (call min 0.999 (. record parameter)))))
+    (call (. network move-vertex)
+      (block
+        (arg point)
+        (arg (+ (. (call (. network vertex) point) position) (call (. document local-vector) (. record shape-id) (. record offset))))
+      )
+    )
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do + replacing _
+    (param record DrawingInsertRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "offset"
+        (let offset (call drawing-value-point value))
+        (return-if (call DrawingInsertRecord (. record shape-id) (. record segment) (. record parameter) offset) (if offset))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingPointKindRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + point Index)
+  (prop + smooth Bool)
+  (prop + distance (? F64))
+)
+
+(type + DrawingPointKindCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPointKindRecord))
+  (prop + target DrawingCommandTarget)
+  (prop + corner _ (= false))
+  (prop + measured _ (= false))
+  (fn-expr + kind _ :get
+    "drawing.point-kind"
+  )
+  (fn-expr + title _
+    (param record DrawingPointKindRecord)
+    (if-expr (. record smooth) "Make smooth point" "Make corner")
+  )
+  (fn-do + execute _
+    (param record DrawingPointKindRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (call (. target frames clear) (. record shape-id))
+    (call reshape record network)
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do _ reshape _ (?! Error)
+    (param record DrawingPointKindRecord)
+    (param network VectorNetwork)
+    (let vertex (call drawing-vertex-numbered network (. record point)))
+    (return-if (if (== vertex null)))
+    (blank)
+    (let point vertex)
+    (let ends (call (. network vertex-ends) point))
+    (for (in endpoint ends)
+      (call (. network unpair) endpoint)
+    )
+    (if (not (. record smooth))
+      (for (in endpoint ends)
+        (call (. network set-handle) endpoint (tuple 0 0) true)
+      )
+      (return)
+    )
+    (return-if (if (or (not (. ends length)) (> (. ends length) 2))))
+    (blank)
+    (let reaches (call drawing-point-reaches (. target document) (. record shape-id) network point))
+    (let given (. record distance))
+    (let distance (if-expr (!= given null) (call max 0.0 given) (call drawing-reach-distance reaches)))
+    (if (== (. ends length) 1)
+      (return-if (if (<= (. ([] reaches 0) length) 0.001)))
+      (blank)
+      (call (. network set-handle) ([] ends 0) (call handle record ([] reaches 0) distance) true)
+      (return)
+    )
+    (let axis (- ([] reaches 1) ([] reaches 0)))
+    (return-if (if (<= (. axis length) 0.001)))
+    (blank)
+    (call (. network set-handle) ([] ends 0) (call handle record (call drawing-facing axis ([] reaches 0)) distance) true)
+    (call (. network set-handle) ([] ends 1) (call handle record (call drawing-facing axis ([] reaches 1)) distance) true)
+    (call (. network pair-handles) ([] ends 0) ([] ends 1))
+  )
+  (fn-expr _ handle _
+    (param record DrawingPointKindRecord)
+    (param direction Point)
+    (param distance Float)
+    (call (. target document local-vector) (. record shape-id) (* (/ direction (. direction length)) distance))
+  )
+)
+
+(type + DrawingDuplicatePointsRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + points (list Index))
+  (prop + offset Point)
+)
+
+(type + DrawingDuplicatePointsCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingDuplicatePointsRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.duplicate-points"
+  )
+  (fn-expr + title _
+    (param record DrawingDuplicatePointsRecord)
+    (if-expr (== (. record points length) 1) "Duplicate point" "Duplicate points")
+  )
+  (fn-do + execute _
+    (param record DrawingDuplicatePointsRecord)
+    (let document (. target document))
+    (return-if (if (call drawing-lacks-shape document (. record shape-id))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let copies (call (. network duplicate-vertices) (call drawing-vertices-numbered network (. record points))))
+    (let offset (call (. document local-vector) (. record shape-id) (. record offset)))
+    (for (in point copies)
+      (call (. network move-vertex) point (+ (. (call (. network vertex) point) position) offset))
+    )
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do + replacing _
+    (param record DrawingDuplicatePointsRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "offset"
+        (let offset (call drawing-value-point value))
+        (return-if (call DrawingDuplicatePointsRecord (. record shape-id) (. record points) offset) (if offset))
+      )
+    )
+    (return null)
+  )
+)
+
+(fn-do + drawing-vertices-numbered _
+  (param network VectorNetwork)
+  (param numbers (list Index))
+  (let ids (list Index))
+  (for (in number numbers)
+    (let id (call drawing-vertex-numbered network number))
+    (if (and (!= id null) (not (has ids id)))
+      (+= ids id)
+    )
+  )
+  (return ids)
+)
+
+(fn-expr + drawing-vertex-numbers _
+  (param network VectorNetwork)
+  (param ids (list Index))
+  (spread ids)
+  (pipe ?*> (call drawing-vertex-number network each))
+  (pipe |> List)
+)
+
+(fn-expr + drawing-vertex-numbered _
+  (param network VectorNetwork)
+  (param number Index)
+  (only-if (. (call (. network vertex-at) (- number 1)) id) (if (and (>= number 1) (<= number (. network vertex-count)))))
+)
+
+(fn-expr + drawing-vertex-number _
+  (param network VectorNetwork)
+  (param id Index)
+  (only-if (+ (call (. network vertex-index) id) 1) (if (call (. network has-vertex) id)))
+)
+
+(fn-expr + drawing-segment-numbered _
+  (param network VectorNetwork)
+  (param number Index)
+  (only-if (. (call (. network segment-at) (- number 1)) id) (if (and (>= number 1) (<= number (. network segment-count)))))
+)
+
+(fn-expr + drawing-segment-number _
+  (param network VectorNetwork)
+  (param id Index)
+  (only-if (+ (call (. network segment-index) id) 1) (if (call (. network has-segment) id)))
+)
+
+(fn-expr + drawing-smooth-distance _
+  (param document DrawingDocument)
+  (param shape U64)
+  (param point Index)
+  (call drawing-reach-distance (call drawing-point-reaches document shape (call (. document network) shape) point))
+)
+
+(fn-expr + drawing-point-has-handles _
+  (param network VectorNetwork)
+  (param point Index)
+  (call some (. network segments) (:where (call drawing-edge-has-handle each point)))
+)
+
+(fn-expr _ drawing-lacks-shape _
+  (param document DrawingDocument)
+  (param shape U64)
+  (or (not shape) (not (call (. document contains) shape)) (not (call (. document has-shape) shape)))
+)
+
+(fn-do _ drawing-reach-distance _
+  (param reaches (list Point))
+  (let shortest 0.0)
+  (let found false)
+  (for (in reach reaches)
+    (if (or (not found) (< (. reach length) shortest))
+      (= shortest (. reach length))
+      (= found true)
+    )
+  )
+  (return (/ shortest 3))
+)
+
+(fn-do _ drawing-point-reaches _
+  (param document DrawingDocument)
+  (param shape U64)
+  (param network VectorNetwork)
+  (param point Index)
+  (let reaches (list Point))
+  (let anchor (. (call (. network vertex) point) position))
+  (for (in endpoint (call (. network vertex-ends) point))
+    (let edge (call (. network segment) (. endpoint segment)))
+    (let other (if-expr (. endpoint at-end) (. edge start) (. edge end)))
+    (let offset (- (. (call (. network vertex) other) position) anchor))
+    (+= reaches (call (. document world-vector) shape offset))
+  )
+  (return reaches)
+)
+
+(fn-expr _ drawing-facing _
+  (param axis Point)
+  (param offset Point)
+  (if-expr (< (call (. axis dot) offset) 0) (* axis -1) axis)
+)
+
+(fn-expr _ drawing-edge-has-handle _
+  (param edge NetworkSegment)
+  (param point Index)
+  (or outgoing incoming)
+  (where
+    (lazy outgoing (and (== (. edge start) point) (> (. edge tangent-start length) 0.001)))
+    (lazy incoming (and (== (. edge end) point) (> (. edge tangent-end length) 0.001)))
+  )
+)

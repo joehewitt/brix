@@ -1,0 +1,67 @@
+(import ./command-target)
+(import ./document)
+(import ./format)
+(import /graphics/matrix)
+(import /graphics/primitives)
+(import /ui)
+
+(type + DrawingAddRasterLayerRecord (is Tuple)
+  (prop + id U64)
+  (prop + name String)
+  (prop + image String)
+  (prop + bounds Rect)
+  (prop + placement Matrix)
+  (prop + parent-id U64)
+)
+
+(type + DrawingAddRasterLayerCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingAddRasterLayerRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.add-raster-layer"
+  )
+  (fn-expr + title _
+    (param record DrawingAddRasterLayerRecord)
+    "Add raster layer"
+  )
+  (fn-do + execute _
+    (param record DrawingAddRasterLayerRecord)
+    (let document (. target document))
+    (let parent (if-expr (call (. document has-layer) (. record parent-id)) (. record parent-id) (. document root)))
+    (call (. document add-image)
+      (block
+        (arg (. record id))
+        (arg (. record name))
+        (arg (. record image))
+        (arg (. record bounds))
+        (arg (. record placement))
+        (arg parent)
+      )
+    )
+  )
+)
+
+(type + DrawingRasterStrokeRecord (is Tuple)
+  (prop + id U64)
+  (prop + image String)
+  (prop + erases Bool)
+)
+
+(type + DrawingRasterStrokeCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingRasterStrokeRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.raster-stroke"
+  )
+  (fn-expr + title _
+    (param record DrawingRasterStrokeRecord)
+    (if-expr (. record erases) "Erase" "Brush stroke")
+  )
+  (fn-do + execute _
+    (param record DrawingRasterStrokeRecord)
+    (let document (. target document))
+    (if (call (. document has-image) (. record id))
+      (call (. document set-image) (. record id) (. record image))
+    )
+  )
+)

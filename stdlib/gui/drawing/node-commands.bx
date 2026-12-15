@@ -1,0 +1,515 @@
+(import ./command-target)
+(import ./document)
+(import ./transform-frame)
+(import /graphics/matrix)
+(import /graphics/point)
+(import /math)
+(import /ui)
+(import /units)
+
+(type + DrawingTranslationRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + offset Point)
+)
+
+(type + DrawingTranslationCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingTranslationRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.translate"
+  )
+  (fn-expr + title _
+    (param record DrawingTranslationRecord)
+    (str "Move " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingTranslationRecord)
+    (let matrix (call matrix-from-translation (. record offset)))
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (call (. target document transform-in-world) node matrix)
+    )
+  )
+  (fn-do + replacing _
+    (param record DrawingTranslationRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "offset"
+        (let offset (call drawing-value-point value))
+        (return-if (call DrawingTranslationRecord (. record ids) (. record noun) offset) (if offset))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingMoveRelativeRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + point Point)
+  (prop + anchor Point)
+)
+
+(type + DrawingMoveRelativeCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingMoveRelativeRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.move-relative"
+  )
+  (fn-expr + title _
+    (param record DrawingMoveRelativeRecord)
+    (str "Move " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingMoveRelativeRecord)
+    (let matrix (call matrix-from-translation (- (. record point) (. record anchor))))
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (call (. target document transform-in-world) node matrix)
+    )
+  )
+  (fn-do + replacing _
+    (param record DrawingMoveRelativeRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "point"
+        (let point (call drawing-value-point value))
+        (return-if (call DrawingMoveRelativeRecord (. record ids) (. record noun) point (. record anchor)) (if point))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingDeleteNodesRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+)
+
+(type + DrawingDeleteNodesCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingDeleteNodesRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.delete"
+  )
+  (fn-expr + title _
+    (param record DrawingDeleteNodesRecord)
+    (str "Delete " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingDeleteNodesRecord)
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (if (call (. target document contains) node)
+        (call (. target document delete) node)
+      )
+    )
+  )
+)
+
+(type + DrawingRotationRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + pivot (? Point))
+  (prop + degrees F64)
+)
+
+(type + DrawingRotationCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingRotationRecord))
+  (prop + target DrawingCommandTarget)
+  (prop + about _ (= false))
+  (fn-expr + kind _ :get
+    "drawing.rotate"
+  )
+  (fn-expr + title _
+    (param record DrawingRotationRecord)
+    (str "Rotate " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingRotationRecord)
+    (let document (. target document))
+    (let nodes (call (. document nodes-with-ids) (. record ids)))
+    (let angle (as (. record degrees) Degrees Radians))
+    (let pivot (. record pivot))
+    (if pivot
+      (for (in node nodes)
+        (call (. document transform-in-world) node (call matrix-from-rotation angle pivot))
+      )
+      (return)
+    )
+    (let center
+      (match (. nodes length)
+        (case= 1
+          (?? (call (. target frames rotation-point) ([] nodes 0)) (?. (call (. target frames selection-frame) nodes) center))
+        )
+        (default
+          (?. (call (. target frames selection-frame) nodes) center)
+        )
+      )
+    )
+    (return-if (if (not center)))
+    (blank)
+    (for (in node nodes)
+      (call (. document transform-in-world) node (call matrix-from-rotation angle center))
+    )
+  )
+  (fn-do + replacing _
+    (param record DrawingRotationRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "degrees"
+        (let degrees (call drawing-value-number value))
+        (return-if (call DrawingRotationRecord (. record ids) (. record noun) (. record pivot) degrees) (if degrees))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingScaleForm (is U8)
+  (variant free)
+  (variant anchored)
+  (variant wide)
+  (variant tall)
+  (variant even)
+  (fn-expr + is-axis _ :get
+    (or (== this .wide) (== this .tall))
+  )
+  (fn-expr + is-single _ :get
+    (or (== this .wide) (== this .tall) (== this .even))
+  )
+  (fn-expr + name _ :get
+    (match this
+      (case= .anchored
+        "anchored"
+      )
+      (case= .wide
+        "wide"
+      )
+      (case= .tall
+        "tall"
+      )
+      (case= .even
+        "even"
+      )
+      (default
+        "free"
+      )
+    )
+  )
+)
+
+(type + DrawingScaleRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + pivot (? Point))
+  (prop + rotation Radians)
+  (prop + factors Point)
+  (prop + form _ (= (. DrawingScaleForm free)))
+  (prop + anchor _ (= ""))
+  (fn-expr + factor _ :get
+    (if-expr (!= form (. DrawingScaleForm tall)) (as (. factors x) F64) (as (. factors y) F64))
+  )
+  (fn-expr + axis _ :get
+    (if-expr (== form (. DrawingScaleForm wide)) "horizontally" "vertically")
+  )
+  (fn-expr + with-factors _
+    (param next Point)
+    (call DrawingScaleRecord ids noun pivot rotation next form anchor)
+  )
+  (fn-expr + with-factor _
+    (param next F64)
+    (match form
+      (case= .wide
+        (call with-factors (call Point next 1))
+      )
+      (case= .tall
+        (call with-factors (call Point 1 next))
+      )
+      (default
+        (call with-factors (call Point next next))
+      )
+    )
+  )
+)
+
+(type + DrawingScaleCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingScaleRecord))
+  (prop + target DrawingCommandTarget)
+  (prop + pinned _ (= false))
+  (prop + form _ (= (. DrawingScaleForm free)))
+  (fn-expr + kind _ :get
+    "drawing.scale"
+  )
+  (fn-expr + title _
+    (param record DrawingScaleRecord)
+    (str "Scale " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingScaleRecord)
+    (let document (. target document))
+    (let nodes (call (. document nodes-with-ids) (. record ids)))
+    (let pivot (. record pivot))
+    (let free (== (. record form) (. DrawingScaleForm free)))
+    (if (and pivot free)
+      (let matrix (call transform-scale-matrix pivot (. record rotation) (. record factors)))
+      (for (in node nodes)
+        (call (. document transform-in-world) node matrix)
+      )
+      (return)
+    )
+    (let frame
+      (scope (if-expr free free-frame (call (. target frames own-frame) nodes))
+        (lazy free-frame (?? (call (. target frames selection-frame) nodes) (call (. target frames own-frame) nodes)))
+      )
+    )
+    (let offset (? Point) (if-expr free (call Point) (call drawing-anchor-offset (. record anchor))))
+    (return-if (if (or (not frame) (not offset))))
+    (blank)
+    (let world (call transform-scale-matrix (call (. frame at) offset) (. frame rotation) (. record factors)))
+    (for (in node nodes)
+      (call (. document transform-in-world) node world)
+    )
+  )
+  (fn-do + replacing _
+    (param record DrawingScaleRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "scale"
+        (if (. record form is-single)
+          (let factor (call drawing-value-number value))
+          (return (only-if (call (. record with-factor) factor) (if (!= factor null))))
+        )
+        (let factors (call drawing-value-point value))
+        (return-if (call (. record with-factors) factors) (if factors))
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingApplyTransformRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+)
+
+(type + DrawingApplyTransformCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingApplyTransformRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.apply-transform"
+  )
+  (fn-expr + title _
+    (param record DrawingApplyTransformRecord)
+    (str "Apply " (. record noun) " transform")
+  )
+  (fn-do + execute _
+    (param record DrawingApplyTransformRecord)
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (call (. target document apply-transform) node)
+    )
+  )
+)
+
+(type + DrawingDuplicateNodesRecord (is Tuple)
+  (prop + source-ids (list U64))
+  (prop + copy-ids (list U64))
+  (prop + owner-ids (list U64))
+  (prop + noun String)
+  (prop + offset Point)
+  (prop + name String)
+)
+
+(type + DrawingDuplicateNodesCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingDuplicateNodesRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.duplicate"
+  )
+  (fn-expr + title _
+    (param record DrawingDuplicateNodesRecord)
+    (str "Duplicate " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingDuplicateNodesRecord)
+    (let document (. target document))
+    (let next Index 0)
+    (for (in index (..< 0 (. record source-ids length)))
+      (let source ([] (. record source-ids) index))
+      (let owner ([] (. record owner-ids) index))
+      (if (and (call (. document contains) source) (call (. document has-layer) owner))
+        (let count (. (call (. document subtree-of) source) length))
+        (let ids (list U64))
+        (while (and (< (. ids length) count) (< next (. record copy-ids length)))
+          (+= ids ([] (. record copy-ids) next))
+          (+= next 1)
+        )
+        (let copy (call (. document copy-subtree) source owner ids))
+        (call (. document transform-in-world) copy (call matrix-from-translation (. record offset)))
+        (if (and (. record name length) (== (. record source-ids length) 1))
+          (call (. document set-name) copy (. record name))
+        )
+      )
+    )
+  )
+  (fn-do + replacing _
+    (param record DrawingDuplicateNodesRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "offset"
+        (let offset (call drawing-value-point value))
+        (if offset
+          (return
+            (call DrawingDuplicateNodesRecord
+              (block
+                (arg (. record source-ids))
+                (arg (. record copy-ids))
+                (arg (. record owner-ids))
+                (arg (. record noun))
+                (arg offset)
+                (arg (. record name))
+              )
+            )
+          )
+        )
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingRenameRecord (is Tuple)
+  (prop + id U64)
+  (prop + name String)
+)
+
+(type + DrawingRenameCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingRenameRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.rename"
+  )
+  (fn-expr + title _
+    (param record DrawingRenameRecord)
+    "Rename"
+  )
+  (fn-do + execute _
+    (param record DrawingRenameRecord)
+    (if (and (. record id) (call (. target document contains) (. record id)))
+      (call (. target document set-name) (. record id) (. record name))
+    )
+  )
+)
+
+(type + DrawingGuideRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + guide Bool)
+)
+
+(type + DrawingGuideCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingGuideRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.guide"
+  )
+  (fn-expr + title _
+    (param record DrawingGuideRecord)
+    (str "Make " (. record noun) " " (call drawing-guide-role (. record guide) (. record ids length)))
+  )
+  (fn-do + execute _
+    (param record DrawingGuideRecord)
+    (let document (. target document))
+    (for (in id (. record ids))
+      (if (call (. document has-shape) id)
+        (call (. document set-guide) id (. record guide))
+      )
+    )
+  )
+)
+
+(type + DrawingRotationPointRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + point Point)
+)
+
+(type + DrawingRotationPointCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingRotationPointRecord))
+  (prop + target DrawingCommandTarget)
+  (prop + resets _ (= false))
+  (fn-expr + kind _ :get
+    (if-expr resets "drawing.reset-rotation-point" "drawing.rotation-point")
+  )
+  (fn-expr + title _
+    (param record DrawingRotationPointRecord)
+    (if-expr resets "Reset rotation point" "Move rotation point")
+  )
+  (fn-do + execute _
+    (param record DrawingRotationPointRecord)
+    (let document (. target document))
+    (for (in node (call (. document nodes-with-ids) (. record ids)))
+      (if resets
+        (call (. document set-pivot) node null)
+        (else
+          (call (. document set-pivot) node (call (. document local-point) node (. record point)))
+        )
+      )
+    )
+  )
+  (fn-do + replacing _
+    (param record DrawingRotationPointRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "point"
+        (let point (call drawing-value-point value))
+        (return-if (call DrawingRotationPointRecord (. record ids) (. record noun) point) (if point))
+      )
+    )
+    (return null)
+  )
+)
+
+(fn-do + drawing-duplicate-record _
+  (param document DrawingDocument)
+  (param ids (list U64))
+  (param offset Point)
+  (param name String)
+  (let copy-ids (list U64))
+  (let owner-ids (list U64))
+  (for (in id ids)
+    (+= owner-ids (?? (call (. document owner-of) id) 0u64))
+    (if (call (. document contains) id)
+      (for (in step (..< 0 (. (call (. document subtree-of) id) length)))
+        (+= copy-ids (call (. document claim-id)))
+      )
+    )
+  )
+  (return
+    (call DrawingDuplicateNodesRecord
+      (block
+        (arg (call (of List U64) ids))
+        (arg copy-ids)
+        (arg owner-ids)
+        (arg (call (. document noun-for) ids))
+        (arg offset)
+        (arg name)
+      )
+    )
+  )
+)
+
+(fn-expr + drawing-guide-role String
+  (param guide Bool)
+  (param count Size)
+  ([] (call drawing-guide-roles count) (if-expr guide 0 1))
+)
+
+(fn-expr + drawing-guide-roles (list String)
+  (param count Size)
+  (if-expr (> count 1) (list "guides" "not guides") (list "a guide" "not a guide"))
+)

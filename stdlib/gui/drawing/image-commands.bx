@@ -1,0 +1,48 @@
+(import ./command-target)
+(import ./document)
+(import ./format)
+(import /graphics/matrix)
+(import /graphics/primitives)
+(import /ui)
+
+(type + DrawingPlacedImage (is Tuple)
+  (prop + id U64)
+  (prop + name String)
+  (prop + image String)
+  (prop + bounds Rect)
+  (prop + placement Matrix)
+)
+
+(type + DrawingPlaceImagesRecord (is Tuple)
+  (prop + images (list DrawingPlacedImage))
+  (prop + parent-id U64)
+)
+
+(type + DrawingPlaceImagesCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPlaceImagesRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.place-images"
+  )
+  (fn-expr + title _
+    (param record DrawingPlaceImagesRecord)
+    (if-expr (== (. record images length) 1) "Place image" "Place images")
+  )
+  (fn-do + execute _
+    (param record DrawingPlaceImagesRecord)
+    (let document (. target document))
+    (let parent (if-expr (call (. document has-layer) (. record parent-id)) (. record parent-id) (. document root)))
+    (for (in placed (. record images))
+      (call (. document add-image)
+        (block
+          (arg (. placed id))
+          (arg (. placed name))
+          (arg (. placed image))
+          (arg (. placed bounds))
+          (arg (. placed placement))
+          (arg parent)
+        )
+      )
+    )
+  )
+)

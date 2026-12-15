@@ -1,0 +1,13 @@
+(import /CommonCrypto/CommonDigest.h)
+
+(fn-do + sha256-digest ([] Byte)
+  (param bytes ([] Byte))
+  (let digest ([] Byte 32))
+  (let done (call (of Semaphore Bool)))
+  (do-new-thread
+    (call C:CC_SHA256 (. bytes data) (. bytes size) (. digest data))
+    (call (. done post) true)
+  )
+  (let ignored (call (. done await)))
+  (return digest)
+)

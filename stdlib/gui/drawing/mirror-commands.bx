@@ -1,0 +1,46 @@
+(import ./command-target)
+(import ./document)
+(import ./transform-frame)
+(import /graphics/matrix)
+(import /graphics/point)
+(import /math)
+(import /ui)
+(blank)
+(prop _ drawing-axis-slack _ (= 0.000000001))
+
+(type + DrawingMirrorRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + start Point)
+  (prop + end Point)
+)
+
+(type + DrawingMirrorCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingMirrorRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.mirror"
+  )
+  (fn-expr + title _
+    (param record DrawingMirrorRecord)
+    (str "Mirror " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingMirrorRecord)
+    (call drawing-mirror-nodes (. target document) (. record ids) (. record start) (. record end))
+  )
+)
+
+(fn-do + drawing-mirror-nodes _
+  (param document DrawingDocument)
+  (param ids (list U64))
+  (param start Point)
+  (param end Point)
+  (return-if (if (<= (call (. start distance) end) drawing-axis-slack)))
+  (blank)
+  (let along (- end start))
+  (let matrix (call transform-scale-matrix start (call atan2 (. along y) (. along x)) (call Point 1 -1)))
+  (for (in node (call (. document nodes-with-ids) ids))
+    (call (. document bake-in-world) node matrix)
+  )
+)

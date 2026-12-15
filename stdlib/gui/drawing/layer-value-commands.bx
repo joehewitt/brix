@@ -1,0 +1,57 @@
+(import ./command-target)
+(import ./document)
+(import /graphics/document)
+(import /stream/aggregate)
+(import /ui)
+
+(type + DrawingLayerValue (is Tuple)
+  (prop + key String)
+  (prop + value (? VectorDocumentValue))
+  (prop + is-setting Bool (= true))
+)
+
+(type + DrawingSetLayerValuesRecord (is Tuple)
+  (prop + layer U64)
+  (prop + entries (list DrawingLayerValue))
+  (prop + title String (= "Set layer values"))
+)
+
+(type + DrawingSetLayerValuesCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingSetLayerValuesRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.set-layer-values"
+  )
+  (fn-expr + title _
+    (param record DrawingSetLayerValuesRecord)
+    (. record title)
+  )
+  (fn-do + execute _
+    (param record DrawingSetLayerValuesRecord)
+    (let document (. target document))
+    (return-if (if (not (call (. document is-embed-layer) (. record layer)))))
+    (blank)
+    (for (in entry (. record entries))
+      (if (. entry is-setting)
+        (call (. document set-setting) (. record layer) (. entry key) (. entry value))
+        (else
+          (call (. document set-value) (. record layer) (. entry key) (. entry value))
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + drawing-layer-values-same Bool
+  (param document DrawingDocument)
+  (param layer U64)
+  (param entries (list DrawingLayerValue))
+  (call all entries (:where (== (call drawing-layer-stored document layer each) (. each value))))
+)
+
+(fn-expr + drawing-layer-stored (? VectorDocumentValue)
+  (param document DrawingDocument)
+  (param layer U64)
+  (param entry DrawingLayerValue)
+  (if-expr (. entry is-setting) (call (. document setting) layer (. entry key)) (call (. document value) layer (. entry key)))
+)

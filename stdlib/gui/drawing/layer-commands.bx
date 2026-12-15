@@ -1,0 +1,138 @@
+(import ./command-target)
+(import ./document)
+(import ./format)
+(import /ui)
+
+(type + DrawingAddLayerRecord (is Tuple)
+  (prop + id U64)
+  (prop + name String)
+  (prop + parent-id U64)
+)
+
+(type + DrawingAddLayerCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingAddLayerRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.add-layer"
+  )
+  (fn-expr + title _
+    (param record DrawingAddLayerRecord)
+    "Add layer"
+  )
+  (fn-do + execute _
+    (param record DrawingAddLayerRecord)
+    (let document (. target document))
+    (let parent (if-expr (call (. document has-layer) (. record parent-id)) (. record parent-id) (. document root)))
+    (call (. document add-layer) (. record id) (. record name) parent)
+  )
+)
+
+(type + DrawingLayerFromSelectionRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + owner-id U64)
+  (prop + layer-id U64)
+  (prop + name String)
+)
+
+(type + DrawingLayerFromSelectionCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingLayerFromSelectionRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.layer-from-selection"
+  )
+  (fn-expr + title _
+    (param record DrawingLayerFromSelectionRecord)
+    "Layer from selection"
+  )
+  (fn-do + execute _
+    (param record DrawingLayerFromSelectionRecord)
+    (let document (. target document))
+    (let nodes (call (. document nodes-with-ids) (. record ids)))
+    (return-if (if (or (not (call (. document has-layer) (. record owner-id))) (not (. nodes length)))))
+    (blank)
+    (call (. document new-layer-from) nodes (. record owner-id) (. record layer-id) (. record name))
+  )
+)
+
+(type + DrawingMoveToLayerRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + layer-id U64)
+  (prop + layer-name String)
+)
+
+(type + DrawingMoveToLayerCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingMoveToLayerRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.move-to-layer"
+  )
+  (fn-expr + title _
+    (param record DrawingMoveToLayerRecord)
+    (str "Move " (. record noun) " to layer")
+  )
+  (fn-do + execute _
+    (param record DrawingMoveToLayerRecord)
+    (let document (. target document))
+    (return-if (if (not (call (. document has-layer) (. record layer-id)))))
+    (blank)
+    (call (. document move-nodes) (call (. document nodes-with-ids) (. record ids)) (. record layer-id))
+  )
+)
+
+(type + DrawingPlaceInLayerRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+  (prop + layer-id U64)
+  (prop + layer-name String)
+  (prop + below-id U64)
+  (prop + below-name String)
+)
+
+(type + DrawingPlaceInLayerCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPlaceInLayerRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.place-in-layer"
+  )
+  (fn-expr + title _
+    (param record DrawingPlaceInLayerRecord)
+    (str "Place " (. record noun) " in layer")
+  )
+  (fn-do + execute _
+    (param record DrawingPlaceInLayerRecord)
+    (let document (. target document))
+    (return-if (if (not (call (. document has-layer) (. record layer-id)))))
+    (blank)
+    (call (. document place-nodes) (call (. document nodes-with-ids) (. record ids)) (. record layer-id) (. record below-id))
+  )
+)
+
+(type + DrawingLayerOrderRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + label String)
+  (prop + direction String)
+)
+
+(type + DrawingLayerOrderCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingLayerOrderRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.layer-order"
+  )
+  (fn-expr + title _
+    (param record DrawingLayerOrderRecord)
+    (if-expr (== (. record direction) "Up") "Raise layer item" "Lower layer item")
+  )
+  (fn-do + execute _
+    (param record DrawingLayerOrderRecord)
+    (let nodes (call (. target document nodes-with-ids) (. record ids)))
+    (if (== (. record direction) "Up")
+      (call (. target document move-nodes-up) nodes)
+      (else
+        (call (. target document move-nodes-down) nodes)
+      )
+    )
+  )
+)

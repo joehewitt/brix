@@ -1,0 +1,359 @@
+(import /graphics/boolean)
+(import /graphics/color)
+(import /graphics/effect)
+(import /graphics/offset)
+(import /graphics/primitives)
+(import /graphics/raster-effect)
+(import /graphics/stroke)
+(import /graphics/style)
+(import /math)
+(import /units)
+
+(fn-expr + drawing-color-text _
+  (param color RGBA)
+  (str hex alpha)
+  (where
+    (lazy hex (as color Hex))
+    (lazy alpha (if-expr (>= (. color alpha) 1%%) "" (call drawing-byte-hex (. color alpha))))
+  )
+)
+
+(fn-expr + drawing-byte-hex _
+  (param ratio Ratio)
+  ([] (as (call color-channel-byte ratio) Hex) (..< 2 4))
+)
+
+(fn-expr + drawing-color-from-text _
+  (param text String)
+  (match? text
+    (~ (seq (: color RGBA) (! .))
+      color
+    )
+  )
+)
+
+(fn-expr + drawing-number-text _
+  (param value F64)
+  (str (+ (/ (call round (* value 100)) 100) 0))
+)
+
+(fn-expr + drawing-fill-layer-text _
+  (param layer FillLayer)
+  (call (. " " join) words)
+  (where
+    (lazy words
+      (block
+        (item (call drawing-color-text (. layer color)))
+        (item? (only-if "hidden" (if (not (. layer visible)))))
+      )
+    )
+  )
+)
+
+(fn-expr + drawing-stroke-layer-text _
+  (param layer StrokeLayer)
+  (call (. " " join) words)
+  (where
+    (lazy words
+      (block
+        (item (call drawing-color-text (. layer color)))
+        (item? (only-if (call drawing-number-text (. layer width)) (if (. layer width))))
+        (item? (only-if (str alignment) (if alignment)))
+        (item? (only-if (str join "-join") (if join)))
+        (item? (only-if (str cap "-cap") (if cap)))
+        (item? (only-if "hidden" (if (not (. layer visible)))))
+      )
+    )
+    (lazy alignment (. layer alignment))
+    (lazy join (. layer join))
+    (lazy cap (. layer cap))
+  )
+)
+
+(fn-expr + drawing-fill-text _
+  (param fill Fill)
+  (match fill
+    (case= (. Fill inherit)
+      "inherit"
+    )
+    (case= (. Fill none)
+      "none"
+    )
+    (case= (. Fill stroke)
+      "stroke"
+    )
+    (default
+      joined
+    )
+  )
+  (where
+    (lazy joined (call (. ", " join) layers))
+    (lazy layers
+      (block
+        (spread (. fill layers))
+        (pipe *> (call drawing-fill-layer-text each))
+      )
+    )
+  )
+)
+
+(fn-expr + drawing-stroke-layers-text _
+  (param layers (list StrokeLayer))
+  (if-expr (not (. layers length)) "none" joined)
+  (where
+    (lazy joined (call (. ", " join) texts))
+    (lazy texts
+      (block
+        (spread layers)
+        (pipe *> (call drawing-stroke-layer-text each))
+      )
+    )
+  )
+)
+
+(fn-expr + drawing-fill-from-text _
+  (param text String)
+  (case? (== trimmed "inherit")
+    (. Fill inherit)
+  )
+  (case? (or (== trimmed "none") (not (. trimmed length)))
+    (. Fill none)
+  )
+  (case? (== trimmed "stroke")
+    (. Fill stroke)
+  )
+  (case? layers
+    (as layers Fill)
+  )
+  (default
+    null
+  )
+  (where
+    (lazy trimmed (call (. text trim)))
+    (lazy layers (call drawing-fill-layers-from-text trimmed))
+  )
+)
+
+(fn-expr + drawing-fill-layers-from-text _
+  (param text String)
+  (only-if parsed (if (== (. parsed length) (. parts length))))
+  (where
+    (lazy parts (call (of List String) (call (. (call (. text trim)) split) ",")))
+    (lazy parsed
+      (block
+        (spread parts)
+        (pipe ?*> (call drawing-fill-layer-from-text each))
+        (pipe |> List)
+      )
+    )
+  )
+)
+
+(fn-do + drawing-fill-layer-from-text _
+  (param text String)
+  (let color (? RGBA))
+  (let visible true)
+  (for (in word (call drawing-words text))
+    (if (not color)
+      (= color (call drawing-color-from-text word))
+      (return-if null (if (not color)))
+      (else-if (== word "hidden")
+        (= visible false)
+      )
+      (else
+        (return null)
+      )
+    )
+  )
+  (return-if null (if (not color)))
+  (return (call FillLayer color visible))
+)
+
+(fn-expr + drawing-stroke-layers-from-text _
+  (param text String)
+  (case? (or (== trimmed "none") (not (. trimmed length)))
+    (call (of List StrokeLayer))
+  )
+  (case? (== (. parsed length) (. parts length))
+    parsed
+  )
+  (default
+    null
+  )
+  (where
+    (lazy trimmed (call (. text trim)))
+    (lazy parts (call (of List String) (call (. trimmed split) ",")))
+    (lazy parsed
+      (block
+        (spread parts)
+        (pipe ?*> (call drawing-stroke-layer-from-text each))
+        (pipe |> List)
+      )
+    )
+  )
+)
+
+(fn-do + drawing-stroke-layer-from-text _
+  (param text String)
+  (let color (? RGBA))
+  (let width (? Length))
+  (let alignment (? StrokeAlignment))
+  (let join (? LineJoin))
+  (let cap (? LineCap))
+  (let visible true)
+  (for (in word (call drawing-words text))
+    (if (not color)
+      (= color (call drawing-color-from-text word))
+      (return-if null (if (not color)))
+      (else-if (== word "hidden")
+        (= visible false)
+      )
+      (else-if (call drawing-alignment-from-text word)
+        (= alignment (call drawing-alignment-from-text word))
+      )
+      (else-if (call (. word ends-with) "-join")
+        (= join (call drawing-join-from-text word))
+        (return-if null (if (not join)))
+      )
+      (else-if (call (. word ends-with) "-cap")
+        (= cap (call drawing-cap-from-text word))
+        (return-if null (if (not cap)))
+      )
+      (else
+        (let value (as word F64))
+        (return-if null (if (or (not (call is-finite value)) (<= value 0))))
+        (blank)
+        (= width value)
+      )
+    )
+  )
+  (return-if null (if (not color)))
+  (return (call StrokeLayer color width alignment join cap visible))
+)
+
+(fn-expr + drawing-words _
+  (param text String)
+  (spread (call (. (call (. text trim)) split) " "))
+  (pipe ?> (> (. each length) 0))
+  (pipe |> List)
+)
+
+(fn-expr + drawing-boolean-effect-name _
+  (param mode (? BooleanEffectMode))
+  (match mode
+    (case= .union-effect
+      "Union"
+    )
+    (case= .subtract-effect
+      "Subtract"
+    )
+    (case= .intersect-effect
+      "Intersect"
+    )
+    (default
+      "None"
+    )
+  )
+)
+
+(fn-expr + drawing-boolean-effect-names (list String)
+  (item "Union")
+  (item "Subtract")
+  (item "Intersect")
+)
+
+(fn-expr + drawing-boolean-effect-mode-from-name _
+  (param name String)
+  (match? name
+    (case= "Union"
+      (. BooleanEffectMode union-effect)
+    )
+    (case= "Subtract"
+      (. BooleanEffectMode subtract-effect)
+    )
+    (case= "Intersect"
+      (. BooleanEffectMode intersect-effect)
+    )
+  )
+)
+
+(fn-expr + drawing-alignment-from-text _
+  (param word String)
+  (match? word
+    (case= "inside"
+      (. StrokeAlignment inside)
+    )
+    (case= "outside"
+      (. StrokeAlignment outside)
+    )
+    (case= "center"
+      (. StrokeAlignment center)
+    )
+  )
+)
+
+(fn-expr + drawing-join-from-text _
+  (param word String)
+  (match? word
+    (case= "miter-join"
+      (. LineJoin miter)
+    )
+    (case= "round-join"
+      (. LineJoin round)
+    )
+    (case= "bevel-join"
+      (. LineJoin bevel)
+    )
+  )
+)
+
+(fn-expr + drawing-cap-from-text _
+  (param word String)
+  (match? word
+    (case= "butt-cap"
+      (. LineCap butt)
+    )
+    (case= "round-cap"
+      (. LineCap round)
+    )
+    (case= "square-cap"
+      (. LineCap square)
+    )
+  )
+)
+
+(fn-expr + drawing-offset-join-text _
+  (param join JoinType)
+  (match join
+    (case= .miter-join-type
+      "miter"
+    )
+    (case= .round-join-type
+      "round"
+    )
+    (case= .bevel-join-type
+      "bevel"
+    )
+    (default
+      "square"
+    )
+  )
+)
+
+(fn-expr + drawing-offset-join-from-text _
+  (param text String)
+  (match? text
+    (case= "miter"
+      (. JoinType miter-join-type)
+    )
+    (case= "round"
+      (. JoinType round-join-type)
+    )
+    (case= "square"
+      (. JoinType square-join-type)
+    )
+    (case= "bevel"
+      (. JoinType bevel-join-type)
+    )
+  )
+)

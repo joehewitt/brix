@@ -1,0 +1,299 @@
+(import ./command-target)
+(import ./document)
+(import /stream/aggregate)
+(import /stream/combine)
+
+(type + DrawingSelection
+  (prop + nodes (list U64))
+  (prop + primary (? U64))
+  (prop + home (? U64))
+  (prop + changes U64)
+  (prop _ target DrawingCommandTarget)
+  (fn-do + This _
+    (param target _)
+  )
+  (fn-expr + length _ :get
+    (. nodes length)
+  )
+  (fn-expr + shape _ :get
+    (only-if current (if (and current (call (. target document has-shape) current))))
+    (where
+      (lazy current primary)
+    )
+  )
+  (fn-expr + group _ :get
+    (case? (!= (. nodes length) 1)
+      null
+    )
+    (default
+      (only-if current (if (and current (call (. target document has-layer) current))))
+    )
+    (where
+      (lazy current primary)
+    )
+  )
+  (fn-expr + container _ :get
+    (case? current
+      (?? (call (. target document owner-of) current) (. target document root))
+    )
+    (case? (and (!= base null) (call (. target document has-layer) base))
+      base
+    )
+    (default
+      (. target document root)
+    )
+    (where
+      (lazy current primary)
+      (lazy base home)
+    )
+  )
+  (fn-expr + container-layer _ :get
+    (case? (== owner (. target document root))
+      null
+    )
+    (default
+      owner
+    )
+    (where
+      (lazy owner container)
+    )
+  )
+  (fn-expr + ordered _ :get
+    (spread (call (. target document children) container))
+    (pipe ?> (call contains each))
+    (pipe |> List)
+  )
+  (fn-expr + shapes _ :get
+    (spread ordered)
+    (pipe ?> (call (. target document has-shape) each))
+    (pipe |> List)
+  )
+  (fn-expr + paths _ :get
+    (spread ordered)
+    (pipe *> (call (. target document paths-in) each))
+    (pipe |> flat-map)
+    (pipe |> List)
+  )
+  (fn-expr + members _ :get
+    (spread ordered)
+    (pipe *> (call (. target document subtree-of) each))
+    (pipe |> flat-map)
+    (pipe |> List)
+  )
+  (fn-expr + ids _ :get
+    ordered
+  )
+  (fn-expr + noun _ :get
+    (call (. target document noun-for) nodes)
+  )
+  (fn-expr + summary _ :get
+    (if-expr (== (. nodes length) 1) (call (. target document name) ([] nodes 0)) (str (. nodes length) " " noun))
+  )
+  (fn-expr + can-move _ :get
+    (> (. nodes length) 0)
+  )
+  (fn-expr + contains _
+    (param id U64)
+    (call (. target document is-among) id nodes)
+  )
+  (fn-do + select-only _
+    (param id (? U64))
+    (call (. nodes clear))
+    (= primary id)
+    (if id
+      (+= nodes id)
+    )
+    (+= changes 1)
+    (call (. target frames sync-selection) ordered)
+  )
+  (fn-do + clear _
+    (call (. nodes clear))
+    (= primary null)
+    (+= changes 1)
+    (call (. target frames sync-selection) ordered)
+  )
+  (fn-do + toggle _
+    (param id U64)
+    (+= changes 1)
+    (if (and (. nodes length) (not (call (. target document is-child-of) id container)))
+      (call select-only id)
+      (return)
+    )
+    (for (in i (..< 0 (. nodes length)))
+      (if (== ([] nodes i) id)
+        (call (. nodes remove) i)
+        (= primary (only-if ([] nodes (- (. nodes length) 1)) (if (. nodes length))))
+        (call (. target frames sync-selection) ordered)
+        (return)
+      )
+    )
+    (+= nodes id)
+    (= primary id)
+    (call (. target frames sync-selection) ordered)
+  )
+  (fn-do + make-primary _
+    (param id U64)
+    (+= changes 1)
+    (for (in candidate nodes)
+      (if (== candidate id)
+        (= primary candidate)
+      )
+    )
+  )
+  (fn-do + follow _
+    (param id U64)
+    (param copy U64)
+    (for (in index (..< 0 (. nodes length)))
+      (if (== ([] nodes index) id)
+        (= ([] nodes index) copy)
+      )
+    )
+    (if (== primary id)
+      (= primary copy)
+    )
+    (call (. target frames sync-selection) ordered)
+  )
+  (fn-do + replace _
+    (param replacement (list U64))
+    (param primary-index Size)
+    (call (. nodes clear))
+    (for (in id replacement)
+      (+= nodes id)
+    )
+    (= primary (only-if ([] replacement primary-index) (if (. replacement length))))
+    (+= changes 1)
+    (call (. target frames sync-selection) ordered)
+  )
+  (fn-do + restore _
+    (param candidates (list U64))
+    (param primary-index Size)
+    (if (not (. candidates length))
+      (call clear)
+      (return)
+    )
+    (let document (. target document))
+    (let chosen ([] candidates primary-index))
+    (let owner (call (. document owner-of) chosen))
+    (let siblings
+      (block
+        (spread candidates)
+        (pipe ?> (and owner (call (. document is-child-of) each owner)))
+        (pipe |> List)
+      )
+    )
+    (let index
+      (block
+        (spread siblings)
+        (pipe |> indexed)
+        (pipe ?*> (only-if ([] each 0) (if (== ([] each 1) chosen))))
+        (pipe |> first)
+      )
+    )
+    (call replace siblings (?? index (if-expr (. siblings length) (- (. siblings length) 1) 0)))
+  )
+)
+
+(type + DrawingSelectionSnapshot
+  (prop _ node-ids (list U64))
+  (prop _ primary-id (? U64))
+  (prop _ container-id (? U64))
+  (prop _ changes U64)
+  (prop _ point-ids (list Index))
+  (prop _ primary-point (? Index))
+  (fn-do + This _
+    (param selection DrawingSelection)
+    (param points (? DrawingPointSelection))
+    (lazy node-ids (call (of List U64) (. selection nodes)))
+    (= primary-id (. selection primary))
+    (= changes (. selection changes))
+    (= container-id (. selection container-layer))
+    (if points
+      (for (in point (. points points))
+        (+= point-ids point)
+      )
+      (= primary-point (. points primary))
+    )
+  )
+  (fn-do + restore _
+    (param document DrawingDocument)
+    (param selection DrawingSelection)
+    (param points DrawingPointSelection)
+    (let nodes (call (. document nodes-with-ids) node-ids))
+    (let container container-id)
+    (if (and (not (. nodes length)) container (!= container (. selection home)) (call (. document has-layer) container))
+      (+= nodes container)
+    )
+    (let primary-index
+      (block
+        (spread nodes)
+        (pipe |> indexed)
+        (pipe ?*> (only-if ([] each 0) (if (and primary-id (== ([] each 1) primary-id)))))
+        (pipe |> first)
+      )
+    )
+    (call (. selection restore) nodes (?? primary-index (if-expr (. nodes length) (- (. nodes length) 1) 0)))
+    (let kept (call all node-ids (:where (has (. selection nodes) each))))
+    (if (and kept (== (. selection nodes length) (. node-ids length)))
+      (= (. selection changes) changes)
+    )
+    (let path (. selection shape))
+    (return-if (if (not path)))
+    (blank)
+    (let network (call (. document geometry network) path))
+    (let kept
+      (block
+        (spread point-ids)
+        (pipe ?> (call (. network has-vertex) each))
+        (pipe |> List)
+      )
+    )
+    (call (. points replace) kept)
+    (let primary primary-point)
+    (= (. points primary) (only-if primary (if (and primary (call (. network has-vertex) primary)))))
+  )
+)
+
+(type + DrawingPointSelection
+  (prop + primary (? Index))
+  (prop + points (list Index))
+  (fn-expr + length _ :get
+    (. points length)
+  )
+  (fn-expr + contains _
+    (param point Index)
+    (call some points (:where (== each point)))
+  )
+  (fn-do + clear _
+    (= primary null)
+    (call (. points clear))
+  )
+  (fn-do + select-only _
+    (param point Index)
+    (call (. points clear))
+    (+= points point)
+    (= primary point)
+  )
+  (fn-do + replace _
+    (param replacement (list Index))
+    (call (. points clear))
+    (for (in point replacement)
+      (+= points point)
+    )
+    (= primary (only-if ([] replacement (- (. replacement length) 1)) (if (. replacement length))))
+  )
+  (fn-do + toggle _
+    (param point Index)
+    (for (in i (..< 0 (. points length)))
+      (if (== ([] points i) point)
+        (call (. points remove) i)
+        (= primary null)
+        (if (. points length)
+          (= primary ([] points (- (. points length) 1)))
+        )
+        (return)
+      )
+    )
+    (+= points point)
+    (= primary point)
+  )
+)

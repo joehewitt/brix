@@ -1,0 +1,41 @@
+(import ./document)
+(import /graphics/document-export)
+(import /os/file)
+(import /os/path)
+
+(type + DrawingVectorFormat (is Union)
+  (variant svg)
+  (variant vector-image)
+)
+
+(fn-expr + drawing-vector-extension String
+  (param format DrawingVectorFormat)
+  (if-expr (== format (. DrawingVectorFormat svg)) "svg" "bx")
+)
+
+(fn-expr + drawing-vector-file-name String
+  (param title String)
+  (param format DrawingVectorFormat)
+  (str stem "." (call drawing-vector-extension format))
+  (where
+    (lazy type-name (call vector-export-type-name title))
+    (lazy stem (call vector-export-kebab-name type-name))
+  )
+)
+
+(fn-expr + drawing-vector-text String
+  (param document DrawingDocument)
+  (param format DrawingVectorFormat)
+  (param name String)
+  (if-expr (== format (. DrawingVectorFormat svg)) (. exported svg-text) (call (. exported markup-text) (call vector-export-type-name name)))
+  (where
+    (lazy exported (call vector-document-export document (. document geometry)))
+  )
+)
+
+(fn-do + drawing-write-vector _ (?! Error)
+  (param document DrawingDocument)
+  (param format DrawingVectorFormat)
+  (param target Path)
+  (call write-file-atomically target (call drawing-vector-text document format (. target base-name)))
+)

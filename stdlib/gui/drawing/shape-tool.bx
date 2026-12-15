@@ -1,0 +1,297 @@
+(import ./drawing-commands)
+(import ./editor)
+(import ./node-style)
+(import ./tool)
+(import /graphics/point)
+(import /math)
+(import /ui)
+
+(type + DrawingShapeTool
+  (implements DrawingToolHandler)
+  (implements DrawingCommandTool)
+  (prop _ line-form Index (= 0))
+  (prop _ ellipse-form Index (= 0))
+  (prop _ rectangle-form Index (= 0))
+  (prop _ evened _ (= false))
+  (prop _ anchor _ (= "center"))
+  (prop _ drawn _ (= (. DrawingTool line)))
+  (prop _ placed _ (= false))
+  (prop _ editor DrawingEditor)
+  (prop _ hover (? Point))
+  (prop _ drawing _ (= false))
+  (prop _ moved _ (= false))
+  (prop _ aimed _ (= false))
+  (prop _ pressed Point)
+  (prop _ start Point)
+  (prop _ end Point)
+  (prop _ distance F64)
+  (prop _ angle F64)
+  (prop _ shape U64)
+  (prop _ layer U64)
+  (prop _ gesture Size (= 0))
+  (fn-do + This _
+    (param editor _)
+  )
+  (fn-expr + shape-kind _ :get
+    (if-expr drawing drawn (. editor tool))
+  )
+  (fn-expr + form _ :get
+    (match shape-kind
+      (case= (. DrawingTool line)
+        line-form
+      )
+      (case= (. DrawingTool ellipse)
+        ellipse-form
+      )
+      (default
+        rectangle-form
+      )
+    )
+  )
+  (fn-expr + forms Size :get
+    2
+  )
+  (fn-expr _ polar _ :get
+    (and (== shape-kind (. DrawingTool line)) (== line-form 1))
+  )
+  (fn-expr _ centered _ :get
+    (and (!= shape-kind (. DrawingTool line)) (== form 1))
+  )
+  (fn-expr _ regular _ :get
+    (or centered evened)
+  )
+  (fn-expr _ square _ :get
+    (== shape-kind (. DrawingTool rectangle))
+  )
+  (fn-expr _ size-key _ :get
+    (if-expr square "width" "radius")
+  )
+  (fn-expr + placing _ :get
+    (and placed running)
+  )
+  (fn-expr _ running _ :get
+    (and (. editor edit-transaction running) (== (. editor edit-transaction serial) gesture))
+  )
+  (fn-expr + holding _
+    placing
+  )
+  (fn-expr + locked _
+    (call EditorHit)
+  )
+  (fn-expr + form-count _
+    forms
+  )
+  (fn-do + hover-at _
+    (param position Point)
+    (param constrain Bool)
+    (param target EditorHit)
+    (call sync)
+    (= hover position)
+    (if placed
+      (= aimed true)
+      (call follow position constrain)
+      (call (. editor changed))
+      (else
+        (call (. editor preview-changed))
+      )
+    )
+  )
+  (fn-do + leave _
+    (= hover null)
+    (call (. editor preview-changed))
+  )
+  (fn-do + place _
+    (param position Point)
+    (param constrain Bool)
+    (call sync)
+    (return-if false (if (not placed)))
+    (blank)
+    (= hover position)
+    (= aimed true)
+    (call follow position constrain)
+    (call finish)
+    (return true)
+  )
+  (fn-do + cycle-form _
+    (call sync)
+    (= evened false)
+    (if (== shape-kind (. DrawingTool line))
+      (= line-form (% (+ line-form 1) 2))
+      (else-if (== shape-kind (. DrawingTool ellipse))
+        (= ellipse-form (% (+ ellipse-form 1) 2))
+      )
+      (else
+        (= rectangle-form (% (+ rectangle-form 1) 2))
+      )
+    )
+    (if drawing
+      (call redraw)
+    )
+    (call (. editor preview-changed))
+  )
+  (fn-do + abandon _
+    (return-if (if (not drawing)))
+    (blank)
+    (let mine running)
+    (= drawing false)
+    (= placed false)
+    (call forget)
+    (if mine
+      (call (. editor edit-transaction cancel))
+    )
+    (call (. editor preview-changed))
+  )
+  (fn-do _ redraw _
+    (let spot hover)
+    (call aim (if-expr spot spot end) false)
+    (call (. editor edit-transaction restore-start))
+    (call record)
+    (call (. editor edit-transaction replay) false)
+    (call (. editor changed))
+  )
+  (fn-do _ sync _
+    (if (and drawing (not running))
+      (= drawing false)
+      (= placed false)
+      (call forget)
+    )
+  )
+  (fn-do _ forget _
+    (= evened false)
+  )
+  (fn-do _ follow _
+    (param raw Point)
+    (param constrain Bool)
+    (let even (and constrain (!= shape-kind (. DrawingTool line)) (not centered)))
+    (let corner (if-expr even (call drawing-corner-anchor (- raw start)) "center"))
+    (if (and (== even evened) (or (not regular) (== corner anchor)))
+      (call aim raw constrain)
+      (call push)
+      (call (. editor edit-transaction replay))
+      (return)
+    )
+    (= evened even)
+    (call aim raw constrain)
+    (call record)
+    (call (. editor edit-transaction replay))
+  )
+  (fn-do _ aim _
+    (param raw Point)
+    (param constrain Bool)
+    (let reached (call (. shape-kind constrained-end) start raw constrain))
+    (if regular
+      (= anchor (if-expr evened (call drawing-corner-anchor (- raw start)) "center"))
+      (= distance (call drawing-regular-reach anchor (- raw start) square))
+      (= end (+ start (call Point distance distance)))
+      (else-if (not polar)
+        (= end reached)
+        (let offset (- end start))
+        (= distance (. offset length))
+        (= angle (if-expr (> (. offset length) 0) (call drawing-vector-degrees offset) 0))
+      )
+      (else
+        (let offset (- reached start))
+        (= angle (if-expr (> (. offset length) 0) (call drawing-vector-degrees offset) 0))
+        (= distance (. offset length))
+        (= end (+ start (call drawing-polar-point distance angle)))
+      )
+    )
+  )
+  (fn-do _ push _
+    (if polar
+      (call (. editor edit-transaction update) "distance" (call (. CommandParameterValue number) distance))
+      (call (. editor edit-transaction update) "angle" (call (. CommandParameterValue number) angle))
+      (else-if regular
+        (call (. editor edit-transaction update) size-key (call (. CommandParameterValue number) distance))
+      )
+      (else
+        (call (. editor edit-transaction update) "end" (call (. CommandParameterValue point) end))
+      )
+    )
+  )
+  (fn-do _ record _
+    (let name "")
+    (if polar
+      (call (. editor edit-transaction record)
+        (block
+          (arg (call DrawingLineAtAngleCommand editor))
+          (arg (call DrawingLineAtAngleRecord shape layer start distance angle name))
+        )
+      )
+      (else-if regular
+        (call (. editor edit-transaction record)
+          (block
+            (arg (call DrawingRegularCommand editor square))
+            (arg (call DrawingRegularRecord shape layer start distance name anchor))
+          )
+        )
+      )
+      (else
+        (call (. editor edit-transaction record)
+          (block
+            (arg (call DrawingPrimitiveCommand editor))
+            (arg (call DrawingPrimitiveRecord shape-kind shape layer start end name))
+          )
+        )
+      )
+    )
+  )
+  (fn-do _ begin _
+    (param origin Point)
+    (= drawn (. editor tool))
+    (call (. editor checkpoint) (str "Draw " (. drawn title)))
+    (= gesture (. editor edit-transaction serial))
+    (= start origin)
+    (= shape (. editor document next-id))
+    (= moved false)
+    (= aimed false)
+    (= drawing true)
+    (= placed false)
+    (= evened false)
+    (call aim origin false)
+    (call record)
+    (call (. editor edit-transaction replay) false)
+    (call (. editor selection select-only) shape)
+    (call (. editor point-selection clear))
+  )
+  (fn-do _ finish _
+    (= drawing false)
+    (= placed false)
+    (call forget)
+    (= (. editor drag) (. DragKind none))
+    (call (. editor commit))
+    (call (. editor preview-changed))
+  )
+  (fn-do + press _
+    (param position Point)
+    (param target EditorHit)
+    (param additive Bool)
+    (param deep Bool)
+    (= layer (?? (. editor target-layer) (. editor document root)))
+    (= pressed position)
+    (call begin position)
+    (= (. editor drag) (. DragKind shape))
+    (call (. editor changed))
+  )
+  (fn-do + drag _
+    (param position Point)
+    (param independent Bool)
+    (param constrain Bool)
+    (param control-scale Float)
+    (if (> (* (. (- position pressed) length) control-scale) 3)
+      (= moved true)
+    )
+    (= hover position)
+    (= aimed true)
+    (call follow position constrain)
+  )
+  (fn-do + release _
+    (if moved
+      (call finish)
+      (else
+        (= placed true)
+        (call (. editor preview-changed))
+      )
+    )
+  )
+)

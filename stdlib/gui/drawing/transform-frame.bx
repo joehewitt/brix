@@ -1,0 +1,476 @@
+(import ./document)
+(import /graphics/document)
+(import /graphics/matrix)
+(import /graphics/path)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /math)
+(import /stream/aggregate)
+
+(type + TransformHandle (is U8)
+  (variant top-left)
+  (variant top-right)
+  (variant bottom-left)
+  (variant bottom-right)
+  (variant top)
+  (variant right)
+  (variant bottom)
+  (variant left)
+  (fn-expr + offset _ :get
+    (match this
+      (case= .top-left
+        (call Point -0.5 -0.5)
+      )
+      (case= .top-right
+        (call Point 0.5 -0.5)
+      )
+      (case= .bottom-left
+        (call Point -0.5 0.5)
+      )
+      (case= .bottom-right
+        (call Point 0.5 0.5)
+      )
+      (case= .top
+        (call Point 0 -0.5)
+      )
+      (case= .right
+        (call Point 0.5 0)
+      )
+      (case= .bottom
+        (call Point 0 0.5)
+      )
+      (default
+        (call Point -0.5 0)
+      )
+    )
+  )
+  (fn-expr + opposite _ :get
+    (match this
+      (case= .top-left
+        (. TransformHandle bottom-right)
+      )
+      (case= .top-right
+        (. TransformHandle bottom-left)
+      )
+      (case= .bottom-left
+        (. TransformHandle top-right)
+      )
+      (case= .bottom-right
+        (. TransformHandle top-left)
+      )
+      (case= .top
+        (. TransformHandle bottom)
+      )
+      (case= .right
+        (. TransformHandle left)
+      )
+      (case= .bottom
+        (. TransformHandle top)
+      )
+      (default
+        (. TransformHandle right)
+      )
+    )
+  )
+  (fn-expr + is-corner _ :get
+    (< (as this Index) 4)
+  )
+  (fn-expr + scales-width _ :get
+    (or is-corner (== this .right) (== this .left))
+  )
+  (fn-expr + scales-height _ :get
+    (or is-corner (== this .top) (== this .bottom))
+  )
+)
+
+(type + TransformFrame (is Tuple)
+  (prop + center Point)
+  (prop + size Dimensions)
+  (prop + rotation Float (= 0))
+  (fn-expr + x-axis _ :get
+    (call Point (call cos rotation) (call sin rotation))
+  )
+  (fn-expr + y-axis _ :get
+    (call Point (- (call sin rotation)) (call cos rotation))
+  )
+  (fn-expr + bounds Rect :get
+    (call Rect (- (. center x) reach-x) (- (. center y) reach-y) (* reach-x 2) (* reach-y 2))
+    (where
+      (lazy cosine (call abs (call cos rotation)))
+      (lazy sine (call abs (call sin rotation)))
+      (lazy width (call abs (. size width)))
+      (lazy height (call abs (. size height)))
+      (lazy reach-x (/ (+ (* cosine width) (* sine height)) 2))
+      (lazy reach-y (/ (+ (* sine width) (* cosine height)) 2))
+    )
+  )
+  (fn-expr + point _
+    (param handle TransformHandle)
+    (call at (. handle offset))
+  )
+  (fn-expr + at _
+    (param offset Point)
+    (+ center (* x-axis (. offset x) (. size width)) (* y-axis (. offset y) (. size height)))
+  )
+  (fn-expr + shows _
+    (param handle TransformHandle)
+    (or (. handle is-corner) (and (> (call abs (. size width)) 0.001) (> (call abs (. size height)) 0.001)))
+  )
+  (fn-expr + handles _ :get
+    (spread (..< 0 8))
+    (pipe *> (as each TransformHandle))
+    (pipe ?> (call shows each))
+  )
+  (fn-expr + rotation-handle _
+    (param control-scale Float (= 1))
+    (+ top (* direction (/ 28 control-scale)))
+    (where
+      (lazy top (call point .top))
+      (lazy outward (- top center))
+      (lazy direction (if-expr (<= (. outward length) 0.001) (* y-axis -1) (/ outward (. outward length))))
+    )
+  )
+  (fn-do + scale-factors _
+    (param handle TransformHandle)
+    (param pivot Point)
+    (param start-position Point)
+    (param end-position Point)
+    (param constrain Bool)
+    (let start-offset (- start-position pivot))
+    (let end-offset (- end-position pivot))
+    (let start (call Point (call (. start-offset dot) x-axis) (call (. start-offset dot) y-axis)))
+    (let end (call Point (call (. end-offset dot) x-axis) (call (. end-offset dot) y-axis)))
+    (let sx (if-expr (and (. handle scales-width) (> (call abs (. start x)) 0.001)) (/ (. end x) (. start x)) 1))
+    (let sy (if-expr (and (. handle scales-height) (> (call abs (. start y)) 0.001)) (/ (. end y) (. start y)) 1))
+    (if (and constrain (. handle scales-width) (. handle scales-height))
+      (let factor sx)
+      (if (> (call abs (- sy 1)) (call abs (- sx 1)))
+        (= factor sy)
+      )
+      (= sx factor)
+      (= sy factor)
+    )
+    (return (call Point sx sy))
+  )
+)
+
+(type + DrawingTransformFrames
+  (prop + document DrawingDocument)
+  (prop _ multi-rotation Float)
+  (prop _ multi-frame-ids (list U64))
+  (prop _ own-ids (list U64))
+  (prop _ own-stamp U64)
+  (prop _ own-kept (? TransformFrame))
+  (fn-do + This _
+    (param document _)
+  )
+  (fn-expr + rotation-of _
+    (param id U64)
+    (case? (not (call (. document contains) id))
+      0
+    )
+    (case? matrix
+      (?? (call drawing-orientation (call (. matrix concatenate) (call drawing-rotation-matrix own))) 0)
+    )
+    (default
+      own
+    )
+    (where
+      (lazy own (call (. document rotation) id))
+      (lazy matrix (call (. document world-transform) id))
+    )
+  )
+  (fn-expr + frame-for _
+    (param id U64)
+    (case? bounds
+      (call frame-around bounds rotation)
+    )
+    (default
+      null
+    )
+    (where
+      (lazy rotation (call rotation-of id))
+      (lazy bounds (call oriented-bounds id rotation))
+    )
+  )
+  (fn-expr + rotation-point (? Point)
+    (param id U64)
+    (case? pivot
+      (call (. document world-point) id pivot)
+    )
+    (default
+      (?. (call frame-for id) center)
+    )
+    (where
+      (lazy pivot (only-if (call (. document pivot) id) (if (call (. document contains) id))))
+    )
+  )
+  (fn-expr + path-frame _
+    (param id U64)
+    (!! (call frame-for id))
+  )
+  (fn-expr + selection-frame _
+    (param nodes (list U64))
+    (case? (not (. nodes length))
+      null
+    )
+    (case? (== (. nodes length) 1)
+      (call frame-for ([] nodes 0))
+    )
+    (case? bounds
+      (call frame-around bounds rotation)
+    )
+    (default
+      null
+    )
+    (where
+      (lazy rotation (call selection-rotation nodes))
+      (lazy bounds
+        (block
+          (spread nodes)
+          (pipe ?*> (call oriented-bounds each rotation))
+          (pipe |> List)
+          (pipe |> drawing-union-bounds)
+        )
+      )
+    )
+  )
+  (fn-do + own-frame _
+    (param nodes (list U64))
+    (let stamp (call placed-stamp nodes))
+    (return-if own-kept (if (and (== stamp own-stamp) (call same-nodes nodes own-ids))))
+    (blank)
+    (let frame (call measured-frame nodes))
+    (= own-ids (call (of List U64) nodes))
+    (= own-stamp stamp)
+    (= own-kept frame)
+    (return frame)
+  )
+  (fn-expr _ measured-frame _
+    (param nodes (list U64))
+    (case? (== (. nodes length) 1)
+      (call frame-for ([] nodes 0))
+    )
+    (case? bounds
+      (call frame-around bounds 0)
+    )
+    (default
+      null
+    )
+    (where
+      (lazy bounds
+        (block
+          (spread nodes)
+          (pipe ?*> (call oriented-bounds each 0))
+          (pipe |> List)
+          (pipe |> drawing-union-bounds)
+        )
+      )
+    )
+  )
+  (fn-do _ placed-stamp _
+    (param nodes (list U64))
+    (let result 1u64)
+    (for (in id nodes)
+      (if (call (. document contains) id)
+        (= result (call vector-document-mix result (call (. document subtree-stamp) id)))
+        (let outer (call (. document parent-transform) id))
+        (if outer
+          (for (in value (list (. outer a) (. outer b) (. outer c) (. outer d) (. outer tx) (. outer ty)))
+            (= result (call (. document mix-number) result value))
+          )
+        )
+      )
+    )
+    (return result)
+  )
+  (fn-expr _ same-nodes _
+    (param left (list U64))
+    (param right (list U64))
+    (and (> (. left length) 0) (== left right))
+  )
+  (fn-expr + selection-rotation _
+    (param nodes (list U64))
+    (match (. nodes length)
+      (case= 0
+        0
+      )
+      (case= 1
+        (call rotation-of ([] nodes 0))
+      )
+      (case? (call matches-multi-frame nodes)
+        multi-rotation
+      )
+      (default
+        0
+      )
+    )
+  )
+  (fn-do + orient-selection _
+    (param nodes (list U64))
+    (param rotation Float)
+    (return-if (if (< (. nodes length) 2)))
+    (blank)
+    (= multi-rotation rotation)
+    (= multi-frame-ids (call (of List U64) nodes))
+  )
+  (fn-do + clear _
+    (param id U64)
+    (if (call (. document contains) id)
+      (call (. document set-rotation) id 0)
+    )
+  )
+  (fn-do + sync-selection _
+    (param nodes (list U64))
+    (if (not (call matches-multi-frame nodes))
+      (call (. multi-frame-ids clear))
+    )
+  )
+  (fn-do + reset _
+    (call (. multi-frame-ids clear))
+  )
+  (fn-expr + bounds-of _
+    (param id U64)
+    (call oriented-bounds id 0)
+  )
+  (fn-expr _ matches-multi-frame _
+    (param nodes (list U64))
+    (and (> (. multi-frame-ids length) 0) (== (. nodes length) (. multi-frame-ids length)) (not missing))
+    (where
+      (lazy missing (call some nodes (:where (== (call (. multi-frame-ids find) each) null))))
+    )
+  )
+  (fn-expr _ oriented-bounds _
+    (param id U64)
+    (param rotation Float)
+    (case? (call (. document contains) id)
+      (call drawing-union-bounds
+        (block
+          (arg (call content-bounds id (if-expr outer (call (. unrotate concatenate) outer) unrotate)))
+        )
+      )
+    )
+    (default
+      null
+    )
+    (where
+      (lazy unrotate (call drawing-rotation-matrix (- rotation)))
+      (lazy outer (call (. document parent-transform) id))
+    )
+  )
+  (fn-expr _ content-bounds (list Rect)
+    (param id U64)
+    (param outer Matrix)
+    (case? (call (. document is-network) id)
+      (if-expr (> (. (call (. document vertex-rows) id) length) 0) (list network-rect) (call (of List Rect)))
+    )
+    (case? (or (call (. document is-embed-layer) id) (call (. document is-image) id))
+      (list (call (. matrix transform) (call (. document view-box) id)))
+    )
+    (case? (. (call (. document geometry effects) id) has-enabled)
+      (spread (call (. document geometry group-paths) id))
+      (pipe ?> (> (. each count) 0))
+      (pipe *> (if-expr aligned (call (. matrix transform) (. each bounding-box)) (call (. each bounding-box-under) matrix)))
+      (pipe |> List)
+    )
+    (default
+      (spread (call (. document children) id))
+      (pipe ?> (call (. document visible) each))
+      (pipe *> (call content-bounds each matrix))
+      (pipe |> flat-map)
+      (pipe |> List)
+    )
+    (where
+      (lazy own (call (. document transform) id))
+      (lazy matrix (if-expr own (call (. outer concatenate) own) outer))
+      (lazy aligned (call is-axis-aligned matrix))
+      (lazy network-rect (if-expr aligned (call (. matrix transform) (call (. document geometry-bounds) id)) unaligned-rect))
+      (lazy unaligned-rect (call (. (call (. document geometry geometry-path) id) bounding-box-under) matrix))
+    )
+  )
+  (fn-expr _ frame-around _
+    (param bounds Rect)
+    (param rotation Float)
+    (call TransformFrame (call (. (call drawing-rotation-matrix rotation) transform) (. bounds center)) (. bounds size) rotation)
+  )
+  (fn-expr _ is-axis-aligned _
+    (param matrix Matrix)
+    (and (< (call abs (. matrix b)) 0.000000001) (< (call abs (. matrix c)) 0.000000001))
+  )
+)
+
+(fn-expr + drawing-anchor-names (list String)
+  (item "center")
+  (item "top left")
+  (item "top")
+  (item "top right")
+  (item "right")
+  (item "bottom right")
+  (item "bottom")
+  (item "bottom left")
+  (item "left")
+)
+
+(fn-expr + drawing-anchor-offsets (list Point)
+  (item (call Point 0 0))
+  (item (call Point -0.5 -0.5))
+  (item (call Point 0 -0.5))
+  (item (call Point 0.5 -0.5))
+  (item (call Point 0.5 0))
+  (item (call Point 0.5 0.5))
+  (item (call Point 0 0.5))
+  (item (call Point -0.5 0.5))
+  (item (call Point -0.5 0))
+)
+
+(fn-do + drawing-anchor-offset _
+  (param name String)
+  (let names (call drawing-anchor-names))
+  (for (in index (..< 0 (. names length)))
+    (return-if ([] (call drawing-anchor-offsets) index) (if (== ([] names index) name)))
+  )
+  (return null)
+)
+
+(fn-do + drawing-anchor-name _
+  (param offset Point)
+  (let offsets (call drawing-anchor-offsets))
+  (for (in index (..< 0 (. offsets length)))
+    (return-if ([] (call drawing-anchor-names) index) (if (== ([] offsets index) offset)))
+  )
+  (return ([] (call drawing-anchor-names) 0))
+)
+
+(fn-expr + transform-scale-matrix _
+  (param pivot Point)
+  (param rotation Radians)
+  (param factors Point)
+  (call Matrix
+    (block
+      (arg a)
+      (arg c)
+      (arg b)
+      (arg d)
+      (arg (- (. pivot x) (* (. pivot x) a) (* (. pivot y) b)))
+      (arg (- (. pivot y) (* (. pivot x) c) (* (. pivot y) d)))
+    )
+  )
+  (where
+    (lazy cosine (call cos rotation))
+    (lazy sine (call sin rotation))
+    (lazy a (+ (* cosine cosine (. factors x)) (* sine sine (. factors y))))
+    (lazy b (* cosine sine (- (. factors x) (. factors y))))
+    (lazy c b)
+    (lazy d (+ (* sine sine (. factors x)) (* cosine cosine (. factors y))))
+  )
+)
+
+(fn-expr + drawing-union-bounds _
+  (param rects (list Rect))
+  (case? (. rects length)
+    (call reduce rects (:using (=> (a b) (+ a b))))
+  )
+  (default
+    null
+  )
+)

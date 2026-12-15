@@ -1,0 +1,149 @@
+(import ./editor)
+(import ./images)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /gui/clipboard)
+(import /gui/drag)
+(import /os/file)
+(import /os/path)
+(import /stream/aggregate)
+(blank)
+(prop _ drawing-image-types _
+  (=
+    (call List
+      (block
+        (item "public.png")
+        (item "public.jpeg")
+        (item "public.heic")
+        (item "public.heif")
+        (item "org.webmproject.webp")
+        (item "com.compuserve.gif")
+        (item "public.tiff")
+      )
+    )
+  )
+)
+
+(extend + DrawingImages
+  (fn-do + store-file DrawingStoredImage (?! Error)
+    (param file Path)
+    (let type (?? (call clipboard-path-type file) ""))
+    (throw (call Error (str (. file name) " is not an image")) (if (not (call clipboard-type-conforms type clipboard-image-type))))
+    (return (call (. this store) (call read-file-bytes file) (call drawing-image-extension type)))
+  )
+  (fn-do + store-entry DrawingStoredImage (?! Error)
+    (param entry ClipboardEntry)
+    (let file (. entry path))
+    (return-if (call (. this store-file) file) (if file))
+    (blank)
+    (let type (call drawing-image-type entry))
+    (let bytes (only-if (call (. entry read-data) type) (if type)))
+    (throw (call Error "The clipboard item holds no image") (if (or (not bytes) (not type))))
+    (return (call (. this store) bytes (call drawing-image-extension type)))
+  )
+  (fn-do + stored-drop (list DrawingStoredImage)
+    (param drag ClipboardDrag)
+    (let found (list DrawingStoredImage))
+    (for (in item (. drag clipboard items))
+      (if (and (. item is-image) (== (. item promised-type) null))
+        (let stored (catch? (call (. this store-entry) item)))
+        (if stored
+          (+= found stored)
+        )
+      )
+    )
+    (return found)
+  )
+  (fn-do + stored-promises (list DrawingStoredImage)
+    (param drag ClipboardDrag)
+    (let found (list DrawingStoredImage))
+    (return-if found (if (not (call some (. drag clipboard items) (:where (. each is-promised-image))))))
+    (blank)
+    (for (in file (call (. drag receive-promised-files)))
+      (let stored (catch? (call (. this store-file) file)))
+      (if stored
+        (+= found stored)
+      )
+    )
+    (return found)
+  )
+)
+
+(extend + DrawingEditor
+  (fn-do + paste-images _
+    (param entries (list ClipboardEntry))
+    (param center Point)
+    (param visible Rect)
+    (let store (. this images))
+    (return-if (if (not store)))
+    (blank)
+    (let placed (list DrawingStoredImage))
+    (for (in entry entries)
+      (let stored (catch? (call (. store store-entry) entry)))
+      (if stored
+        (+= placed stored)
+      )
+    )
+    (call (. this place-images) placed center visible)
+  )
+  (fn-do + drop-images _
+    (param drag ClipboardDrag)
+    (param center Point)
+    (param visible Rect)
+    (let store (. this images))
+    (return-if (if (not store)))
+    (blank)
+    (let placed (call (. store stored-drop) drag))
+    (for (in stored (call (. store stored-promises) drag))
+      (+= placed stored)
+    )
+    (call (. this place-images) placed center visible)
+  )
+)
+
+(fn-expr + drawing-takes-images Bool
+  (param payload DragPayload)
+  (case? (is payload ClipboardDrag)
+    (call some (. (as payload ClipboardDrag) clipboard items) (:where (or (. each is-image) (. each is-promised-image))))
+  )
+  (default
+    false
+  )
+)
+
+(fn-do + drawing-image-type (? String)
+  (param entry ClipboardEntry)
+  (for (in type drawing-image-types)
+    (let found (call (. entry conforming-type) type))
+    (return-if found (if found))
+  )
+  (return (call (. entry conforming-type) clipboard-image-type))
+)
+
+(fn-expr + drawing-image-extension String
+  (param type String)
+  (case? (call clipboard-type-conforms type "public.png")
+    "png"
+  )
+  (case? (call clipboard-type-conforms type "public.jpeg")
+    "jpg"
+  )
+  (case? (or (call clipboard-type-conforms type "public.heic") (call clipboard-type-conforms type "public.heif"))
+    "heic"
+  )
+  (case? (call clipboard-type-conforms type "com.compuserve.gif")
+    "gif"
+  )
+  (case? (call clipboard-type-conforms type "org.webmproject.webp")
+    "webp"
+  )
+  (case? (call clipboard-type-conforms type "public.tiff")
+    "tiff"
+  )
+  (case? (call clipboard-type-conforms type "com.microsoft.bmp")
+    "bmp"
+  )
+  (default
+    "image"
+  )
+)

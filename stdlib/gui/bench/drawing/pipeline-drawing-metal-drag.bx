@@ -1,0 +1,31 @@
+; benchmark.meta description: Point-tool anchor drag that mutates one path in 500- and 5000-shape drawing documents through the retained scene and a Metal renderer attached to a real never-shown 1600x1000 native window at scale 2, timing input, sync, record, encode, and commit per frame, and GPU time on the last of six back-to-back redraws of the canvas after each frame.
+; benchmark.meta timing: not-recommended
+; benchmark.meta profiles: gui-pipeline
+(blank)
+(import /gui/bench/fixtures/drawing-pipeline-fixture)
+(import /gui/bench/fixtures/pipeline-bench-fixture)
+(blank)
+
+(main
+  (let checksum
+    (call run-drawing-pipeline
+      (block
+        (arg (. PipelineInteraction drag))
+        (arg 500)
+        (arg (. PipelineSlot small))
+        (arg (. PipelineBackend metal))
+      )
+    )
+  )
+  (+= checksum
+    (call run-drawing-pipeline
+      (block
+        (arg (. PipelineInteraction drag))
+        (arg 5000)
+        (arg (. PipelineSlot large))
+        (arg (. PipelineBackend metal))
+      )
+    )
+  )
+  (print (str "bench-result drawing/pipeline-drawing-metal-drag checksum=" checksum))
+)

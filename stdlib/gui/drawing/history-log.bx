@@ -1,0 +1,93 @@
+(import ./editor)
+(import ./selection)
+(import /graphics/checkpoints)
+(import /graphics/document)
+(import /time/duration)
+(import /ui)
+(blank)
+(prop + drawing-history-limit Size (= 1000))
+
+(type + DrawingHistoryLog
+  (implements CommandLogTarget)
+  (prop + budget _ (= (call (of CheckpointBudget VectorDocumentSnapshot))))
+  (prop + snapshots _ (:= (call (of CheckpointCache VectorDocumentSnapshot) (. editor document) budget)))
+  (prop + log _ (:= (call InvocationLog this (. editor history))))
+  (prop _ editor DrawingEditor)
+  (prop _ snapshot (? DrawingSelectionSnapshot))
+  (fn-do + This _
+    (param editor _)
+    (= (. log step-limit) drawing-history-limit)
+  )
+  (fn-do + release _
+    (call (. snapshots release))
+    (call (. budget release))
+  )
+  (fn-expr _ keeps-interaction _
+    (param kind CommandReplayKind)
+    (or (== kind (. CommandReplayKind rebuild)) (== kind (. CommandReplayKind recording)))
+  )
+  (fn-do _ capture _
+    (param kind CommandReplayKind)
+    (let keeps-points (and (!= kind (. CommandReplayKind history)) (!= kind (. CommandReplayKind structure))))
+    (let points (only-if (. editor point-selection) (if keeps-points)))
+    (= snapshot (call DrawingSelectionSnapshot (. editor selection) points))
+  )
+  (fn-do _ finish _
+    (let active snapshot)
+    (if active
+      (call (. active restore) (. editor document) (. editor selection) (. editor point-selection))
+    )
+    (call (. editor replayed))
+  )
+  (fn-do + will-begin _
+    (call (. snapshots capture) 0)
+    (call (. snapshots pin) 0)
+  )
+  (fn-do + restore _
+    (param position Index)
+    (param kind CommandReplayKind)
+    (if (not (call keeps-interaction kind))
+      (call capture kind)
+      (call (. editor clear-interaction))
+    )
+    (let entry (call (. snapshots nearest) position))
+    (return-if 0 (if (not entry)))
+    (blank)
+    (call (. editor document restore) (. entry state))
+    (call (. snapshots restored) (. entry position))
+    (return (. entry position))
+  )
+  (fn-do + did-replay _
+    (param kind CommandReplayKind)
+    (if (not (call keeps-interaction kind))
+      (call finish)
+    )
+  )
+  (fn-do + executed _
+    (param position Index)
+    (param cost Duration)
+    (call (. snapshots executed) position cost)
+  )
+  (fn-do + changed _
+    (param position Index)
+    (call (. snapshots invalidate-after) position)
+  )
+  (fn-do + pin _
+    (param position Index)
+    (param pinned Bool)
+    (if pinned
+      (call (. snapshots pin) position)
+      (else
+        (call (. snapshots unpin) position)
+      )
+    )
+  )
+  (fn-expr + fold-point _
+    (param minimum Index)
+    (call (. snapshots fold-point) minimum)
+  )
+  (fn-do + folded _
+    (param count Index)
+    (call (. snapshots fold) count)
+  )
+)

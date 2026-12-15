@@ -1,0 +1,28 @@
+(import ./command-target)
+(import ./format)
+(import /graphics/primitives)
+(import /ui)
+
+(prop + drawing-default-artboard-size F64 (= 512))
+
+(type + DrawingArtboardRecord (is Tuple)
+  (prop + frame Rect)
+)
+
+(type + DrawingArtboardCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingArtboardRecord))
+  (prop + target DrawingCommandTarget)
+  (prop + clears _ (= false))
+  (fn-expr + kind _ :get
+    (if-expr clears "drawing.clear-artboard" "drawing.artboard")
+  )
+  (fn-expr + title _
+    (param record DrawingArtboardRecord)
+    (if-expr clears "Clear artboard" "Set artboard")
+  )
+  (fn-do + execute _
+    (param record DrawingArtboardRecord)
+    (let document (. target document))
+    (call (. document set-view-box) (. document root) (if-expr clears (call Rect) (. record frame)))
+  )
+)

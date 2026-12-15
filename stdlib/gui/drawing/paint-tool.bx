@@ -1,0 +1,39 @@
+(import ./editor)
+(import ./style-commands)
+(import ./tool)
+(import /graphics/point)
+
+(type + DrawingPaintTool
+  (implements DrawingToolHandler)
+  (prop _ editor DrawingEditor)
+  (fn-do + This _
+    (param editor _)
+  )
+  (fn-do + press _
+    (param position Point)
+    (param target EditorHit)
+    (param additive Bool)
+    (param deep Bool)
+    (let shape (call (. editor document filled-hit) position))
+    (return-if (if (not shape)))
+    (blank)
+    (call (. editor checkpoint) "Paint region")
+    (call (. editor edit-transaction apply)
+      (block
+        (arg (call DrawingPaintRegionCommand editor))
+        (arg (call DrawingPaintRegionRecord shape position "#59a685"))
+      )
+    )
+    (call (. editor selection select-only) shape)
+    (call (. editor commit))
+  )
+  (fn-do + drag _
+    (param position Point)
+    (param independent Bool)
+    (param constrain Bool)
+    (param control-scale Float)
+  )
+  (fn-do + release _
+    (call (. editor edit-transaction discard))
+  )
+)

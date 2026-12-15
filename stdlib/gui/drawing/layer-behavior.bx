@@ -1,0 +1,48 @@
+(import /graphics/document)
+(import /graphics/point)
+(import /graphics/primitives)
+(blank)
+(type + DrawingLayerTraits (is Tuple)
+  (prop + is-resizable Bool (= true))
+  (prop + keeps-aspect Bool (= false))
+  (prop + is-rotatable Bool (= true))
+  (prop + is-enterable Bool (= false))
+)
+
+(type + DrawingLayerBehavior (is Interface)
+  (fn-expr + layer-traits DrawingLayerTraits
+    (param document VectorDocument)
+    (param id U64)
+    (call DrawingLayerTraits)
+  )
+  (fn-expr + layer-hit Bool
+    (param document VectorDocument)
+    (param id U64)
+    (param local Point)
+    (param scale F64)
+    (call drawing-view-box-hit document id local)
+  )
+)
+
+(fn-expr + drawing-view-box-hit Bool
+  (param document VectorDocument)
+  (param id U64)
+  (param local Point)
+  (and (>= (. local x) (. box x)) (>= (. local y) (. box y)) (<= (. local x) (. box right)) (<= (. local y) (. box bottom)))
+  (where
+    (lazy box (call (. document view-box) id))
+  )
+)
+
+(fn-expr + drawing-traits-combined DrawingLayerTraits
+  (param first DrawingLayerTraits)
+  (param second DrawingLayerTraits)
+  (call DrawingLayerTraits
+    (block
+      (:is-resizable (and (. first is-resizable) (. second is-resizable)))
+      (:keeps-aspect (or (. first keeps-aspect) (. second keeps-aspect)))
+      (:is-rotatable (and (. first is-rotatable) (. second is-rotatable)))
+      (:is-enterable (and (. first is-enterable) (. second is-enterable)))
+    )
+  )
+)

@@ -1,0 +1,362 @@
+(import /data/json)
+(import /graphics/color)
+(import /graphics/matrix)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /graphics/style)
+(import /math)
+(import /units)
+
+(type + DrawingJSONValue (is Tuple)
+  (prop + label String)
+  (prop + value (? JSON))
+  (fn-expr + present _ :get
+    (and (!= value null) (not (is value Null)))
+  )
+  (fn-expr + object _ (?! Error)
+    (match value
+      (case (: fields (map String JSON))
+        (call DrawingJSONObject label fields)
+      )
+      (throw (call Error (str label " must be an object")))
+    )
+  )
+  (fn-expr + items _ (?! Error)
+    (spread (call array))
+    (pipe *> (call DrawingJSONValue (str label " item") each))
+    (pipe |> List)
+  )
+  (fn-expr + array _ (?! Error)
+    (match value
+      (case (: values (list JSON))
+        values
+      )
+      (throw (call Error (str label " must be an array")))
+    )
+  )
+  (fn-expr + string _ (?! Error)
+    (match value
+      (case (: text String)
+        text
+      )
+      (throw (call Error (str label " must be a string")))
+    )
+  )
+  (fn-expr + number _ (?! Error)
+    (match value
+      (case (: number Float)
+        (throw (call Error (str label " must be a finite number")) (if (not (call is-finite number))))
+        number
+      )
+      (case (: number Int)
+        (as number F64)
+      )
+      (throw (call Error (str label " must be a finite number")))
+    )
+  )
+  (fn-expr + int _ (?! Error)
+    (match value
+      (case (: number Int)
+        number
+      )
+      (throw (call Error (str label " must be an integer")))
+    )
+  )
+  (fn-expr + size _ (?! Error)
+    (before
+      (throw (call Error (str label " must be a non-negative integer")) (if (< result 0)))
+    )
+    (as result Size)
+    (where
+      (lazy result (call int))
+    )
+  )
+  (fn-expr + id _ (?! Error)
+    (as (call int) U64)
+  )
+  (fn-expr + index _ (?! Error)
+    (as (call size) Index)
+  )
+  (fn-expr + bool _ (?! Error)
+    (match value
+      (case (: result Bool)
+        result
+      )
+      (throw (call Error (str label " must be true or false")))
+    )
+  )
+  (fn-expr + optional-number _ (?! Error)
+    (only-if (call number) (if present))
+  )
+  (fn-expr + optional-index _ (?! Error)
+    (only-if (call index) (if present))
+  )
+  (fn-expr + sizes _ (?! Error)
+    (spread (call items))
+    (pipe *> (call (. each size)))
+    (pipe |> List)
+  )
+  (fn-expr + ids _ (?! Error)
+    (spread (call items))
+    (pipe *> (call (. each id)))
+    (pipe |> List)
+  )
+  (fn-expr + indexes _ (?! Error)
+    (spread (call items))
+    (pipe *> (call (. each index)))
+    (pipe |> List)
+  )
+  (fn-expr + numbers _ (?! Error)
+    (param count Size)
+    (param description String)
+    (before
+      (throw (call Error (str label " must contain " description)) (if (!= (. values length) count)))
+    )
+    (spread values)
+    (pipe *> (call (. each number)))
+    (pipe |> List)
+    (where
+      (lazy values (call items))
+    )
+  )
+  (fn-expr + point _ (?! Error)
+    (call Point ([] values 0) ([] values 1))
+    (where
+      (lazy values (call numbers 2 "two coordinates"))
+    )
+  )
+  (fn-expr + optional-point _ (?! Error)
+    (only-if (call point) (if present))
+  )
+  (fn-expr + rect _ (?! Error)
+    (call Rect ([] values 0) ([] values 1) ([] values 2) ([] values 3))
+    (where
+      (lazy values (call numbers 4 "four rectangle values"))
+    )
+  )
+  (fn-expr + matrix _ (?! Error)
+    (call Matrix ([] values 0) ([] values 1) ([] values 2) ([] values 3) ([] values 4) ([] values 5))
+    (where
+      (lazy values (call numbers 6 "six matrix values"))
+    )
+  )
+  (fn-expr + optional-matrix _ (?! Error)
+    (only-if (call matrix) (if present))
+  )
+  (fn-expr + color _ (?! Error)
+    (call RGBA ([] values 0) ([] values 1) ([] values 2) ([] values 3))
+    (where
+      (lazy values (call numbers 4 "four RGBA channels"))
+    )
+  )
+  (fn-expr + optional-color _ (?! Error)
+    (only-if (call color) (if present))
+  )
+  (fn-expr + fill _ (?! Error)
+    (match value
+      (case (: name String)
+        (match name
+          (case= "inherit"
+            (. Fill inherit)
+          )
+          (case= "none"
+            (. Fill none)
+          )
+          (case= "stroke"
+            (. Fill stroke)
+          )
+          (throw (call Error (str label " must be 'inherit', 'none', 'stroke', an RGBA array, or layers")))
+        )
+      )
+      (case (: fields (map String JSON))
+        (as (call fill-layers) Fill)
+      )
+      (default
+        (call color)
+      )
+    )
+  )
+  (fn-expr + stroke _ (?! Error)
+    (match value
+      (case (: name String)
+        (match name
+          (case= "inherit"
+            (. Stroke inherit)
+          )
+          (case= "none"
+            (. Stroke none)
+          )
+          (throw (call Error (str label " must be 'inherit', 'none', an RGBA array, or layers")))
+        )
+      )
+      (case (: fields (map String JSON))
+        (as (call stroke-layers) Stroke)
+      )
+      (default
+        (call color)
+      )
+    )
+  )
+  (fn-expr + fill-layers _ (?! Error)
+    (spread (call (. ([] (call object) "layers") items)))
+    (pipe *> (call fill-layer (call (. each object))))
+    (pipe |> List)
+  )
+  (fn-expr + stroke-layers _ (?! Error)
+    (spread (call (. ([] (call object) "layers") items)))
+    (pipe *> (call stroke-layer (call (. each object))))
+    (pipe |> List)
+  )
+  (fn-expr _ fill-layer _ (?! Error)
+    (param layer DrawingJSONObject)
+    (call FillLayer (call (. ([] layer "color") color)) (call (. layer visible)))
+  )
+  (fn-expr _ stroke-layer _ (?! Error)
+    (param layer DrawingJSONObject)
+    (call StrokeLayer
+      (block
+        (arg (call (. ([] layer "color") color)))
+        (arg (call (. ([] layer "width") optional-number)))
+        (arg (call (. ([] layer "alignment") stroke-alignment)))
+        (arg (call (. ([] layer "join") line-join)))
+        (arg (call (. ([] layer "cap") line-cap)))
+        (arg (call (. layer visible)))
+      )
+    )
+  )
+  (fn-expr + stroke-alignment _ (?! Error)
+    (case? (not present)
+      null
+    )
+    (default
+      (match name
+        (case= "center"
+          (. StrokeAlignment center)
+        )
+        (case= "inside"
+          (. StrokeAlignment inside)
+        )
+        (case= "outside"
+          (. StrokeAlignment outside)
+        )
+        (throw (call Error (str "Unknown " label " '" name "'")))
+      )
+    )
+    (where
+      (lazy name (call string))
+    )
+  )
+  (fn-expr + line-cap _ (?! Error)
+    (case? (not present)
+      null
+    )
+    (default
+      (match name
+        (case= "butt"
+          (. LineCap butt)
+        )
+        (case= "round"
+          (. LineCap round)
+        )
+        (case= "square"
+          (. LineCap square)
+        )
+        (throw (call Error (str "Unknown " label " '" name "'")))
+      )
+    )
+    (where
+      (lazy name (call string))
+    )
+  )
+  (fn-expr + line-join _ (?! Error)
+    (case? (not present)
+      null
+    )
+    (default
+      (match name
+        (case= "miter"
+          (. LineJoin miter)
+        )
+        (case= "round"
+          (. LineJoin round)
+        )
+        (case= "bevel"
+          (. LineJoin bevel)
+        )
+        (throw (call Error (str "Unknown " label " '" name "'")))
+      )
+    )
+    (where
+      (lazy name (call string))
+    )
+  )
+  (fn-expr + fill-rule _ (?! Error)
+    (case? (not present)
+      null
+    )
+    (default
+      (match name
+        (case= "nonzero"
+          (. FillRule nonzero)
+        )
+        (case= "evenOdd"
+          (. FillRule even-odd)
+        )
+        (throw (call Error (str "Unknown " label " '" name "'")))
+      )
+    )
+    (where
+      (lazy name (call string))
+    )
+  )
+)
+
+(type + DrawingJSONObject (is Tuple)
+  (prop + label String)
+  (prop + fields (map String JSON))
+  (fn-expr + (index-get this (param key String)) _
+    (call DrawingJSONValue (str label " " key) ([] fields key))
+  )
+  (fn-expr + has _
+    (param key String)
+    (!= ([] fields key) null)
+  )
+  (fn-expr + visible _ (?! Error)
+    (if-expr (call has "visible") (call (. ([] this "visible") bool)) true)
+  )
+)
+
+(fn-expr + drawing-ids-json _
+  (param values (list U64))
+  (spread values)
+  (pipe *> (as each Int JSON))
+  (pipe |> List)
+)
+
+(fn-expr + drawing-id-json _
+  (param value U64)
+  (as value Int JSON)
+)
+
+(fn-expr + drawing-optional-number-json _
+  (param value (? F64))
+  (match? value
+    (case F64
+      (as it JSON)
+    )
+  )
+)
+
+(fn-expr + drawing-point-json _
+  (param value Point)
+  (item (as (. value x) F64 JSON))
+  (item (as (. value y) F64 JSON))
+)
+
+(fn-expr + drawing-parse-json _ (?! Error)
+  (param text String)
+  (match text
+    (~ \json-text)
+    (throw (call Error "Drawing file is not valid JSON"))
+  )
+)

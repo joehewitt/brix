@@ -1,0 +1,82 @@
+(import ./editor)
+(import /graphics/document)
+(import /graphics/point)
+(import /time/duration)
+(import /ui)
+
+(type + DrawingEditTransaction (is (of EditTransaction Invocation VectorDocumentSnapshot))
+  (prop _ editor DrawingEditor)
+  (prop _ point-key _ (= ""))
+  (prop _ handle-key _ (= ""))
+  (prop _ choice-key _ (= ""))
+  (prop _ angle-key _ (= ""))
+  (fn-do + This _
+    (param editor _)
+    (call super (. editor document))
+  )
+  (fn-do + (of record Record) _
+    (param command (of ParameterizedCommand Record))
+    (param data Record)
+    (call record (call invocation command data))
+  )
+  (fn-do + (of apply Record) _ (?! Error)
+    (param command (of ParameterizedCommand Record))
+    (param data Record)
+    (call apply (call invocation command data))
+  )
+  (fn-do _ (of invocation Record) Invocation
+    (param command (of ParameterizedCommand Record))
+    (param data Record)
+    (let active log)
+    (if (not active)
+      (throw (call Panic "Drawing edits must begin with a checkpoint"))
+    )
+    (return (call (of StoredInvocation Record) (call (. active claim-id)) command data))
+  )
+  (fn-do + note-work _
+    (param cost Duration)
+    (= work cost)
+  )
+  (fn-do + track-point _
+    (param key String)
+    (= point-key key)
+  )
+  (fn-do + track-handle _
+    (param key String)
+    (= handle-key key)
+  )
+  (fn-do + track-choice _
+    (param key String)
+    (= choice-key key)
+  )
+  (fn-do + track-angle _
+    (param key String)
+    (= angle-key key)
+  )
+  (fn-do + update-point _
+    (param value Point)
+    (call update point-key (call (. CommandParameterValue point) value))
+  )
+  (fn-do + update-handle _
+    (param value Point)
+    (call update handle-key (call (. CommandParameterValue point) value))
+  )
+  (fn-do + update-choice _
+    (param value String)
+    (call update choice-key (call (. CommandParameterValue text) value))
+  )
+  (fn-do + update-angle _
+    (param value F64)
+    (call update angle-key (call (. CommandParameterValue number) value))
+  )
+  (fn-do + clear _
+    (call (. super clear))
+    (= point-key "")
+    (= handle-key "")
+    (= choice-key "")
+    (= angle-key "")
+  )
+  (fn-do + revert _
+    (call (. editor restore) (!! before))
+  )
+)

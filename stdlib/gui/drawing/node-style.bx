@@ -1,0 +1,301 @@
+(import ./document)
+(import ./style-text)
+(import /graphics/appearance)
+(import /graphics/boolean)
+(import /graphics/color)
+(import /graphics/effect)
+(import /graphics/offset)
+(import /graphics/primitives)
+(import /graphics/raster-effect)
+(import /graphics/stroke)
+(import /graphics/style)
+(import /stream/aggregate)
+(import /stream/combine)
+(import /stream/filter)
+(import /units)
+(blank)
+(prop + drawing-new-fill-color _ (= (call RGBA "#d9d9d9")))
+(prop + drawing-new-stroke-color _ (= black))
+(prop + drawing-no-effects _ (= (call VectorEffects)))
+(prop + drawing-new-tint-color _ (= (call RGBA "#c2803f")))
+
+(fn-do + drawing-assign-effects _
+  (param document DrawingDocument)
+  (param id U64)
+  (param effects VectorEffects)
+  (let combined-before (call drawing-combines-members document id))
+  (call (. document set-effects) id effects)
+  (return-if (if (or combined-before (not (call (. document is-group) id)) (not (. effects combines-geometry)))))
+  (return-if (if (!= (call (. document fill) id) null)))
+  (return-if (if (!= (call (. document stroke) id) null)))
+  (blank)
+  (let members (call drawing-styled-units document (call (. document children) id)))
+  (return-if (if (not (. members length))))
+  (blank)
+  (let appearance (call (. document resolved-appearance) ([] members 0)))
+  (call (. document set-fill) id (. appearance fill))
+  (call (. document set-stroke-layers) id (. appearance resolved-stroke-layers))
+)
+
+(fn-expr + drawing-combines-members _
+  (param document DrawingDocument)
+  (param id U64)
+  (and (call (. document is-group) id) (. (call (. document effects) id) combines-geometry))
+)
+
+(fn-expr + drawing-styled-units (list U64)
+  (param document DrawingDocument)
+  (param ids (stream U64))
+  (spread ids)
+  (pipe *> (call drawing-node-styled-units document each))
+  (pipe |> flat-map)
+  (pipe |> distinct)
+  (pipe |> List)
+)
+
+(fn-expr _ drawing-node-styled-units (list U64)
+  (param document DrawingDocument)
+  (param id U64)
+  (case? (call (. document is-image) id)
+    (call (of List U64))
+  )
+  (case? (and (call (. document is-group) id) (not (call drawing-combines-members document id)))
+    (call drawing-styled-units document (call (. document children) id))
+  )
+  (default
+    (list id)
+  )
+)
+
+(type + DrawingAppearanceState (is Tuple)
+  (prop + available Bool)
+  (prop + fill-mixed Bool)
+  (prop + stroke-mixed Bool)
+  (prop + fill-layers (list FillLayer))
+  (prop + stroke-layers (list StrokeLayer))
+)
+
+(fn-expr + drawing-appearance-state _
+  (param document DrawingDocument)
+  (param ids (list U64))
+  (case? (not (. units length))
+    (call DrawingAppearanceState)
+  )
+  (default
+    (call DrawingAppearanceState true fill-mixed stroke-mixed fill-layers stroke-layers)
+  )
+  (where
+    (lazy units (call drawing-styled-units document ids))
+    (lazy appearances
+      (block
+        (spread units)
+        (pipe *> (call (. document resolved-appearance) each))
+        (pipe |> List)
+      )
+    )
+    (lazy fill-layers (. ([] appearances 0) fill layers))
+    (lazy stroke-layers (. ([] appearances 0) resolved-stroke-layers))
+    (lazy fill-mixed (call some appearances (:where (!= (. each fill layers) fill-layers))))
+    (lazy stroke-mixed (call some appearances (:where (!= (. each resolved-stroke-layers) stroke-layers))))
+  )
+)
+
+(type + DrawingEffectsState (is Tuple)
+  (prop + available Bool)
+  (prop + mixed Bool)
+  (prop + effects VectorEffects (= drawing-no-effects))
+  (prop + raster Bool)
+  (fn-expr + has-group-effects _ :get
+    (and (not mixed) combining)
+    (where
+      (lazy combining (call some (. effects items) (:where (. each combines-geometry))))
+    )
+  )
+  (fn-expr + has-member-effects _ :get
+    (and (not mixed) separate)
+    (where
+      (lazy separate (call some (. effects items) (:where (not (. each combines-geometry)))))
+    )
+  )
+)
+
+(fn-expr + drawing-effects-state _
+  (param document DrawingDocument)
+  (param ids (list U64))
+  (case? (or (not (. ids length)) (and images (not all-images)))
+    (call DrawingEffectsState)
+  )
+  (default
+    (call DrawingEffectsState true mixed effects all-images)
+  )
+  (where
+    (lazy images (call some ids (:where (call (. document is-image) each))))
+    (lazy all-images (call all ids (:where (call (. document is-image) each))))
+    (lazy effects (call (. document geometry effects) ([] ids 0)))
+    (lazy mixed (call some ids (:where (!= (call (. document geometry effects) each) effects))))
+  )
+)
+
+(fn-expr + drawing-effects-replacing _
+  (param effects VectorEffects)
+  (param index Index)
+  (param replacement (? VectorEffect))
+  (call VectorEffects replaced)
+  (where
+    (lazy replaced
+      (block
+        (spread (. effects items))
+        (pipe |> indexed)
+        (pipe ?*> (call drawing-effect-at ([] each 1) (== ([] each 0) index) replacement))
+        (pipe |> List)
+      )
+    )
+  )
+)
+
+(fn-expr _ drawing-effect-at _
+  (param effect VectorEffect)
+  (param replaced Bool)
+  (param replacement (? VectorEffect))
+  (case? replaced
+    replacement
+  )
+  (default
+    (call (. effect with-enabled) (. effect enabled))
+  )
+)
+
+(fn-expr + drawing-effect-named (? VectorEffect)
+  (param choice String)
+  (case? (== choice "Offset")
+    (call OffsetEffect 4 (. JoinType round-join-type))
+  )
+  (case? (== choice "Stroke")
+    (call StrokeEffect 4)
+  )
+  (case? (== choice "Blur")
+    (call RasterBlurEffect 4)
+  )
+  (case? (== choice "Adjust")
+    (call RasterAdjustEffect)
+  )
+  (case? (== choice "Tint")
+    (call RasterTintEffect drawing-new-tint-color 0.5)
+  )
+  (default
+    null
+  )
+)
+
+(fn-expr + drawing-effect-title _
+  (param effect VectorEffect)
+  (if-expr (is effect StrokeEffect) "Stroke" "Offset")
+)
+
+(fn-expr + drawing-effect-label _
+  (param effect VectorEffect)
+  (if-expr (is effect StrokeEffect) "W" "D")
+)
+
+(fn-expr + drawing-effect-amount _
+  (param effect VectorEffect)
+  (match effect
+    (case (: stroked StrokeEffect)
+      (. stroked width)
+    )
+    (case (: offset OffsetEffect)
+      (. offset distance)
+    )
+    (default
+      0
+    )
+  )
+)
+
+(fn-do + drawing-effect-with-amount _
+  (param effect VectorEffect)
+  (param amount Length)
+  (let replacement effect)
+  (match? effect
+    (case (: stroked StrokeEffect)
+      (= replacement (call StrokeEffect amount (. stroked join-type) (. stroked cap) (. stroked miter-limit)))
+    )
+    (case (: offset OffsetEffect)
+      (= replacement (call OffsetEffect amount (. offset join-type) (. offset miter-limit)))
+    )
+  )
+  (= (. replacement enabled) (. effect enabled))
+  (return replacement)
+)
+
+(fn-expr + drawing-effects-appending _
+  (param effects VectorEffects)
+  (param effect VectorEffect)
+  (call VectorEffects appended)
+  (where
+    (lazy appended
+      (call (of List VectorEffect)
+        (block
+          (spread
+            (block
+              (spread (. effects items))
+              (pipe *> (call (. each with-enabled) (. each enabled)))
+            )
+          )
+          (item effect)
+        )
+      )
+    )
+  )
+)
+
+(extend + VectorEffects
+  (fn-expr + boolean-mode _ :get
+    (spread items)
+    (pipe ?> (is each BooleanEffect))
+    (pipe *> (. (as each BooleanEffect) mode))
+    (pipe |> first)
+  )
+  (fn-expr + with-boolean-mode _
+    (param mode (? BooleanEffectMode))
+    (call VectorEffects result)
+    (where
+      (lazy first-boolean
+        (block
+          (spread items)
+          (pipe |> indexed)
+          (pipe ?*> (only-if ([] each 0) (if (is ([] each 1) BooleanEffect))))
+          (pipe |> first)
+        )
+      )
+      (lazy result
+        (call (of List VectorEffect)
+          (block
+            (spread
+              (block
+                (spread items)
+                (pipe |> indexed)
+                (pipe ?*> (call with-boolean-mode-at ([] each 1) (== ([] each 0) first-boolean) mode))
+              )
+            )
+            (item? (only-if (call BooleanEffect mode) (if (and mode (== first-boolean null)))))
+          )
+        )
+      )
+    )
+  )
+  (fn-expr _ with-boolean-mode-at _
+    (param effect VectorEffect)
+    (param is-first-boolean Bool)
+    (param mode (? BooleanEffectMode))
+    (case? (not (is effect BooleanEffect))
+      (call (. effect with-enabled) (. effect enabled))
+    )
+    (case? (and is-first-boolean mode)
+      (call (. (call BooleanEffect mode) with-enabled) (. effect enabled))
+    )
+    (default
+      null
+    )
+  )
+)

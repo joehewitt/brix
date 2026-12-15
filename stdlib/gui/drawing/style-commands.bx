@@ -1,0 +1,154 @@
+(import ./command-target)
+(import ./format)
+(import ./node-style)
+(import ./style-text)
+(import /graphics/color)
+(import /graphics/effect)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /graphics/style)
+(import /math)
+(import /stream/combine)
+(import /ui)
+
+(type + DrawingSetFillRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + fill String)
+)
+
+(type + DrawingSetFillCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingSetFillRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.set-fill"
+  )
+  (fn-expr + title _
+    (param record DrawingSetFillRecord)
+    "Set fill"
+  )
+  (fn-do + execute _
+    (param record DrawingSetFillRecord)
+    (let fill (call drawing-fill-from-text (. record fill)))
+    (return-if (if (not fill)))
+    (blank)
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (call (. target document set-fill) node fill)
+    )
+  )
+)
+
+(type + DrawingSetStrokeRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + stroke String)
+)
+
+(type + DrawingSetStrokeCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingSetStrokeRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.set-stroke"
+  )
+  (fn-expr + title _
+    (param record DrawingSetStrokeRecord)
+    "Set stroke"
+  )
+  (fn-do + execute _
+    (param record DrawingSetStrokeRecord)
+    (let layers (call drawing-stroke-layers-from-text (. record stroke)))
+    (return-if (if (not layers)))
+    (blank)
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (call (. target document set-stroke-layers) node layers)
+    )
+  )
+)
+
+(type + DrawingSetEffectsRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + effects _ (=> stored-effects))
+  (prop _ stored-effects VectorEffects)
+  (fn-do + This _
+    (param ids _)
+    (param source VectorEffects)
+    (lazy stored-effects (call (. source copy)))
+  )
+)
+
+(type + DrawingSetEffectsCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingSetEffectsRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.set-effects"
+  )
+  (fn-expr + title _
+    (param record DrawingSetEffectsRecord)
+    "Set effects"
+  )
+  (fn-do + execute _
+    (param record DrawingSetEffectsRecord)
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (call drawing-assign-effects (. target document) node (. record effects))
+    )
+  )
+)
+
+(type + DrawingPaintRegionRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + point Point)
+  (prop + color String)
+)
+
+(type + DrawingPaintRegionCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPaintRegionRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.paint-region"
+  )
+  (fn-expr + title _
+    (param record DrawingPaintRegionRecord)
+    "Paint region"
+  )
+  (fn-do + execute _
+    (param record DrawingPaintRegionRecord)
+    (let document (. target document))
+    (if (call (. document has-shape) (. record shape-id))
+      (call (. document paint-region)
+        (block
+          (arg (. record shape-id))
+          (arg (. record point))
+          (arg (?? (call drawing-color-from-text (. record color)) (call RGBA 0.35 0.65 0.52 1)))
+        )
+      )
+    )
+  )
+)
+
+(type + DrawingBooleanEffectRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + mode String)
+)
+
+(type + DrawingBooleanEffectCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingBooleanEffectRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.boolean-effect"
+  )
+  (fn-expr + title _
+    (param record DrawingBooleanEffectRecord)
+    (if-expr (== (. record mode) "None") "Clear boolean effect" "Set boolean effect")
+  )
+  (fn-do + execute _
+    (param record DrawingBooleanEffectRecord)
+    (let mode (call drawing-boolean-effect-mode-from-name (. record mode)))
+    (for (in node (call (. target document nodes-with-ids) (. record ids)))
+      (call drawing-assign-effects
+        (block
+          (arg (. target document))
+          (arg node)
+          (arg (call (. (call (. target document effects) node) with-boolean-mode) mode))
+        )
+      )
+    )
+  )
+)

@@ -1,0 +1,555 @@
+(import ./command-target)
+(import ./document)
+(import ./node-style)
+(import ./point-commands)
+(import ./tool)
+(import ./transform-frame)
+(import /graphics/network)
+(import /graphics/point)
+(import /math)
+(import /ui)
+
+(type + DrawingPrimitiveRecord (is Tuple)
+  (prop + tool DrawingTool)
+  (prop + shape-id U64)
+  (prop + layer-id U64)
+  (prop + start Point)
+  (prop + end Point)
+  (prop + name String)
+)
+
+(type + DrawingPrimitiveCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPrimitiveRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.primitive"
+  )
+  (fn-expr + title _
+    (param record DrawingPrimitiveRecord)
+    (str "Draw " (. record tool title))
+  )
+  (fn-do + execute _
+    (param record DrawingPrimitiveRecord)
+    (let document (. target document))
+    (let layer (if-expr (call (. document has-layer) (. record layer-id)) (. record layer-id) (. document root)))
+    (let network
+      (call (. document layer-local-network)
+        (block
+          (arg layer)
+          (arg (call (. record tool primitive-network) (. record start) (. record end)))
+        )
+      )
+    )
+    (let shape (call (. document add-shape) network layer (. record shape-id) (. record name)))
+    (call (. document apply-default-style) shape)
+  )
+  (fn-do + replacing _
+    (param record DrawingPrimitiveRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (let point (call drawing-value-point value))
+    (match? key
+      (case= "end"
+        (if point
+          (return
+            (call DrawingPrimitiveRecord
+              (block
+                (arg (. record tool))
+                (arg (. record shape-id))
+                (arg (. record layer-id))
+                (arg (. record start))
+                (arg point)
+                (arg (. record name))
+              )
+            )
+          )
+        )
+      )
+    )
+    (return null)
+  )
+)
+
+(type + DrawingRegularRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + layer-id U64)
+  (prop + point Point)
+  (prop + size F64)
+  (prop + name String)
+  (prop + anchor _ (= "center"))
+  (fn-expr + with-size _
+    (param next F64)
+    (call DrawingRegularRecord shape-id layer-id point next name anchor)
+  )
+)
+
+(type + DrawingRegularCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingRegularRecord))
+  (prop + target DrawingCommandTarget)
+  (prop + square _ (= false))
+  (fn-expr + size-key _ :get
+    (if-expr square "width" "radius")
+  )
+  (fn-expr + tool _ :get
+    (if-expr square (. DrawingTool rectangle) (. DrawingTool ellipse))
+  )
+  (fn-expr + corners _
+    (param record DrawingRegularRecord)
+    (call drawing-regular-corners (. record point) (. record anchor) (. record size) square)
+  )
+  (fn-expr + kind _ :get
+    (if-expr square "drawing.square" "drawing.circle")
+  )
+  (fn-expr + title _
+    (param record DrawingRegularRecord)
+    (if-expr square "Draw Square" "Draw Circle")
+  )
+  (fn-do + execute _
+    (param record DrawingRegularRecord)
+    (let document (. target document))
+    (let layer (if-expr (call (. document has-layer) (. record layer-id)) (. record layer-id) (. document root)))
+    (let box (call corners record))
+    (let network
+      (call (. document layer-local-network)
+        (block
+          (arg layer)
+          (arg (call (. tool primitive-network) ([] box 0) ([] box 1)))
+        )
+      )
+    )
+    (let shape (call (. document add-shape) network layer (. record shape-id) (. record name)))
+    (call (. document apply-default-style) shape)
+  )
+  (fn-do + replacing _
+    (param record DrawingRegularRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (let size (call drawing-value-number value))
+    (return-if (call (. record with-size) size) (if (and (== key size-key) (!= size null))))
+    (return null)
+  )
+)
+
+(type + DrawingLineAtAngleRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + layer-id U64)
+  (prop + start Point)
+  (prop + distance F64)
+  (prop + angle F64)
+  (prop + name String)
+  (fn-expr + end _ :get
+    (+ start (call drawing-polar-point distance angle))
+  )
+)
+
+(type + DrawingLineAtAngleCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingLineAtAngleRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr _ revised _
+    (param record DrawingLineAtAngleRecord)
+    (param start Point)
+    (param distance F64)
+    (param angle F64)
+    (param name String)
+    (call DrawingLineAtAngleRecord (. record shape-id) (. record layer-id) start distance angle name)
+  )
+  (fn-expr + kind _ :get
+    "drawing.line-at-angle"
+  )
+  (fn-expr + title _
+    (param record DrawingLineAtAngleRecord)
+    "Draw Line"
+  )
+  (fn-do + execute _
+    (param record DrawingLineAtAngleRecord)
+    (let document (. target document))
+    (let layer (if-expr (call (. document has-layer) (. record layer-id)) (. record layer-id) (. document root)))
+    (let network
+      (call (. document layer-local-network)
+        (block
+          (arg layer)
+          (arg (call (. DrawingTool line primitive-network) (. record start) (. record end)))
+        )
+      )
+    )
+    (let shape (call (. document add-shape) network layer (. record shape-id) (. record name)))
+    (call (. document apply-default-style) shape)
+  )
+  (fn-do + replacing _
+    (param record DrawingLineAtAngleRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "distance"
+        (let distance (call drawing-value-number value))
+        (return-if (call revised record (. record start) distance (. record angle) (. record name)) (if distance))
+      )
+      (case= "angle"
+        (let angle (call drawing-value-number value))
+        (return-if (call revised record (. record start) (. record distance) angle (. record name)) (if angle))
+      )
+    )
+    (return null)
+  )
+)
+
+(fn-expr + drawing-regular-corners _
+  (param point Point)
+  (param anchor String)
+  (param size F64)
+  (param square Bool)
+  (call (of List Point) corner (+ corner (call Point side side)))
+  (where
+    (lazy side (if-expr square size (* size 2)))
+    (lazy offset (?? (call drawing-anchor-offset anchor) (call Point)))
+    (lazy corner (- point (call Point (* (+ (. offset x) 0.5) side) (* (+ (. offset y) 0.5) side))))
+  )
+)
+
+(fn-expr + drawing-regular-reach _
+  (param anchor String)
+  (param reach Point)
+  (param square Bool)
+  (case? (and (not square) (== offset (call Point)))
+    (as (. reach length) F64)
+  )
+  (default
+    (if-expr square side (/ side 2))
+    (blank)
+    (lazy side (call drawing-frame-gauge offset reach))
+  )
+  (where
+    (lazy offset (?? (call drawing-anchor-offset anchor) (call Point)))
+  )
+)
+
+(fn-expr + drawing-frame-gauge _
+  (param offset Point)
+  (param reach Point)
+  (call max wide tall)
+  (where
+    (lazy wide (call drawing-gauge-axis (. offset x) (. reach x)))
+    (lazy tall (call drawing-gauge-axis (. offset y) (. reach y)))
+  )
+)
+
+(fn-expr _ drawing-gauge-axis _
+  (param offset F64)
+  (param reach F64)
+  (if-expr (< room 0.000001) 0.0 (/ (call abs reach) room))
+  (where
+    (lazy room (if-expr (> reach 0) (- 0.5 offset) (+ 0.5 offset)))
+  )
+)
+
+(fn-expr + drawing-corner-anchor _
+  (param offset Point)
+  (case? (and (>= (. offset x) 0) (>= (. offset y) 0))
+    "top left"
+  )
+  (case? (>= (. offset y) 0)
+    "top right"
+  )
+  (case? (>= (. offset x) 0)
+    "bottom left"
+  )
+  (default
+    "bottom right"
+  )
+)
+
+(type + DrawingPenStepRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + layer-id U64)
+  (prop + create-shape Bool)
+  (prop + point Point)
+  (prop + target-vertex (? Index))
+  (prop + target-segment (? Index))
+  (prop + target-parameter Float)
+  (prop + previous (? Index))
+  (prop + incoming Point)
+  (prop + previous-segment (? Index))
+  (prop + outgoing Point)
+  (prop + name String)
+)
+
+(type + DrawingPenStepCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingPenStepRecord))
+  (prop + target DrawingCommandTarget)
+  (prop + continues _ (= false))
+  (fn-expr + kind _ :get
+    "drawing.pen-step"
+  )
+  (fn-expr + title _
+    (param record DrawingPenStepRecord)
+    "Draw path"
+  )
+  (fn-do + execute _
+    (param record DrawingPenStepRecord)
+    (let document (. target document))
+    (if (. record create-shape)
+      (let layer (if-expr (call (. document has-layer) (. record layer-id)) (. record layer-id) (. document root)))
+      (let created (call (. document add-shape) (call VectorNetwork) layer (. record shape-id) (. record name)))
+      (call (. document apply-default-style) created)
+    )
+    (return-if (if (not (call (. document has-shape) (. record shape-id)))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let previous
+      (scope (if-expr (call drawing-follows record) path-end (. record previous))
+        (lazy path-end (?? (call drawing-path-end network) (. record previous)))
+      )
+    )
+    (let next Index)
+    (if (. record target-vertex)
+      (let joined (call drawing-vertex-numbered network (. record target-vertex)))
+      (return-if (if (== joined null)))
+      (blank)
+      (= next joined)
+      (else-if (. record target-segment)
+        (let edge (call drawing-segment-numbered network (. record target-segment)))
+        (return-if (if (== edge null)))
+        (blank)
+        (= next (call (. network split) edge (call max 0.001 (call min 0.999 (. record target-parameter)))))
+      )
+      (else
+        (= next (call (. network add-vertex) (call (. document local-point) (. record shape-id) (. record point))))
+      )
+    )
+    (call drawing-connect-step
+      (block
+        (arg document)
+        (arg network)
+        (arg (. record shape-id))
+        (arg next)
+        (arg (. record incoming))
+        (arg (. record outgoing))
+        (arg previous)
+        (arg (. record previous-segment))
+      )
+    )
+    (call (. document set-network) (. record shape-id) network)
+  )
+  (fn-do + replacing _
+    (param record DrawingPenStepRecord)
+    (param key String)
+    (param value CommandParameterValue)
+    (match? key
+      (case= "handle"
+        (let handle (call drawing-value-point value))
+        (return-if (call with-outgoing record handle) (if handle))
+      )
+    )
+    (return null)
+  )
+  (fn-expr _ with-outgoing _
+    (param record DrawingPenStepRecord)
+    (param outgoing Point)
+    (call DrawingPenStepRecord
+      (block
+        (arg (. record shape-id))
+        (arg (. record layer-id))
+        (arg (. record create-shape))
+        (arg (. record point))
+        (arg (. record target-vertex))
+        (arg (. record target-segment))
+        (arg (. record target-parameter))
+        (arg (. record previous))
+        (arg (. record incoming))
+        (arg (. record previous-segment))
+        (arg outgoing)
+        (arg (. record name))
+      )
+    )
+  )
+)
+
+(fn-expr + drawing-extends Bool
+  (param record DrawingPenStepRecord)
+  (and (not (. record create-shape)) (== (. record target-vertex) null) (== (. record target-segment) null))
+)
+
+(fn-expr + drawing-follows Bool
+  (param record DrawingPenStepRecord)
+  (and (call drawing-extends record) (== (. record previous) null))
+)
+
+(fn-do + drawing-connect-step _
+  (param document DrawingDocument)
+  (param network VectorNetwork)
+  (param shape-id U64)
+  (param next Index)
+  (param incoming Point)
+  (param outgoing Point)
+  (param previous (? Index) (= null))
+  (param previous-segment (? Index) (= null))
+  (return-if (if (or (not previous) (== previous next))))
+  (return-if (if (or (not (call (. network has-vertex) previous)) (not (call (. network has-vertex) next)))))
+  (blank)
+  (let edge (call (. network connect) previous next (call (. document local-vector) shape-id incoming)))
+  (let joined (only-if (call drawing-segment-end network previous-segment previous) (if previous-segment)))
+  (if joined
+    (call (. network pair-handles) joined (call NetworkEnd edge) true)
+  )
+  (if (not (. outgoing is-zero))
+    (call (. network set-handle)
+      (block
+        (arg (call NetworkEnd edge true))
+        (arg (call (. document local-vector) shape-id (* outgoing -1)))
+        (arg true)
+      )
+    )
+  )
+)
+
+(fn-expr + drawing-vector-degrees F64
+  (param vector Point)
+  (as (call atan2 (. vector y) (. vector x)) Degrees)
+)
+
+(fn-expr + drawing-polar-point Point
+  (param distance F64)
+  (param angle F64)
+  (call Point (* distance (call cos radians)) (* distance (call sin radians)))
+  (where
+    (lazy radians (as angle Degrees Radians))
+  )
+)
+
+(type + DrawingCloseRecord (is Tuple)
+  (prop + shape-id U64)
+  (prop + previous (? Index))
+  (prop + target-vertex (? Index))
+  (prop + incoming Point)
+  (prop + previous-segment (? Index))
+  (prop + outgoing Point)
+)
+
+(type + DrawingCloseCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingCloseRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.close"
+  )
+  (fn-expr + title _
+    (param record DrawingCloseRecord)
+    "Close path"
+  )
+  (fn-do + execute _
+    (param record DrawingCloseRecord)
+    (let document (. target document))
+    (return-if (if (not (call (. document has-shape) (. record shape-id)))))
+    (blank)
+    (let network (call (. document edit-network) (. record shape-id)))
+    (let ends (call drawing-close-ends network record))
+    (return-if (if (not ends)))
+    (blank)
+    (call drawing-connect-step
+      (block
+        (arg document)
+        (arg network)
+        (arg (. record shape-id))
+        (arg ([] ends 1))
+        (arg (. record incoming))
+        (arg (. record outgoing))
+        (arg ([] ends 0))
+        (arg (. record previous-segment))
+      )
+    )
+    (call (. document set-network) (. record shape-id) network)
+  )
+)
+
+(fn-do _ drawing-close-ends (? (list Index))
+  (param network VectorNetwork)
+  (param record DrawingCloseRecord)
+  (if (and (. record previous) (. record target-vertex))
+    (return-if null (if (or (not (call (. network has-vertex) (. record previous))) (not (call (. network has-vertex) (. record target-vertex))))))
+    (return (call (of List Index) (. record previous) (. record target-vertex)))
+  )
+  (let ends (call drawing-open-ends network))
+  (return-if null (if (not ends)))
+  (return (call (of List Index) ([] ends 1) ([] ends 0)))
+)
+
+(type + DrawingReverseRecord (is Tuple)
+  (prop + ids (list U64))
+  (prop + noun String)
+)
+
+(type + DrawingReverseCommand (is Tuple)
+  (implements (of ParameterizedCommand DrawingReverseRecord))
+  (prop + target DrawingCommandTarget)
+  (fn-expr + kind _ :get
+    "drawing.reverse"
+  )
+  (fn-expr + title _
+    (param record DrawingReverseRecord)
+    (str "Reverse " (. record noun))
+  )
+  (fn-do + execute _
+    (param record DrawingReverseRecord)
+    (let document (. target document))
+    (for (in id (. record ids))
+      (if (call (. document has-shape) id)
+        (let network (call (. document edit-network) id))
+        (call (. network reverse))
+        (call (. document set-network) id network)
+      )
+    )
+  )
+)
+
+(fn-do + drawing-path-end (? Index)
+  (param network VectorNetwork)
+  (let ends (call (. network outline-ends)))
+  (return-if (. ends last vertex) (if ends))
+  (blank)
+  (let last (? Index))
+  (for (in vertex (. network vertices))
+    (= last (. vertex id))
+  )
+  (return last)
+)
+
+(fn-expr + drawing-open-ends (? (list Index))
+  (param network VectorNetwork)
+  (case? (or (not (. traces length)) (. last path is-closed) (== ([] ends 0) ([] ends 1)))
+    null
+  )
+  (default
+    ends
+  )
+  (where
+    (lazy traces (call (. network traces)))
+    (lazy last ([] traces (- (. traces length) 1)))
+    (lazy ends (call (. network trace-ends) last))
+  )
+)
+
+(fn-do + drawing-closes Bool
+  (param network VectorNetwork)
+  (param from Index)
+  (param to Index)
+  (for (in trace (call (. network traces)))
+    (if (not (. trace path is-closed))
+      (let ends (call (. network trace-ends) trace))
+      (return-if true (if (or (and (== ([] ends 0) from) (== ([] ends 1) to)) (and (== ([] ends 0) to) (== ([] ends 1) from)))))
+    )
+  )
+  (return false)
+)
+
+(fn-do _ drawing-segment-end (? NetworkEnd)
+  (param network VectorNetwork)
+  (param segment Index)
+  (param vertex Index)
+  (for (in edge (. network segments))
+    (if (== (. edge id) segment)
+      (return-if (call NetworkEnd segment true) (if (== (. edge end) vertex)))
+      (return-if (call NetworkEnd segment false) (if (== (. edge start) vertex)))
+      (return null)
+    )
+  )
+  (return null)
+)

@@ -1,0 +1,81 @@
+(import ./document)
+(import ./transform-frame)
+(import /graphics/point)
+(import /ui)
+
+(type + DrawingCommandTarget (is Interface)
+  (fn-expr + document DrawingDocument :get)
+  (fn-expr + frames DrawingTransformFrames :get)
+)
+
+(fn-expr + drawing-value-number (? F64)
+  (param value CommandParameterValue)
+  (match? value
+    (case (call .number number)
+      number
+    )
+  )
+)
+
+(fn-expr + drawing-value-point (? Point)
+  (param value CommandParameterValue)
+  (match? value
+    (case (call .point point)
+      point
+    )
+  )
+)
+
+(fn-expr + drawing-value-text (? String)
+  (param value CommandParameterValue)
+  (match? value
+    (case (call .text text)
+      text
+    )
+  )
+)
+
+(fn-expr + drawing-id-list (list U64)
+  (param id U64)
+  (if-expr id (list id) (call (of List U64)))
+)
+
+(fn-expr + drawing-shapes-among (list U64)
+  (param document DrawingDocument)
+  (param ids (list U64))
+  (spread ids)
+  (pipe ?> (call (. document has-shape) each))
+  (pipe |> List)
+)
+
+(fn-do + drawing-unused-name String
+  (param document DrawingDocument)
+  (param base String)
+  (let taken (call (of Map String Bool)))
+  (for (in id (call (. document descendants) (. document root)))
+    (= ([] taken (call (. document name) id)) true)
+  )
+  (return-if base (if (not (has taken base))))
+  (blank)
+  (let stem (call drawing-name-stem base))
+  (let suffix 2)
+  (while (has taken (str stem " " suffix))
+    (+= suffix 1)
+  )
+  (return (str stem " " suffix))
+)
+
+(fn-do _ drawing-name-stem String
+  (param name String)
+  (let space (call (. name find-reverse) " "))
+  (return-if name (if (not space)))
+  (blank)
+  (let end (as space Index))
+  (return-if name (if (>= (+ end 1) (. name length))))
+  (blank)
+  (for (in index (..< (+ end 1) (. name length)))
+    (let character ([] name index))
+    (return-if name (if (or (< character '0') (> character '9'))))
+  )
+  (return ([] name (..< 0 end)))
+)
