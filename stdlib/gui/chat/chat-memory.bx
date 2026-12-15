@@ -6,6 +6,8 @@
   (prop + message-id String)
   (prop + offset Length)
   (prop + is-at-end Bool)
+  (prop + turn-count Size (= 0))
+  (prop + settled-reply (? String) (= null))
 )
 
 (type + ChatComposerMark (is Tuple)
@@ -62,6 +64,7 @@
   (prop _ scrolls _ (= (call (of Map String ChatScrollMark))))
   (prop _ drafts _ (= (call (of Map String ChatDraft))))
   (prop _ composers _ (= (call (of Map String ChatComposerMark))))
+  (prop _ docks _ (= (call (of Map String Length))))
   (prop _ stickies _ (= (call (of Map String U64))))
   (fn-do + prompt-for ChatPromptState
     (param id String)
@@ -103,6 +106,20 @@
     (param serial U64)
     (= ([] stickies branch-id) serial)
   )
+  (fn-expr + dock-height-for Length
+    (param branch-id String)
+    (?? ([] docks branch-id) 0)
+  )
+  (fn-do + keep-dock-height _
+    (param branch-id String)
+    (param height Length)
+    (if (> height 0)
+      (= ([] docks branch-id) height)
+      (else
+        (-= ([] docks branch-id))
+      )
+    )
+  )
   (fn-expr + composer-for (? ChatComposerMark)
     (param branch-id String)
     ([] composers branch-id)
@@ -137,6 +154,7 @@
     (param branch-id String)
     (-= ([] scrolls branch-id))
     (-= ([] composers branch-id))
+    (-= ([] docks branch-id))
     (-= ([] stickies branch-id))
     (call keep-draft branch-id (call ChatDraft ""))
   )
