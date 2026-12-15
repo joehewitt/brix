@@ -12,6 +12,7 @@
 (prop + claude-provider-id _ (= "claude-code"))
 (prop _ claude-session-part _ (= "session"))
 (prop _ claude-read-only-tools (list String) (= (list "WebSearch" "WebFetch")))
+(prop _ claude-auto-git-prefixes (list String) (= (list "git add" "git commit")))
 
 (type + ClaudePoint (is Tuple)
   (prop + session String)
@@ -748,6 +749,7 @@
       (block
         (spread? allowed-tools)
         (spread (call claude-read-only-allowed mode request tools allowed-tools))
+        (spread (call claude-auto-allowed mode request tools allowed-tools))
         (spread (call claude-mcp-tools mcp-servers))
       )
     )
@@ -1502,6 +1504,44 @@
       (yield tool)
     )
   )
+)
+
+(fn-do _ claude-auto-allowed (stream String)
+  (param mode (? String))
+  (param request AIRequest)
+  (param tools (? (list String)))
+  (param allowed-tools (? (list String)))
+  (return-if (if (or (!= mode "auto") (== (. request tool-choice) (. AIToolChoice none)) (not (call claude-offers-tool tools "Bash")))))
+  (blank)
+  (for (in prefix claude-auto-git-prefixes)
+    (if (not (call claude-allows-bash-prefix allowed-tools prefix))
+      (yield (str "Bash(" prefix " *)"))
+    )
+  )
+)
+
+(fn-do _ claude-allows-bash-prefix Bool
+  (param allowed-tools (? (list String)))
+  (param prefix String)
+  (return-if false (if (not allowed-tools)))
+  (blank)
+  (let space-rule (str "Bash(" prefix " *)"))
+  (let colon-rule (str "Bash(" prefix ":*)"))
+  (for (in entry allowed-tools)
+    (return-if true
+      (if
+        (or
+          (== entry "Bash")
+          (== entry "Bash(*)")
+          (== entry "Bash(git *)")
+          (== entry "Bash(git:*)")
+          (== entry space-rule)
+          (== entry colon-rule)
+        )
+      )
+    )
+  )
+  (return false)
 )
 
 (fn-expr _ claude-offers-tool Bool
