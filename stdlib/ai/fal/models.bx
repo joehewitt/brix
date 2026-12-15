@@ -54,6 +54,45 @@
               (arg
                 (call AIModel
                   (block
+                    (arg "kling-4.5-preview")
+                    (arg "Kling")
+                    (arg "Preview")
+                    (arg "4.5")
+                    (arg "Kling 4.5 Preview")
+                    (arg (list "kling-4.5" "kling/v4.5-preview/text-to-video" "kling/v4.5-preview/image-to-video"))
+                  )
+                )
+              )
+              (arg "Cinematic multi-shot motion with native sound, 3 to 45 seconds at 1080p or 480p draft. Takes a first frame and a last frame, but no references.")
+              (arg
+                (call FalVideoDialect
+                  (block
+                    (:seconds-style (. FalSecondsStyle whole))
+                    (:durations (call (of List Int) (.. 3 45)))
+                    (:default-duration 5)
+                    (:ratios (list "21:9" "16:9" "4:3" "1:1" "3:4" "9:16"))
+                    (:resolutions (list "480p" "1080p"))
+                    (:default-resolution "1080p")
+                    (:always-has-audio true)
+                  )
+                )
+              )
+              (arg
+                (list
+                  (call FalVideoRoute (. FalVideoMode text) "kling/v4.5-preview/text-to-video" (:takes-ratio true))
+                  (call FalVideoRoute (. FalVideoMode image) "kling/v4.5-preview/image-to-video" "start_image_url" "end_image_url")
+                )
+              )
+              (:name "kling-4.5")
+            )
+          )
+        )
+        (item
+          (call FalVideoModel
+            (block
+              (arg
+                (call AIModel
+                  (block
                     (arg "seedance-2.5")
                     (arg "Seedance")
                     (arg "Seedance")
@@ -195,6 +234,7 @@
   (prop + audio (? String) (= null))
   (prop + negative-prompt (? String) (= null))
   (prop + seed (? String) (= null))
+  (prop + always-has-audio Bool (= false))
 )
 
 (type + FalVideoRoute (is Tuple)
@@ -213,6 +253,7 @@
   (prop + description String)
   (prop + dialect FalVideoDialect)
   (prop + routes (list FalVideoRoute))
+  (prop + name (? String) (= null))
 )
 
 (type + FalVideoPlan (is Tuple)
@@ -231,7 +272,7 @@
   (param offered FalVideoModel)
   (call AIVideoModel
     (block
-      (arg (. offered model family lowercased))
+      (arg (?? (. offered name) (. offered model family lowercased)))
       (arg (. offered model id))
       (arg (. offered model title))
       (arg (. offered description))
@@ -544,7 +585,7 @@
         (:duration (call fal-json-seconds ([] input "duration")))
         (:resolution (?? (call json-string ([] input "resolution")) (. dialect default-resolution)))
         (:aspect-ratio (call json-string ([] input "aspect_ratio")))
-        (:has-audio (?? sounds (!= audio null)))
+        (:has-audio (?? sounds (or (!= audio null) (. dialect always-has-audio))))
       )
     )
   )
