@@ -4,11 +4,48 @@
 (import /data/markdown)
 (import /graphics/text)
 (import /gui/box)
+(import /gui/text)
 (import /stream/aggregate)
 
 (prop + markdown-card-language _ (= "card"))
 
+(type + MarkdownSlotDescriptor (is Tuple)
+  (prop + key String (= ""))
+  (prop + placeholder String (= ""))
+  (prop + is-single-line Bool (= false))
+  (prop + is-plain Bool (= false))
+  (prop + is-required Bool (= false))
+  (prop + is-edge Bool (= false))
+  (prop + is-read-only Bool (= false))
+  (prop + is-control Bool (= false))
+)
+
+(type + MarkdownRow (is Interface)
+  (fn-expr + index Index :get)
+  (fn-expr + row-key U64 :get)
+  (fn-expr + is-atomic Bool :get)
+  (fn-expr + slot-count Size :get)
+  (fn-expr + slot-columns Size :get
+    0
+  )
+  (fn-expr + slot-runs (list MarkdownRun)
+    (param cell Size)
+  )
+  (fn-expr + slot-text String
+    (param cell Size)
+  )
+  (fn-expr + slot-size Size
+    (param cell Size)
+    (. (call slot-text cell) size)
+  )
+  (fn-expr + slot-descriptor MarkdownSlotDescriptor
+    (param cell Size)
+    (call MarkdownSlotDescriptor)
+  )
+)
+
 (type + MarkdownBlock
+  (implements MarkdownRow)
   (prop + index Index)
   (prop + kind MarkdownBlockKind)
   (prop + level Size)
@@ -21,11 +58,14 @@
   (prop + cells (list MarkdownGridCell))
   (prop + line Size)
   (prop + anchor _ (= ""))
+  (prop + placeholder _ (= ""))
   (prop + card _ (= ""))
   (prop + shows-source _ (= false))
   (prop + rendering (? MarkdownCodeRendering) (= null))
   (prop + render-error (? String) (= null))
   (prop + renders-runs _ (= false))
+  (prop + claims-attachments _ (= false))
+  (prop + claimed-attachment-renderer (? MarkdownInlineAttachmentRenderer) (= null))
   (fn-do + This _
     (param index _)
     (param kind _)
@@ -35,6 +75,66 @@
     (param runs (list MarkdownRun) (= (call (of List MarkdownRun))))
     (param code _ (= ""))
     (param language _ (= ""))
+  )
+  (fn-expr + row-key U64 :get
+    (as (. (as this Pointer) address) U64)
+  )
+  (fn-expr + is-atomic Bool :get
+    (or (== kind (. MarkdownBlockKind divider)) (== kind (. MarkdownBlockKind exhibit)) (call markdown-is-rendered this))
+  )
+  (fn-expr + slot-count Size :get
+    (case? is-atomic
+      0
+    )
+    (case? (== kind (. MarkdownBlockKind grid))
+      (. cells length)
+    )
+    (default
+      1
+    )
+  )
+  (fn-expr + slot-columns Size :get
+    (if-expr (== kind (. MarkdownBlockKind grid)) columns 0)
+  )
+  (fn-expr + slot-runs (list MarkdownRun)
+    (param cell Size)
+    (if-expr (and (== kind (. MarkdownBlockKind grid)) (< cell (. cells length))) (. ([] cells cell) runs) runs)
+  )
+  (fn-expr + slot-text String
+    (param cell Size)
+    (case? (or (== kind (. MarkdownBlockKind code)) (== kind (. MarkdownBlockKind exhibit)))
+      code
+    )
+    (default
+      (call (. "" join) (in (. each text) (call slot-runs cell)))
+    )
+  )
+  (fn-do + slot-size Size
+    (param cell Size)
+    (return-if (. code size) (if (or (== kind (. MarkdownBlockKind code)) (== kind (. MarkdownBlockKind exhibit)))))
+    (blank)
+    (let total Size 0)
+    (for (in run (call slot-runs cell))
+      (+= total (. run text size))
+    )
+    (return total)
+  )
+  (fn-expr + slot-descriptor MarkdownSlotDescriptor
+    (param cell Size)
+    (case? (== kind (. MarkdownBlockKind heading))
+      (call MarkdownSlotDescriptor "" placeholder true false false false)
+    )
+    (case? (== kind (. MarkdownBlockKind grid))
+      (call MarkdownSlotDescriptor "" cell-placeholder true false false false)
+      (blank)
+      (lazy cell-placeholder (if-expr (< cell (. cells length)) (. ([] cells cell) placeholder) ""))
+    )
+    (case? (== kind (. MarkdownBlockKind code))
+      (call MarkdownSlotDescriptor "" placeholder false true false false)
+    )
+    (default
+      (call MarkdownSlotDescriptor "" placeholder false false false false)
+    )
   )
 )
 
@@ -52,6 +152,35 @@
 (type + MarkdownSourceRequest (is Tuple)
   (prop + block MarkdownBlock)
   (prop + shows Bool)
+)
+
+(type + MarkdownInlineAttachmentEvent (is Tuple)
+  (prop + run MarkdownRun)
+  (prop + block Size (= 0))
+  (prop + cell Size (= 0))
+  (prop + offset Size (= 0))
+  (prop + box (? Box) (= null))
+  (fn-expr + label String :get
+    (. run text)
+  )
+  (fn-expr + url String :get
+    (?? (. run url) "")
+  )
+)
+
+(type + MarkdownInlineAttachmentRenderer (is Interface)
+  (fn-expr + claims Bool
+    (param run MarkdownRun)
+    false
+  )
+  (fn-do + attachment-view Box
+    (param run MarkdownRun)
+    (param attachment TextAttachment)
+  )
+  (fn-do + activate _
+    (param event MarkdownInlineAttachmentEvent)
+    (return)
+  )
 )
 
 (type + MarkdownCodeRenderer
@@ -120,19 +249,86 @@
   (= (. block runs) (call markdown-rendered-runs renderer (. block runs)))
   (let cells (list MarkdownGridCell))
   (for (in cell (. block cells))
-    (+= cells
-      (call MarkdownGridCell
-        (block
-          (arg (. cell index))
-          (arg (call markdown-rendered-runs renderer (. cell runs)))
-          (arg (. cell alignment))
-          (arg (. cell is-header))
-          (arg (. cell is-final-row))
-        )
+    (+= cells (= (. cell runs) (call markdown-rendered-runs renderer (. cell runs))))
+  )
+  (= (. block cells) cells)
+)
+
+(fn-do + markdown-claim-block-attachments _
+  (param renderer (? MarkdownInlineAttachmentRenderer))
+  (param block MarkdownBlock)
+  (if (and (. block claims-attachments) (== (as (. block claimed-attachment-renderer) (? Pointer)) (as renderer (? Pointer))))
+    (return)
+  )
+  (= (. block claims-attachments) true)
+  (= (. block claimed-attachment-renderer) renderer)
+  (let kind (. block kind))
+  (return-if (if (or (== kind (. MarkdownBlockKind code)) (== kind (. MarkdownBlockKind exhibit)) (== kind (. MarkdownBlockKind divider)))))
+  (blank)
+  (if (== kind (. MarkdownBlockKind grid))
+    (let cells (list MarkdownGridCell))
+    (for (in cell (. block cells))
+      (+= cells (= (. cell runs) (call markdown-claim-runs renderer (. cell runs))))
+    )
+    (= (. block cells) cells)
+    (return)
+  )
+  (= (. block runs) (call markdown-claim-runs renderer (. block runs)))
+)
+
+(fn-do + markdown-claim-runs (list MarkdownRun)
+  (param renderer (? MarkdownInlineAttachmentRenderer))
+  (param runs (list MarkdownRun))
+  (let changed false)
+  (for (in run runs)
+    (let claimed (call markdown-run-claimed renderer run))
+    (if (or (!= claimed (. run is-attachment)) (and claimed (!= (. run reference) null)))
+      (= changed true)
+      (break)
+    )
+  )
+  (return-if runs (if (not changed)))
+  (blank)
+  (let result (list MarkdownRun))
+  (for (in run runs)
+    (let claimed (call markdown-run-claimed renderer run))
+    (if (or (!= claimed (. run is-attachment)) (and claimed (!= (. run reference) null)))
+      (let next (= (. run is-attachment) claimed))
+      (if claimed
+        (= next (= (. next reference) null))
+      )
+      (+= result next)
+      (else
+        (+= result run)
       )
     )
   )
-  (= (. block cells) cells)
+  (return result)
+)
+
+(fn-do + markdown-link-runs (list MarkdownRun)
+  (param label String)
+  (param url String)
+  (param suffix String (= ""))
+  (param renderer (? MarkdownInlineAttachmentRenderer) (= null))
+  (let result (list MarkdownRun))
+  (if (> (. label size) 0)
+    (let run (call MarkdownRun 0 label false false false url))
+    (if (call markdown-run-claimed renderer run)
+      (= run (= (. run is-attachment) true))
+    )
+    (+= result run)
+  )
+  (if (> (. suffix size) 0)
+    (+= result (call MarkdownRun (. result length) suffix false false false null))
+  )
+  (return result)
+)
+
+(fn-expr _ markdown-run-claimed Bool
+  (param renderer (? MarkdownInlineAttachmentRenderer))
+  (param run MarkdownRun)
+  (and (!= renderer null) (!= (. run url) null) (not (. run is-image)) (not (. run is-break)) (not (. run is-rendered)) (call (. renderer claims) run))
 )
 
 (fn-expr _ markdown-runs-tagged Bool
@@ -225,8 +421,12 @@
   (prop + language _ (= ""))
   (prop + source (? String) (= null))
   (prop + rendering (? (list MarkdownCodeRun)) (= null))
+  (prop + is-attachment _ (= false))
   (fn-expr + is-rendered _ :get
     (!= rendering null)
+  )
+  (fn-expr + is-atomic _ :get
+    (or (!= rendering null) is-attachment)
   )
 )
 
@@ -236,6 +436,7 @@
   (prop + alignment TextAlignment)
   (prop + is-header Bool)
   (prop + is-final-row Bool)
+  (prop + placeholder String (= ""))
 )
 
 (type + MarkdownBlockCache
@@ -263,6 +464,45 @@
   (let builder (call MarkdownBlockBuilder base))
   (call (. builder add) (call Markdown source) 0)
   (return (. builder blocks))
+)
+
+(fn-do + markdown-inline-runs (list MarkdownRun)
+  (param source String)
+  (param base _ (= ""))
+  (let result (list MarkdownRun))
+  (return-if result (if (not (. source size))))
+  (blank)
+  (let builder (call MarkdownBlockBuilder base))
+  (let line-index Size 0)
+  (for (in line (call (. source split) "\n"))
+    (if (> line-index 0)
+      (+= result (call MarkdownRun (. result length) "\n" false false false null))
+    )
+    (if (> (. line size) 0)
+      (let nodes
+        (match? line
+          (~ (seq (: values (* (call \markdown-inline false))) (! .))
+            values
+          )
+        )
+      )
+      (let items (call (of List Markdown)))
+      (if nodes
+        (for (in node nodes)
+          (+= items node)
+        )
+        (else
+          (+= items (call MDText line))
+        )
+      )
+      (let parsed (call (. builder inline-runs) items))
+      (for (in run parsed)
+        (+= result (= (. run index) (. result length)))
+      )
+    )
+    (+= line-index 1)
+  )
+  (return result)
 )
 
 (fn-expr + markdown-is-exhibit _
@@ -477,6 +717,10 @@
       )
     )
   )
+  (fn-do + inline-runs (list MarkdownRun)
+    (param nodes (list Markdown))
+    (return (call runs nodes))
+  )
   (fn-do _ runs _
     (param nodes (list Markdown))
     (let result (list MarkdownRun))
@@ -529,12 +773,16 @@
           )
         )
         (case (: link MDLink)
+          (let link-runs (list MarkdownRun))
           (call add-runs
             (block
-              (arg result)
+              (arg link-runs)
               (arg (. link content))
               (arg (call MarkdownRunStyle (. style is-strong) (. style is-em) false (. link url)))
             )
+          )
+          (for (in run link-runs)
+            (+= result (= (. run index) (. result length)))
           )
         )
         (case (: image MDImage)
@@ -580,21 +828,7 @@
     (blank)
     (if (= (| (list ... last)) result)
       (if (and (not (. last is-break)) (not (. style language size)) (== (call markdown-run-style last) style))
-        (= ([] result (- (. result length) 1))
-          (call MarkdownRun
-            (block
-              (arg (. last index))
-              (arg (str (. last text) text))
-              (arg (. last is-strong))
-              (arg (. last is-em))
-              (arg (. last is-code))
-              (arg (. last url))
-              (arg null)
-              (arg false)
-              (arg (. last is-image))
-            )
-          )
-        )
+        (= ([] result (- (. result length) 1)) (= (. last text) (str (. last text) text)))
         (return)
       )
     )

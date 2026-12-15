@@ -134,6 +134,25 @@
       )
     )
   )
+  (case? (. run is-attachment)
+    (call MarkdownRun
+      (block
+        (arg 0)
+        (arg (. run text))
+        (arg (. marks is-strong))
+        (arg (. marks is-em))
+        (arg false)
+        (arg (. run url))
+        (arg null)
+        (arg false)
+        (arg false)
+        (arg "")
+        (arg (. run source))
+        (arg null)
+        (arg true)
+      )
+    )
+  )
   (default
     (call markdown-marked-run (. run text) marks)
   )
@@ -158,7 +177,7 @@
     (let count (. result length))
     (if (. run is-break)
       (+= result (call MarkdownRun count " " false false false null null true))
-      (else-if (. run is-rendered)
+      (else-if (. run is-atomic)
         (+= result (call markdown-remarked-run run (call markdown-run-marks run)))
       )
       (else-if (> (. run text size) 0)
@@ -171,7 +190,7 @@
         )
         (lazy joins
           (block
-            (and (not (. previous is-break)) (not (. previous is-rendered)) (== (call markdown-run-marks previous) marks))
+            (and (not (. previous is-break)) (not (. previous is-atomic)) (== (call markdown-run-marks previous) marks))
           )
         )
         (lazy previous ([] result (- count 1)))
@@ -191,7 +210,7 @@
     (let size (. run text size))
     (let low (call max start at))
     (let high (call min end (+ at size)))
-    (if (. run is-rendered)
+    (if (. run is-atomic)
       (+=? result (only-if run (if (and (>= at start) (< at end)))))
       (else-if (> high low)
         (if (. run is-break)
@@ -223,7 +242,7 @@
     (return-if offset (if (<= offset at)))
     (blank)
     (let end (+ at (. run text size)))
-    (if (and (. run is-rendered) (< offset end))
+    (if (and (. run is-atomic) (< offset end))
       (return (if-expr (?? forward (>= (- offset at) (- end offset))) end at))
     )
     (= at end)
@@ -245,7 +264,7 @@
     (let size (. run text size))
     (let from (if-expr (. run is-rendered) (. (?? (. run source) (. run text)) size) size))
     (if (<= offset (+ shown size))
-      (return-if (+ source from) (if (and (. run is-rendered) (> offset shown))))
+      (return-if (+ source from) (if (and (. run is-atomic) (> offset shown))))
       (return (- (+ source offset) shown))
     )
     (+= shown size)
@@ -263,7 +282,7 @@
     (let size (. run text size))
     (let from (if-expr (. run is-rendered) (. (?? (. run source) (. run text)) size) size))
     (if (<= offset (+ source from))
-      (return-if (+ shown size) (if (and (. run is-rendered) (> offset source))))
+      (return-if (+ shown size) (if (and (. run is-atomic) (> offset source))))
       (return (- (+ shown offset) source))
     )
     (+= shown size)
@@ -306,6 +325,22 @@
   )
 )
 
+(fn-expr + markdown-runs-splice (list MarkdownRun)
+  (param runs (list MarkdownRun))
+  (param start Size)
+  (param end Size)
+  (param inserted (list MarkdownRun))
+  (call markdown-runs-join
+    (block
+      (arg (call markdown-runs-join (call markdown-runs-slice runs 0 start) inserted))
+      (arg (call markdown-runs-slice runs end size))
+    )
+  )
+  (where
+    (lazy size (. (call markdown-runs-text runs) size))
+  )
+)
+
 (fn-do + markdown-runs-marks-at MarkdownMarks
   (param runs (list MarkdownRun))
   (param offset Size)
@@ -331,7 +366,7 @@
 
 (fn-expr _ markdown-typing-marks MarkdownMarks
   (param run MarkdownRun)
-  (if-expr (. run is-rendered) (call MarkdownMarks (. run is-strong) (. run is-em)) (call markdown-run-marks run))
+  (if-expr (. run is-atomic) (call MarkdownMarks (. run is-strong) (. run is-em)) (call markdown-run-marks run))
 )
 
 (fn-do + markdown-runs-toggle (list MarkdownRun)
@@ -524,6 +559,12 @@
         (call (. writer open) (call markdown-run-marks run))
         (call (. writer text) (?? (. run source) (. run text)) false)
         (call (. writer close-to) 3)
+      )
+      (else-if (. run is-attachment)
+        (call (. writer close-to) 0)
+        (call (. writer open) (call markdown-run-marks run))
+        (call (. writer text) (?? (. run source) (. run text)) false)
+        (call (. writer close-to) 0)
       )
       (else
         (let next (only-if (. ([] normalized (+ index 1)) url) (if (< (+ index 1) (. normalized length)))))
