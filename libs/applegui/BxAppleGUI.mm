@@ -4222,6 +4222,25 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     return YES;
 }
 
+- (BOOL)isCanvasPointerTrackingEvent:(NSEvent*)event {
+    NSTrackingArea* area = [event trackingArea];
+    if (!area) {
+        return NO;
+    }
+    if (area == self.canvasView.pointerTrackingArea) {
+        return YES;
+    }
+    if (self.embedded && self.hostView && [area owner] == self.hostView) {
+        return YES;
+    }
+    for (BxGuiPopupHost* popup in self.popupHosts) {
+        if (popup.shown && !popup.passesPointer && area == popup.canvasView.pointerTrackingArea) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 - (BOOL)isCanvasActiveAfterExitFromWindow:(NSWindow*)exitedWindow
                               screenPoint:(NSPoint)screenPoint
                               windowPoint:(NSPoint)windowPoint {
@@ -4808,6 +4827,9 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
         : uint64_t{0};
 
     if (type == NSEventTypeMouseMoved || type == NSEventTypeMouseEntered) {
+        if (type == NSEventTypeMouseEntered && ![self isCanvasPointerTrackingEvent:event]) {
+            return;
+        }
         if ([self isCanvasAreaAtWindowPoint:windowPoint]) {
             self.pointerOverCanvas = YES;
             [self dispatchPointerEvent:event kind:0];
@@ -4819,6 +4841,9 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     }
 
     if (type == NSEventTypeMouseExited) {
+        if (![self isCanvasPointerTrackingEvent:event]) {
+            return;
+        }
         NSWindow* exitedWindow = [event window];
         NSPoint screenPoint = [self screenPointForEvent:event];
         if (![self isCanvasActiveAfterExitFromWindow:exitedWindow
