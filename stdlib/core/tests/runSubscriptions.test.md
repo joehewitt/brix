@@ -4274,3 +4274,44 @@ Exception: "rang" is an event of Door, which gives each value to its subscribers
       (let first (<- (. d rang)))
                      ^^^^^^^^^^
 ```
+
+### An interface event unwraps the interface value to its underlying object for subscriptions, escapes, and publishes.
+
+```brix
+(main
+  (let impl (call InterfaceEventImpl))
+  (let iface InterfaceEventProto impl)
+  (let escaped (of Broadcastable Int) (. iface changed))
+  (let seen-concrete 0)
+  (let seen-iface 0)
+  (let seen-escaped 0)
+  (for (on value (. impl changed))
+    (+= seen-concrete value)
+  )
+  (for (on value (. iface changed))
+    (+= seen-iface value)
+  )
+  (for (on value escaped)
+    (+= seen-escaped value)
+  )
+  (call (. impl fire) 7)
+  (<- (. iface changed) 5)
+  (print (str seen-concrete " " seen-iface " " seen-escaped))
+)
+
+(type + InterfaceEventProto (is Interface)
+  (event + changed Int)
+)
+
+(type + InterfaceEventImpl
+  (implements InterfaceEventProto)
+  (fn-do + fire _
+    (param value Int)
+    (<- changed value)
+  )
+)
+```
+
+```output
+12 12 12
+```
