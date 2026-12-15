@@ -56,6 +56,9 @@
       (call (. input sync-from-native))
       (return (call FocusPlace key (. input selection-end) (. input selection-start) (. input text-scroll-y)))
     )
+    (let pending ([] held key))
+    (return-if pending (if (and pending (!= (. pending scroll-y) null))))
+    (return-if null (if (<= (. box bounds height) 0)))
     (return (call FocusPlace key null null (. box scroll-y)))
   )
   (fn-do + restore Bool
@@ -72,6 +75,12 @@
     (param scroll-y Length)
     (= ([] held key) (call FocusPlace key null null scroll-y))
     (return (call settle key))
+  )
+  (fn-do + cancel-scroll _
+    (param key String)
+    (if (and (!= wanted key) (has held key))
+      (-= ([] held key))
+    )
   )
   (fn-do + forget _
     (let key wanted)
