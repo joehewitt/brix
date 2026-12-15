@@ -1,0 +1,14 @@
+; benchmark.meta description: Paints a 29,600-stroke crayon scene (scribbled sky, hatched sun, cloud, streaked water, tower) straight to the canvas from one Box and commits each frame through the retained scene and a Metal renderer attached to a real never-shown 1600x1000 native window at scale 2, three ways: one path per stroke with every point re-jittered each frame (small), one path per pen with every point re-jittered each frame (large), and one prebuilt interned geometry that never changes (box), timing the re-jitter (input), sync, record, encode, commit, and GPU per frame.
+; benchmark.meta timing: not-recommended
+; benchmark.meta profiles: gui-pipeline
+(blank)
+(import /gui/bench/fixtures/pipeline-bench-fixture)
+(import /gui/bench/fixtures/scribble-pipeline-fixture)
+(blank)
+
+(main
+  (let checksum (call run-scribble-pipeline (. ScribbleMode strokes) (. PipelineSlot small)))
+  (+= checksum (call run-scribble-pipeline (. ScribbleMode batched) (. PipelineSlot large)))
+  (+= checksum (call run-scribble-pipeline (. ScribbleMode prebuilt) (. PipelineSlot box)))
+  (print (str "bench-result gui/pipeline-canvas-metal-scribble checksum=" checksum))
+)

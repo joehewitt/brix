@@ -1,0 +1,96 @@
+(import /graphics/color)
+(import /graphics/matrix)
+(import /graphics/network)
+(import /graphics/path)
+(import /graphics/point)
+(import /math)
+(blank)
+(prop + field-margin F64 (= 40))
+(prop + field-width F64 (= 1000))
+(prop + field-seconds F64 (= 3))
+(prop + field-spread-seconds F64 (= 1))
+(prop + field-start-seconds F64 (= 1.5))
+(prop + field-frame-seconds F64 (= 0.016666666666666666))
+(prop + field-drift F64 (= 30))
+(prop + field-fill _ (= (call RGBA 0.25 0.55 0.95 1)))
+(prop + field-stroke _ (= (call RGBA 0.1 0.2 0.4 1)))
+
+(fn-expr + field-columns Size
+  (param count Size)
+  (call max 1 (as (call ceil (call sqrt (* (as count F64) 1.5))) Size))
+)
+
+(fn-expr + field-spacing F64
+  (param count Size)
+  (/ field-width (as (call field-columns count) F64))
+)
+
+(fn-expr + field-size F64
+  (param count Size)
+  (* (call field-spacing count) 0.6)
+)
+
+(fn-expr + field-stagger F64
+  (param count Size)
+  (/ field-spread-seconds (as count F64))
+)
+
+(fn-expr + field-time F64
+  (param frame Size)
+  (+ field-start-seconds (* (as frame F64) field-frame-seconds))
+)
+
+(fn-expr + field-center Point
+  (param index Size)
+  (param count Size)
+  (call Point
+    (block
+      (arg (+ field-margin (* (as (% index columns) F64) spacing)))
+      (arg (+ field-margin (* (as (/ index columns) F64) spacing)))
+    )
+  )
+  (where
+    (lazy columns (call field-columns count))
+    (lazy spacing (call field-spacing count))
+  )
+)
+
+(fn-expr + field-matrix Matrix
+  (param index Size)
+  (param count Size)
+  (param seconds F64)
+  (call (. (call matrix-from-translation (call Point (. center x) (+ (. center y) (* field-drift eased)))) concatenate) turn)
+  (where
+    (lazy linear (call max 0.0 (call min 1.0 (/ (- seconds (* (as index F64) (call field-stagger count))) field-seconds))))
+    (lazy eased (* linear linear (- 3 (* 2 linear))))
+    (lazy center (call field-center index count))
+    (lazy turn (call matrix-from-rotation (as (* eased 360) Degrees) (call Point 0 0)))
+  )
+)
+
+(fn-do + field-path Path
+  (param count Size)
+  (let half (/ (call field-size count) 2))
+  (let path (call Path))
+  (call (. path move-to) (- half) (- half))
+  (call (. path line-to) half (- half))
+  (call (. path line-to) half half)
+  (call (. path line-to) (- half) half)
+  (call (. path close))
+  (return path)
+)
+
+(fn-do + field-network VectorNetwork
+  (param count Size)
+  (let half (/ (call field-size count) 2))
+  (let network (call VectorNetwork))
+  (let a (call (. network add-vertex) (tuple (- half) (- half))))
+  (let b (call (. network add-vertex) (tuple half (- half))))
+  (let c (call (. network add-vertex) (tuple half half)))
+  (let d (call (. network add-vertex) (tuple (- half) half)))
+  (call (. network connect) a b)
+  (call (. network connect) b c)
+  (call (. network connect) c d)
+  (call (. network connect) d a)
+  (return network)
+)
