@@ -83,6 +83,18 @@
 (prop _ pending-function FunctionId (= (- (. U32 max) 1)))
 (prop _ witness-proto U32 (= 1073741824))
 (prop _ own-function U32 (= (- (. U32 max) 1)))
+(prop _ string-iteration-count-names (list String)
+  (=
+    (call List
+      (block
+        (item "string-iteration.passes-started")
+        (item "string-iteration.passes-completed")
+        (item "string-iteration.codepoints-yielded")
+        (item "string-iteration.bytes-consumed")
+      )
+    )
+  )
+)
 (prop _ event-count-names (list String)
   (=
     (call List
@@ -248,6 +260,8 @@
   (prop + last-counter U32)
   (prop + collector-counts (list U32) (= (list 0 0 0)))
   (prop + event-counts (list U32) (= (list 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
+  (prop + string-iteration-counts (list U32) (= (list 0 0 0 0)))
+  (prop + string-iteration-metrics (list U32) (= (list 0 0 0 0)))
   (prop _ event-site-instance InstanceId (= no-instance))
   (prop _ event-site SyntaxId (= 0))
   (prop + erased-publishes U64)
@@ -10172,6 +10186,19 @@
       (= ([] probe-rows (call pair-key (. fact instance) (. fact syntax))) (- (as (. probes length) U32) part))
     )
     (call declare-event-counts counters)
+    (for (in count (..< 0 (. string-iteration-count-names length)))
+      (let key ([] string-iteration-count-names count))
+      (let number ([] counters key))
+      (if number
+        (= ([] string-iteration-counts count) number)
+        (else
+          (let metric ([] metrics (str "1:" key)))
+          (if metric
+            (= ([] string-iteration-metrics count) metric)
+          )
+        )
+      )
+    )
     (for (in count (..< 0 (. collector-counts length)))
       (if (call (. program probes compiles-metrics) (call compiler-count-key (as count U32)))
         (+= probes (call ProbeRow no-instance 0 (as count U32) (call Span (as (. probe-types length) U32) 0)))
@@ -13547,6 +13574,13 @@
   (variant descriptor-visits (= 11))
   (variant route-frames (= 12))
   (variant key-index-updates (= 13))
+)
+
+(type + StringIterationCount (is U32)
+  (variant passes-started (= 0))
+  (variant passes-completed (= 1))
+  (variant codepoints-yielded (= 2))
+  (variant bytes-consumed (= 3))
 )
 
 (type + EmittedFunction (is Struct)
