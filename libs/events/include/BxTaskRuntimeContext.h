@@ -33,6 +33,7 @@ struct BxTaskRuntimeContext {
     size_t parseRegionLogicalUsed;
     size_t parseRegionAllocationScopeDepth;
     char* taskLocals;
+    void* gcThreadCache;
     BrixGCTemporaryRootStorage temporaryRoots;
     void* parseRegion;
     BxParseRegionScanner parseRegionScanner;
@@ -48,5 +49,7 @@ static_assert(offsetof(BxTaskRuntimeContext, parseRegionAllocationScopeDepth) ==
     "generated parse-region scope offset changed");
 static_assert(offsetof(BxTaskRuntimeContext, taskLocals) == 32,
     "generated task-local memory offset changed");
+static_assert(offsetof(BxTaskRuntimeContext, gcThreadCache) == 40,
+    "generated gc-thread-cache offset changed");
 
 #endif

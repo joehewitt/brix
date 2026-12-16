@@ -244,6 +244,7 @@ extern "C" BRIX_WITHOUT_GC void brixBulkWriteBarrierFast(
 extern "C" BRIX_WITHOUT_GC void brixZeroManagedSlots(void* slots, size_t byteSize);
 
 extern "C" BRIX_WITHOUT_GC unsigned int brixGenerateUID();
+extern "C" BRIX_WITHOUT_GC unsigned int brixEnsureObjectUID(char* object);
 
 // *************************************************************************************************
 

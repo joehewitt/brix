@@ -91,6 +91,7 @@ extern "C" size_t brixGCActiveTaskAssistDebt(void) __attribute__((weak));
 extern "C" size_t brixGCActiveTaskAssistDebtCycle(void) __attribute__((weak));
 extern "C" void brixGCSetActiveTaskAssistDebt(size_t debt) __attribute__((weak));
 extern "C" void brixGCSetActiveTaskAssistDebtCycle(size_t cycle) __attribute__((weak));
+extern "C" void brixSetActiveThreadGCThreadCache(void* cache) __attribute__((weak));
 extern "C" void brixGCDebugUnstoppableFastAllocationRejected(void) __attribute__((weak));
 extern "C" void brixGCDebugUnstoppableFastAllocationRejected(void) {}
 extern "C" unsigned char brixInterruptRequestedFlags = 0;
@@ -5970,6 +5971,9 @@ brixGCSetActiveThreadCache(BrixGCThreadCache* cache) {
         std::abort();
     }
     brixGCActiveThreadCache = cache;
+    if (brixSetActiveThreadGCThreadCache) {
+        brixSetActiveThreadGCThreadCache(hasOwner ? cache : nullptr);
+    }
     if (hasOwner) {
         brixMarkAllGCThreadRangesActive(gcHotAllocationState);
     }
@@ -7024,6 +7028,9 @@ brixGCSetActiveThreadCache(BrixGCThreadCache* cache) {
         brixGCInitializeThreadCache(cache);
     }
     brixGCActiveThreadCache = cache;
+    if (brixSetActiveThreadGCThreadCache) {
+        brixSetActiveThreadGCThreadCache(nullptr);
+    }
     brixGCActiveAllocationBuffer = hasOwner ? &cache->activeBuffer.buffer : nullptr;
 }
 

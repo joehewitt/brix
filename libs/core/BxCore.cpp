@@ -193,7 +193,30 @@ brixGenerateUID() {
         block.last = globalUID.fetch_add(kUIDBlockSize, std::memory_order_relaxed);
         block.limit = block.last + kUIDBlockSize;
     }
-    return ++block.last;
+    unsigned int uid = ++block.last;
+    if (uid == 0) {
+        if (block.last == block.limit) {
+            block.last = globalUID.fetch_add(kUIDBlockSize, std::memory_order_relaxed);
+            block.limit = block.last + kUIDBlockSize;
+        }
+        uid = ++block.last;
+    }
+    return uid;
+}
+
+extern "C" unsigned int
+brixEnsureObjectUID(char* object) {
+    uint32_t* slot = reinterpret_cast<uint32_t*>(object + 8);
+    uint32_t current = __atomic_load_n(slot, __ATOMIC_RELAXED);
+    if (current != 0) {
+        return current;
+    }
+    uint32_t next = brixGenerateUID();
+    if (__atomic_compare_exchange_n(
+            slot, &current, next, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+        return next;
+    }
+    return current;
 }
 
 // *************************************************************************************************

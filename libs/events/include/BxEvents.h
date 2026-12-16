@@ -104,6 +104,7 @@ extern "C" BRIX_WITHOUT_GC BxTask* brixTryGetActiveTask();
 extern "C" BRIX_WITHOUT_GC BxTaskRuntimeContext* brixGetActiveTaskRuntimeContext();
 extern "C" BRIX_WITHOUT_GC void brixSetActiveTaskRuntimeContext(
     BxTaskRuntimeContext* context);
+extern "C" BRIX_WITHOUT_GC void brixSetActiveThreadGCThreadCache(void* cache);
 extern "C" BRIX_WITHOUT_GC uint32_t brixGetActiveTaskId();
 extern "C" BRIX_WITHOUT_GC uint64_t brixGetActiveTaskHandle();
 extern "C" BRIX_WITHOUT_GC uint32_t brixGetTaskHandleId(uint64_t handle);

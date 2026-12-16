@@ -47,6 +47,7 @@ static pthread_mutex_t gActiveThreadKeyLock = PTHREAD_MUTEX_INITIALIZER;
 static std::atomic<bool> gActiveThreadKeyCreated(false);
 static thread_local BxTaskRuntimeContext* gActiveTaskRuntimeContext = NULL;
 static thread_local BxTaskRuntimeContext gFallbackTaskRuntimeContext = {};
+static thread_local void* gActiveThreadGCThreadCache = NULL;
 static thread_local size_t gFallbackTaskGCAssistDebt = 0;
 static thread_local size_t gFallbackTaskGCAssistDebtCycle = 0;
 
@@ -326,7 +327,21 @@ brixGCSetActiveTaskAssistDebtCycle(size_t cycle) {
 
 extern "C" void
 brixSetActiveTaskRuntimeContext(BxTaskRuntimeContext* context) {
+    if (gActiveTaskRuntimeContext && gActiveTaskRuntimeContext != context) {
+        gActiveTaskRuntimeContext->gcThreadCache = NULL;
+    }
     gActiveTaskRuntimeContext = context;
+    if (context) {
+        context->gcThreadCache = gActiveThreadGCThreadCache;
+    }
+}
+
+extern "C" void
+brixSetActiveThreadGCThreadCache(void* cache) {
+    gActiveThreadGCThreadCache = cache;
+    if (gActiveTaskRuntimeContext) {
+        gActiveTaskRuntimeContext->gcThreadCache = cache;
+    }
 }
 
 size_t

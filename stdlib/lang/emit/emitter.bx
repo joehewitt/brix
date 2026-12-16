@@ -4882,11 +4882,10 @@
       (return (call make-operand .operand-void 0))
     )
     (let uid
-      (call load
+      (call read-object-uid
         (block
           (arg receiver)
           (arg (. (call (. tables layouts field) ([] (. tables layouts objects) type) 1) offset))
-          (arg u32-layout)
           (arg site)
         )
       )
@@ -11047,7 +11046,7 @@
     (+= pending described)
     (if (not (call same-decl (call class-ref types type) (. types array-token-stream-decl)))
       (let made (call call-runtime .runtime-allocate-object declared mark managed-layout))
-      (return (call stamp-object made table object declared))
+      (return (call stamp-object made table declared))
     )
     (call drop-pending mark)
     (let depth
@@ -11075,18 +11074,35 @@
     (let from-region (. ir current))
     (call jump joined)
     (call (. ir start-block) joined)
-    (return (call stamp-object (call phi managed-layout carved from-region made from-heap) table object declared))
+    (return (call stamp-object (call phi managed-layout carved from-region made from-heap) table declared))
   )
   (fn-do _ stamp-object Operand
     (param made Operand)
     (param table StringId)
-    (param object LayoutId)
     (param declared SyntaxId)
-    ; Writes a new object's class table and id, and gives the object.
     (call store made 0 (call make-operand .operand-symbol table) false declared)
-    (let uid (call call-runtime .runtime-generate-uid declared (. pending length) u32-layout))
-    (call store made (. (call (. tables layouts field) object 1) offset) uid false declared)
     (return made)
+  )
+  (fn-do _ read-object-uid Operand
+    (param object Operand)
+    (param offset U32)
+    (param site SyntaxId)
+    (let uid (call load object offset u32-layout site))
+    (let ready (call (. ir reserve-block)))
+    (let missing (call (. ir reserve-block)))
+    (let joined (call (. ir reserve-block)))
+    (call branch (call compare site .compare-not-equal uid (call integer .machine-u32 0)) ready missing)
+    (call (. ir start-block) ready)
+    (let from-ready (. ir current))
+    (call jump joined)
+    (call (. ir start-block) missing)
+    (let mark (. pending length))
+    (+= pending object)
+    (let made (call call-runtime .runtime-ensure-object-uid site mark u32-layout))
+    (let from-missing (. ir current))
+    (call jump joined)
+    (call (. ir start-block) joined)
+    (return (call phi u32-layout uid from-ready made from-missing))
   )
   (fn-do _ store-struct _
     (param object Operand)
@@ -19656,11 +19672,10 @@
       (call Typed
         (block
           (arg
-            (call load
+            (call read-object-uid
               (block
                 (arg (. held operand))
                 (arg (. (call (. tables layouts field) ([] (. tables layouts objects) owner) 1) offset))
-                (arg u32-layout)
                 (arg id)
               )
             )
