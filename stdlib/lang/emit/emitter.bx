@@ -17223,13 +17223,12 @@
       (return (call Typed nothing no-type))
     )
     (let stride (call integer .machine-u64 (. ([] (. tables layouts rows) item-layout) size)))
-    (let bytes (call num-cast id (. data operand) data-layout pointer-layout))
     (let count (call num-cast id (. size operand) size-layout u64-layout))
     (let mark (. pending length))
-    (+= pending bytes)
+    (+= pending (. data operand))
     (+= pending (call arithmetic id .arithmetic-multiply count stride u64-layout))
-    (let owner (call call-runtime .runtime-array-view-create id mark pointer-layout))
-    (return (call view-value id type bytes stride count owner))
+    (let owner (call call-runtime .runtime-array-view-create id mark managed-layout))
+    (return (call view-value id type (. data operand) stride count owner))
   )
   (fn-do _ view-value Typed
     (param id SyntaxId)
@@ -17238,17 +17237,18 @@
     (param stride Operand)
     (param size Operand)
     (param owner Operand)
-    ; A view made of its four words in memory of the frame.
     (let layout (call layout-of type id))
     (if (or (not (call (. tables layouts is-struct) layout)) (!= (. ([] (. tables layouts rows) layout) fields count) 4))
       (call refuse .refused-type id)
       (return (call Typed (call make-operand .operand-void 0) no-type))
     )
+    (let bytes-field (call (. tables layouts field) layout 0))
+    (let owner-field (call (. tables layouts field) layout 3))
     (let memory (call frame layout))
-    (call put memory (call (. tables layouts field) layout 0) bytes id)
+    (call put memory bytes-field (call num-cast id bytes (call (. ir operand-layout) bytes) (. bytes-field layout)) id)
     (call put memory (call (. tables layouts field) layout 1) stride id)
     (call put memory (call (. tables layouts field) layout 2) size id)
-    (call put memory (call (. tables layouts field) layout 3) owner id)
+    (call put memory owner-field (call num-cast id owner (call (. ir operand-layout) owner) (. owner-field layout)) id)
     (return (call Typed memory type))
   )
   (fn-do _ validate-view _
@@ -17344,13 +17344,12 @@
     (param id SyntaxId)
     (param bytes Operand)
     (param distance Operand)
-    ; An address moved on by a count of bytes.
     (let moved
       (call arithmetic
         (block
           (arg id)
           (arg .arithmetic-add)
-          (arg (call num-cast id bytes pointer-layout u64-layout))
+          (arg (call num-cast id bytes (call (. ir operand-layout) bytes) u64-layout))
           (arg distance)
           (arg u64-layout)
         )
@@ -17577,7 +17576,7 @@
       (let data-layout (call layout-of (. data type) id))
       (let size (call part array layout 1 id))
       (let size-layout (call layout-of (. size type) id))
-      (+= pending (call num-cast id (. data operand) data-layout pointer-layout))
+      (+= pending (call num-cast id (. data operand) (call (. ir operand-layout) (. data operand)) pointer-layout))
       (+= pending
         (call arithmetic
           (block
@@ -17675,6 +17674,7 @@
       (call refuse .refused-conversion id)
       (return (call Typed nothing no-type))
     )
+    (let base-layout (call (. ir operand-layout) (. base operand)))
     (let step (call integer .machine-u64 (call (. tables layouts pointee-size) type)))
     (let widest (if-expr (call is-signed counted) i64-layout u64-layout))
     (let wide (call num-cast id (call num-cast id (. count operand) counted widest) widest u64-layout))
@@ -17684,13 +17684,14 @@
         (block
           (arg id)
           (arg .arithmetic-add)
-          (arg (call num-cast id (. base operand) layout u64-layout))
+          (arg (call num-cast id (. base operand) base-layout u64-layout))
           (arg distance)
           (arg u64-layout)
         )
       )
     )
-    (return (call Typed (call num-cast id moved u64-layout layout) type))
+    (let result-layout (if-expr (== base-layout managed-layout) managed-layout layout))
+    (return (call Typed (call num-cast id moved u64-layout result-layout) type))
   )
   (fn-do _ emit-unary Typed
     (param id SyntaxId)

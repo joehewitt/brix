@@ -19,7 +19,7 @@
   (prop _ context (. Backing Context))
   (fn-do + This _
     (constraint = Backing GCBacking)
-    (return (call This (as (call (of (. GCBacking allocate) ArrayBuilderHeader) (call Void) 1) (of CPointer Byte)) (call Void)))
+    (return (call This (as (call (of (. GCBacking allocate) (of ArrayBuilderHeader GCBacking)) (call Void) 1) (of CPointer Byte)) (call Void)))
   )
   (fn-do + (of This Storage) _
     (param storage Storage)
@@ -27,7 +27,7 @@
     (constraint = Backing (. Storage (of Backing Item)))
     (constraint is Backing StorageBacking)
     (let context (as storage (. Backing Context)))
-    (return (call This (as (call (of (. Backing allocate) ArrayBuilderHeader) context 1) (of CPointer Byte)) context))
+    (return (call This (as (call (of (. Backing allocate) (of ArrayBuilderHeader Backing)) context 1) (of CPointer Byte)) context))
   )
   (fn-to-expr + String
     (call (. ", " join) (as this (stream Item)))
@@ -211,14 +211,13 @@
   )
   (fn-do _ store-items _
     (param next-items (of Array Item Backing))
-    (call (of (. Backing store) (of CPointer Byte))
+    (call (of (. Backing store) (of Array Byte Backing))
       (block
-        (arg (as header (of CPointer (of CPointer Byte))))
-        (arg (as (. next-items data) (of CPointer Byte)))
+        (arg (as header (of CPointer (of Array Byte Backing))))
+        (arg (call (of Array Byte Backing) (as (. next-items data) (of CPointer Byte)) (. next-items length)))
         (arg 0)
       )
     )
-    (= ([] (as (+ header 8) (of CPointer Size)) 0) (. next-items length))
   )
   (fn-do _ store-size _
     (param next-size Size)
@@ -348,9 +347,9 @@
   )
 )
 
-(type _ ArrayBuilderHeader (is Tuple)
-  (prop _ data (of CPointer Byte))
-  (prop _ capacity Size)
+(type _ (of ArrayBuilderHeader Backing) (is Tuple)
+  (constraint is Backing StorageBacking)
+  (prop _ items (of Array Byte Backing))
   (prop _ size Size)
   (prop _ mutation-generation Size)
 )

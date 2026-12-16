@@ -539,9 +539,6 @@
         (return managed-layout)
       )
       (case= .cpointer
-        (if (call traces-pointer type)
-          (return managed-layout)
-        )
         (return pointer-layout)
       )
       (case= .bool
@@ -584,10 +581,11 @@
         (return u64-layout)
       )
       (case= .tuple
-        (return (call struct-layout type false (call collects-storage type)))
+        (let is-view (call traces-array-view type))
+        (return (call struct-layout type false (or is-view (call collects-storage type)) is-view))
       )
       (case= .array-builder
-        (return (call struct-layout type false))
+        (return (call struct-layout type false (call collects-builder-storage type)))
       )
       (case= .struct
         (return (call struct-layout type false))
@@ -623,7 +621,7 @@
         (return (call struct-layout type false))
       )
       (case= .index-span
-        (return (call struct-layout type false))
+        (return (call struct-layout type false true))
       )
       (case= .table-mark
         (return (call struct-layout type false))
@@ -655,20 +653,37 @@
     )
     (return no-layout)
   )
-  (fn-do _ traces-pointer Bool
+  (fn-do _ traces-array-view Bool
     (param type TypeId)
-    ; Whether the collector follows a C pointer: one that points at values, not at pointers.
-    (let owner (call (. types type-decl) .cpointer))
+    (match? ([] (. types rows) type)
+      (case (call .type-class row)
+        (let row-range (call (. types array-row-range-decl refers-to) (. row module) (. row decl)))
+        (let rows-view (call (. types array-rows-decl refers-to) (. row module) (. row decl)))
+        (let field-view (call (. types array-field-decl refers-to) (. row module) (. row decl)))
+        (let fields-view (call (. types array-fields-decl refers-to) (. row module) (. row decl)))
+        (let single-row (call (. types array-row-decl refers-to) (. row module) (. row decl)))
+        (return (or row-range rows-view field-view fields-view single-row))
+      )
+    )
+    (return false)
+  )
+  (fn-do _ collects-builder-storage Bool
+    (param type TypeId)
+    (match? ([] (. types rows) type)
+      (case (call .type-class row)
+        (return (and (== (. row args count) 2) (== (call (. types child-type) (. row args) 1) (. types gc-backing-type))))
+      )
+    )
+    (return false)
+  )
+  (fn-do _ collects-object-storage Bool
+    (param type TypeId)
     (let current type)
     (while (!= current no-type)
       (match? ([] (. types rows) current)
         (case (call .type-class row)
-          (if (and (== (. row module) (. owner module)) (== (. row decl) (. owner decl)) (== (. row args count) 1))
-            (let pointee (call (. types child-type) (. row args) 0))
-            (if (or (== pointee no-type) (== pointee invalid-type))
-              (return false)
-            )
-            (return (!= (. ([] (. types completions) pointee) intrinsic) .cpointer))
+          (if (call (. types semaphore-decl refers-to) (. row module) (. row decl))
+            (return true)
           )
         )
       )
@@ -678,14 +693,23 @@
   )
   (fn-do _ collects-storage Bool
     (param type TypeId)
-    ; Whether a type is an array or an immutable array on the collected heap, whose first field, the
-    ; storage, the collector follows however its items are typed.
     (match? ([] (. types rows) type)
       (case (call .type-class row)
         (let array (call (. types array-decl refers-to) (. row module) (. row decl)))
+        (let readable (call (. types readable-array-decl refers-to) (. row module) (. row decl)))
         (let immutable (call (. types immutable-array-decl refers-to) (. row module) (. row decl)))
         (let backed (and (== (. row args count) 2) (== (call (. types child-type) (. row args) 1) (. types gc-backing-type))))
-        (return (and (or array immutable) backed))
+        (if (and (or array readable immutable) backed)
+          (return true)
+        )
+        (if (call (. types bitmap-buffer-decl refers-to) (. row module) (. row decl))
+          (return (and (== (. row args count) 1) (== (call (. types child-type) (. row args) 0) (. types gc-backing-type))))
+        )
+        (let worker (call (. types worker-decl refers-to) (. row module) (. row decl)))
+        (let mutex (call (. types mutex-decl refers-to) (. row module) (. row decl)))
+        (let decode (call (. types result-decode-utf8-decl refers-to) (. row module) (. row decl)))
+        (let width (call (. types result-display-width-decl refers-to) (. row module) (. row decl)))
+        (return (or worker mutex decode width))
       )
     )
     (return false)
@@ -721,7 +745,7 @@
     (match? ([] (. types rows) type)
       (case .type-class
         (if (call holds-base type)
-          (= ([] objects type) (call struct-layout type true))
+          (= ([] objects type) (call struct-layout type true (call collects-object-storage type)))
         )
       )
     )
@@ -753,12 +777,7 @@
     (param type TypeId)
     (param is-object Bool)
     (param traces-first Bool (= false))
-    ; A struct of a type's stored properties, each at the next multiple of its alignment, behind the
-    ; object header when it lays out an object. A lazy property is held with a byte beside it that
-    ; says whether it has its value, so both are at one place in an object of the class that
-    ; declares the property and of every class derived from it. A table and its views, and an array
-    ; on the collected heap (`collects-storage`), trace their first field, the columns or the data,
-    ; however it is typed.
+    (param traces-fourth Bool (= false))
     (let range (. ([] (. types completions) type) properties))
     (let children (list LayoutId))
     (let held (list TypeId))
@@ -773,7 +792,7 @@
       (if (== child no-layout)
         (return no-layout)
       )
-      (if (and traces-first (== (. children length) 0))
+      (if (or (and traces-first (== (. children length) 0)) (and traces-fourth (== (. children length) 3)))
         (= child managed-layout)
       )
       (if (== (. property storage-kind) .storage-lazy)
