@@ -405,3 +405,23 @@
   (param kind IntrinsicKind)
   (and (call intrinsic-is-numeric kind) (not (call intrinsic-is-float kind)) (!= kind .cpointer) (!= kind .number))
 )
+
+(fn-expr + is-fixed-integer-kind Bool
+  (param kind IntrinsicKind)
+  (and (call is-integer-kind kind) (!= kind .bool) (!= kind .int1))
+)
+
+(fn-do + normalize-integer-bits U64
+  (param bits U64)
+  (param width U32)
+  (param is-signed Bool)
+  (if (or (== width 0) (>= width 64))
+    (return bits)
+  )
+  (let mask (- (/lshift/ 1u64 width) 1))
+  (let truncated (/and/ bits mask))
+  (if (and is-signed (== (/and/ (/zrshift/ truncated (- width 1)) 1) 1))
+    (return (/or/ truncated (- (. U64 max) mask)))
+  )
+  (return truncated)
+)

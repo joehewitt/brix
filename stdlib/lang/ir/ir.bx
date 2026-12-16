@@ -126,6 +126,7 @@
 
 (type + IRConstantKind (is U32)
   (variant constant-string (= 0))
+  (variant constant-bytes (= 1))
 )
 
 (type + IRInstruction (is Struct)
@@ -407,7 +408,7 @@
         (return (. ([] numbers payload) kind))
       )
       (case= .operand-constant
-        (return managed-layout)
+        (return (if-expr (== (. ([] constants payload) kind) .constant-bytes) pointer-layout managed-layout))
       )
       (case= .operand-void
         (return void-layout)
@@ -459,6 +460,19 @@
     (call C:memcpy (. bytes data) (as text (of CPointer Byte)) length)
     (let header (call measure-string bytes))
     (call (. constants append) (call IRConstant .constant-string bytes (. header character-length) (. header flags)))
+    (return id)
+  )
+  (fn-do + add-bytes ConstantId
+    (param data (list Byte))
+    (let id ConstantId (as (. constants length) ConstantId))
+    (let length (. data length))
+    (let raw (call (. arena allocate-raw) (if-expr (!= length 0) length 1)))
+    (for (in index (..< 0 length))
+      (= ([] raw index) ([] data index))
+    )
+    (let bytes (call ByteSpan raw length))
+    (let header (call measure-string bytes))
+    (call (. constants append) (call IRConstant .constant-bytes bytes (. header character-length) (. header flags)))
     (return id)
   )
   (fn-do + adopt-constant _

@@ -80,7 +80,7 @@
     )
     (let kind (call (. types intrinsic-of) subject))
     (let cases (or (== kind .union) (== kind .table-row) (== kind .immutable-table-row)))
-    (if (and (not cases) (not (call is-integer-kind kind)))
+    (if (and (not cases) (not (call is-fixed-integer-kind kind)))
       (return)
     )
     (let tested U32)
@@ -138,6 +138,35 @@
       (is ([] (. tree nodes) pattern) .node-type-case)
     )
   )
+  (fn-expr _ is-inert-type-operand Bool
+    (param id SyntaxId)
+    (match ([] (. tree nodes) id)
+      (case .node-identifier
+        true
+      )
+      (case .node-type-identifier
+        true
+      )
+      (case .node-core-type-identifier
+        true
+      )
+      (case .node-type-arguments
+        true
+      )
+      (case .node-type-associated
+        true
+      )
+      (case .node-type-optional
+        true
+      )
+      (case .node-type-numeric
+        true
+      )
+      (default
+        false
+      )
+    )
+  )
   (fn-do _ names-switch-number Bool
     (param pattern SyntaxId)
     (param subject TypeId)
@@ -146,13 +175,45 @@
         (if (or (. row is-contextual) (. ([] (. types completions) subject) has-equalities))
           (return false)
         )
-        (match? ([] (. tree nodes) (. row expr))
+        (if (or (!= (call (. facts plan-of) instance pattern) .plan-builtin) (!= (call (. facts first-conversion) instance pattern) no-fact))
+          (return false)
+        )
+        (let expr (. row expr))
+        (if (and (== (call (. facts plan-of) instance expr) .plan-enum-value) (== (call (. facts node-type) instance expr) subject))
+          (if (or (. ([] (. types completions) subject) has-variables) (!= (call (. facts first-conversion) instance expr) no-fact))
+            (return false)
+          )
+          (match? ([] (. tree nodes) expr)
+            (case (call .node-get-expression get)
+              (if (or (. get is-optional) (. get is-tracked) (not (call is-inert-type-operand (. get object))))
+                (return false)
+              )
+            )
+          )
+          (let found (call (. facts enum-of) instance expr))
+          (if (not found)
+            (return false)
+          )
+          (let key (/or/ (/lshift/ (as (. found module) U64) 32) (as (. found decl) U64)))
+          (let cached ([] (. scratch enum-constants) key))
+          (if cached
+            (return (== cached 2u8))
+          )
+          (let init-unit (call (. instances find-initializer) (. found module) (. found decl) subject))
+          (let main-unit (call (. instances intern) (. found module) (. ([] (. program modules) (. found module)) main-decl) no-type 0 no-instance))
+          (let is-const (!= (call (. facts constant-enum-value) types (. found module) (. found decl) subject init-unit main-unit) null))
+          (if (and (!= init-unit no-instance) (== (. ([] (. instances rows) init-unit) state) .instance-done))
+            (= ([] (. scratch enum-constants) key) (if-expr is-const 2u8 1u8))
+          )
+          (return is-const)
+        )
+        (match? ([] (. tree nodes) expr)
           (case (call .node-integer-syntax literal)
             (if (. literal unit)
               (return false)
             )
             (let parsed (call parse-integer-literal (. literal value)))
-            (return (and (not (. parsed negative)) (call literal-fits-target types parsed subject)))
+            (return (call literal-fits-target types parsed subject))
           )
         )
       )
