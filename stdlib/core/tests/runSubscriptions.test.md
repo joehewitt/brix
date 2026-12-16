@@ -3606,6 +3606,51 @@ end
 end
 ```
 
+### An AsyncChannel write skips a subscription detached by an earlier subscriber
+
+```brix
+(main
+  (let channel (of AsyncChannel Int))
+  (let closer (call ClosingSubscriber))
+  (call (. channel subscribe) closer)
+  (= (. closer listener) (call Listener channel))
+  (<- channel 7)
+  (let yielded (call Semaphore))
+  (do-new
+    (call (. yielded post))
+  )
+  (call (. yielded wait))
+  (print "done")
+)
+
+(type _ ClosingSubscriber
+  (implements (of Subscribable Int))
+  (prop + listener (? Listener))
+  (fn-do + this _
+    (param item Int)
+    (param source (of Broadcastable Int))
+    (call (?. listener close))
+  )
+)
+
+(type _ Listener
+  (fn-do + This _
+    (param source (of Broadcastable Int))
+    (for (on item source)
+      (print (str "heard " item))
+    )
+  )
+  (fn-do + close _
+    (print "closed")
+  )
+)
+```
+
+```output
+closed
+done
+```
+
 ### A subscription that breaks while its closed AsyncChannel drains gets no more items
 
 ```brix
