@@ -45,6 +45,7 @@
   (prop + subdomains (list String))
   (prop + headers (list HTTPHeader))
   (prop + cache (? TileDiskCache) (= null))
+  (prop + absent-statuses (list HTTPStatus) (= (list (. HTTPStatus not-found) (. HTTPStatus no-content))))
   (fn-do + This _
     (param template _)
     (param cache (? TileDiskCache) (= null))
@@ -65,7 +66,7 @@
     )
     (let response (call http-get (call URL (call url-for tile)) headers))
     (let status (. response status))
-    (return-if null (if (or (== status (. HTTPStatus not-found)) (== status (. HTTPStatus no-content)))))
+    (return-if null (if (has absent-statuses status)))
     (throw (call Error (str "Tile server answered " status)) (if (not (. status is-success))))
     (blank)
     (let bytes (call http-body-bytes (. response body)))
