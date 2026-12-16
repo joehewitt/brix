@@ -5,6 +5,7 @@
 #include "BxGCWork.h"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -597,6 +598,8 @@ static std::atomic<bool> gInitialized {false};
 static unsigned char gPhase = kPhaseIdle;
 static uint32_t gCycle = 0;
 static size_t gActiveAllocationCount = 0;
+static size_t gAllocationAdmissionClosers = 0;
+static std::condition_variable_any gAllocationAdmissionCond;
 static GCMarkWork& gMarkWork = markWork();
 static std::atomic<size_t> gTerminationConfirmCount {0};
 static std::atomic<size_t> gTerminationConfirmResumeCount {0};
@@ -2475,9 +2478,29 @@ enterMarkTermination() {
 
 static bool
 beginSweepAtSafepoint() {
-    // The caller owns the sweep handshake. It closes MarkComplete publication, reconciles any
-    // late work with the old termination driver, and keeps mutators parked while cursor state is
-    // initialized. Store locks are deliberately taken only after releasing gCollectorMutex.
+    struct SweepAdmissionGuard {
+        bool closed = false;
+        void closeAndDrain() {
+            if (closed) {
+                return;
+            }
+            std::unique_lock<std::recursive_mutex> lock(gCollectorMutex);
+            ++gAllocationAdmissionClosers;
+            closed = true;
+            while (gActiveAllocationCount != 0) {
+                gAllocationAdmissionCond.wait(lock);
+            }
+        }
+        ~SweepAdmissionGuard() {
+            if (!closed) {
+                return;
+            }
+            std::lock_guard<std::recursive_mutex> lock(gCollectorMutex);
+            --gAllocationAdmissionClosers;
+            gAllocationAdmissionCond.notify_all();
+        }
+    } admissionGuard;
+
     std::vector<GCSpan*> cleanupSideSpans;
     if (objectSideCleanupPayloadCount() != 0) {
         heap().snapshotAllSpans(cleanupSideSpans);
@@ -2485,8 +2508,7 @@ beginSweepAtSafepoint() {
     while (true) {
         bool drainLateWork = false;
         bool waitForPublisher = false;
-        // Registry shards precede the collector lock. Weak loads take one shard while shading,
-        // so this common order prevents a load/termination inversion at MarkComplete.
+        bool needCloseAdmission = false;
         LifetimeTerminationLocks lifetimeLocks;
         {
             std::lock_guard<std::recursive_mutex> lock(gCollectorMutex);
@@ -2502,17 +2524,14 @@ beginSweepAtSafepoint() {
                 if (!gMarkWork.publishersClosed() && !gMarkWork.tryClosePublishers()) {
                     waitForPublisher = true;
                 }
-                if (!waitForPublisher &&
-                        (!gMarkWork.quiescent() ||
-                        gActiveAllocationCount != 0)) {
+                if (!waitForPublisher && !gMarkWork.quiescent()) {
                     gPhase = kPhaseMarkTermination;
                     publishPhase(gPhase);
                     gMarkWork.reopenPublishersForDrain();
                     drainLateWork = true;
+                } else if (!waitForPublisher && gActiveAllocationCount != 0) {
+                    needCloseAdmission = true;
                 } else if (!waitForPublisher && !drainLateWork) {
-                    // Claim dead-owner cleanup lanes before weak processing. Any newly retained
-                    // context reopens ordinary marking and completes to a fixed point before this
-                    // loop is allowed to clear weak state or enter Sweep.
                     if (claimDeadObjectSideCleanupsAtTermination(cleanupSideSpans)) {
                         gPhase = kPhaseMarkTermination;
                         publishPhase(gPhase);
@@ -2524,10 +2543,8 @@ beginSweepAtSafepoint() {
                             lifetimeLocks.scanCleanup);
                     }
                 }
-                if (!waitForPublisher && !drainLateWork &&
+                if (!waitForPublisher && !drainLateWork && !needCloseAdmission &&
                         gPhase == kPhaseMarkComplete) {
-                    // Internal Sweep prevents a second coordinator from starting this transition.
-                    // Public phase remains MarkComplete until all sweep cursors are ready.
                     gPhase = kPhaseSweep;
                     brixGCRuntimeMarkEnd();
                     brixGCRuntimeSweepStart();
@@ -2545,6 +2562,10 @@ beginSweepAtSafepoint() {
             }
         }
 
+        if (needCloseAdmission) {
+            admissionGuard.closeAndDrain();
+            continue;
+        }
         if (drainLateWork) {
             drainAll();
             std::this_thread::yield();
@@ -2567,6 +2588,7 @@ beginSweepAtSafepoint() {
             abortGC("GC sweep transition lost quiescence");
         }
         publishPhase(gPhase);
+        gAllocationAdmissionCond.notify_all();
         // Publishing Sweep before sealing the transition gives every racing external API a
         // complete handoff: it either joined the tracked pre-Sweep set or observes Sweep and
         // enters verification-only publication validation.
@@ -2610,22 +2632,24 @@ finishSweep() {
 }
 
 static void
-retireMetadataAtSafepoint() {
-    // Scheduler handshakes do not stop native non-task threads. Let an allocation that was
-    // already admitted finish, then keep admission closed with gCollectorMutex while retired
-    // span metadata is physically reclaimed. A new allocation either finishes before this
-    // critical section or begins after every retired address has left the index.
+retireMetadataAtSafepoint(
+    std::vector<GCSpan*>& spansToDestroy,
+    std::vector<GCArena*>& arenasToDestroy
+) {
     std::unique_lock<std::recursive_mutex> lock(gCollectorMutex);
+    ++gAllocationAdmissionClosers;
     while (gActiveAllocationCount != 0) {
-        lock.unlock();
         brixGCDebugMetadataRetirementWaitingForAllocation();
-        std::this_thread::yield();
-        lock.lock();
+        gAllocationAdmissionCond.wait(lock);
     }
     if (!gMarkWork.quiescent()) {
+        --gAllocationAdmissionClosers;
+        gAllocationAdmissionCond.notify_all();
         abortGC("GC metadata retirement requires quiescent marker state");
     }
-    heap().retireQueuedSpansAtSafepoint();
+    heap().retireQueuedSpansAtSafepoint(spansToDestroy, arenasToDestroy);
+    --gAllocationAdmissionClosers;
+    gAllocationAdmissionCond.notify_all();
 }
 
 static void
@@ -2637,6 +2661,8 @@ endRetirementHandshake() {
 
 static void
 retireMetadataWithSweepHandshake() {
+    std::vector<GCSpan*> spansToDestroy;
+    std::vector<GCArena*> arenasToDestroy;
     brixGCRuntimeHandshakeStart();
     brixGCHandshakeBegin(kHandshakeReasonSweep);
     brixGCRuntimeHandshakeSetReason(kHandshakeReasonSweep);
@@ -2644,8 +2670,9 @@ retireMetadataWithSweepHandshake() {
     brixGCRuntimeRecordPauseTaskWait(
         brixGCHandshakeTasksWaited(),
         static_cast<size_t>(brixGCHandshakeSlowestTaskNanos()));
-    retireMetadataAtSafepoint();
+    retireMetadataAtSafepoint(spansToDestroy, arenasToDestroy);
     endRetirementHandshake();
+    heap().finishRetiredSpanDestruction(spansToDestroy, arenasToDestroy);
 }
 
 static bool
@@ -2653,19 +2680,18 @@ beginAllocationActivity(bool rejectMarkSetup, bool* allocateBlack = nullptr) {
     if (allocateBlack) {
         *allocateBlack = false;
     }
+    std::unique_lock<std::recursive_mutex> lock(gCollectorMutex);
     while (true) {
-        std::unique_lock<std::recursive_mutex> lock(gCollectorMutex);
         if (rejectMarkSetup && gPhase == kPhaseMarkSetup) {
             return false;
         }
-        // beginSweepAtSafepoint changes the internal phase before resetting the sweep
-        // cursors, then release-publishes Sweep. A raw native thread is not parked by the
-        // scheduler handshake, so do not let it enter that cursor-reset interval. Once public
-        // Sweep is visible, generation-aware allocation may safely proceed alongside sweeping.
+        if (gAllocationAdmissionClosers != 0) {
+            gAllocationAdmissionCond.wait(lock);
+            continue;
+        }
         if (gPhase == kPhaseSweep && publicCollectorPhase() != kPhaseSweep) {
-            lock.unlock();
             brixGCDebugAllocationObservedUnpublishedSweep();
-            std::this_thread::yield();
+            gAllocationAdmissionCond.wait(lock);
             continue;
         }
         if (allocateBlack) {
@@ -2701,6 +2727,9 @@ finishAllocation(char* pointer) {
         brixGCRuntimeRecordAllocatedDuringMark();
     }
     --gActiveAllocationCount;
+    if (gActiveAllocationCount == 0 && gAllocationAdmissionClosers != 0) {
+        gAllocationAdmissionCond.notify_all();
+    }
     finishMarkLocked();
 }
 
@@ -2721,6 +2750,9 @@ finishBatchReservation(
         }
     }
     --gActiveAllocationCount;
+    if (gActiveAllocationCount == 0 && gAllocationAdmissionClosers != 0) {
+        gAllocationAdmissionCond.notify_all();
+    }
     finishMarkLocked();
 }
 
@@ -2898,8 +2930,11 @@ sweepAll() {
             !heap().verifyLifecycle()) {
         abortGC("GC lifecycle verification failed");
     }
-    retireMetadataAtSafepoint();
+    std::vector<GCSpan*> spansToDestroy;
+    std::vector<GCArena*> arenasToDestroy;
+    retireMetadataAtSafepoint(spansToDestroy, arenasToDestroy);
     endRetirementHandshake();
+    heap().finishRetiredSpanDestruction(spansToDestroy, arenasToDestroy);
     scheduleCleanupTaskIfNeeded();
     finishSweep();
 }
@@ -2974,7 +3009,10 @@ allocDescribed(size_t size, void* descriptor, bool recordAllocation) {
     if (brixGCActiveTaskCanUseFastAllocation && brixGCActiveTaskCanUseFastAllocation()) {
         uint64_t control = __atomic_load_n(&brixGCPublicControlWord, __ATOMIC_ACQUIRE);
         unsigned char phase = brixGCControlWordPhase(control);
-        if (!brixGCControlWordHandshakeRequested(control) && phase != kPhaseMarkSetup) {
+        uint32_t handshakeReason = brixGCControlWordHandshakeReason(control);
+        bool allowFastPath = !brixGCControlWordHandshakeRequested(control) ||
+            (handshakeReason != kHandshakeReasonSweep && phaseNeedsMarkBarrier(phase));
+        if (allowFastPath) {
             bool allocateBlack = phaseNeedsMarkBarrier(phase);
             brixGCDebugAllocationAfterAdmission();
             char* pointer = heap().allocObject(sizeClass, metadataSize, descriptor, allocateBlack);
@@ -3088,13 +3126,15 @@ scavengeStep(
         BrixGCObservationScavenge,
         brixGCRuntimeCurrentCycleId(),
         0);
+    std::vector<GCSpan*> spansToDestroy;
+    std::vector<GCArena*> arenasToDestroy;
     heap().releaseEmptySpansForScavenge();
-    retireMetadataAtSafepoint();
+    retireMetadataAtSafepoint(spansToDestroy, arenasToDestroy);
     size_t released = heap().scavengeStep(
         pageBudget,
         releaseArenas,
         respectRetentionTarget);
-    retireMetadataAtSafepoint();
+    retireMetadataAtSafepoint(spansToDestroy, arenasToDestroy);
     if (released) {
         brixGCRuntimeRecordScavengePages(released);
         brixGCRuntimeSubphaseEnd(BrixGCObservationScavenge, released);
@@ -3102,6 +3142,7 @@ scavengeStep(
         brixGCRuntimeSubphaseCancel(BrixGCObservationScavenge);
     }
     endRetirementHandshake();
+    heap().finishRetiredSpanDestruction(spansToDestroy, arenasToDestroy);
 }
 
 static void

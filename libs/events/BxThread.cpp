@@ -252,8 +252,9 @@ BxThread::suspendTask(
     BxTask* task,
     BxMutex* mutex,
     uint32_t gcState,
-    bool scheduleAfterSuspend) {
-    if (mutex) {
+    bool scheduleAfterSuspend,
+    bool flushThreadLocalCallbacks) {
+    if (mutex || !flushThreadLocalCallbacks) {
         brixFlushActiveGCTaskStateIfAvailable();
     } else {
         flushThreadLocals();

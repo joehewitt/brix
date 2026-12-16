@@ -92,7 +92,7 @@ public:
     size_t participantCount() const;
 
 private:
-    mutable std::atomic_flag queueLock = ATOMIC_FLAG_INIT;
+    mutable std::atomic<bool> queueLock {false};
     GCMarkWorkBuffer* fullHead = nullptr;
     GCMarkWorkBuffer* fullTail = nullptr;
     GCMarkWorkBuffer* emptyHead = nullptr;

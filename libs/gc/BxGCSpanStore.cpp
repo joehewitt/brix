@@ -86,27 +86,36 @@ GCSpanStore::setSweepSpanLocked(size_t index, GCSpan* span) {
 
 void
 GCSpanStore::registerSpan(GCSpan* span) {
-    GCStoreLockGuard lock(registryMutex);
-    registerSpanLocked(span);
-}
-
-void
-GCSpanStore::registerSpanLocked(GCSpan* span) {
     if (!span) {
         return;
     }
     if (span->sweepRegistryIndex != kInvalidSweepRegistryIndex) {
         size_t index = span->sweepRegistryIndex;
-        if (index >= sweepSpansSize || sweepSpanAt(index) != span) {
+        if (index >= sweepSpanCount.load(std::memory_order_acquire) ||
+                sweepSpanAt(index) != span) {
             abortGC("GC span sweep-registry ordinal mismatch");
         }
         return;
     }
-    size_t index = sweepSpansSize;
-    setSweepSpanLocked(index, span);
+    size_t index = sweepSpanCount.fetch_add(1, std::memory_order_acq_rel);
+    size_t chunkIndex = index >> kSweepRegistryChunkShift;
+    if (chunkIndex >= kSweepRegistryMaxChunks) {
+        abortGC("GC sweep registry capacity exceeded");
+    }
+    GCSpanSweepChunk* chunk = sweepChunks[chunkIndex].load(std::memory_order_acquire);
+    if (!chunk) {
+        GCStoreLockGuard lock(registryMutex);
+        chunk = sweepChunks[chunkIndex].load(std::memory_order_relaxed);
+        if (!chunk) {
+            chunk = new (std::nothrow) GCSpanSweepChunk();
+            if (!chunk) {
+                abortGC("GC sweep registry chunk allocation failed");
+            }
+            sweepChunks[chunkIndex].store(chunk, std::memory_order_release);
+        }
+    }
     span->sweepRegistryIndex = index;
-    ++sweepSpansSize;
-    sweepSpanCount.store(sweepSpansSize, std::memory_order_release);
+    chunk->entries[index & kSweepRegistryChunkMask].store(span, std::memory_order_release);
 }
 
 GCSpanStoreLane&
@@ -164,8 +173,20 @@ GCSpanStore::rehomeSweptSpan(GCSpan* span, size_t targetLane) {
     if (!span) {
         return;
     }
+    bool empty = span->isEmpty();
+    bool full = !empty && span->isFull();
+    size_t effectiveTarget = (empty || full) ? kInheritStoreLane : targetLane;
+    if (!empty && effectiveTarget == kInheritStoreLane) {
+        size_t index = span->storeLane.load(std::memory_order_acquire);
+        void* expectedOwner = full
+            ? static_cast<void*>(&lanes[index].fullSpans)
+            : static_cast<void*>(&lanes[index].partialSpans);
+        if (span->listOwner.load(std::memory_order_acquire) == expectedOwner) {
+            return;
+        }
+    }
     GCStoreLockPair locks;
-    GCSpanStoreLane& lane = lockSpanLane(span, targetLane, locks);
+    GCSpanStoreLane& lane = lockSpanLane(span, effectiveTarget, locks);
     if (!span->isRetirementActive()) {
         return;
     }
@@ -176,12 +197,12 @@ GCSpanStore::rehomeSweptSpan(GCSpan* span, size_t targetLane) {
         heap().freeSpan(span);
         return;
     }
-    if (targetLane == kInheritStoreLane) {
+    if (effectiveTarget == kInheritStoreLane || span->isFull()) {
         pushLocked(lane, span);
         return;
     }
-    span->storeLane.store(targetLane, std::memory_order_release);
-    pushLocked(lanes[targetLane], span);
+    span->storeLane.store(effectiveTarget, std::memory_order_release);
+    pushLocked(lanes[effectiveTarget], span);
 }
 
 bool
@@ -226,9 +247,11 @@ GCSpanStore::stealPartial(size_t laneIndex, Allocate allocateFromSpan) {
             continue;
         }
         GCStoreLockPair locks;
-        locks.lock(
-            lanes[std::min(laneIndex, victimIndex)].mutex,
-            lanes[std::max(laneIndex, victimIndex)].mutex);
+        if (!locks.tryLock(
+                lanes[std::min(laneIndex, victimIndex)].mutex,
+                lanes[std::max(laneIndex, victimIndex)].mutex)) {
+            continue;
+        }
         if (victim.partialSpans.length < kStealablePartialSpanCount) {
             continue;
         }
@@ -408,25 +431,103 @@ GCSpanStore::sweepClaimable(size_t budget, size_t targetLane) {
         resetSweepCursor();
     }
 
+    activeSweepers.fetch_add(1, std::memory_order_acq_rel);
     size_t sweptPages = 0;
     size_t limit = sweepLimit.load(std::memory_order_acquire);
-    while (sweptPages < budget) {
-        if (sweepCursor.load(std::memory_order_acquire) >= limit) {
-            break;
+    if (budget > 1 && targetLane == kInheritStoreLane) {
+        static constexpr size_t kSweepClaimBatch = 8;
+        GCSpan* pendingSpans[kSweepClaimBatch];
+        size_t pendingLanes[kSweepClaimBatch];
+        while (sweptPages < budget) {
+            if (sweepCursor.load(std::memory_order_acquire) >= limit) {
+                break;
+            }
+            size_t start = sweepCursor.fetch_add(kSweepClaimBatch, std::memory_order_acq_rel);
+            if (start >= limit) {
+                break;
+            }
+            size_t end = std::min(start + kSweepClaimBatch, limit);
+            size_t pendingCount = 0;
+            for (size_t index = start; index < end; ++index) {
+                GCSpan* span = sweepSpanAt(index);
+                if (!span || !span->tryClaimSweep()) {
+                    continue;
+                }
+                size_t pages = span->pageCount;
+                span->sweepClaimed();
+                sweptPages += pages;
+                bool empty = span->isEmpty();
+                bool full = !empty && span->isFull();
+                size_t laneIdx = span->storeLane.load(std::memory_order_acquire);
+                if (!empty) {
+                    void* expectedOwner = full
+                        ? static_cast<void*>(&lanes[laneIdx].fullSpans)
+                        : static_cast<void*>(&lanes[laneIdx].partialSpans);
+                    if (span->listOwner.load(std::memory_order_acquire) == expectedOwner) {
+                        continue;
+                    }
+                }
+                pendingSpans[pendingCount] = span;
+                pendingLanes[pendingCount] = laneIdx;
+                ++pendingCount;
+            }
+            size_t pos = 0;
+            while (pos < pendingCount) {
+                size_t laneIdx = pendingLanes[pos];
+                size_t runEnd = pos + 1;
+                while (runEnd < pendingCount && pendingLanes[runEnd] == laneIdx) {
+                    ++runEnd;
+                }
+                GCSpan* movedSpans[kSweepClaimBatch];
+                size_t movedCount = 0;
+                {
+                    GCStoreLockGuard lock(lanes[laneIdx].mutex);
+                    GCSpanStoreLane& lane = lanes[laneIdx];
+                    for (size_t k = pos; k < runEnd; ++k) {
+                        GCSpan* span = pendingSpans[k];
+                        if (span->storeLane.load(std::memory_order_relaxed) != laneIdx) {
+                            movedSpans[movedCount++] = span;
+                            continue;
+                        }
+                        if (!span->isRetirementActive()) {
+                            continue;
+                        }
+                        lane.partialSpans.remove(span);
+                        lane.fullSpans.remove(span);
+                        if (span->isEmpty()) {
+                            heap().freeSpan(span);
+                        } else {
+                            pushLocked(lane, span);
+                        }
+                    }
+                    publishPartialCount(lane);
+                }
+                for (size_t k = 0; k < movedCount; ++k) {
+                    rehomeSweptSpan(movedSpans[k], kInheritStoreLane);
+                }
+                pos = runEnd;
+            }
         }
-        size_t index = sweepCursor.fetch_add(1, std::memory_order_acq_rel);
-        if (index >= limit) {
-            break;
+    } else {
+        while (sweptPages < budget) {
+            if (sweepCursor.load(std::memory_order_acquire) >= limit) {
+                break;
+            }
+            size_t index = sweepCursor.fetch_add(1, std::memory_order_acq_rel);
+            if (index >= limit) {
+                break;
+            }
+            GCSpan* span = sweepSpanAt(index);
+            if (!span || !span->tryClaimSweep()) {
+                continue;
+            }
+            size_t pages = span->pageCount;
+            span->sweepClaimed();
+            rehomeSweptSpan(span, targetLane);
+            sweptPages += pages;
         }
-        GCSpan* span = sweepSpanAt(index);
-        if (!span || !span->tryClaimSweep()) {
-            continue;
-        }
-        size_t pages = span->pageCount;
-        span->sweepClaimed();
-        rehomeSweptSpan(span, targetLane);
-        sweptPages += pages;
     }
+    activeSweepers.fetch_sub(1, std::memory_order_release);
     return sweptPages;
 }
 
@@ -441,8 +542,9 @@ GCSpanStore::sweepComplete() {
 size_t
 GCSpanStore::sweepDebt() {
     GCStoreLockGuard lock(registryMutex);
+    size_t count = sweepSpanCount.load(std::memory_order_acquire);
     size_t debtPages = 0;
-    for (size_t index = 0; index < sweepSpansSize; ++index) {
+    for (size_t index = 0; index < count; ++index) {
         GCSpan* span = sweepSpanAt(index);
         if (span && span->isRetirementActive() && span->needsSweepNow()) {
             debtPages += span->pageCount;
@@ -453,8 +555,11 @@ GCSpanStore::sweepDebt() {
 
 bool
 GCSpanStore::hasSweepDebt() {
+    if (sweepComplete() && activeSweepers.load(std::memory_order_acquire) == 0) {
+        return false;
+    }
     GCStoreLockGuard lock(registryMutex);
-    size_t count = sweepSpansSize;
+    size_t count = sweepSpanCount.load(std::memory_order_acquire);
     size_t start = sweepCursor.load(std::memory_order_acquire);
     if (start >= count) {
         start = 0;
@@ -494,12 +599,13 @@ GCSpanStore::releaseEmptySpansForScavenge() {
 void
 GCSpanStore::retireSpan(GCSpan* span) {
     GCStoreLockGuard lock(registryMutex);
+    size_t count = sweepSpanCount.load(std::memory_order_acquire);
     size_t index = span ? span->sweepRegistryIndex : kInvalidSweepRegistryIndex;
     if (index == kInvalidSweepRegistryIndex ||
-            index >= sweepSpansSize || sweepSpanAt(index) != span) {
+            index >= count || sweepSpanAt(index) != span) {
         abortGC("GC retiring span missing from sweep registry");
     }
-    size_t lastIndex = sweepSpansSize - 1;
+    size_t lastIndex = count - 1;
     if (index != lastIndex) {
         GCSpan* moved = sweepSpanAt(lastIndex);
         if (!moved) {
@@ -509,9 +615,8 @@ GCSpanStore::retireSpan(GCSpan* span) {
         moved->sweepRegistryIndex = index;
     }
     setSweepSpanLocked(lastIndex, nullptr);
-    --sweepSpansSize;
     span->sweepRegistryIndex = kInvalidSweepRegistryIndex;
-    size_t compactedSize = sweepSpansSize;
+    size_t compactedSize = count - 1;
     sweepSpanCount.store(compactedSize, std::memory_order_release);
     sweepLimit.store(
         std::min(sweepLimit.load(std::memory_order_relaxed), compactedSize),
@@ -602,7 +707,8 @@ GCSpanStore::verifyLifecycle() {
         }
     }
     GCStoreLockGuard lock(registryMutex);
-    for (size_t index = 0; index < sweepSpansSize; ++index) {
+    size_t count = sweepSpanCount.load(std::memory_order_acquire);
+    for (size_t index = 0; index < count; ++index) {
         GCSpan* span = sweepSpanAt(index);
         if (!span || span->sizeClass.index != sizeClass.index ||
                 span->sweepRegistryIndex != index) {

@@ -70,8 +70,6 @@ BxTask::BxTask(
     canceled(false),
     cancelShield(0),
     shieldLocked(false),
-    terminating(false),
-    terminationRaised(false),
     active(false),
     runState(BxTaskRunIdle),
     gcState(BxTaskGCStateParked),

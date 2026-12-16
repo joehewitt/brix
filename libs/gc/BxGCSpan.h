@@ -124,7 +124,7 @@ struct GCSpan {
     size_t objectsCapacity = 0;
     void* listPrev = nullptr;
     void* listNext = nullptr;
-    void* listOwner = nullptr;
+    std::atomic<void*> listOwner {nullptr};
     std::atomic<size_t> storeLane {0};
     // Intrusive retirement linkage is written before the owning heap release-publishes this
     // span on its atomic retired head. Metadata destruction is deferred until a quiescent drain.
@@ -359,6 +359,7 @@ GCSpan* constructGCSpan(
     size_t pageCount,
     SizeClass sizeClass);
 void destroyGCSpan(GCSpan* span);
+void destroyGCSpansBatch(GCSpan* const* spans, size_t count);
 size_t releaseSpareSpanMetadata();
 
 struct GCSpanList {

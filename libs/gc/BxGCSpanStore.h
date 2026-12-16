@@ -37,11 +37,11 @@ struct GCSpanStore {
     SizeClass sizeClass {};
     GCSpanStoreLane* lanes = nullptr;
     std::array<std::atomic<GCSpanSweepChunk*>, kSweepRegistryMaxChunks> sweepChunks {};
-    size_t sweepSpansSize = 0;
     std::atomic<size_t> sweepSpanCount {0};
     std::atomic<size_t> sweepCursor {0};
     std::atomic<size_t> sweepLimit {0};
     std::atomic<uint32_t> sweepCursorGen {0};
+    std::atomic<size_t> activeSweepers {0};
     std::mutex registryMutex;
 
     explicit GCSpanStore(SizeClass sizeClass);
@@ -72,7 +72,6 @@ struct GCSpanStore {
 private:
     GCSpan* sweepSpanAt(size_t index) const;
     void setSweepSpanLocked(size_t index, GCSpan* span);
-    void registerSpanLocked(GCSpan* span);
     GCSpanStoreLane& lockSpanLane(GCSpan* span, size_t targetLane, GCStoreLockPair& locks);
     template<typename Allocate>
     bool allocate(Allocate allocateFromSpan);

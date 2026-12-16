@@ -7,20 +7,31 @@
 
 #include <sched.h>
 
-// *************************************************************************************************
-
 static const uint32_t kBxTaskMutexUnlocked = 0;
 static const uint32_t kBxTaskMutexLocked = 1;
-static const uint32_t kBxTaskMutexContended = 2;
-static const int kBxTaskMutexSpinCount = 64;
+static const uint32_t kBxTaskMutexHasWaiters = 2;
+static const int kBxTaskMutexSpinCount = 128;
+
+static const uint8_t kBxTaskMutexWaiterQueued = 0;
+static const uint8_t kBxTaskMutexWaiterWaking = 1;
+static const uint8_t kBxTaskMutexWaiterWoken = 2;
 
 struct BxTaskMutexWaiter {
     BxTask* task;
     BxTaskMutexWaiter* next;
-    bool queued;
+    std::atomic<uint8_t> waitState;
 };
 
-// *************************************************************************************************
+static inline void
+bxTaskMutexCpuRelax() {
+#if defined(__aarch64__)
+    __asm__ volatile("isb" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("pause" ::: "memory");
+#else
+    __asm__ volatile("" ::: "memory");
+#endif
+}
 
 BxTaskMutex::BxTaskMutex() :
     state(kBxTaskMutexUnlocked),
@@ -48,11 +59,19 @@ BxTaskMutex::lock() {
 
 void
 BxTaskMutex::unlock() {
-    if (state.exchange(kBxTaskMutexUnlocked, std::memory_order_release) !=
-            kBxTaskMutexContended) {
+    uint32_t expected = kBxTaskMutexLocked;
+    if (state.compare_exchange_strong(
+            expected,
+            kBxTaskMutexUnlocked,
+            std::memory_order_release,
+            std::memory_order_relaxed)) {
         return;
     }
+    unlockContended();
+}
 
+void
+BxTaskMutex::unlockContended() {
     waitersLock.lock();
     BxTaskMutexWaiter* waiter = firstWaiter;
     if (waiter) {
@@ -60,57 +79,161 @@ BxTaskMutex::unlock() {
         if (!firstWaiter) {
             lastWaiter = NULL;
         }
-        waiter->queued = false;
-        waiter->task->getTaskQueue()->scheduleTask(waiter->task, true);
+        waiter->next = NULL;
+        waiter->waitState.store(kBxTaskMutexWaiterWaking, std::memory_order_release);
     }
+    uint32_t clearMask = firstWaiter
+        ? kBxTaskMutexLocked
+        : (kBxTaskMutexLocked | kBxTaskMutexHasWaiters);
+    state.fetch_and(~clearMask, std::memory_order_release);
     waitersLock.unlock();
+
+    if (waiter) {
+        waiter->task->getTaskQueue()->scheduleTask(waiter->task, true);
+        waiter->waitState.store(kBxTaskMutexWaiterWoken, std::memory_order_release);
+    }
 }
 
 void
 BxTaskMutex::lockContended() {
-    for (int spin = 0; spin < kBxTaskMutexSpinCount; ++spin) {
-        __asm__ volatile("yield");
-        if (state.load(std::memory_order_relaxed) == kBxTaskMutexUnlocked && tryLock()) {
-            return;
-        }
-    }
-
     BxThread* thread = brixGetActiveThread();
     BxTask* task = thread ? thread->getActiveTask() : NULL;
-    if (!task) {
-        while (state.exchange(kBxTaskMutexContended, std::memory_order_acquire) !=
-                kBxTaskMutexUnlocked) {
-            sched_yield();
+    bool canSpin = !task || task->getTaskQueue()->getThreadCount() > 1;
+
+    if (canSpin) {
+        for (int spin = 0; spin < kBxTaskMutexSpinCount; ++spin) {
+            uint32_t current = state.load(std::memory_order_relaxed);
+            if ((current & kBxTaskMutexLocked) == 0) {
+                if (state.compare_exchange_weak(
+                        current,
+                        current | kBxTaskMutexLocked,
+                        std::memory_order_acquire,
+                        std::memory_order_relaxed)) {
+                    return;
+                }
+                continue;
+            }
+            bxTaskMutexCpuRelax();
         }
-        return;
     }
 
-    BxTaskMutexWaiter waiter = { task, NULL, false };
+    if (!task) {
+        while (true) {
+            uint32_t current = state.load(std::memory_order_relaxed);
+            if ((current & kBxTaskMutexLocked) == 0) {
+                if (state.compare_exchange_weak(
+                        current,
+                        current | kBxTaskMutexLocked,
+                        std::memory_order_acquire,
+                        std::memory_order_relaxed)) {
+                    return;
+                }
+                continue;
+            }
+            sched_yield();
+        }
+    }
+
+    BxTaskMutexWaiter waiter;
+    waiter.task = task;
+    waiter.next = NULL;
+    waiter.waitState.store(kBxTaskMutexWaiterWoken, std::memory_order_relaxed);
+
     while (true) {
         thread->flushThreadLocalCallback();
+        thread = brixGetActiveThread();
+
         waitersLock.lock();
-        if (state.exchange(kBxTaskMutexContended, std::memory_order_acquire) ==
-                kBxTaskMutexUnlocked) {
+        uint32_t current = state.load(std::memory_order_relaxed);
+        bool acquired = false;
+        while (true) {
+            if ((current & kBxTaskMutexLocked) == 0) {
+                uint32_t desired = kBxTaskMutexLocked | (firstWaiter ? kBxTaskMutexHasWaiters : 0);
+                if (state.compare_exchange_weak(
+                        current,
+                        desired,
+                        std::memory_order_acquire,
+                        std::memory_order_relaxed)) {
+                    acquired = true;
+                    break;
+                }
+            } else if ((current & kBxTaskMutexHasWaiters) == 0) {
+                if (state.compare_exchange_weak(
+                        current,
+                        current | kBxTaskMutexHasWaiters,
+                        std::memory_order_relaxed,
+                        std::memory_order_relaxed)) {
+                    break;
+                }
+            } else {
+                break;
+            }
+        }
+        if (acquired) {
             waitersLock.unlock();
             return;
         }
 
         waiter.next = NULL;
-        waiter.queued = true;
+        waiter.waitState.store(kBxTaskMutexWaiterQueued, std::memory_order_relaxed);
         if (lastWaiter) {
             lastWaiter->next = &waiter;
         } else {
             firstWaiter = &waiter;
         }
         lastWaiter = &waiter;
-        thread->suspendTask(task, &waitersLock, BxTaskGCStateBlocked);
-
-        thread = brixGetActiveThread();
-        waitersLock.lock();
-        if (waiter.queued) {
-            removeWaiterLocked(&waiter);
-        }
         waitersLock.unlock();
+
+        thread->suspendTask(task, NULL, BxTaskGCStateBlocked, false, false);
+        thread = brixGetActiveThread();
+
+        uint8_t ws = waiter.waitState.load(std::memory_order_acquire);
+        if (ws == kBxTaskMutexWaiterQueued) {
+            waitersLock.lock();
+            ws = waiter.waitState.load(std::memory_order_acquire);
+            if (ws == kBxTaskMutexWaiterQueued) {
+                removeWaiterLocked(&waiter);
+                if (!firstWaiter) {
+                    state.fetch_and(~kBxTaskMutexHasWaiters, std::memory_order_relaxed);
+                }
+                waiter.waitState.store(kBxTaskMutexWaiterWoken, std::memory_order_relaxed);
+                ws = kBxTaskMutexWaiterWoken;
+            }
+            waitersLock.unlock();
+        }
+        if (ws == kBxTaskMutexWaiterWaking) {
+            while (waiter.waitState.load(std::memory_order_acquire) != kBxTaskMutexWaiterWoken) {
+                bxTaskMutexCpuRelax();
+            }
+        }
+
+        if (canSpin) {
+            for (int spin = 0; spin < kBxTaskMutexSpinCount; ++spin) {
+                uint32_t now = state.load(std::memory_order_relaxed);
+                if ((now & kBxTaskMutexLocked) == 0) {
+                    if (state.compare_exchange_weak(
+                            now,
+                            now | kBxTaskMutexLocked,
+                            std::memory_order_acquire,
+                            std::memory_order_relaxed)) {
+                        return;
+                    }
+                    continue;
+                }
+                bxTaskMutexCpuRelax();
+            }
+        } else {
+            uint32_t now = state.load(std::memory_order_relaxed);
+            while ((now & kBxTaskMutexLocked) == 0) {
+                if (state.compare_exchange_weak(
+                        now,
+                        now | kBxTaskMutexLocked,
+                        std::memory_order_acquire,
+                        std::memory_order_relaxed)) {
+                    return;
+                }
+            }
+        }
     }
 }
 
@@ -127,7 +250,7 @@ BxTaskMutex::removeWaiterLocked(BxTaskMutexWaiter* waiter) {
             if (lastWaiter == waiter) {
                 lastWaiter = previous;
             }
-            waiter->queued = false;
+            waiter->next = NULL;
             return;
         }
         previous = current;

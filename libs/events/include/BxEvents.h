@@ -194,7 +194,7 @@ extern "C" BRIX_WITHOUT_BLOCKING void brixPostSemaphore(
 
 extern "C" BRIX_WITHOUT_BLOCKING BxTaskMutex* brixNewMutex();
 extern "C" BRIX_WITHOUT_BLOCKING void brixLockMutex(BxTaskMutex* mutex);
-extern "C" void brixUnlockMutex(BxTaskMutex* mutex);
+extern "C" BRIX_WITHOUT_GC void brixUnlockMutex(BxTaskMutex* mutex);
 
 extern "C" char* brixNewWorker(int threadCount);
 extern "C" char* brixActiveWorker();

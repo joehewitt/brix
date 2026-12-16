@@ -16,19 +16,25 @@ namespace {
 static const size_t kDefaultArenaBlockBytes = 4096;
 static const size_t kDefaultArenaAlignment = 16;
 static const size_t kMaximumArenaAlignment = 1u << 20;
+static const size_t kCallocArenaBlockThreshold = 128u * 1024u;
+static const size_t kMaximumArenaGrowthBlockBytes = 256u * 1024u;
+static const size_t kMaxRetainedBytesOnReset = 4u * 1024u * 1024u;
 static const size_t kArenaSlotsPerPage = 64;
 static_assert(sizeof(size_t) >= 8, "Arena marks require a 64-bit size_t");
 static const size_t kArenaMarkOffsetBits = 48;
 static const size_t kArenaMarkOffsetMask = (size_t(1) << kArenaMarkOffsetBits) - 1;
 
 struct ArenaBlock {
-    ArenaBlock* next;
-    ArenaBlock* allocatedNext;
-    void* storage;
     char* payload;
     size_t capacity;
     size_t used;
+    size_t dirtyEnd;
     size_t maximumAlignment;
+    ArenaBlock* next;
+    ArenaBlock* activePrev;
+    ArenaBlock* dedicatedNext;
+    ArenaBlock* allocatedNext;
+    void* storage;
     bool dedicated;
 };
 
@@ -39,29 +45,32 @@ struct ArenaTracedReservation {
     size_t endOffset;
 };
 
-struct ArenaSlot {
+struct alignas(128) ArenaSlot {
     std::atomic<size_t> incarnation;
     size_t generation;
     std::atomic<bool> live;
-    ArenaSlot* nextFree;
-    ArenaBlock* activeFirst;
     ArenaBlock* activeLast;
+    std::atomic<size_t> activeBytes;
+    size_t peakActiveBytes;
+    ArenaBlock* activeFirst;
     ArenaBlock* retainedFirst;
     std::atomic<ArenaBlock*> allocatedFirst;
+    ArenaBlock* dedicatedFirst;
+    ArenaSlot* nextFree;
+    size_t activeBlockCount;
+    size_t retainedBlockCount;
+    size_t reservedBytes;
+    size_t retainedBytes;
+    size_t nextBlockCapacity;
+    size_t initialCapacity;
+    size_t systemBlockAllocationCount;
+    size_t resetCount;
+    size_t rewindCount;
+    bool hasMark;
     std::mutex tracedMutex;
     ArenaTracedReservation* traced;
     size_t tracedCount;
     size_t tracedCapacity;
-    size_t activeBlockCount;
-    size_t retainedBlockCount;
-    std::atomic<size_t> activeBytes;
-    size_t reservedBytes;
-    size_t retainedBytes;
-    size_t peakActiveBytes;
-    size_t nextBlockCapacity;
-    size_t systemBlockAllocationCount;
-    size_t resetCount;
-    size_t rewindCount;
 };
 
 static_assert(offsetof(ArenaSlot, incarnation) == BrixArenaIncarnationOffset, "Arena incarnation ABI");
@@ -149,27 +158,47 @@ measureRemoved(size_t removedBytes) {
 
 static ArenaBlock*
 newArenaBlock(size_t capacity, size_t alignment, bool dedicated) {
+    const size_t padding = alignment > alignof(std::max_align_t) ? alignment - 1 : 0;
     size_t storageSize = 0;
-    if (!checkedAdd(capacity, alignment - 1, &storageSize)) {
+    if (!checkedAdd(capacity, padding, &storageSize)) {
         return nullptr;
     }
-    void* storage = std::malloc(storageSize ? storageSize : 1);
+    const bool zeroedByAllocator = capacity >= kCallocArenaBlockThreshold;
+    void* storage = zeroedByAllocator
+        ? std::calloc(1, storageSize ? storageSize : 1)
+        : std::malloc(storageSize ? storageSize : 1);
     if (!storage) {
         return nullptr;
+    }
+    const uintptr_t base = reinterpret_cast<uintptr_t>(storage);
+    size_t adjustment = alignOffset(base, alignment);
+    if (adjustment > padding) {
+        std::free(storage);
+        if (!checkedAdd(capacity, alignment - 1, &storageSize)) {
+            return nullptr;
+        }
+        storage = zeroedByAllocator
+            ? std::calloc(1, storageSize ? storageSize : 1)
+            : std::malloc(storageSize ? storageSize : 1);
+        if (!storage) {
+            return nullptr;
+        }
+        adjustment = alignOffset(reinterpret_cast<uintptr_t>(storage), alignment);
     }
     ArenaBlock* block = new (std::nothrow) ArenaBlock();
     if (!block) {
         std::free(storage);
         return nullptr;
     }
-    const uintptr_t base = reinterpret_cast<uintptr_t>(storage);
-    const size_t adjustment = alignOffset(base, alignment);
     block->next = nullptr;
+    block->activePrev = nullptr;
+    block->dedicatedNext = nullptr;
     block->allocatedNext = nullptr;
     block->storage = storage;
     block->payload = static_cast<char*>(storage) + adjustment;
     block->capacity = capacity;
     block->used = 0;
+    block->dirtyEnd = zeroedByAllocator ? 0 : capacity;
     block->maximumAlignment = alignment;
     block->dedicated = dedicated;
     return block;
@@ -193,7 +222,28 @@ registerBlock(ArenaSlot* arena, ArenaBlock* block) {
 
 static void
 appendActive(ArenaSlot* arena, ArenaBlock* block) {
+    if (block->dedicated && !arena->hasMark) {
+        if (block->capacity > kMaximumArenaGrowthBlockBytes) {
+            block->dedicatedNext = arena->dedicatedFirst;
+            arena->dedicatedFirst = block;
+        }
+        ArenaBlock* tail = arena->activeLast;
+        if (tail && !tail->dedicated && tail->used < tail->capacity) {
+            ArenaBlock* beforeTail = tail->activePrev;
+            block->activePrev = beforeTail;
+            block->next = tail;
+            tail->activePrev = block;
+            if (beforeTail) {
+                beforeTail->next = block;
+            } else {
+                arena->activeFirst = block;
+            }
+            ++arena->activeBlockCount;
+            return;
+        }
+    }
     block->next = nullptr;
+    block->activePrev = arena->activeLast;
     if (arena->activeLast) {
         arena->activeLast->next = block;
     } else {
@@ -206,6 +256,8 @@ appendActive(ArenaSlot* arena, ArenaBlock* block) {
 static void
 appendRetained(ArenaSlot* arena, ArenaBlock* block) {
     block->used = 0;
+    block->activePrev = nullptr;
+    block->dedicatedNext = nullptr;
     block->next = arena->retainedFirst;
     arena->retainedFirst = block;
     ++arena->retainedBlockCount;
@@ -221,6 +273,7 @@ takeRetained(ArenaSlot* arena, size_t capacity, size_t alignment) {
         if (block->capacity >= capacity && block->maximumAlignment >= alignment) {
             *link = block->next;
             block->next = nullptr;
+            block->dedicated = false;
             --arena->retainedBlockCount;
             arena->retainedBytes -= block->capacity;
             gArenaRetainedBytes.fetch_sub(block->capacity, std::memory_order_relaxed);
@@ -249,34 +302,106 @@ acquireBlock(ArenaSlot* arena, size_t byteCount, size_t alignment) {
         arena->reservedBytes += block->capacity;
         gArenaSystemBlockAllocationCount.fetch_add(1, std::memory_order_relaxed);
         gArenaReservedBytes.fetch_add(block->capacity, std::memory_order_relaxed);
-        if (!dedicated &&
-            arena->nextBlockCapacity <= std::numeric_limits<size_t>::max() / 2) {
-            arena->nextBlockCapacity = std::max(arena->nextBlockCapacity * 2, capacity);
+        if (!dedicated) {
+            size_t grown = arena->nextBlockCapacity <= kMaximumArenaGrowthBlockBytes / 2
+                ? arena->nextBlockCapacity * 2
+                : kMaximumArenaGrowthBlockBytes;
+            if (grown < capacity) {
+                grown = capacity;
+            }
+            if (grown > kMaximumArenaGrowthBlockBytes) {
+                grown = kMaximumArenaGrowthBlockBytes;
+            }
+            arena->nextBlockCapacity = grown;
         }
     }
     appendActive(arena, block);
     return block;
 }
 
-static char*
-reserveFromBlock(ArenaSlot* arena, ArenaBlock* block, size_t byteCount, size_t alignment) {
-    const uintptr_t cursor = reinterpret_cast<uintptr_t>(block->payload + block->used);
-    const size_t padding = alignOffset(cursor, alignment);
-    size_t end = 0;
-    if (!checkedAdd(block->used, padding, &end) || !checkedAdd(end, byteCount, &end) ||
-        end > block->capacity) {
+static __attribute__((noinline)) void
+zeroLarge(char* result, size_t zeroBytes) {
+    std::memset(result, 0, zeroBytes);
+}
+
+static inline void
+zeroSmall(char* result, size_t zeroBytes) {
+    if (zeroBytes >= 32) {
+        std::memset(result, 0, 32);
+        std::memset(result + zeroBytes - 32, 0, 32);
+        return;
+    }
+    if (zeroBytes >= 16) {
+        std::memset(result, 0, 16);
+        std::memset(result + zeroBytes - 16, 0, 16);
+        return;
+    }
+    if (zeroBytes >= 8) {
+        std::memset(result, 0, 8);
+        std::memset(result + zeroBytes - 8, 0, 8);
+        return;
+    }
+    if (zeroBytes >= 4) {
+        std::memset(result, 0, 4);
+        std::memset(result + zeroBytes - 4, 0, 4);
+        return;
+    }
+    result[0] = 0;
+    result[zeroBytes >> 1] = 0;
+    result[zeroBytes - 1] = 0;
+}
+
+static __attribute__((noinline, cold)) char*
+recordBenchPeakAndZero(char* result, size_t growth, size_t zeroBytes) {
+    updatePeak(
+        gArenaPeakActiveBytes,
+        gArenaMeasuredActiveBytes.fetch_add(growth, std::memory_order_relaxed) + growth);
+    if (zeroBytes) {
+        std::memset(result, 0, zeroBytes);
+    }
+    return result;
+}
+
+static __attribute__((noinline, cold)) char*
+reserveSlow(
+    ArenaSlot* arena,
+    size_t byteCount,
+    size_t alignment,
+    bool zeroInitialize) {
+    ArenaBlock* block = acquireBlock(arena, byteCount, alignment);
+    if (!block) {
         return nullptr;
     }
-    char* result = block->payload + block->used + padding;
-    const size_t growth = end - block->used;
+    const size_t used = block->used;
+    const size_t capacity = block->capacity;
+    const uintptr_t cursor = reinterpret_cast<uintptr_t>(block->payload + used);
+    const size_t padding = alignOffset(cursor, alignment);
+    if (padding > capacity - used || byteCount > capacity - used - padding) {
+        return nullptr;
+    }
+    const size_t startOffset = used + padding;
+    const size_t end = startOffset + byteCount;
+    char* result = block->payload + startOffset;
+    const size_t growth = end - used;
     block->used = end;
     const size_t active = activeBytesOf(arena) + growth;
     setActiveBytes(arena, active);
-    arena->peakActiveBytes = std::max(arena->peakActiveBytes, active);
-    if (measuresPeak()) {
-        updatePeak(
-            gArenaPeakActiveBytes,
-            gArenaMeasuredActiveBytes.fetch_add(growth, std::memory_order_relaxed) + growth);
+    if (active > arena->peakActiveBytes) {
+        arena->peakActiveBytes = active;
+    }
+    const size_t dirtyEnd = block->dirtyEnd;
+    if (end > dirtyEnd) {
+        block->dirtyEnd = end;
+    }
+    const size_t zeroBytes =
+        zeroInitialize && startOffset < dirtyEnd
+            ? (end < dirtyEnd ? end : dirtyEnd) - startOffset
+            : 0;
+    if (__builtin_expect(measuresPeak(), 0)) {
+        return recordBenchPeakAndZero(result, growth, zeroBytes);
+    }
+    if (zeroBytes) {
+        return static_cast<char*>(std::memset(result, 0, zeroBytes));
     }
     return result;
 }
@@ -379,6 +504,8 @@ initializeArenaSlot(ArenaSlot* arena) {
     arena->activeFirst = nullptr;
     arena->activeLast = nullptr;
     arena->retainedFirst = nullptr;
+    arena->dedicatedFirst = nullptr;
+    arena->hasMark = false;
     ++arena->generation;
     arena->activeBlockCount = 0;
     arena->retainedBlockCount = 0;
@@ -387,6 +514,7 @@ initializeArenaSlot(ArenaSlot* arena) {
     arena->retainedBytes = 0;
     arena->peakActiveBytes = 0;
     arena->nextBlockCapacity = kDefaultArenaBlockBytes;
+    arena->initialCapacity = 0;
     arena->systemBlockAllocationCount = 0;
     arena->resetCount = 0;
     arena->rewindCount = 0;
@@ -415,10 +543,11 @@ brixArenaCreate(size_t initialCapacity) {
         return nullptr;
     }
     initializeArenaSlot(arena);
+    arena->initialCapacity = initialCapacity;
 
     if (initialCapacity) {
         ArenaBlock* block = newArenaBlock(
-            initialCapacity, kDefaultArenaAlignment, initialCapacity > kDefaultArenaBlockBytes);
+            initialCapacity, kDefaultArenaAlignment, false);
         if (!block) {
             std::lock_guard<std::mutex> lock(gArenaSlotMutex);
             arena->nextFree = gArenaFreeSlots;
@@ -450,29 +579,63 @@ brixArenaReserve(
     size_t byteCount,
     size_t alignment,
     bool zeroInitialize) {
-    ArenaSlot* arena = slot(opaque, incarnation);
-    if (!arena || !isPowerOfTwo(alignment) ||
-        alignment > kMaximumArenaAlignment) {
+    ArenaSlot* arena = static_cast<ArenaSlot*>(opaque);
+    const size_t mask = alignment - 1;
+    if (__builtin_expect(
+            !arena ||
+                !arena->live.load(std::memory_order_acquire) ||
+                arena->incarnation.load(std::memory_order_relaxed) != incarnation ||
+                mask >= kMaximumArenaAlignment ||
+                (alignment & mask) != 0,
+            0)) {
         return nullptr;
     }
-    if (!byteCount) {
+    if (__builtin_expect(!byteCount, 0)) {
         return static_cast<char*>(opaque);
     }
 
     ArenaBlock* block = arena->activeLast;
-    char* result = block ? reserveFromBlock(arena, block, byteCount, alignment) : nullptr;
-    if (!result) {
-        block = acquireBlock(arena, byteCount, alignment);
-        if (!block) {
-            return nullptr;
-        }
-        result = reserveFromBlock(arena, block, byteCount, alignment);
-        if (!result) {
-            return nullptr;
-        }
+    if (__builtin_expect(!block, 0)) {
+        return reserveSlow(arena, byteCount, alignment, zeroInitialize);
     }
-    if (zeroInitialize) {
-        std::memset(result, 0, byteCount);
+    const size_t used = block->used;
+    const size_t capacity = block->capacity;
+    size_t startOffset;
+    if (__builtin_expect(alignment <= kDefaultArenaAlignment, 1)) {
+        startOffset = (used + mask) & ~mask;
+    } else {
+        const uintptr_t cursor = reinterpret_cast<uintptr_t>(block->payload + used);
+        startOffset = used + alignOffset(cursor, alignment);
+    }
+    if (__builtin_expect(startOffset > capacity || byteCount > capacity - startOffset, 0)) {
+        return reserveSlow(arena, byteCount, alignment, zeroInitialize);
+    }
+    const size_t end = startOffset + byteCount;
+    char* result = block->payload + startOffset;
+    const size_t growth = end - used;
+    block->used = end;
+    const size_t active = activeBytesOf(arena) + growth;
+    setActiveBytes(arena, active);
+    if (active > arena->peakActiveBytes) {
+        arena->peakActiveBytes = active;
+    }
+    const size_t dirtyEnd = block->dirtyEnd;
+    if (end > dirtyEnd) {
+        block->dirtyEnd = end;
+    }
+    const size_t zeroBytes =
+        zeroInitialize && startOffset < dirtyEnd
+            ? (end < dirtyEnd ? end : dirtyEnd) - startOffset
+            : 0;
+    if (__builtin_expect(measuresPeak(), 0)) {
+        return recordBenchPeakAndZero(result, growth, zeroBytes);
+    }
+    if (zeroBytes) {
+        if (__builtin_expect(zeroBytes <= 64, 1)) {
+            zeroSmall(result, zeroBytes);
+        } else {
+            zeroLarge(result, zeroBytes);
+        }
     }
     return result;
 }
@@ -657,6 +820,8 @@ brixArenaMark(void* opaque, size_t incarnation) {
     if (!arena || activeBytesOf(arena) > kArenaMarkOffsetMask) {
         return 0;
     }
+    arena->hasMark = true;
+    arena->dedicatedFirst = nullptr;
     gArenaMarkCount.fetch_add(1, std::memory_order_relaxed);
     return (arenaMarkEpoch(arena, incarnation) << kArenaMarkOffsetBits) |
            activeBytesOf(arena);
@@ -747,10 +912,62 @@ brixArenaReset(void* opaque, size_t incarnation) {
     ArenaBlock* blocks = arena->activeFirst;
     arena->activeFirst = nullptr;
     arena->activeLast = nullptr;
+    arena->dedicatedFirst = nullptr;
+    arena->hasMark = false;
     arena->activeBlockCount = 0;
     setActiveBytes(arena, 0);
     measureRemoved(removedBytes);
     retainActiveSuffix(arena, blocks);
+    const size_t retainedLimit = std::max(kMaxRetainedBytesOnReset, arena->initialCapacity);
+    if (arena->reservedBytes > retainedLimit) {
+        ArenaBlock* keptHead = nullptr;
+        ArenaBlock* keptTail = nullptr;
+        ArenaBlock* toFree = nullptr;
+        size_t keptCount = 0;
+        size_t keptBytes = 0;
+        size_t freedBytes = 0;
+        ArenaBlock* block = arena->retainedFirst;
+        while (block) {
+            ArenaBlock* next = block->next;
+            const bool keepBlock =
+                keptBytes + block->capacity <= retainedLimit &&
+                (!block->dedicated || block->capacity <= arena->initialCapacity);
+            if (keepBlock) {
+                block->next = nullptr;
+                if (keptTail) {
+                    keptTail->next = block;
+                } else {
+                    keptHead = block;
+                }
+                keptTail = block;
+                ++keptCount;
+                keptBytes += block->capacity;
+            } else {
+                block->next = toFree;
+                toFree = block;
+                freedBytes += block->capacity;
+            }
+            block = next;
+        }
+        arena->retainedFirst = keptHead;
+        arena->retainedBlockCount = keptCount;
+        arena->retainedBytes = keptBytes;
+        arena->reservedBytes = keptBytes;
+        if (freedBytes) {
+            gArenaRetainedBytes.fetch_sub(freedBytes, std::memory_order_relaxed);
+            gArenaReservedBytes.fetch_sub(freedBytes, std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lock(gArenaSlotMutex);
+                ArenaBlock* head = nullptr;
+                for (ArenaBlock* kept = keptHead; kept; kept = kept->next) {
+                    kept->allocatedNext = head;
+                    head = kept;
+                }
+                arena->allocatedFirst.store(head, std::memory_order_release);
+            }
+            freeBlockList(toFree);
+        }
+    }
     ++arena->generation;
     ++arena->resetCount;
     gArenaResetCount.fetch_add(1, std::memory_order_relaxed);
@@ -774,6 +991,8 @@ brixArenaRelease(void* opaque, size_t incarnation) {
         arena->activeFirst = nullptr;
         arena->activeLast = nullptr;
         arena->retainedFirst = nullptr;
+        arena->dedicatedFirst = nullptr;
+        arena->hasMark = false;
         arena->activeBlockCount = 0;
         arena->retainedBlockCount = 0;
         setActiveBytes(arena, 0);
@@ -783,6 +1002,73 @@ brixArenaRelease(void* opaque, size_t incarnation) {
     }
     freeBlockList(active);
     freeBlockList(retained);
+}
+
+extern "C" BRIX_WITHOUT_GC void
+brixArenaReclaimDedicated(
+    void* opaque,
+    size_t incarnation,
+    void* pointer,
+    size_t byteSize) {
+    if (!pointer || byteSize <= kMaximumArenaGrowthBlockBytes) {
+        return;
+    }
+    ArenaSlot* arena = slot(opaque, incarnation);
+    if (!arena || arena->hasMark || !arena->dedicatedFirst || arena->tracedCount != 0) {
+        return;
+    }
+    ArenaBlock** link = &arena->dedicatedFirst;
+    ArenaBlock* target = nullptr;
+    while (*link) {
+        ArenaBlock* block = *link;
+        if (block->payload == pointer && block->used == byteSize && block->capacity == byteSize) {
+            *link = block->dedicatedNext;
+            block->dedicatedNext = nullptr;
+            target = block;
+            break;
+        }
+        link = &block->dedicatedNext;
+    }
+    if (!target) {
+        return;
+    }
+    if (target->activePrev) {
+        target->activePrev->next = target->next;
+    } else {
+        arena->activeFirst = target->next;
+    }
+    if (target->next) {
+        target->next->activePrev = target->activePrev;
+    } else {
+        arena->activeLast = target->activePrev;
+    }
+    target->activePrev = nullptr;
+    target->next = nullptr;
+    --arena->activeBlockCount;
+    const size_t removedUsed = target->used;
+    const size_t removedCapacity = target->capacity;
+    const size_t currentActive = activeBytesOf(arena);
+    setActiveBytes(arena, currentActive >= removedUsed ? currentActive - removedUsed : 0);
+    measureRemoved(removedUsed);
+    arena->reservedBytes =
+        arena->reservedBytes >= removedCapacity ? arena->reservedBytes - removedCapacity : 0;
+    gArenaReservedBytes.fetch_sub(removedCapacity, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(gArenaSlotMutex);
+        ArenaBlock* head = arena->allocatedFirst.load(std::memory_order_relaxed);
+        if (head == target) {
+            arena->allocatedFirst.store(target->allocatedNext, std::memory_order_release);
+        } else {
+            ArenaBlock* prev = head;
+            while (prev && prev->allocatedNext != target) {
+                prev = prev->allocatedNext;
+            }
+            if (prev) {
+                prev->allocatedNext = target->allocatedNext;
+            }
+        }
+    }
+    freeArenaBlock(target);
 }
 
 extern "C" BRIX_WITHOUT_GC size_t brixArenaGeneration(void* opaque, size_t incarnation) {

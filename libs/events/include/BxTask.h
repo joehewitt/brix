@@ -143,7 +143,9 @@ public:
             (cancelShield.load(std::memory_order_acquire) == 0 || getTerminating());
     }
     bool isCancelRequested() { return canceled.load(std::memory_order_acquire); }
-    bool getTerminating() { return terminating.load(std::memory_order_acquire); }
+    bool getTerminating() {
+        return __atomic_load_n(&runtimeContext.terminationState, __ATOMIC_ACQUIRE) != 0;
+    }
     bool getActive() { return active.load(std::memory_order_acquire); }
     uint32_t getRunState() const { return runState.load(std::memory_order_acquire); }
     bool claimQueued() {
@@ -322,14 +324,24 @@ public:
 
     void cancel() { canceled.store(true, std::memory_order_seq_cst); }
     bool takeTermination() {
-        if (!getTerminating() || terminationRaised) {
-            return false;
-        }
-        terminationRaised = true;
-        return true;
+        uint64_t expected = 1;
+        return __atomic_compare_exchange_n(
+            &runtimeContext.terminationState,
+            &expected,
+            2,
+            false,
+            __ATOMIC_SEQ_CST,
+            __ATOMIC_ACQUIRE);
     }
     void requestTermination() {
-        terminating.store(true, std::memory_order_seq_cst);
+        uint64_t expected = 0;
+        __atomic_compare_exchange_n(
+            &runtimeContext.terminationState,
+            &expected,
+            1,
+            false,
+            __ATOMIC_SEQ_CST,
+            __ATOMIC_SEQ_CST);
         canceled.store(true, std::memory_order_seq_cst);
     }
     void setGCState(uint32_t state) { gcState.store(state, std::memory_order_release); }
@@ -381,8 +393,6 @@ private:
     std::atomic<bool> canceled;
     std::atomic<uint32_t> cancelShield;
     std::atomic<bool> shieldLocked;
-    std::atomic<bool> terminating;
-    bool terminationRaised;
     std::atomic<bool> active;
     std::atomic<uint32_t> runState;
     std::atomic<uint32_t> gcState;

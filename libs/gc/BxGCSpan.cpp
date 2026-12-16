@@ -246,6 +246,7 @@ struct GCSpanFlatMetadataChunk {
     GCSpanFlatMetadataChunk* previous;
     GCSpanFlatMetadataBlock* freeBlocks;
     size_t stride;
+    size_t shardIndex;
     size_t carvedBytes;
     size_t dirtyBytes;
     size_t liveCount;
@@ -253,7 +254,7 @@ struct GCSpanFlatMetadataChunk {
 };
 
 static constexpr size_t kFlatMetadataBlockAlignment = 16;
-static constexpr size_t kFlatMetadataChunkBytes = 1024 * 1024;
+static constexpr size_t kFlatMetadataChunkBytes = 256 * 1024;
 static constexpr size_t kFlatMetadataChunkMinimumBlocks = 8;
 static constexpr size_t kFlatMetadataSpareByteLimit = 4 * 1024 * 1024;
 
@@ -301,11 +302,6 @@ struct GCSpanMetadataAllocatorState {
     GCSpanFlatMetadataChunk* spareFlatMetadataChunks = nullptr;
     size_t spareFlatMetadataBytes = 0;
 };
-
-static size_t
-flatMetadataShardIndex(size_t stride) {
-    return (stride / kFlatMetadataBlockAlignment) % kFlatMetadataShardCount;
-}
 
 static GCSpanFlatMetadataChunk*&
 findOrInsertFlatMetadataBucketLocked(GCSpanFlatMetadataShard& shard, size_t stride) {
@@ -381,17 +377,19 @@ unlinkFlatMetadataChunk(GCSpanFlatMetadataChunk*& head, GCSpanFlatMetadataChunk*
 }
 
 static GCSpanFlatMetadataChunk*
-takeFlatMetadataChunk(GCSpanMetadataAllocatorState& state) {
-    {
-        std::lock_guard<std::mutex> spareLock(state.spareMutex);
-        GCSpanFlatMetadataChunk* chunk = state.spareFlatMetadataChunks;
-        if (chunk) {
-            state.spareFlatMetadataChunks = chunk->next;
-            state.spareFlatMetadataBytes -= kFlatMetadataChunkBytes;
-            chunk->next = nullptr;
-            return chunk;
-        }
+takeSpareFlatMetadataChunk(GCSpanMetadataAllocatorState& state) {
+    std::lock_guard<std::mutex> spareLock(state.spareMutex);
+    GCSpanFlatMetadataChunk* chunk = state.spareFlatMetadataChunks;
+    if (chunk) {
+        state.spareFlatMetadataChunks = chunk->next;
+        state.spareFlatMetadataBytes -= kFlatMetadataChunkBytes;
+        chunk->next = nullptr;
     }
+    return chunk;
+}
+
+static GCSpanFlatMetadataChunk*
+allocateFlatMetadataChunk() {
     void* memory = mmap(
         nullptr,
         kFlatMetadataChunkBytes,
@@ -430,8 +428,9 @@ acquireFlatSpanMetadata(size_t allocationSize, bool& zeroed) {
     }
 
     GCSpanMetadataAllocatorState& state = spanMetadataAllocatorState();
-    GCSpanFlatMetadataShard& shard = state.flatShards[flatMetadataShardIndex(stride)];
-    std::lock_guard<std::mutex> lock(shard.mutex);
+    size_t shardIndex = currentStoreLane() % kFlatMetadataShardCount;
+    GCSpanFlatMetadataShard& shard = state.flatShards[shardIndex];
+    std::unique_lock<std::mutex> lock(shard.mutex);
     GCSpanFlatMetadataChunk** head = nullptr;
     try {
         head = &findOrInsertFlatMetadataBucketLocked(shard, stride);
@@ -440,11 +439,24 @@ acquireFlatSpanMetadata(size_t allocationSize, bool& zeroed) {
     }
     GCSpanFlatMetadataChunk* chunk = *head;
     if (!chunk) {
-        chunk = takeFlatMetadataChunk(state);
+        chunk = takeSpareFlatMetadataChunk(state);
         if (!chunk) {
-            return nullptr;
+            lock.unlock();
+            chunk = allocateFlatMetadataChunk();
+            if (!chunk) {
+                return nullptr;
+            }
+            lock.lock();
+            try {
+                head = &findOrInsertFlatMetadataBucketLocked(shard, stride);
+            } catch (...) {
+                lock.unlock();
+                munmap(chunk, kFlatMetadataChunkBytes);
+                return nullptr;
+            }
         }
         chunk->stride = stride;
+        chunk->shardIndex = shardIndex;
         linkFlatMetadataChunk(*head, chunk);
     }
     GCSpanFlatMetadataBlock* block = chunk->freeBlocks;
@@ -486,7 +498,7 @@ releaseFlatSpanMetadata(void* allocation, size_t allocationSize) {
     {
         GCSpanMetadataAllocatorState& state = spanMetadataAllocatorState();
         size_t stride = chunk->stride;
-        GCSpanFlatMetadataShard& shard = state.flatShards[flatMetadataShardIndex(stride)];
+        GCSpanFlatMetadataShard& shard = state.flatShards[chunk->shardIndex];
         std::lock_guard<std::mutex> lock(shard.mutex);
         gCachedFlatSpanMetadataBytes.fetch_add(allocationSize, std::memory_order_relaxed);
         if (chunk->liveCount == 0) {
@@ -510,6 +522,7 @@ releaseFlatSpanMetadata(void* allocation, size_t allocationSize) {
         }
         chunk->freeBlocks = nullptr;
         chunk->stride = 0;
+        chunk->shardIndex = 0;
         chunk->carvedBytes = flatMetadataChunkHeaderBytes();
         std::lock_guard<std::mutex> spareLock(state.spareMutex);
         if (state.spareFlatMetadataBytes + kFlatMetadataChunkBytes <= kFlatMetadataSpareByteLimit) {
@@ -552,8 +565,11 @@ spanMetadataSlotStride() {
     return alignMetadataOffset(sizeof(GCSpan), alignof(GCSpan));
 }
 
-static bool
-growSpanMetadataAllocator(GCSpanMetadataAllocatorState& state) {
+static GCSpanMetadataSlab*
+allocateSpanMetadataSlab(
+    GCSpanMetadataFreeSlot*& firstSlot,
+    GCSpanMetadataFreeSlot*& lastSlot
+) {
     static constexpr size_t kSpanMetadataSlotsPerSlab = 64;
     size_t slotsOffset = alignMetadataOffset(sizeof(GCSpanMetadataSlab), alignof(GCSpan));
     size_t byteSize = checkedMetadataAdd(
@@ -567,22 +583,25 @@ growSpanMetadataAllocator(GCSpanMetadataAllocatorState& state) {
         -1,
         0);
     if (memory == MAP_FAILED) {
-        return false;
+        return nullptr;
     }
 
     auto* slab = static_cast<GCSpanMetadataSlab*>(memory);
-    slab->next = state.slabs;
+    slab->next = nullptr;
     slab->byteSize = byteSize;
-    state.slabs = slab;
-    gRetainedSpanMetadataSlabBytes.fetch_add(byteSize, std::memory_order_relaxed);
     char* slots = static_cast<char*>(memory) + slotsOffset;
+    firstSlot = nullptr;
+    lastSlot = nullptr;
     for (size_t index = 0; index < kSpanMetadataSlotsPerSlab; ++index) {
         auto* slot = reinterpret_cast<GCSpanMetadataFreeSlot*>(
             slots + index * spanMetadataSlotStride());
-        slot->next = state.freeSlots;
-        state.freeSlots = slot;
+        slot->next = firstSlot;
+        if (!lastSlot) {
+            lastSlot = slot;
+        }
+        firstSlot = slot;
     }
-    return true;
+    return slab;
 }
 
 static void
@@ -616,23 +635,60 @@ constructGCSpan(
     void* storage = nullptr;
     {
         std::lock_guard<std::mutex> laneLock(lane.mutex);
-        if (!lane.freeSlots) {
-            std::lock_guard<std::mutex> globalLock(state.slotMutex);
-            if (!state.freeSlots && !growSpanMetadataAllocator(state)) {
-                return nullptr;
-            }
+        if (lane.freeSlots) {
+            GCSpanMetadataFreeSlot* slot = lane.freeSlots;
+            lane.freeSlots = slot->next;
+            --lane.count;
+            storage = slot;
+        }
+    }
+    if (!storage) {
+        GCSpanMetadataFreeSlot* batchHead = nullptr;
+        GCSpanMetadataFreeSlot* batchTail = nullptr;
+        size_t batchCount = 0;
+        auto takeBatchLocked = [&]() {
             for (size_t count = 0; count < kSpanSlotCacheBatchSize && state.freeSlots; ++count) {
                 GCSpanMetadataFreeSlot* slot = state.freeSlots;
                 state.freeSlots = slot->next;
-                slot->next = lane.freeSlots;
-                lane.freeSlots = slot;
-                ++lane.count;
+                slot->next = batchHead;
+                if (!batchTail) {
+                    batchTail = slot;
+                }
+                batchHead = slot;
+                ++batchCount;
             }
+        };
+        {
+            std::lock_guard<std::mutex> globalLock(state.slotMutex);
+            takeBatchLocked();
         }
-        GCSpanMetadataFreeSlot* slot = lane.freeSlots;
-        lane.freeSlots = slot->next;
-        --lane.count;
-        storage = slot;
+        if (!batchHead) {
+            GCSpanMetadataFreeSlot* firstSlot = nullptr;
+            GCSpanMetadataFreeSlot* lastSlot = nullptr;
+            GCSpanMetadataSlab* slab = allocateSpanMetadataSlab(firstSlot, lastSlot);
+            if (!slab) {
+                return nullptr;
+            }
+            std::lock_guard<std::mutex> globalLock(state.slotMutex);
+            slab->next = state.slabs;
+            state.slabs = slab;
+            gRetainedSpanMetadataSlabBytes.fetch_add(slab->byteSize, std::memory_order_relaxed);
+            lastSlot->next = state.freeSlots;
+            state.freeSlots = firstSlot;
+            takeBatchLocked();
+        }
+        if (!batchHead) {
+            return nullptr;
+        }
+        storage = batchHead;
+        batchHead = batchHead->next;
+        --batchCount;
+        if (batchHead) {
+            std::lock_guard<std::mutex> laneLock(lane.mutex);
+            batchTail->next = lane.freeSlots;
+            lane.freeSlots = batchHead;
+            lane.count += batchCount;
+        }
     }
     try {
         GCSpan* span = new (storage) GCSpan(arena, memory, pageCount, sizeClass);
@@ -655,6 +711,34 @@ destroyGCSpan(GCSpan* span) {
     }
     span->~GCSpan();
     recycleSpanMetadataSlot(span);
+}
+
+void
+destroyGCSpansBatch(GCSpan* const* spans, size_t count) {
+    if (!spans || !count) {
+        return;
+    }
+    GCSpanMetadataFreeSlot* batchHead = nullptr;
+    GCSpanMetadataFreeSlot* batchTail = nullptr;
+    for (size_t index = 0; index < count; ++index) {
+        GCSpan* span = spans[index];
+        if (!span) {
+            continue;
+        }
+        span->~GCSpan();
+        auto* slot = reinterpret_cast<GCSpanMetadataFreeSlot*>(span);
+        slot->next = batchHead;
+        if (!batchTail) {
+            batchTail = slot;
+        }
+        batchHead = slot;
+    }
+    if (batchHead) {
+        GCSpanMetadataAllocatorState& state = spanMetadataAllocatorState();
+        std::lock_guard<std::mutex> lock(state.slotMutex);
+        batchTail->next = state.freeSlots;
+        state.freeSlots = batchHead;
+    }
 }
 
 extern "C" size_t
@@ -982,7 +1066,7 @@ void
 GCSpan::setListState(void* prev, void* next, void* owner) {
     listPrev = prev;
     listNext = next;
-    listOwner = owner;
+    listOwner.store(owner, std::memory_order_release);
 }
 
 void
@@ -1497,7 +1581,7 @@ GCSpanList::isEmpty() const {
 
 bool
 GCSpanList::contains(GCSpan* span) const {
-    return span && span->listOwner == this;
+    return span && span->listOwner.load(std::memory_order_acquire) == this;
 }
 
 void
@@ -1505,10 +1589,11 @@ GCSpanList::push(GCSpan* span) {
     if (!span) {
         abortGC("GC null span list push");
     }
-    if (span->listOwner == this) {
+    void* owner = span->listOwner.load(std::memory_order_acquire);
+    if (owner == this) {
         return;
     }
-    if (span->listOwner) {
+    if (owner) {
         abortGC("GC span belongs to another list");
     }
     span->setListState(tail, nullptr, this);
@@ -1533,7 +1618,7 @@ GCSpanList::pop() {
 
 void
 GCSpanList::remove(GCSpan* span) {
-    if (!span || span->listOwner != this) {
+    if (!span || span->listOwner.load(std::memory_order_acquire) != this) {
         return;
     }
     void* prev = span->listPrev;
@@ -1581,7 +1666,7 @@ GCSpanList::verifyLinks() const {
             return false;
         }
         GCSpan* span = static_cast<GCSpan*>(current);
-        if (span->listOwner != this || span->listPrev != previous) {
+        if (span->listOwner.load(std::memory_order_acquire) != this || span->listPrev != previous) {
             return false;
         }
         previous = current;

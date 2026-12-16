@@ -20,7 +20,7 @@ struct GCPageStats {
 static const size_t kSpanTrackShardCount = 32;
 static const size_t kPageCacheLaneCount = 32;
 static const size_t kMaxCachedSmallSpanPages = 8;
-static const size_t kMaxPageCacheChunkPages = 32;
+static const size_t kMaxPageCacheChunkPages = 64;
 
 struct alignas(128) GCSpanTrackShard {
     std::mutex mutex;
@@ -73,6 +73,10 @@ struct GCHeap {
     void clearMarkBits();
 
     bool registerArena(GCArena* arena);
+
+    GCArena* createArenaUnpublished(size_t dedicatedPageCount = 0);
+
+    GCArena* publishArenaLocked(GCArena* arena);
 
     GCArena* allocArena(size_t dedicatedPageCount = 0);
 
@@ -144,7 +148,13 @@ struct GCHeap {
 
     void freeSpan(GCSpan* span);
 
-    void retireQueuedSpansAtSafepoint();
+    void retireQueuedSpansAtSafepoint(
+        std::vector<GCSpan*>& spansToDestroy,
+        std::vector<GCArena*>& arenasToDestroy);
+
+    void finishRetiredSpanDestruction(
+        std::vector<GCSpan*>& spansToDestroy,
+        std::vector<GCArena*>& arenasToDestroy);
 
     void unregisterRetiringSpan(GCSpan* span);
 

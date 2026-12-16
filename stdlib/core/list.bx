@@ -1,3 +1,4 @@
+(import ./arena)
 (import ./array)
 (import ./backing)
 (import ./collection)
@@ -627,10 +628,15 @@
   )
   (fn-do _ replace-storage _
     (param storage (of Array Item Backing))
+    (let old-items items)
+    (let was-shared shares-storage)
     (if (or (== (. storage size) 0) (!= (. (as (. storage data) Pointer) address) (. (as (. items data) Pointer) address)))
       (= shares-storage false)
     )
     (= items storage)
+    (if (and (not was-shared) (!= (. old-items size) 0) (!= (. (as (. storage data) Pointer) address) (. (as (. old-items data) Pointer) address)))
+      (call reclaim-list-storage context (as (. old-items data) Pointer) (. old-items byte-size))
+    )
   )
   (fn-do _ This _
     (param context (. Backing Context))
@@ -718,4 +724,17 @@
     (= new-size needed)
   )
   (return new-size)
+)
+
+(fn-do _ reclaim-list-storage _ @inline (without gc)
+  (param context Arena)
+  (param pointer Pointer)
+  (param byte-size Size)
+  (call (. context reclaim-dedicated) pointer byte-size)
+)
+
+(fn-do _ reclaim-list-storage _ @inline (without gc)
+  (param context ''Any)
+  (param pointer Pointer)
+  (param byte-size Size)
 )

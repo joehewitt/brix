@@ -2708,6 +2708,11 @@
   (prop + detail-ids (list FactId))
 )
 
+(type _ NodeCopyWork (is Union)
+  (variant copy-nodes NodeCopy)
+  (variant release-arena Arena)
+)
+
 (type _ PeerSheets
   (prop + sheets (list U32))
   (prop + projections (list U32))
@@ -2730,7 +2735,7 @@
   (prop + node-forces (of List FactId ArenaBacking))
   (prop + node-plans (of List NodePlan ArenaBacking))
   (prop + node-chains (of List ChainForm ArenaBacking))
-  (prop _ node-copies (? (of SyncBufferedChannel NodeCopy)))
+  (prop _ node-copies (? (of SyncBufferedChannel NodeCopyWork)))
   (prop _ node-copying (? TaskGroup))
   (prop + calls (of Table CallFact))
   (prop + call-fills (of List ArgumentFill ArenaBacking))
@@ -8867,7 +8872,17 @@
         )
       )
     )
-    (<- queue (call NodeCopy peer first ranges call-ids conversion-ids force-ids detail-ids))
+    (<- queue (call .copy-nodes (call NodeCopy peer first ranges call-ids conversion-ids force-ids detail-ids)))
+  )
+  (fn-do + release-after-copy _
+    (param target Arena)
+    (let queue node-copies)
+    (if queue
+      (<- queue (call .release-arena target))
+      (else
+        (call (. target release))
+      )
+    )
   )
   (fn-do + start-copying-nodes _
     (param pool Worker)
@@ -8882,14 +8897,21 @@
     (call (. node-forces reserve) room)
     (call (. node-plans reserve) room)
     (call (. node-chains reserve) room)
-    (let queue (of SyncBufferedChannel NodeCopy))
+    (let queue (of SyncBufferedChannel NodeCopyWork))
     (let group (call TaskGroup))
     (= node-copies queue)
     (= node-copying group)
     (let task
       (do-new (worker: pool)
-        (for (in copy queue)
-          (call copy-nodes copy)
+        (for (in work queue)
+          (match work
+            (case (call .copy-nodes copy)
+              (call copy-nodes copy)
+            )
+            (case (call .release-arena target)
+              (call (. target release))
+            )
+          )
         )
         (on-failure failed
           (call (. group keep) failed)

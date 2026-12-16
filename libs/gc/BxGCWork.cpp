@@ -80,11 +80,17 @@ GCMarkWork::~GCMarkWork() {
 void
 GCMarkWork::lockQueue() const {
     size_t spins = 0;
-    while (queueLock.test_and_set(std::memory_order_acquire)) {
-        if (spins < 64) {
+    while (true) {
+        if (!queueLock.load(std::memory_order_relaxed) &&
+                !queueLock.exchange(true, std::memory_order_acquire)) {
+            return;
+        }
+        if (spins < 128) {
             ++spins;
 #if defined(__aarch64__)
-            __asm__ __volatile__("yield");
+            __asm__ __volatile__("isb" ::: "memory");
+#elif defined(__x86_64__) || defined(__i386__)
+            __asm__ __volatile__("pause" ::: "memory");
 #endif
         } else {
             std::this_thread::yield();
@@ -94,7 +100,7 @@ GCMarkWork::lockQueue() const {
 
 void
 GCMarkWork::unlockQueue() const {
-    queueLock.clear(std::memory_order_release);
+    queueLock.store(false, std::memory_order_release);
 }
 
 GCMarkWorkBuffer*
@@ -197,9 +203,10 @@ GCMarkWork::provisionRequiredBuffersLocked() {
     }
     if (ownedBuffers.size() < required) {
         size_t missing = required - ownedBuffers.size();
-        size_t batchCount = ownedBuffers.size() >= 64
-            ? std::max<size_t>(missing, 32)
-            : missing;
+        size_t extra = ownedBuffers.size() >= 64
+            ? std::min<size_t>(512, std::max<size_t>(32, ownedBuffers.size() / 4))
+            : 0;
+        size_t batchCount = std::max<size_t>(missing, extra);
         GCMarkWorkBuffer* batchHead = nullptr;
         GCMarkWorkBuffer* batchTail = nullptr;
         size_t added = 0;

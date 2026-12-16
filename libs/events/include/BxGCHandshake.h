@@ -41,6 +41,8 @@ typedef void (*BxGCTemporaryRootListVisitor)(void* head, void* data);
 
 extern "C" BRIX_WITHOUT_GC void brixGCSafepoint(void);
 extern "C" BRIX_WITHOUT_GC void brixTaskSafepoint(void);
+extern "C" BRIX_WITHOUT_GC void brixGCSafepointPreserve(void);
+extern "C" BRIX_WITHOUT_GC void brixTaskSafepointPreserve(void);
 extern "C" BRIX_WITHOUT_BLOCKING void brixGCHandshakeBegin(uint32_t reason);
 extern "C" BRIX_WITHOUT_BLOCKING void brixGCHandshakeBeginWithReportAfter(
     uint32_t reason, uint64_t reportAfterUsec);

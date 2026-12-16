@@ -52,7 +52,8 @@ public:
         BxTask* task,
         BxMutex* mutex,
         uint32_t gcState = BxTaskGCStateParked,
-        bool scheduleAfterSuspend = false);
+        bool scheduleAfterSuspend = false,
+        bool flushThreadLocalCallbacks = true);
     void yieldTask(BxTask* task);
     void resumeTask(BxTask* task);
     void runTask(BxTask* task);

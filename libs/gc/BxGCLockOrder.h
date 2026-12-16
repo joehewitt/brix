@@ -94,6 +94,31 @@ struct GCLockPair {
         second = &upper;
     }
 
+    bool tryLock(Mutex& lower, Mutex& upper) {
+#if BX_GC_DEBUG_LOCK_ORDER
+        enterGCLockOrder(Rank, &lower);
+#endif
+        if (!lower.try_lock()) {
+#if BX_GC_DEBUG_LOCK_ORDER
+            leaveGCLockOrder(Rank, &lower);
+#endif
+            return false;
+        }
+        first = &lower;
+#if BX_GC_DEBUG_LOCK_ORDER
+        enterGCLockOrder(Rank, &upper);
+#endif
+        if (!upper.try_lock()) {
+#if BX_GC_DEBUG_LOCK_ORDER
+            leaveGCLockOrder(Rank, &upper);
+#endif
+            release(first);
+            return false;
+        }
+        second = &upper;
+        return true;
+    }
+
     void unlock() {
         release(second);
         release(first);

@@ -1119,24 +1119,34 @@ brixGCSafepointHandshake() {
     brixGCAcknowledgeRunningTask(task, reason, epoch);
 }
 
-extern "C" __attribute__((noinline)) void
-brixGCSafepoint() {
+extern "C" __attribute__((used, noinline)) void
+brixGCSafepointFrom(uintptr_t callerFP, uintptr_t callerReturnPC) {
     if (__atomic_load_n(&brixInterruptRequestedFlags, __ATOMIC_RELAXED) &
             BrixInterruptSchedulerRequested) {
-        uintptr_t* frame = static_cast<uintptr_t*>(__builtin_frame_address(0));
-        brixServiceTaskInterrupts(false, frame[0], frame[1] - 4);
+        brixServiceTaskInterrupts(false, callerFP, callerReturnPC - 4);
     }
     brixGCSafepointHandshake();
 }
 
-extern "C" __attribute__((noinline)) void
-brixTaskSafepoint() {
+extern "C" __attribute__((used, noinline)) void
+brixTaskSafepointFrom(uintptr_t callerFP, uintptr_t callerReturnPC) {
     brixGCSafepointHandshake();
     if (__atomic_load_n(&brixInterruptRequestedFlags, __ATOMIC_RELAXED) &
             BrixInterruptSchedulerRequested) {
-        uintptr_t* frame = static_cast<uintptr_t*>(__builtin_frame_address(0));
-        brixServiceTaskInterrupts(true, frame[0], frame[1] - 4);
+        brixServiceTaskInterrupts(true, callerFP, callerReturnPC - 4);
     }
+}
+
+extern "C" __attribute__((noinline)) void
+brixGCSafepoint() {
+    uintptr_t* frame = static_cast<uintptr_t*>(__builtin_frame_address(0));
+    brixGCSafepointFrom(frame[0], frame[1]);
+}
+
+extern "C" __attribute__((noinline)) void
+brixTaskSafepoint() {
+    uintptr_t* frame = static_cast<uintptr_t*>(__builtin_frame_address(0));
+    brixTaskSafepointFrom(frame[0], frame[1]);
 }
 
 extern "C" void
@@ -1736,6 +1746,91 @@ asm(
     "mov x27, x0\n"
     "ldp x29, x30, [sp], #16\n"
     "ret\n");
+
+#if defined(__aarch64__)
+#if defined(__APPLE__)
+#define BX_SAFEPOINT_FRAME_BYTES "336"
+#define BX_SAFEPOINT_SAVE_X18 ""
+#define BX_SAFEPOINT_RESTORE_X18 ""
+#else
+#define BX_SAFEPOINT_FRAME_BYTES "352"
+#define BX_SAFEPOINT_SAVE_X18 "str x18, [sp, #336]\n"
+#define BX_SAFEPOINT_RESTORE_X18 "ldr x18, [sp, #336]\n"
+#endif
+
+#define BX_DEFINE_SAFEPOINT_PRESERVE_STUB(name, target) \
+    ".p2align 2\n" \
+    ".globl " BX_CALLBACK_SYMBOL(name) "\n" \
+    BX_CALLBACK_FUNCTION_TYPE(name) \
+    BX_CALLBACK_SYMBOL(name) ":\n" \
+    "stp x29, x30, [sp, #-16]!\n" \
+    "mov x29, sp\n" \
+    "sub sp, sp, #" BX_SAFEPOINT_FRAME_BYTES "\n" \
+    "stp x0, x1, [sp, #0]\n" \
+    "stp x2, x3, [sp, #16]\n" \
+    "stp x4, x5, [sp, #32]\n" \
+    "stp x6, x7, [sp, #48]\n" \
+    "stp x8, x9, [sp, #64]\n" \
+    "stp x10, x11, [sp, #80]\n" \
+    "stp x12, x13, [sp, #96]\n" \
+    "stp x14, x15, [sp, #112]\n" \
+    "stp x16, x17, [sp, #128]\n" \
+    "stp d0, d1, [sp, #144]\n" \
+    "stp d2, d3, [sp, #160]\n" \
+    "stp d4, d5, [sp, #176]\n" \
+    "stp d6, d7, [sp, #192]\n" \
+    "stp d16, d17, [sp, #208]\n" \
+    "stp d18, d19, [sp, #224]\n" \
+    "stp d20, d21, [sp, #240]\n" \
+    "stp d22, d23, [sp, #256]\n" \
+    "stp d24, d25, [sp, #272]\n" \
+    "stp d26, d27, [sp, #288]\n" \
+    "stp d28, d29, [sp, #304]\n" \
+    "stp d30, d31, [sp, #320]\n" \
+    BX_SAFEPOINT_SAVE_X18 \
+    "ldp x0, x1, [x29]\n" \
+    "bl " BX_CALLBACK_SYMBOL(target) "\n" \
+    BX_SAFEPOINT_RESTORE_X18 \
+    "ldp d30, d31, [sp, #320]\n" \
+    "ldp d28, d29, [sp, #304]\n" \
+    "ldp d26, d27, [sp, #288]\n" \
+    "ldp d24, d25, [sp, #272]\n" \
+    "ldp d22, d23, [sp, #256]\n" \
+    "ldp d20, d21, [sp, #240]\n" \
+    "ldp d18, d19, [sp, #224]\n" \
+    "ldp d16, d17, [sp, #208]\n" \
+    "ldp d6, d7, [sp, #192]\n" \
+    "ldp d4, d5, [sp, #176]\n" \
+    "ldp d2, d3, [sp, #160]\n" \
+    "ldp d0, d1, [sp, #144]\n" \
+    "ldp x16, x17, [sp, #128]\n" \
+    "ldp x14, x15, [sp, #112]\n" \
+    "ldp x12, x13, [sp, #96]\n" \
+    "ldp x10, x11, [sp, #80]\n" \
+    "ldp x8, x9, [sp, #64]\n" \
+    "ldp x6, x7, [sp, #48]\n" \
+    "ldp x4, x5, [sp, #32]\n" \
+    "ldp x2, x3, [sp, #16]\n" \
+    "ldp x0, x1, [sp, #0]\n" \
+    "add sp, sp, #" BX_SAFEPOINT_FRAME_BYTES "\n" \
+    "ldp x29, x30, [sp], #16\n" \
+    "ret\n"
+
+asm(
+    ".text\n"
+    BX_DEFINE_SAFEPOINT_PRESERVE_STUB(brixGCSafepointPreserve, brixGCSafepointFrom)
+    BX_DEFINE_SAFEPOINT_PRESERVE_STUB(brixTaskSafepointPreserve, brixTaskSafepointFrom));
+#else
+extern "C" void
+brixGCSafepointPreserve() {
+    brixGCSafepoint();
+}
+
+extern "C" void
+brixTaskSafepointPreserve() {
+    brixTaskSafepoint();
+}
+#endif
 
 extern "C" void
 brixGCEnterRuntimeCritical() {

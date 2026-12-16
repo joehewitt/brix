@@ -88,10 +88,12 @@
   (prop _ released Bool)
   (fn-do + This _
     (param program Program)
-    (lazy bindings (call Bindings))
+    (param shared-bindings (? Bindings) (= null))
+    (param shared-index (? SharedBinderIndex) (= null))
+    (lazy bindings (call make-bindings shared-bindings))
     (lazy scratch (call TypingScratch))
     (lazy types (call bound-types program scratch))
-    (lazy binder (call Binder bindings program (. types builtin-classes)))
+    (lazy binder (call make-binder bindings program (. types builtin-classes) shared-index))
     (lazy relations (call Relations types))
     (lazy instances (call Instances arena types))
     (lazy facts (call Facts facts-arena instances))
@@ -776,6 +778,13 @@
     (let value (if-expr (== (. forward value) no-type) (. types void-type) (. forward value)))
     (= (. ([] (. facts forwards) position) result) (call result-type types value mark))
   )
+  (fn-do + release-peer-scratch _
+    (call (. scratch release))
+    (call (. relations release))
+    (call (. facts release))
+    (call (. types release-keys))
+    (call (. instances release))
+  )
   (fn-do + release-typing _
     ; Frees everything the type pass needed only while it ran: the facts, bindings, panic marks,
     ; relation memo, and the scratch stacks. Types and instances survive for emission, so
@@ -801,6 +810,25 @@
     (call (. types release))
     (call (. arena release))
   )
+)
+
+(fn-do _ make-bindings Bindings
+  (param shared (? Bindings))
+  (let bindings (call Bindings))
+  (if shared
+    (call (. bindings share-from) shared)
+  )
+  (return bindings)
+)
+
+(fn-do _ make-binder Binder
+  (param bindings Bindings)
+  (param program Program)
+  (param builtins BuiltinClasses)
+  (param shared-index (? SharedBinderIndex))
+  (let binder (call Binder bindings program builtins))
+  (= (. binder shared-index) shared-index)
+  (return binder)
 )
 
 (fn-do _ bound-types Types

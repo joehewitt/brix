@@ -496,11 +496,9 @@ struct BrixGCThreadAllocationBatch {
 };
 
 struct alignas(128) BrixGCSubphaseSamples {
-    std::mutex mutex;
-    std::vector<size_t> durations;
-    uint64_t sampleSequence = 0;
-    uint64_t randomState = 0;
-    size_t maxDurationNanos = 0;
+    std::atomic<uint64_t> sampleSequence {0};
+    std::atomic<size_t> maxDurationNanos {0};
+    std::atomic<size_t> durations[kBrixGCSubphaseSampleCapacity] {};
 };
 
 struct BrixGCPauseEvent {
@@ -2157,26 +2155,36 @@ brixGCRecordSubphaseSample(
     }
 
     BrixGCSubphaseSamples& samples = gcSubphaseSamples[subphase];
-    std::lock_guard<std::mutex> lock(samples.mutex);
-    ++samples.sampleSequence;
-    if (samples.durations.size() < kBrixGCSubphaseSampleCapacity) {
-        samples.durations.push_back(durationNanos);
-    } else {
-        if (!samples.randomState) {
-            samples.randomState = 0x9e3779b97f4a7c15ull ^
-                (static_cast<uint64_t>(subphase) * 0xbf58476d1ce4e5b9ull);
-        }
-        samples.randomState ^= samples.randomState >> 12;
-        samples.randomState ^= samples.randomState << 25;
-        samples.randomState ^= samples.randomState >> 27;
-        uint64_t random = samples.randomState * 0x2545f4914f6cdd1dull;
-        uint64_t replacement = random % samples.sampleSequence;
-        if (replacement < kBrixGCSubphaseSampleCapacity) {
-            samples.durations[static_cast<size_t>(replacement)] = durationNanos;
-        }
+    uint64_t seq = samples.sampleSequence.fetch_add(1, std::memory_order_relaxed) + 1;
+    size_t currentMax = samples.maxDurationNanos.load(std::memory_order_relaxed);
+    while (durationNanos > currentMax && !samples.maxDurationNanos.compare_exchange_weak(
+            currentMax,
+            durationNanos,
+            std::memory_order_relaxed,
+            std::memory_order_relaxed)) {
     }
-    samples.maxDurationNanos = std::max(samples.maxDurationNanos, durationNanos);
-
+    if (seq <= kBrixGCSubphaseSampleCapacity) {
+        samples.durations[static_cast<size_t>(seq - 1)].store(
+            durationNanos,
+            std::memory_order_relaxed);
+        return;
+    }
+    static thread_local uint64_t tSubphaseRandomState = 0;
+    if (!tSubphaseRandomState) {
+        tSubphaseRandomState = 0x9e3779b97f4a7c15ull ^
+            reinterpret_cast<uintptr_t>(&tSubphaseRandomState) ^
+            (static_cast<uint64_t>(subphase) * 0xbf58476d1ce4e5b9ull);
+    }
+    tSubphaseRandomState ^= tSubphaseRandomState >> 12;
+    tSubphaseRandomState ^= tSubphaseRandomState << 25;
+    tSubphaseRandomState ^= tSubphaseRandomState >> 27;
+    uint64_t random = tSubphaseRandomState * 0x2545f4914f6cdd1dull;
+    uint64_t replacement = random % seq;
+    if (replacement < kBrixGCSubphaseSampleCapacity) {
+        samples.durations[static_cast<size_t>(replacement)].store(
+            durationNanos,
+            std::memory_order_relaxed);
+    }
 }
 
 static size_t
@@ -2185,11 +2193,21 @@ brixGCSubphasePercentile(size_t subphase, size_t percentile) {
         return 0;
     }
 
+    BrixGCSubphaseSamples& samples = gcSubphaseSamples[subphase];
+    size_t count = static_cast<size_t>(std::min<uint64_t>(
+        samples.sampleSequence.load(std::memory_order_acquire),
+        kBrixGCSubphaseSampleCapacity));
+    if (!count) {
+        return 0;
+    }
+
     std::vector<size_t> durations;
-    {
-        BrixGCSubphaseSamples& samples = gcSubphaseSamples[subphase];
-        std::lock_guard<std::mutex> lock(samples.mutex);
-        durations = samples.durations;
+    durations.reserve(count);
+    for (size_t index = 0; index < count; ++index) {
+        size_t value = samples.durations[index].load(std::memory_order_relaxed);
+        if (value) {
+            durations.push_back(value);
+        }
     }
 
     if (durations.empty()) {
@@ -5731,8 +5749,9 @@ brixGCObservationSampleCountForKind(size_t observation) {
         return 0;
     }
     BrixGCSubphaseSamples& samples = gcSubphaseSamples[observation];
-    std::lock_guard<std::mutex> lock(samples.mutex);
-    return samples.durations.size();
+    return static_cast<size_t>(std::min<uint64_t>(
+        samples.sampleSequence.load(std::memory_order_acquire),
+        kBrixGCSubphaseSampleCapacity));
 }
 
 static size_t
@@ -5741,8 +5760,7 @@ brixGCObservationMaxNanosForKind(size_t observation) {
         return 0;
     }
     BrixGCSubphaseSamples& samples = gcSubphaseSamples[observation];
-    std::lock_guard<std::mutex> lock(samples.mutex);
-    return samples.maxDurationNanos;
+    return samples.maxDurationNanos.load(std::memory_order_relaxed);
 }
 
 #define BX_GC_NAMED_OBSERVATION_COUNT(name, observation) \

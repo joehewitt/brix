@@ -123,6 +123,11 @@ extern "C" BRIX_WITHOUT_GC size_t brixArenaRewind(
     size_t mark);
 extern "C" BRIX_WITHOUT_GC void brixArenaReset(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_GC void brixArenaRelease(void* arena, size_t incarnation);
+extern "C" BRIX_WITHOUT_GC void brixArenaReclaimDedicated(
+    void* arena,
+    size_t incarnation,
+    void* pointer,
+    size_t byteSize);
 extern "C" BRIX_WITHOUT_GC size_t brixArenaGeneration(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_GC size_t brixArenaState(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_GC size_t brixArenaActiveBlockCount(void* arena, size_t incarnation);
