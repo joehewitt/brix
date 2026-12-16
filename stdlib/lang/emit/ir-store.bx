@@ -20,6 +20,7 @@
   (prop + dependencies (of Table IRDependency))
   (prop + streams (of Table IRStream))
   (prop + notes (of Table IRNote))
+  (prop + inline-sites (of Table IRInlineSite))
 )
 
 (type + IRStore
@@ -34,6 +35,7 @@
   (prop _ empty-dependencies (of Table IRDependency))
   (prop _ empty-streams (of Table IRStream))
   (prop _ empty-notes (of Table IRNote))
+  (prop _ empty-inline-sites (of Table IRInlineSite))
   (fn-do + This _
     (lazy arena (call Arena))
   )
@@ -115,6 +117,11 @@
         (call (. notes append) (call IRNote (. row row) (. row target) (. row site-module) (. row site-syntax) chain))
       )
     )
+    (let inline-sites empty-inline-sites)
+    (if (!= (. ir inline-sites length) 0)
+      (= inline-sites (call (of Table IRInlineSite) arena (. ir inline-sites length)))
+      (call (. inline-sites copy-from) (. ir inline-sites))
+    )
     (let flags (+ (if-expr bridged 1u32 0u32) (if-expr (. ir signals) 2u32 0u32)))
     (let cell (call (of (. arena allocate) SavedIR) 1))
     (= ([] cell 0)
@@ -133,6 +140,7 @@
           (arg dependencies)
           (arg streams)
           (arg notes)
+          (arg inline-sites)
         )
       )
     )
@@ -151,6 +159,7 @@
     (= empty-dependencies (call (of Table IRDependency) arena 1))
     (= empty-streams (call (of Table IRStream) arena 1))
     (= empty-notes (call (of Table IRNote) arena 1))
+    (= empty-inline-sites (call (of Table IRInlineSite) arena 1))
   )
 )
 
@@ -173,6 +182,7 @@
   (= (. ir numbers) (. entry numbers))
   (= (. ir streams) (. entry streams))
   (= (. ir notes) (. entry notes))
+  (= (. ir inline-sites) (. entry inline-sites))
   (call (. ir borrow-dependencies) (. entry dependencies))
   (return (!= (/and/ (. entry flags) 1u32) 0))
 )

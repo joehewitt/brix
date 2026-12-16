@@ -33,6 +33,7 @@ static const uint32_t BRIX_TASK_FLAG_SPIN = 1 << 0;
 static const uint32_t BRIX_TASK_FLAG_WORKER = 1 << 1;
 static const uint32_t BRIX_TRACE_METADATA_MAGIC = 0x43525459; // YTRC
 static const uint16_t BRIX_TRACE_METADATA_VERSION = 2;
+static const uint16_t BRIX_TRACE_METADATA_VERSION_V3 = 3;
 
 #pragma pack(push, 1)
 struct BrixTraceMetadataHeader {
@@ -64,12 +65,23 @@ struct BrixTraceLineRecord {
     uint16_t column;
     uint16_t flags;
 };
+
+struct BrixTraceInlineSite {
+    uint32_t parent;
+    uint32_t nameStringOffset;
+    uint32_t fileStringOffset;
+    uint32_t line;
+    uint16_t column;
+    uint16_t reserved;
+};
 #pragma pack(pop)
 
 struct BrixTraceMetadataChunk {
     const BrixTraceMetadataHeader* header;
     const BrixTraceFunctionRecord* functions;
     const BrixTraceLineRecord* lines;
+    const BrixTraceInlineSite* inlineSites;
+    uint32_t inlineSiteCount;
     const char* strings;
     size_t stringSize;
 };
@@ -150,27 +162,44 @@ brixLoadTraceMetadataLocked() {
     while (remaining >= sizeof(BrixTraceMetadataHeader)) {
         const BrixTraceMetadataHeader* header = (const BrixTraceMetadataHeader*)cursor;
         if (header->magic != BRIX_TRACE_METADATA_MAGIC ||
-            header->version != BRIX_TRACE_METADATA_VERSION) {
+            (header->version != BRIX_TRACE_METADATA_VERSION &&
+             header->version != BRIX_TRACE_METADATA_VERSION_V3)) {
             ++cursor;
             --remaining;
             continue;
         }
 
+        size_t headerSize = sizeof(BrixTraceMetadataHeader);
+        uint32_t inlineSiteCount = 0;
+        if (header->version == BRIX_TRACE_METADATA_VERSION_V3) {
+            if (remaining < headerSize + sizeof(uint64_t)) {
+                break;
+            }
+            memcpy(&inlineSiteCount, cursor + headerSize, sizeof(uint32_t));
+            headerSize += sizeof(uint64_t);
+        }
+
         uint64_t recordsSize =
             (uint64_t)header->functionCount * sizeof(BrixTraceFunctionRecord) +
-            (uint64_t)header->lineCount * sizeof(BrixTraceLineRecord);
-        uint64_t needed = sizeof(BrixTraceMetadataHeader) + recordsSize + header->stringSize;
+            (uint64_t)header->lineCount * sizeof(BrixTraceLineRecord) +
+            (uint64_t)inlineSiteCount * sizeof(BrixTraceInlineSite);
+        uint64_t needed = headerSize + recordsSize + header->stringSize;
         if (needed > remaining) {
             break;
         }
 
-        const uint8_t* recordCursor = cursor + sizeof(BrixTraceMetadataHeader);
+        const uint8_t* recordCursor = cursor + headerSize;
         BrixTraceMetadataChunk chunk = {};
         chunk.header = header;
         chunk.functions = (const BrixTraceFunctionRecord*)recordCursor;
         recordCursor += (size_t)header->functionCount * sizeof(BrixTraceFunctionRecord);
         chunk.lines = (const BrixTraceLineRecord*)recordCursor;
         recordCursor += (size_t)header->lineCount * sizeof(BrixTraceLineRecord);
+        if (inlineSiteCount) {
+            chunk.inlineSites = (const BrixTraceInlineSite*)recordCursor;
+            chunk.inlineSiteCount = inlineSiteCount;
+            recordCursor += (size_t)inlineSiteCount * sizeof(BrixTraceInlineSite);
+        }
         chunk.strings = (const char*)recordCursor;
         chunk.stringSize = header->stringSize;
         gTraceMetadata.chunks.push_back(chunk);
@@ -277,7 +306,12 @@ brixPrintTraceLocation(FILE* out, const char* file, uint32_t line, uint32_t colu
 }
 
 static bool
-brixPrintSymbolizedFrame(FILE* out, uint16_t index, uintptr_t pc) {
+brixPrintSymbolizedFrame(
+    FILE* out,
+    uint16_t& index,
+    uint16_t maxFrames,
+    bool& truncated,
+    uintptr_t pc) {
     BrixTraceFunctionLookup lookup = brixFindTraceFunction(pc);
     const BrixTraceMetadataChunk* chunk = lookup.chunk;
     const BrixTraceFunctionRecord* record = lookup.function;
@@ -285,22 +319,62 @@ brixPrintSymbolizedFrame(FILE* out, uint16_t index, uintptr_t pc) {
         return false;
     }
 
+    const BrixTraceLineRecord* line = brixFindTraceLine(chunk, record, pc);
+    uint32_t currentFileOffset = 0;
+    uint32_t currentLine = 0;
+    uint32_t currentColumn = 0;
+    if (line && (line->line || line->flags)) {
+        currentFileOffset = line->fileStringOffset;
+        currentLine = line->line;
+        currentColumn = line->column;
+    } else {
+        currentFileOffset = record->fileStringOffset;
+        currentLine = record->declLine;
+        currentColumn = record->declColumn;
+    }
+
+    if (line && line->flags && chunk->inlineSites) {
+        uint32_t siteIndex = line->flags;
+        uint32_t depth = 0;
+        while (siteIndex != 0 && depth < 64) {
+            uint32_t globalIndex = record->reserved + (siteIndex - 1);
+            if (globalIndex >= chunk->inlineSiteCount) {
+                break;
+            }
+            const BrixTraceInlineSite& site = chunk->inlineSites[globalIndex];
+            if (index >= maxFrames) {
+                truncated = true;
+                return true;
+            }
+            const char* siteName = brixTraceMetadataString(chunk, site.nameStringOffset);
+            if (!siteName[0]) {
+                siteName = "<unknown>";
+            }
+            fprintf(out, "  %u  %s", index++, siteName);
+            const char* file = brixTraceMetadataString(chunk, currentFileOffset);
+            brixPrintTraceLocation(out, file, currentLine, currentColumn);
+
+            currentFileOffset = site.fileStringOffset;
+            currentLine = site.line;
+            currentColumn = site.column;
+            siteIndex = site.parent;
+            depth++;
+        }
+    }
+
+    if (index >= maxFrames) {
+        truncated = true;
+        return true;
+    }
+
     const char* name = brixTraceMetadataString(chunk, record->nameStringOffset);
     if (!name[0]) {
         name = "<unknown>";
     }
 
-    fprintf(out, "  %u  %s", index, name);
-
-    const BrixTraceLineRecord* line = brixFindTraceLine(chunk, record, pc);
-    if (line && line->line) {
-        const char* file = brixTraceMetadataString(chunk, line->fileStringOffset);
-        brixPrintTraceLocation(out, file, line->line, line->column);
-    } else {
-        const char* file = brixTraceMetadataString(chunk, record->fileStringOffset);
-        brixPrintTraceLocation(out, file, record->declLine, record->declColumn);
-    }
-
+    fprintf(out, "  %u  %s", index++, name);
+    const char* file = brixTraceMetadataString(chunk, currentFileOffset);
+    brixPrintTraceLocation(out, file, currentLine, currentColumn);
     return true;
 }
 
@@ -461,11 +535,20 @@ brixWriteStackTrace(FILE* out, BrixStackTrace* trace) {
         return;
     }
 
+    uint16_t outputIndex = 0;
+    bool truncated = (trace->flags & BRIX_TRACE_TRUNCATED) != 0;
     bool printedSymbolizedFrame = false;
     for (uint16_t i = 0; i < trace->frameCount; ++i) {
+        if (outputIndex >= trace->maxFrames) {
+            truncated = true;
+            break;
+        }
         uintptr_t pc = trace->frames[i].pc;
-        if (brixPrintSymbolizedFrame(out, i, pc)) {
+        if (brixPrintSymbolizedFrame(out, outputIndex, trace->maxFrames, truncated, pc)) {
             printedSymbolizedFrame = true;
+            if (truncated) {
+                break;
+            }
             continue;
         }
 
@@ -473,10 +556,10 @@ brixWriteStackTrace(FILE* out, BrixStackTrace* trace) {
             break;
         }
 
-        fprintf(out, "  %u  unsymbolized frame 0x%016" PRIxPTR "\n", i, pc);
+        fprintf(out, "  %u  unsymbolized frame 0x%016" PRIxPTR "\n", outputIndex++, pc);
     }
 
-    if (trace->flags & BRIX_TRACE_TRUNCATED) {
+    if (truncated) {
         fprintf(out, "  ... truncated\n");
     }
 }
@@ -548,14 +631,14 @@ struct BrixOverflowPrinter {
     bool printedSymbolizedFrame;
 
     bool print(const BrixOverflowFrame& frame) {
-        if (brixPrintSymbolizedFrame(stderr, index, frame.pc)) {
+        bool truncated = false;
+        if (brixPrintSymbolizedFrame(stderr, index, 65535, truncated, frame.pc)) {
             printedSymbolizedFrame = true;
         } else if (printedSymbolizedFrame && !gTraceMetadata.chunks.empty()) {
             return false;
         } else {
-            fprintf(stderr, "  %u  unsymbolized frame 0x%016" PRIxPTR "\n", index, frame.pc);
+            fprintf(stderr, "  %u  unsymbolized frame 0x%016" PRIxPTR "\n", index++, frame.pc);
         }
-        index++;
         if (frame.repeated) {
             fprintf(stderr, "  ... recursive calls\n");
         }
