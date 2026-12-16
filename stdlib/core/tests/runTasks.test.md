@@ -3095,12 +3095,15 @@ started
 
 ```brix
 (main
-  (do-new
-    (inline (call fails))
-    (on-failure failure
-      (print (str "caught " (. failure message)))
+  (let task
+    (do-new
+      (inline (call fails))
+      (on-failure failure
+        (print (str "caught " (. failure message)))
+      )
     )
   )
+  (call (. task wait))
   (do-new-thread
     (throw (call Panic "on a thread"))
     (on-failure failure
