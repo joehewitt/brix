@@ -31,8 +31,6 @@
   (prop + marks (list U32))
   (prop + used (of CPointer Byte))
   (prop + buffers (of CPointer Byte))
-  (prop + allocated (of CPointer Byte))
-  (prop + plain-allocated (of CPointer Byte))
   (blank)
   (prop _ tables ProgramTables)
   (prop _ builder MIRBuilder)
@@ -68,15 +66,9 @@
     (let count (. tables layouts count))
     (= used (call (of (. storage allocate) Byte) count))
     (= buffers (call (of (. storage allocate) Byte) count))
-    (= allocated (call (of (. storage allocate) Byte) count))
     (for (in id (..< 0 count))
       (= ([] used id) 0)
       (= ([] buffers id) 0)
-      (= ([] allocated id) 0)
-    )
-    (= plain-allocated (call (of (. storage allocate) Byte) plain-site-count))
-    (for (in slot (..< 0 plain-site-count))
-      (= ([] plain-allocated slot) 0)
     )
   )
   (fn-do + begin _
@@ -148,12 +140,6 @@
       )
       (case= .buffer-mark
         (= ([] buffers value) 1)
-      )
-      (case= .allocated-mark
-        (= ([] allocated value) 1)
-      )
-      (case= .plain-mark
-        (= ([] plain-allocated value) 1)
       )
     )
     (+= marks (call packed-mark kind value))
@@ -736,10 +722,8 @@
         (return false)
       )
       (call descriptor-of layout)
-      (call mark .allocated-mark layout)
       (else-if (and (== (call operand-kind described) .operand-number) undescribed)
         (= site (call (. tables layouts plain-site) bytes))
-        (call mark .plain-mark (as (/ (call allocated-size bytes) 8) U32))
       )
       (else
         (return false)
@@ -2693,8 +2677,6 @@
 (type + LoweringMark (is U32)
   (variant used-mark (= 0))
   (variant buffer-mark (= 1))
-  (variant allocated-mark (= 2))
-  (variant plain-mark (= 3))
 )
 
 (fn-expr + mark-kind LoweringMark
