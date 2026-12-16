@@ -819,3 +819,36 @@ true
 ```output
 3
 ```
+
+### Anonymous case payload foreseen on trial may hold an inline closure literal
+
+```brix
+(main
+  (let x 42)
+  (let u
+    (match true
+      (case? true
+        (let y (+ x 1))
+        (call ..ok (=> () y))
+      )
+      (default
+        ..none
+      )
+    )
+  )
+  (print
+    (match u
+      (case (call .ok cb)
+        (call cb)
+      )
+      (case .none
+        0
+      )
+    )
+  )
+)
+```
+
+```output
+43
+```

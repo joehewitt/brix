@@ -4969,9 +4969,10 @@
     (call (. scratch runners pop))
     (call (. scratch running pop))
     (call (. facts drop-trial-diagnostics) reported (. checker instance))
+    (let trial (. checker instance))
     (for (in position (..< 0 (. sites length)))
       (if (== ([] held position) no-type)
-        (= ([] held position) (call (. checker foreseen-payload) ([] sites position)))
+        (= ([] held position) (call rehome-trial-type (call (. checker foreseen-payload) ([] sites position)) trial))
       )
     )
     (call (. checker close))
@@ -9388,6 +9389,15 @@
     ; for each instance out to the first that is still running.
     (let around (. ([] (. instances rows) enclosing) enclosing))
     (let writer (only-if (?? (call definer around) (call settled around)) (if (!= around no-instance))))
+    (if (== (. ([] (. instances rows) enclosing) state) .instance-unstarted)
+      (if writer
+        (call (. writer share-captures) (. ([] (. instances rows) enclosing) decl))
+        (call run-within enclosing writer)
+        (else
+          (call demand-body enclosing)
+        )
+      )
+    )
     (let stand (call checker-for session enclosing writer true))
     (call (. stand prepare))
     (for (in offset (..< 0 (. stand frame slots count)))

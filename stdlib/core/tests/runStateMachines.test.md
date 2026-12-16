@@ -7401,3 +7401,74 @@ true
 true
 true
 ```
+
+### A transition may pass an inline closure literal as a state payload.
+
+```brix
+(main
+  (let actor (call Actor))
+  (<- (. actor tick) 1)
+  (do-new
+    (print
+      (match (. actor body)
+        (case (call .busy cb)
+          (call cb)
+        )
+        (default
+          0
+        )
+      )
+    )
+    (print
+      (match (. actor wrapped)
+        (case (call .done cb)
+          (call cb)
+        )
+        (default
+          0
+        )
+      )
+    )
+  )
+)
+
+(fn-do + wrap _
+  (param action _)
+  (return (=> () (+ (call action) 1)))
+)
+
+(type + Actor
+  (prop + base Int (= 41))
+  (prop + tick (of AsyncChannel Int))
+  (prop + body _
+    (machine
+      (state idle
+        (then (call busy (=> () 42)) (trigger on tick))
+      )
+      (state (call busy cb)
+        (print (call cb))
+      )
+    )
+  )
+  (prop + wrapped _
+    (machine
+      (state start
+        (then waiting)
+      )
+      (state (call done cb)
+        (print (call cb))
+      )
+      (state waiting
+        (then (call done (call wrap (=> () base))) (trigger on tick))
+      )
+    )
+  )
+)
+```
+
+```output
+42
+42
+42
+42
+```
