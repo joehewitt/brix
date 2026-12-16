@@ -14,15 +14,19 @@
 (prop _ pan-zoom-precise-rate F64 (= 0.01))
 (prop _ pan-zoom-line-rate F64 (= 0.15))
 (prop _ pan-zoom-min-positive F64 (= 0.0001))
+(prop _ pan-zoom-turn-reach F64 (= 24.0))
+(prop _ pan-zoom-turn-rate F64 (= 0.01))
 
 (type + PanZoomCamera (is Tuple)
   (prop + origin _ (= (call Point 0 0)))
   (prop + zoom F64 (= 1.0))
+  (prop + rotation Radians (= 0rad))
   (fn-expr + centered PanZoomCamera :static
     (param world-point Point)
     (param view-point Point)
     (param zoom F64)
-    (call PanZoomCamera (call Point (- (. world-point x) (/ (. view-point x) zoom)) (- (. world-point y) (/ (. view-point y) zoom))) zoom)
+    (param rotation Radians (= 0rad))
+    (call PanZoomCamera (- world-point (call pan-zoom-unturned (. view-point x) (. view-point y) rotation zoom)) zoom rotation)
   )
   (fn-do + fit PanZoomCamera :static
     (param area Rect)
@@ -30,42 +34,142 @@
     (param inset Length (= 0))
     (param low F64 (= 0))
     (param high F64 (= 1))
-    (let wide (/ (call max 1.0 (- (. frame width) (* inset 2))) (call max 1.0 (. area width))))
-    (let tall (/ (call max 1.0 (- (. frame height) (* inset 2))) (call max 1.0 (. area height))))
+    (param rotation Radians (= 0rad))
+    (let cosa (call abs (call cos rotation)))
+    (let sina (call abs (call sin rotation)))
+    (let area-width (+ (* cosa (. area width)) (* sina (. area height))))
+    (let area-height (+ (* sina (. area width)) (* cosa (. area height))))
+    (let wide (/ (call max 1.0 (- (. frame width) (* inset 2))) (call max 1.0 area-width)))
+    (let tall (/ (call max 1.0 (- (. frame height) (* inset 2))) (call max 1.0 area-height)))
     (let fitted (call min wide tall))
     (let capped (if-expr (> high 0) (call min high fitted) fitted))
     (let zoom (if-expr (> low 0) (call max low capped) capped))
-    (return (call (. PanZoomCamera centered) (. area center) (. frame center) zoom))
+    (return (call (. PanZoomCamera centered) (. area center) (. frame center) zoom rotation))
+  )
+  (fn-expr + is-turned Bool :get
+    (!= rotation 0rad)
   )
   (fn-expr + to-view Point
     (param point Point)
-    (call Point (* (- (. point x) (. origin x)) zoom) (* (- (. point y) (. origin y)) zoom))
+    (case? (not is-turned)
+      (call Point (* (- (. point x) (. origin x)) zoom) (* (- (. point y) (. origin y)) zoom))
+    )
+    (default
+      (call pan-zoom-turned (- (. point x) (. origin x)) (- (. point y) (. origin y)) rotation zoom)
+    )
   )
   (fn-expr + to-world Point
     (param point Point)
-    (call Point (+ (/ (. point x) zoom) (. origin x)) (+ (/ (. point y) zoom) (. origin y)))
+    (case? (not is-turned)
+      (call Point (+ (/ (. point x) zoom) (. origin x)) (+ (/ (. point y) zoom) (. origin y)))
+    )
+    (default
+      (+ origin (call pan-zoom-unturned (. point x) (. point y) rotation zoom))
+    )
   )
   (fn-expr + rect-to-view Rect
     (param rect Rect)
-    (call Rect (. corner x) (. corner y) (* (. rect width) zoom) (* (. rect height) zoom))
+    (case? (not is-turned)
+      (call Rect (. corner x) (. corner y) (* (. rect width) zoom) (* (. rect height) zoom))
+    )
+    (default
+      (call pan-zoom-hull (call to-view (. rect top-left)) (call to-view (call Point (. rect right) (. rect y))) (call to-view (call Point (. rect x) (. rect bottom))) (call to-view (. rect bottom-right)))
+    )
     (where
       (lazy corner (call to-view (. rect top-left)))
     )
   )
   (fn-expr + rect-to-world Rect
     (param rect Rect)
-    (call Rect (. corner x) (. corner y) (/ (. rect width) zoom) (/ (. rect height) zoom))
+    (case? (not is-turned)
+      (call Rect (. corner x) (. corner y) (/ (. rect width) zoom) (/ (. rect height) zoom))
+    )
+    (default
+      (call pan-zoom-hull (call to-world (. rect top-left)) (call to-world (call Point (. rect right) (. rect y))) (call to-world (call Point (. rect x) (. rect bottom))) (call to-world (. rect bottom-right)))
+    )
     (where
       (lazy corner (call to-world (. rect top-left)))
     )
   )
   (fn-expr + visible-rect Rect
     (param size Dimensions)
-    (call Rect (. origin x) (. origin y) (/ (. size width) zoom) (/ (. size height) zoom))
+    (case? (not is-turned)
+      (call Rect (. origin x) (. origin y) (/ (. size width) zoom) (/ (. size height) zoom))
+    )
+    (default
+      (call rect-to-world (call Rect size))
+    )
+  )
+  (fn-expr + panned PanZoomCamera
+    (param delta Point)
+    (call PanZoomCamera (+ origin (call pan-zoom-unturned (. delta x) (. delta y) rotation zoom)) zoom rotation)
+  )
+  (fn-expr + turned PanZoomCamera
+    (param angle Radians)
+    (param anchor Point)
+    (call (. PanZoomCamera centered) (call to-world anchor) anchor zoom angle)
   )
   (fn-expr + to-matrix Matrix
     (param offset Point (= (call Point 0 0)))
-    (call Matrix zoom 0 0 zoom (- (. offset x) (* (. origin x) zoom)) (- (. offset y) (* (. origin y) zoom)))
+    (call Matrix a c b d (- (. offset x) (+ (* a (. origin x)) (* b (. origin y)))) (- (. offset y) (+ (* c (. origin x)) (* d (. origin y)))))
+    (where
+      (lazy a (* zoom (call cos rotation)))
+      (lazy c (* zoom (call sin rotation)))
+      (lazy b (- c))
+      (lazy d a)
+    )
+  )
+)
+
+(fn-expr + pan-zoom-turned Point
+  (param x F64)
+  (param y F64)
+  (param rotation Radians)
+  (param zoom F64)
+  (call Point (* zoom (- (* cosa x) (* sina y))) (* zoom (+ (* sina x) (* cosa y))))
+  (where
+    (lazy cosa (call cos rotation))
+    (lazy sina (call sin rotation))
+  )
+)
+
+(fn-expr + pan-zoom-unturned Point
+  (param x F64)
+  (param y F64)
+  (param rotation Radians)
+  (param zoom F64)
+  (call Point (/ (+ (* cosa x) (* sina y)) zoom) (/ (- (* cosa y) (* sina x)) zoom))
+  (where
+    (lazy cosa (call cos rotation))
+    (lazy sina (call sin rotation))
+  )
+)
+
+(fn-expr + pan-zoom-hull Rect
+  (param a Point)
+  (param b Point)
+  (param c Point)
+  (param d Point)
+  (call Rect left top (- right left) (- bottom top))
+  (where
+    (lazy left (call min (call min (. a x) (. b x)) (call min (. c x) (. d x))))
+    (lazy top (call min (call min (. a y) (. b y)) (call min (. c y) (. d y))))
+    (lazy right (call max (call max (. a x) (. b x)) (call max (. c x) (. d x))))
+    (lazy bottom (call max (call max (. a y) (. b y)) (call max (. c y) (. d y))))
+  )
+)
+
+(fn-expr + pan-zoom-shortest Radians
+  (param from Radians)
+  (param to Radians)
+  (+ from (as (- (call pan-zoom-wrap-turn (+ (- (as to F64) (as from F64)) (as π F64))) (as π F64)) Radians))
+)
+
+(fn-expr + pan-zoom-wrap-turn F64
+  (param angle F64)
+  (- angle (* full (call floor (/ angle full))))
+  (where
+    (lazy full (* 2 (as π F64)))
   )
 )
 
@@ -108,6 +212,8 @@
   (prop + from-zoom F64)
   (prop + to-zoom F64)
   (prop + elapsed F64)
+  (prop + from-rotation Radians (= 0rad))
+  (prop + to-rotation Radians (= 0rad))
 )
 
 (type + PanZoomViewport
@@ -123,12 +229,15 @@
   (prop + double-click-zooms _ (= true))
   (prop + glide-duration F64 (= 0.32))
   (prop + is-immersed _ (= false))
+  (prop + allows-rotation _ (= false))
   (event + moved PanZoomCamera)
   (blank)
   (prop _ pinch _ (:= (call PinchTracker box)))
   (prop _ glide (? PanZoomGlide) (= null))
   (prop _ drag-start (? Point) (= null))
   (prop _ drag-origin _ (= (call Point 0 0)))
+  (prop _ turn-start (? Point) (= null))
+  (prop _ turn-from Radians (= 0rad))
   (prop _ scroll-claim PanZoomScrollClaim (= (. PanZoomScrollClaim open)))
   (prop _ immersed-zoom (? F64) (= null))
   (fn-do + This _
@@ -151,6 +260,9 @@
   (fn-expr + is-panning Bool :get
     (!= drag-start null)
   )
+  (fn-expr + is-rotating Bool :get
+    (!= turn-start null)
+  )
   (fn-expr + fit-zoom F64 :get
     (?? (?. (call current-bounds) fit-zoom) 1.0)
   )
@@ -168,6 +280,9 @@
   (fn-expr + origin Point :get
     (. effective-camera origin)
   )
+  (fn-expr + rotation Radians :get
+    (. effective-camera rotation)
+  )
   (fn-do + placed-local (? Rect) :get
     (let bounds (call current-bounds))
     (return-if null (if (not bounds)))
@@ -184,6 +299,7 @@
   (fn-do + close _
     (= glide null)
     (= drag-start null)
+    (= turn-start null)
     (call (. pinch reset))
     (call (. box stop-animating) this)
     (call (. box stop-animating) pinch)
@@ -195,7 +311,7 @@
     (call (. box stop-animating) this)
     (let bounds (call current-bounds))
     (let safe-zoom (call max pan-zoom-min-positive (. next zoom)))
-    (let safe (call PanZoomCamera (. next origin) safe-zoom))
+    (let safe (call PanZoomCamera (. next origin) safe-zoom (. next rotation)))
     (= is-fit false)
     (let applied (if-expr (and bounds (not (. bounds is-empty))) (call clamped-camera safe bounds) safe))
     (call apply-camera applied)
@@ -246,7 +362,7 @@
         (let prior effective-camera)
         (let focus (?? anchor (. bounds fitted center)))
         (let held (call (. prior to-world) focus))
-        (call start-glide held focus focus (. prior zoom) next null)
+        (call start-glide held focus focus (. prior zoom) next null (. prior rotation) (. prior rotation))
         (return)
       )
       (call show-zoom-in bounds next anchor)
@@ -259,10 +375,10 @@
     (let focus (?? anchor (call default-anchor null)))
     (let held (call (. prior to-world) focus))
     (if (and animate (. box frame-clock) (> glide-duration 0))
-      (call start-glide held focus focus (. prior zoom) next null)
+      (call start-glide held focus focus (. prior zoom) next null (. prior rotation) (. prior rotation))
       (return)
     )
-    (call apply-camera (call (. PanZoomCamera centered) held focus next))
+    (call apply-camera (call (. PanZoomCamera centered) held focus next (. prior rotation)))
   )
   (fn-do + zoom-by _
     (param factor F64)
@@ -282,7 +398,7 @@
     (call (. box stop-animating) this)
     (let prior effective-camera)
     (return-if (if (<= (. prior zoom) 0)))
-    (let moved-camera (call PanZoomCamera (call Point (+ (. prior origin x) (/ (. delta x) (. prior zoom))) (+ (. prior origin y) (/ (. delta y) (. prior zoom)))) (. prior zoom)))
+    (let moved-camera (call (. prior panned) delta))
     (let next (if-expr bounds (call clamped-camera moved-camera bounds) moved-camera))
     (call apply-camera next)
   )
@@ -299,9 +415,9 @@
     (let top effective-high)
     (let cap (?? limit top))
     (let high (call max low (call min top cap)))
-    (let target (call (. PanZoomCamera fit) area open inset low high))
+    (let target (call (. PanZoomCamera fit) area open inset low high (. effective-camera rotation)))
     (if animate
-      (call glide-to (. area center) (. open center) (. target zoom) anchor-of)
+      (call glide-to (. area center) (. open center) (. target zoom) anchor-of (. target rotation))
       (else
         (call set-camera target)
       )
@@ -324,7 +440,7 @@
       (if animate
         (call glide-to middle (. open center) 1.0)
         (else
-          (call set-camera (call (. PanZoomCamera centered) middle (. open center) 1.0))
+          (call set-camera (call (. PanZoomCamera centered) middle (. open center) 1.0 (. prior rotation)))
         )
       )
       (return)
@@ -335,7 +451,7 @@
     (if animate
       (call glide-to (. focus center) spot 1.0 anchor-of)
       (else
-        (call set-camera (call (. PanZoomCamera centered) (. focus center) spot 1.0))
+        (call set-camera (call (. PanZoomCamera centered) (. focus center) spot 1.0 (. prior rotation)))
       )
     )
   )
@@ -344,16 +460,18 @@
     (param view-point Point)
     (param target-zoom F64)
     (param anchor-of (? (fn-type Point)) (= null))
+    (param target-rotation (? Radians) (= null))
     (call (. pinch reset))
     (let prior effective-camera)
     (let start (call (. prior to-view) world-point))
     (let from-zoom (. prior zoom))
     (let to-zoom (call clamp-zoom target-zoom))
+    (let to-rotation (call pan-zoom-shortest (. prior rotation) (?? target-rotation (. prior rotation))))
     (if (or (not (. box frame-clock)) (<= glide-duration 0))
-      (call set-camera (call (. PanZoomCamera centered) world-point view-point to-zoom))
+      (call set-camera (call (. PanZoomCamera centered) world-point view-point to-zoom to-rotation))
       (return)
     )
-    (call start-glide world-point start view-point from-zoom to-zoom anchor-of)
+    (call start-glide world-point start view-point from-zoom to-zoom anchor-of (. prior rotation) to-rotation)
   )
   (fn-do + glide-from _
     (param world-point Point)
@@ -364,11 +482,12 @@
     (param anchor-of (? (fn-type Point)) (= null))
     (call (. pinch reset))
     (let to-zoom (call clamp-zoom target-zoom))
+    (let turn (. effective-camera rotation))
     (if (or (not (. box frame-clock)) (<= glide-duration 0))
-      (call set-camera (call (. PanZoomCamera centered) world-point target-view to-zoom))
+      (call set-camera (call (. PanZoomCamera centered) world-point target-view to-zoom turn))
       (return)
     )
-    (call start-glide world-point start-view target-view from-zoom to-zoom anchor-of)
+    (call start-glide world-point start-view target-view from-zoom to-zoom anchor-of turn turn)
   )
   (fn-do + retarget-glide Bool
     (param target-view Point)
@@ -376,7 +495,7 @@
     (let current glide)
     (return-if false (if (not current)))
     (let to-zoom (call clamp-zoom target-zoom))
-    (= glide (call PanZoomGlide (. current middle) (. current anchor-of) (. current start) target-view (. current from-zoom) to-zoom (. current elapsed)))
+    (= glide (call PanZoomGlide (. current middle) (. current anchor-of) (. current start) target-view (. current from-zoom) to-zoom (. current elapsed) (. current from-rotation) (. current to-rotation)))
     (return true)
   )
   (fn-do + stop-glide _
@@ -398,15 +517,67 @@
     (if bounds
       (return-if false (if (or is-fit (. bounds is-empty))))
     )
-    (let level (. effective-camera zoom))
+    (let prior effective-camera)
+    (let level (. prior zoom))
     (return-if false (if (<= level 0)))
-    (let target (call PanZoomCamera (call Point (- (. drag-origin x) (/ (- (. point x) (. start x)) level)) (- (. drag-origin y) (/ (- (. point y) (. start y)) level))) level))
+    (let target (call (. (call PanZoomCamera drag-origin level (. prior rotation)) panned) (- start point)))
     (let next (if-expr bounds (call clamped-camera target bounds) target))
     (call apply-camera next)
     (return true)
   )
   (fn-do + end-pan _
     (= drag-start null)
+  )
+  (fn-do + rotate-to _
+    (param angle Radians)
+    (param anchor (? Point) (= null))
+    (param animate Bool (= false))
+    (let prior effective-camera)
+    (let focus (?? anchor (call default-anchor (call current-bounds))))
+    (if animate
+      (call glide-to (call (. prior to-world) focus) focus (. prior zoom) null angle)
+      (return)
+    )
+    (= glide null)
+    (call (. box stop-animating) this)
+    (= is-fit false)
+    (let turned (call (. prior turned) angle focus))
+    (let bounds (call current-bounds))
+    (call apply-camera (if-expr (and bounds (not (. bounds is-empty))) (call clamped-camera turned bounds) turned))
+  )
+  (fn-do + rotate-by _
+    (param delta Radians)
+    (param anchor (? Point) (= null))
+    (call rotate-to (+ (. effective-camera rotation) delta) anchor)
+  )
+  (fn-do + reset-rotation _
+    (param animate Bool (= true))
+    (return-if (if (not (. effective-camera is-turned))))
+    (blank)
+    (call rotate-to 0rad null animate)
+  )
+  (fn-do + begin-rotate _
+    (param point Point)
+    (= glide null)
+    (call (. box stop-animating) this)
+    (= drag-start null)
+    (= turn-start point)
+    (= turn-from (. effective-camera rotation))
+  )
+  (fn-do + update-rotate Bool
+    (param point Point)
+    (let start turn-start)
+    (return-if false (if (not start)))
+    (let middle (call default-anchor (call current-bounds)))
+    (let before (- start middle))
+    (let after (- point middle))
+    (let near (call max 1.0 (call min (call sqrt (+ (* (. before x) (. before x)) (* (. before y) (. before y)))) (call sqrt (+ (* (. after x) (. after x)) (* (. after y) (. after y)))))))
+    (let swept (if-expr (< near pan-zoom-turn-reach) (as (* (- (. point x) (. start x)) pan-zoom-turn-rate) Radians) (- (call atan2 (. after y) (. after x)) (call atan2 (. before y) (. before x)))))
+    (call rotate-to (+ turn-from swept) middle)
+    (return true)
+  )
+  (fn-do + end-rotate _
+    (= turn-start null)
   )
   (fn-expr + is-zoom-scroll Bool
     (param event ScrollEvent)
@@ -446,6 +617,10 @@
   (fn-do + handle-pointer-down Bool
     (param event PointerDownEvent)
     (return-if false (if (!= (. event button) (. PointerButton primary))))
+    (if (and allows-rotation (. event modifiers option) (!= (. event click-count) 2))
+      (call begin-rotate (. event point))
+      (return false)
+    )
     (let bounds (call current-bounds))
     (if (and (== (. event click-count) 2) bounds (not (. bounds is-empty)))
       (= drag-start null)
@@ -462,10 +637,14 @@
   )
   (fn-do + handle-pointer-drag Bool
     (param event PointerDragEvent)
+    (if is-rotating
+      (return (call update-rotate (. event point)))
+    )
     (return (call update-pan (. event point)))
   )
   (fn-do + handle-pointer-up _
     (call end-pan)
+    (call end-rotate)
   )
   (fn-do + immerse Bool
     (param chrome (list Rect))
@@ -553,7 +732,7 @@
     (return-if (if (<= (. prior zoom) 0)))
     (let focus (?? anchor (call default-anchor null)))
     (let held (call (. prior to-world) focus))
-    (call apply-camera (call (. PanZoomCamera centered) held focus level))
+    (call apply-camera (call (. PanZoomCamera centered) held focus level (. prior rotation)))
   )
   (fn-do _ show-zoom-in _
     (param bounds PanZoomBounds)
@@ -565,7 +744,7 @@
     (let focus (?? anchor (. bounds fitted center)))
     (let held (call (. prior to-world) focus))
     (= is-fit false)
-    (let next (call clamped-camera (call (. PanZoomCamera centered) held focus level) bounds))
+    (let next (call clamped-camera (call (. PanZoomCamera centered) held focus level (. prior rotation)) bounds))
     (call apply-camera next)
   )
   (fn-do _ apply-camera _
@@ -580,10 +759,12 @@
     (param from-zoom F64)
     (param to-zoom F64)
     (param anchor-of (? (fn-type Point)))
+    (param from-rotation Radians)
+    (param to-rotation Radians)
     (let safe-from (call max pan-zoom-min-positive from-zoom))
     (let safe-to (call max pan-zoom-min-positive to-zoom))
     (= is-fit false)
-    (= glide (call PanZoomGlide world-point anchor-of start target safe-from safe-to 0.0))
+    (= glide (call PanZoomGlide world-point anchor-of start target safe-from safe-to 0.0 from-rotation to-rotation))
     (call step-glide 0.0)
     (call (. box animate) this)
   )
@@ -601,9 +782,10 @@
     (let zoom (* (. current from-zoom) (call exp (* share (call log (/ (. current to-zoom) (. current from-zoom)))))))
     (let spot (call Point (+ (. current start x) (* share (- (. current target x) (. current start x)))) (+ (. current start y) (* share (- (. current target y) (. current start y))))))
     (let bounds (call current-bounds))
-    (let raw (call (. PanZoomCamera centered) middle spot zoom))
+    (let turn (+ (. current from-rotation) (* share (- (. current to-rotation) (. current from-rotation)))))
+    (let raw (call (. PanZoomCamera centered) middle spot zoom turn))
     (let next (if-expr (and bounds (not (. bounds is-empty))) (call clamped-camera raw bounds) raw))
-    (= glide (only-if (call PanZoomGlide middle (. current anchor-of) (. current start) (. current target) (. current from-zoom) (. current to-zoom) elapsed) (if (< elapsed duration))))
+    (= glide (only-if (call PanZoomGlide middle (. current anchor-of) (. current start) (. current target) (. current from-zoom) (. current to-zoom) elapsed (. current from-rotation) (. current to-rotation)) (if (< elapsed duration))))
     (call apply-camera next)
   )
   (fn-do _ inked (? Rect)
@@ -625,6 +807,9 @@
     (param bounds PanZoomBounds)
     (case? (or (. bounds is-empty) (<= (. value zoom) 0))
       value
+    )
+    (case? (. value is-turned)
+      (call pan-zoom-clamp-turned-camera value bounds)
     )
     (default
       (match (. bounds frame)
@@ -648,6 +833,17 @@
         )
       )
     )
+  )
+)
+
+(fn-expr _ pan-zoom-clamp-turned-camera PanZoomCamera
+  (param value PanZoomCamera)
+  (param bounds PanZoomBounds)
+  (call (. PanZoomCamera centered) (call Point (call clamp (. middle x) (. content x) (. content right)) (call clamp (. middle y) (. content y) (. content bottom))) spot (. value zoom) (. value rotation))
+  (where
+    (lazy content (. bounds content))
+    (lazy spot (. (?? (. bounds frame) (. bounds fitted)) center))
+    (lazy middle (call (. value to-world) spot))
   )
 )
 

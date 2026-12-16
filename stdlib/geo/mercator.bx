@@ -1,0 +1,211 @@
+(import ./coordinate)
+(import /math)
+(import /units/distance)
+(blank)
+(prop + web-mercator-radius _ (= 6378137meters))
+(prop + mercator-max-latitude Degrees (= 85.0511287798066))
+(prop + default-tile-size F64 (= 256))
+
+(type + MercatorPoint (is (tuple (: x F64) (: y F64)))
+  (fn-expr + coordinate Coordinate :get
+    (call unproject this)
+  )
+  (fn-expr + scaled MercatorPoint
+    (param factor F64)
+    (call MercatorPoint (* x factor) (* y factor))
+  )
+  (fn-expr + offset MercatorPoint
+    (param dx F64)
+    (param dy F64)
+    (call MercatorPoint (+ x dx) (+ y dy))
+  )
+  (fn-expr + distance-to F64
+    (param other MercatorPoint)
+    (call sqrt (+ (* dx dx) (* dy dy)))
+    (where
+      (lazy dx (- (. other x) x))
+      (lazy dy (- (. other y) y))
+    )
+  )
+)
+
+(type + MercatorBox (is (tuple (: left F64) (: top F64) (: right F64) (: bottom F64)))
+  (fn-expr + empty MercatorBox :static
+    (call MercatorBox 1.0e300 1.0e300 -1.0e300 -1.0e300)
+  )
+  (fn-expr + around MercatorBox :static
+    (param point MercatorPoint)
+    (call MercatorBox (. point x) (. point y) (. point x) (. point y))
+  )
+  (fn-expr + of-bounds MercatorBox :static
+    (param bounds GeoBounds)
+    (call MercatorBox (. north-west x) (. north-west y) (. south-east x) (. south-east y))
+    (where
+      (lazy north-west (call project (. bounds north-west)))
+      (lazy south-east (call project (. bounds south-east)))
+    )
+  )
+  (fn-expr + is-empty Bool :get
+    (or (> left right) (> top bottom))
+  )
+  (fn-expr + width F64 :get
+    (- right left)
+  )
+  (fn-expr + height F64 :get
+    (- bottom top)
+  )
+  (fn-expr + center MercatorPoint :get
+    (call MercatorPoint (/ (+ left right) 2) (/ (+ top bottom) 2))
+  )
+  (fn-expr + bounds GeoBounds :get
+    (call GeoBounds (. south-west lat) (. south-west lng) (. north-east lat) (. north-east lng))
+    (where
+      (lazy south-west (call unproject (call MercatorPoint left bottom)))
+      (lazy north-east (call unproject (call MercatorPoint right top)))
+    )
+  )
+  (fn-expr + including MercatorBox
+    (param point MercatorPoint)
+    (call MercatorBox (call min left (. point x)) (call min top (. point y)) (call max right (. point x)) (call max bottom (. point y)))
+  )
+  (fn-expr + union MercatorBox
+    (param other MercatorBox)
+    (call MercatorBox (call min left (. other left)) (call min top (. other top)) (call max right (. other right)) (call max bottom (. other bottom)))
+  )
+  (fn-expr + inflated MercatorBox
+    (param amount F64)
+    (call MercatorBox (- left amount) (- top amount) (+ right amount) (+ bottom amount))
+  )
+  (fn-expr + shifted MercatorBox
+    (param dx F64)
+    (call MercatorBox (+ left dx) top (+ right dx) bottom)
+  )
+  (fn-expr + intersects Bool
+    (param other MercatorBox)
+    (and (<= (. other left) right) (>= (. other right) left) (<= (. other top) bottom) (>= (. other bottom) top))
+  )
+  (fn-expr + contains Bool
+    (param point MercatorPoint)
+    (and (>= (. point x) left) (<= (. point x) right) (>= (. point y) top) (<= (. point y) bottom))
+  )
+)
+
+(type + TileScheme (is Union)
+  (variant xyz)
+  (variant tms)
+)
+
+(type + TileId (is (tuple (: z Int) (: x Int) (: y Int)))
+  (fn-expr + span Int :get
+    (/lshift/ 1 z)
+  )
+  (fn-expr + is-valid Bool :get
+    (and (>= z 0) (>= x 0) (>= y 0) (< x span) (< y span))
+  )
+  (fn-expr + wrapped TileId :get
+    (call TileId z (- x (* span (call floor-div x span))) y)
+  )
+  (fn-expr + parent (? TileId) :get
+    (only-if (call TileId (- z 1) (call floor-div x 2) (call floor-div y 2)) (if (> z 0)))
+  )
+  (fn-expr + ancestor TileId
+    (param levels Int)
+    (call TileId (- z up) (call floor-div x (/lshift/ 1 up)) (call floor-div y (/lshift/ 1 up)))
+    (where
+      (lazy up (call clamp levels 0 z))
+    )
+  )
+  (fn-expr + children (list TileId) :get
+    (list (call TileId (+ z 1) (* x 2) (* y 2)) (call TileId (+ z 1) (+ (* x 2) 1) (* y 2)) (call TileId (+ z 1) (* x 2) (+ (* y 2) 1)) (call TileId (+ z 1) (+ (* x 2) 1) (+ (* y 2) 1)))
+  )
+  (fn-expr + flipped TileId :get
+    (call TileId z x (- span 1 y))
+  )
+  (fn-expr + in-scheme TileId
+    (param scheme TileScheme)
+    (if-expr (== scheme (. TileScheme tms)) flipped this)
+  )
+  (fn-expr + north-west MercatorPoint :get
+    (call MercatorPoint (/ (as x F64) (as span F64)) (/ (as y F64) (as span F64)))
+  )
+  (fn-expr + box MercatorBox :get
+    (call MercatorBox (/ (as x F64) size) (/ (as y F64) size) (/ (as (+ x 1) F64) size) (/ (as (+ y 1) F64) size))
+    (where
+      (lazy size (as span F64))
+    )
+  )
+  (fn-expr + bounds GeoBounds :get
+    (. box bounds)
+  )
+  (fn-expr + key String :get
+    (str z "/" x "/" y)
+  )
+  (fn-to-expr + String
+    key
+  )
+)
+
+(fn-expr + project MercatorPoint
+  (param coordinate Coordinate)
+  (call MercatorPoint (/ (+ (as (. coordinate lng) F64) 180) 360) (- 0.5 (/ (call log (call tan (as (+ (/ π 4) (/ (as lat Radians) 2)) Radians))) (* 2 (as π F64)))))
+  (where
+    (lazy lat (call clamp (. coordinate lat) (- mercator-max-latitude) mercator-max-latitude))
+  )
+)
+
+(fn-expr + unproject Coordinate
+  (param point MercatorPoint)
+  (call Coordinate (as (- (* 2 (as (call atan (call exp (* (as π F64) (- 1 (* 2 (. point y)))))) F64)) (/ (as π F64) 2)) Radians) (- (* (. point x) 360) 180))
+)
+
+(fn-expr + world-size F64
+  (param zoom F64)
+  (param tile-size F64 (= default-tile-size))
+  (* tile-size (%% 2.0 zoom))
+)
+
+(fn-expr + meters-per-pixel Meters
+  (param lat Degrees)
+  (param zoom F64)
+  (param tile-size F64 (= default-tile-size))
+  (/ (* (call cos lat) 2 (as π F64) web-mercator-radius) (call world-size zoom tile-size))
+)
+
+(fn-expr + meters-per-unit Meters
+  (param lat Degrees)
+  (* (call cos lat) 2 (as π F64) web-mercator-radius)
+)
+
+(fn-expr + zoom-for-meters-per-pixel F64
+  (param lat Degrees)
+  (param meters Meters)
+  (param tile-size F64 (= default-tile-size))
+  (call log2 (/ (as (call meters-per-unit lat) F64) (* tile-size (as meters F64))))
+)
+
+(fn-expr + tile-at TileId
+  (param coordinate Coordinate)
+  (param z Int)
+  (call TileId z (call clamp (as (call floor (* (. point x) size)) Int) 0 (- span 1)) (call clamp (as (call floor (* (. point y) size)) Int) 0 (- span 1)))
+  (where
+    (lazy point (call project coordinate))
+    (lazy span (/lshift/ 1 z))
+    (lazy size (as span F64))
+  )
+)
+
+(fn-expr + log2 F64
+  (param value F64)
+  (/ (call log value) 0.6931471805599453)
+)
+
+(fn-expr + floor-div Int
+  (param value Int)
+  (param divisor Int)
+  (case? (>= value 0)
+    (/ value divisor)
+  )
+  (default
+    (/ (+ (- value divisor) 1) divisor)
+  )
+)

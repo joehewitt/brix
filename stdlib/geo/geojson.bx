@@ -1,0 +1,267 @@
+(import ./coordinate)
+(import /data/json)
+(blank)
+
+(type + GeoGeometry (is Union)
+  (variant point Coordinate)
+  (variant multi-point (list Coordinate))
+  (variant line-string (list Coordinate))
+  (variant multi-line-string (list (list Coordinate)))
+  (variant polygon (list (list Coordinate)))
+  (variant multi-polygon (list (list (list Coordinate))))
+  (fn-do + parts (list (list Coordinate)) :get
+    (match this
+      (case (call .point spot)
+        (return (list (list spot)))
+      )
+      (case (call .multi-point spots)
+        (return (call (of List (list Coordinate)) (in (list each) spots)))
+      )
+      (case (call .line-string line)
+        (return (list line))
+      )
+      (case (call .multi-line-string lines)
+        (return lines)
+      )
+      (case (call .polygon rings)
+        (return rings)
+      )
+      (case (call .multi-polygon polygons)
+        (let found (call (of List (list Coordinate))))
+        (for (in rings polygons)
+          (++= found rings)
+        )
+        (return found)
+      )
+    )
+  )
+  (fn-do + bounds GeoBounds :get
+    (let found (call (. GeoBounds empty)))
+    (for (in part parts)
+      (for (in spot part)
+        (= found (call (. found including) spot))
+      )
+    )
+    (return found)
+  )
+  (fn-expr + type-name String :get
+    (match this
+      (case .point
+        "Point"
+      )
+      (case .multi-point
+        "MultiPoint"
+      )
+      (case .line-string
+        "LineString"
+      )
+      (case .multi-line-string
+        "MultiLineString"
+      )
+      (case .polygon
+        "Polygon"
+      )
+      (default
+        "MultiPolygon"
+      )
+    )
+  )
+  (fn-expr + json JSON :get
+    (as (call (of Map String JSON) (list (tuple "type" (as type-name JSON)) (tuple "coordinates" coordinates))) JSON)
+    (where
+      (lazy coordinates JSON
+        (match this
+          (case (call .point spot)
+            (call geojson-position spot)
+          )
+          (case (call .multi-point spots)
+            (call geojson-positions spots)
+          )
+          (case (call .line-string line)
+            (call geojson-positions line)
+          )
+          (case (call .multi-line-string lines)
+            (call geojson-rings lines)
+          )
+          (case (call .polygon rings)
+            (call geojson-rings rings)
+          )
+          (case (call .multi-polygon polygons)
+            (as (call (of List JSON) (in (call geojson-rings each) polygons)) JSON)
+          )
+        )
+      )
+    )
+  )
+)
+
+(type + GeoFeature (is Tuple)
+  (prop + id (? String) (= null))
+  (prop + geometry (? GeoGeometry) (= null))
+  (prop + properties (map String JSON) (= (call (of Map String JSON))))
+  (fn-expr + property (? JSON)
+    (param name String)
+    ([] properties name)
+  )
+  (fn-expr + text (? String)
+    (param name String)
+    (call json-string ([] properties name))
+  )
+  (fn-expr + number (? Float)
+    (param name String)
+    (call json-number ([] properties name))
+  )
+  (fn-expr + json JSON :get
+    (as (call (of Map String JSON) fields) JSON)
+    (where
+      (lazy fields (list (tuple String JSON))
+        (block
+          (item (tuple "type" (as "Feature" JSON)))
+          (item? (only-if (tuple "id" (as (?? id "") JSON)) (if id)))
+          (item (tuple "geometry" (if-expr geometry (. geometry json) (as null JSON))))
+          (item (tuple "properties" (as properties JSON)))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + read-geojson (list GeoFeature) (?! Error)
+  (param document JSON)
+  (let fields (call json-object document))
+  (throw (call Error "GeoJSON must be an object") (if (not fields)))
+  (blank)
+  (let kind (?? (call json-string ([] fields "type")) ""))
+  (if (== kind "FeatureCollection")
+    (let found (call (of List GeoFeature)))
+    (for (in feature (?? (call json-array ([] fields "features")) (call (of List JSON))))
+      (+= found (call read-geojson-feature feature))
+    )
+    (return found)
+  )
+  (if (== kind "Feature")
+    (return (list (call read-geojson-feature document)))
+  )
+  (return (list (call GeoFeature null (call read-geojson-geometry document))))
+)
+
+(fn-do + parse-geojson (list GeoFeature) (?! Error)
+  (param text String)
+  (return (call read-geojson (call parse-json text)))
+)
+
+(fn-do + read-geojson-feature GeoFeature (?! Error)
+  (param document JSON)
+  (let fields (call json-object document))
+  (throw (call Error "A GeoJSON feature must be an object") (if (not fields)))
+  (blank)
+  (let found fields)
+  (let raw-id ([] found "id"))
+  (let id (match? raw-id
+      (case (: text String)
+        text
+      )
+      (case (: whole Int)
+        (str whole)
+      )
+      (case (: real Float)
+        (str real)
+      )
+    )
+  )
+  (let shape ([] found "geometry"))
+  (let geometry (if-expr (and shape (!= (call json-object shape) null)) (call read-geojson-geometry shape) null))
+  (let properties (?? (call json-object ([] found "properties")) (call (of Map String JSON))))
+  (return (call GeoFeature id geometry properties))
+)
+
+(fn-do + read-geojson-geometry GeoGeometry (?! Error)
+  (param document JSON)
+  (let fields (call json-object document))
+  (throw (call Error "A GeoJSON geometry must be an object") (if (not fields)))
+  (blank)
+  (let kind (?? (call json-string ([] fields "type")) ""))
+  (let raw (?? ([] fields "coordinates") (as null JSON)))
+  (match kind
+    (case= "Point"
+      (return (call (. GeoGeometry point) (call geojson-read-position raw)))
+    )
+    (case= "MultiPoint"
+      (return (call (. GeoGeometry multi-point) (call geojson-read-positions raw)))
+    )
+    (case= "LineString"
+      (return (call (. GeoGeometry line-string) (call geojson-read-positions raw)))
+    )
+    (case= "MultiLineString"
+      (return (call (. GeoGeometry multi-line-string) (call geojson-read-rings raw)))
+    )
+    (case= "Polygon"
+      (return (call (. GeoGeometry polygon) (call geojson-read-rings raw)))
+    )
+    (case= "MultiPolygon"
+      (let polygons (call (of List (list (list Coordinate)))))
+      (for (in polygon (?? (call json-array raw) (call (of List JSON))))
+        (+= polygons (call geojson-read-rings polygon))
+      )
+      (return (call (. GeoGeometry multi-polygon) polygons))
+    )
+    (default
+      (throw (call Error (str "Unsupported GeoJSON geometry " kind)))
+    )
+  )
+)
+
+(fn-expr + geojson-of JSON
+  (param features (list GeoFeature))
+  (as (call (of Map String JSON) (list (tuple "type" (as "FeatureCollection" JSON)) (tuple "features" (as (call (of List JSON) (in (. each json) features)) JSON)))) JSON)
+)
+
+(fn-do + geojson-text String
+  (param features (list GeoFeature))
+  (return (call to-json (call geojson-of features)))
+)
+
+(fn-expr + geojson-position JSON
+  (param spot Coordinate)
+  (as (list (as (as (. spot lng) F64) JSON) (as (as (. spot lat) F64) JSON)) JSON)
+)
+
+(fn-expr + geojson-positions JSON
+  (param spots (list Coordinate))
+  (as (call (of List JSON) (in (call geojson-position each) spots)) JSON)
+)
+
+(fn-expr + geojson-rings JSON
+  (param rings (list (list Coordinate)))
+  (as (call (of List JSON) (in (call geojson-positions each) rings)) JSON)
+)
+
+(fn-do _ geojson-read-position Coordinate (?! Error)
+  (param raw JSON)
+  (let pair (?? (call json-array raw) (call (of List JSON))))
+  (throw (call Error "A GeoJSON position needs two numbers") (if (< (. pair length) 2)))
+  (blank)
+  (let lng (call json-number ([] pair 0)))
+  (let lat (call json-number ([] pair 1)))
+  (throw (call Error "A GeoJSON position needs two numbers") (if (or (not lng) (not lat))))
+  (blank)
+  (return (call Coordinate lat lng))
+)
+
+(fn-do _ geojson-read-positions (list Coordinate) (?! Error)
+  (param raw JSON)
+  (let found (call (of List Coordinate)))
+  (for (in item (?? (call json-array raw) (call (of List JSON))))
+    (+= found (call geojson-read-position item))
+  )
+  (return found)
+)
+
+(fn-do _ geojson-read-rings (list (list Coordinate)) (?! Error)
+  (param raw JSON)
+  (let found (call (of List (list Coordinate))))
+  (for (in item (?? (call json-array raw) (call (of List JSON))))
+    (+= found (call geojson-read-positions item))
+  )
+  (return found)
+)

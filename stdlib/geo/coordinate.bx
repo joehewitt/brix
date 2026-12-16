@@ -1,0 +1,209 @@
+(import /math)
+(import /units/distance)
+(blank)
+(prop + earth-mean-radius _ (= 6371008.8meters))
+
+(type + Coordinate (is (tuple (: lat Degrees) (: lng Degrees)))
+  (fn-expr + wrapped Coordinate :get
+    (call Coordinate lat (call wrap-longitude lng))
+  )
+  (fn-expr + is-valid Bool :get
+    (and (call is-finite (as lat F64)) (call is-finite (as lng F64)) (<= (call abs (as lat F64)) 90))
+  )
+  (fn-expr + distance-to Meters
+    (param other Coordinate)
+    (* earth-mean-radius 2 (as (call asin (call sqrt (call min 1.0 (+ north (* (call cos lat) (call cos (. other lat)) east))))) F64))
+    (where
+      (lazy north (%% (call sin (/ (- (. other lat) lat) 2)) 2))
+      (lazy east (%% (call sin (/ (- (. other lng) lng) 2)) 2))
+    )
+  )
+  (fn-expr + bearing-to Degrees
+    (param other Coordinate)
+    (call wrap-bearing (as (call atan2 y x) Degrees))
+    (where
+      (lazy span (- (. other lng) lng))
+      (lazy y (* (call sin span) (call cos (. other lat))))
+      (lazy x (- (* (call cos lat) (call sin (. other lat))) (* (call sin lat) (call cos (. other lat)) (call cos span))))
+    )
+  )
+  (fn-expr + destination Coordinate
+    (param bearing Degrees)
+    (param distance Meters)
+    (call Coordinate (as reached Degrees) (call wrap-longitude (+ lng (as turned Degrees))))
+    (where
+      (lazy arc (as (/ (as distance F64) (as earth-mean-radius F64)) Radians))
+      (lazy reached (call asin (call clamp (+ (* (call sin lat) (call cos arc)) (* (call cos lat) (call sin arc) (call cos bearing))) -1.0 1.0)))
+      (lazy turned (call atan2 (* (call sin bearing) (call sin arc) (call cos lat)) (- (call cos arc) (* (call sin lat) (call sin reached)))))
+    )
+  )
+  (fn-expr + midpoint Coordinate
+    (param other Coordinate)
+    (call along other 0.5)
+  )
+  (fn-expr + along Coordinate
+    (param other Coordinate)
+    (param share F64)
+    (case? (< arc 0.000000000001)
+      this
+    )
+    (default
+      (call Coordinate (call atan2 z (call sqrt (+ (* x x) (* y y)))) (call atan2 y x))
+    )
+    (where
+      (lazy arc (/ (as (call distance-to other) F64) (as earth-mean-radius F64)))
+      (lazy span (call sin (as arc Radians)))
+      (lazy near (/ (call sin (as (* (- 1 share) arc) Radians)) span))
+      (lazy far (/ (call sin (as (* share arc) Radians)) span))
+      (lazy x (+ (* near (call cos lat) (call cos lng)) (* far (call cos (. other lat)) (call cos (. other lng)))))
+      (lazy y (+ (* near (call cos lat) (call sin lng)) (* far (call cos (. other lat)) (call sin (. other lng)))))
+      (lazy z (+ (* near (call sin lat)) (* far (call sin (. other lat)))))
+    )
+  )
+  (fn-to-expr + String
+    (str (call geo-fixed (as lat F64) 6) ", " (call geo-fixed (as lng F64) 6))
+  )
+)
+
+(type + GeoBounds (is Tuple)
+  (prop + south Degrees)
+  (prop + west Degrees)
+  (prop + north Degrees)
+  (prop + east Degrees)
+  (fn-expr + empty GeoBounds :static
+    (call GeoBounds 90 180 -90 -180)
+  )
+  (fn-expr + world GeoBounds :static
+    (call GeoBounds -90 -180 90 180)
+  )
+  (fn-expr + around GeoBounds :static
+    (param coordinate Coordinate)
+    (call GeoBounds (. coordinate lat) (. coordinate lng) (. coordinate lat) (. coordinate lng))
+  )
+  (fn-do + covering GeoBounds :static
+    (param coordinates (list Coordinate))
+    (let found (call (. GeoBounds empty)))
+    (for (in coordinate coordinates)
+      (= found (call (. found including) coordinate))
+    )
+    (return found)
+  )
+  (fn-expr + is-empty Bool :get
+    (or (> south north) (> west east))
+  )
+  (fn-expr + center Coordinate :get
+    (call Coordinate (/ (+ south north) 2) (/ (+ west east) 2))
+  )
+  (fn-expr + south-west Coordinate :get
+    (call Coordinate south west)
+  )
+  (fn-expr + north-east Coordinate :get
+    (call Coordinate north east)
+  )
+  (fn-expr + north-west Coordinate :get
+    (call Coordinate north west)
+  )
+  (fn-expr + south-east Coordinate :get
+    (call Coordinate south east)
+  )
+  (fn-expr + lat-span Degrees :get
+    (- north south)
+  )
+  (fn-expr + lng-span Degrees :get
+    (- east west)
+  )
+  (fn-expr + contains Bool
+    (param coordinate Coordinate)
+    (and (>= (. coordinate lat) south) (<= (. coordinate lat) north) (>= (. coordinate lng) west) (<= (. coordinate lng) east))
+  )
+  (fn-expr + encloses Bool
+    (param other GeoBounds)
+    (and (not (. other is-empty)) (>= (. other south) south) (<= (. other north) north) (>= (. other west) west) (<= (. other east) east))
+  )
+  (fn-expr + intersects Bool
+    (param other GeoBounds)
+    (and (not is-empty) (not (. other is-empty)) (<= (. other south) north) (>= (. other north) south) (<= (. other west) east) (>= (. other east) west))
+  )
+  (fn-expr + intersection GeoBounds
+    (param other GeoBounds)
+    (call GeoBounds (call max south (. other south)) (call max west (. other west)) (call min north (. other north)) (call min east (. other east)))
+  )
+  (fn-expr + union GeoBounds
+    (param other GeoBounds)
+    (case? (. other is-empty)
+      this
+    )
+    (case? is-empty
+      other
+    )
+    (default
+      (call GeoBounds (call min south (. other south)) (call min west (. other west)) (call max north (. other north)) (call max east (. other east)))
+    )
+  )
+  (fn-expr + including GeoBounds
+    (param coordinate Coordinate)
+    (call union (call (. GeoBounds around) coordinate))
+  )
+  (fn-expr + padded GeoBounds
+    (param ratio F64)
+    (call GeoBounds (- south lat-pad) (- west lng-pad) (+ north lat-pad) (+ east lng-pad))
+    (where
+      (lazy lat-pad (* lat-span ratio))
+      (lazy lng-pad (* lng-span ratio))
+    )
+  )
+  (fn-expr + expanded GeoBounds
+    (param distance Meters)
+    (call GeoBounds (- south lat-pad) (- west lng-pad) (+ north lat-pad) (+ east lng-pad))
+    (where
+      (lazy lat-pad (as (as (/ (as distance F64) (as earth-mean-radius F64)) Radians) Degrees))
+      (lazy widest (call max (call abs (as south F64)) (call abs (as north F64))))
+      (lazy shrink (call max 0.000001 (call cos (as widest Degrees))))
+      (lazy lng-pad (/ lat-pad shrink))
+    )
+  )
+  (fn-to-expr + String
+    (str "[" (call geo-fixed (as south F64) 6) ", " (call geo-fixed (as west F64) 6) " → " (call geo-fixed (as north F64) 6) ", " (call geo-fixed (as east F64) 6) "]")
+  )
+)
+
+(fn-expr + wrap-longitude Degrees
+  (param lng Degrees)
+  (case? (and (>= lng -180) (< lng 180))
+    lng
+  )
+  (default
+    (- (call euclid-mod (+ (as lng F64) 180) 360) 180)
+  )
+)
+
+(fn-expr + wrap-bearing Degrees
+  (param bearing Degrees)
+  (case? (and (>= bearing 0) (< bearing 360))
+    bearing
+  )
+  (default
+    (call euclid-mod (as bearing F64) 360)
+  )
+)
+
+(fn-expr + bearing-difference Degrees
+  (param from Degrees)
+  (param to Degrees)
+  (- (call euclid-mod (+ (- (as to F64) (as from F64)) 180) 360) 180)
+)
+
+(fn-expr + euclid-mod F64
+  (param value F64)
+  (param modulus F64)
+  (- value (* modulus (call floor (/ value modulus))))
+)
+
+(fn-expr + geo-fixed String
+  (param value F64)
+  (param places Int)
+  (str (/ (call round (* value scale)) scale))
+  (where
+    (lazy scale (%% 10.0 places))
+  )
+)

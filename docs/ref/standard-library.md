@@ -126,6 +126,16 @@ to `miles`. `/units/temperature`, imported on its own, declares the temperatures
 `/graphics/primitives` and durations in `/time/duration`. Units explains how unit families are
 declared, converted and combined.
 
+### geo
+
+`/geo` works with places on the Earth. `Coordinate` is a latitude and longitude in degrees, with
+great-circle distance, bearing, destination and interpolation, and `GeoBounds` is a box of them
+that can contain, intersect, join and pad others. Web Mercator projects coordinates to the unit
+square as `MercatorPoint` and names map tiles as `TileId`, in the XYZ or TMS scheme, and
+`tiles-covering` lists the tiles a turned view shows, nearest the center first. `LocalFrame` turns
+coordinates into meters east and north of an origin and back. `read-geojson` and `geojson-of` read
+and write GeoJSON points, lines, polygons, features and feature collections.
+
 ### data
 
 Data formats. `/data` itself declares only the interfaces of readable and writable data; each
@@ -317,7 +327,10 @@ Other modules are imported by path: `/gui/desktop` (the trash and opening URLs),
 `/gui/web-view`, `/gui/terminal-view`, `/gui/workbench`, `/gui/preview` (rendering components to
 images with their layout), `/gui/preview-view` (running those previews live in another app), and
 views of UIs that another process renders. `/gui/markdown`, `/gui/code-editor`, `/gui/file-browsing`
-and `/gui/chat` each gather a larger component. Icons from the Lucide set are each a module of their
+and `/gui/chat` each gather a larger component. `/gui/map` gathers an interactive map: `MapView`
+pans, zooms and turns a `MapCamera` over layers of map tiles, raster overlays, vector features and
+markers, hit-tests them top down, and shows a scale bar, a compass and attribution; `SelectTool` and
+`MeasureTool` handle pointer gestures on it. Icons from the Lucide set are each a module of their
 own, such as `/gui/icons/lucide/star`, and so are the icons of AI providers, such as
 `/gui/icons/ai/claude`.
 
