@@ -18,6 +18,8 @@
   (call exp (/ (* (call log 2.0) interval) 12))
 )
 
+(type + SoundSample (is (tuple (: mono ([] F32)) (: rate Hertz))))
+
 (type + SoundWave (is Union)
   (variant sine)
   (variant triangle)
@@ -26,6 +28,7 @@
   (variant white)
   (variant pink)
   (variant brown)
+  (variant sample ([] F32))
 )
 
 (type + SoundFilter (is Union)
@@ -95,6 +98,15 @@
   (blank)
   (rule brown-noise
     (= wave (. SoundWave brown))
+  )
+  (blank)
+  (rule recording
+    (param audio SoundSample)
+    (= wave (call (. SoundWave sample) (. audio mono)))
+    (= pitch (. audio rate))
+    (= attack 0s)
+    (= hold (as (/ (. audio mono length) (. audio rate)) Seconds))
+    (= decay 0s)
   )
   (blank)
   (rule low-pass
