@@ -5,6 +5,7 @@
 // Standalone event-runtime harnesses can link without the GC allocator object.
 extern "C" unsigned char __attribute__((weak)) brixInterruptRequestedFlags = 0;
 extern "C" uint64_t __attribute__((weak)) brixGCPublicControlWord = 0;
+extern "C" alignas(64) uint8_t __attribute__((weak)) brixCollectionObserverBuckets[4096] = {};
 
 extern "C" void __attribute__((weak))
 brixGCSetActiveThreadCache(BrixGCThreadCache*) {

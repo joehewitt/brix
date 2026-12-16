@@ -4496,8 +4496,13 @@ brixGCEventsSidePayloadLane(void) {
 
 static void
 deactivateCollectionObserver(char* context) {
-    if (!BrixCollectionObserverFilter::release(
-            *reinterpret_cast<std::atomic<uintptr_t>*>(context))) {
+    uintptr_t base = reinterpret_cast<uintptr_t>(brixCollectionObserverBuckets);
+    uintptr_t address = reinterpret_cast<uintptr_t>(context);
+    if (address < base || address >= base + BrixCollectionObserverFilter::kSlotCount) {
+        abortGC("GC collection observer filter underflow");
+    }
+    size_t index = static_cast<size_t>(address - base);
+    if (!gCollectionObserverFilter.release(index, brixCollectionObserverBuckets)) {
         abortGC("GC collection observer filter underflow");
     }
     size_t count = gCollectionObserverActiveCount.load(std::memory_order_relaxed);
@@ -4521,17 +4526,20 @@ reclaimCollectionObserver(void* context) {
 
 extern "C" size_t
 brixCollectionObserverActivate(char* owner) {
-    std::atomic<uintptr_t>& slot = gCollectionObserverFilter.slot(owner);
-    if (!BrixCollectionObserverFilter::retain(slot, owner)) {
+    if (!owner) {
+        return 0;
+    }
+    size_t index = 0;
+    if (!gCollectionObserverFilter.retain(owner, brixCollectionObserverBuckets, &index)) {
         abortGC("GC collection observer filter overflow");
     }
     size_t cleanup = registerCleanup(
         owner,
-        reinterpret_cast<char*>(&slot),
+        reinterpret_cast<char*>(&brixCollectionObserverBuckets[index]),
         reclaimCollectionObserver,
         false);
     if (!cleanup) {
-        BrixCollectionObserverFilter::release(slot);
+        gCollectionObserverFilter.release(index, brixCollectionObserverBuckets);
         return 0;
     }
     gCollectionObserverActiveCount.fetch_add(1, std::memory_order_relaxed);
@@ -4550,7 +4558,7 @@ brixCollectionObserverDeactivate(size_t cleanup) {
 
 extern "C" bool
 brixCollectionMayBeObserved(char* collection) {
-    return gCollectionObserverFilter.mayBeObserved(collection);
+    return BrixCollectionObserverFilter::mayBeObserved(collection, brixCollectionObserverBuckets);
 }
 
 extern "C" size_t

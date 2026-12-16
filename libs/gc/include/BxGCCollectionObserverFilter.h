@@ -2,68 +2,62 @@
 #define BX_GC_COLLECTION_OBSERVER_FILTER_H
 
 #include <array>
-#include <atomic>
+#include <mutex>
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+extern uint8_t brixCollectionObserverBuckets[4096];
+
+#ifdef __cplusplus
+}
+#endif
+
 class BrixCollectionObserverFilter {
 public:
-    std::atomic<uintptr_t>& slot(char* collection) {
-        uint64_t key = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(collection)) *
-            0x9e3779b97f4a7c15ull;
-        return slots[key >> (64 - kSlotBits)];
-    }
+    static constexpr size_t kSlotBits = 12;
+    static constexpr size_t kSlotCount = size_t {1} << kSlotBits;
+    static constexpr size_t kSlotMask = kSlotCount - 1;
 
-    bool mayBeObserved(char* collection) {
-        uintptr_t entry = slot(collection).load(std::memory_order_relaxed);
-        return ((entry == reinterpret_cast<uintptr_t>(collection)) | (entry & 1)) != 0;
-    }
-
-    static bool retain(std::atomic<uintptr_t>& slot, char* collection) {
+    static size_t bucketIndex(char* collection) {
         uintptr_t key = reinterpret_cast<uintptr_t>(collection);
-        uintptr_t entry = slot.load(std::memory_order_relaxed);
-        while (true) {
-            uintptr_t count = sharers(entry);
-            if (count == UINTPTR_MAX >> 1) {
-                return false;
-            }
-            uintptr_t next = !count && key && !(key & 1) ? key : ((count + 1) << 1) | 1;
-            if (slot.compare_exchange_weak(
-                    entry,
-                    next,
-                    std::memory_order_relaxed,
-                    std::memory_order_relaxed)) {
-                return true;
-            }
-        }
+        return static_cast<size_t>(((key ^ (key >> kSlotBits)) >> 4) & kSlotMask);
     }
 
-    static bool release(std::atomic<uintptr_t>& slot) {
-        uintptr_t entry = slot.load(std::memory_order_relaxed);
-        while (true) {
-            uintptr_t count = sharers(entry);
-            if (!count) {
-                return false;
-            }
-            uintptr_t next = count == 1 ? 0 : ((count - 1) << 1) | 1;
-            if (slot.compare_exchange_weak(
-                    entry,
-                    next,
-                    std::memory_order_relaxed,
-                    std::memory_order_relaxed)) {
-                return true;
-            }
+    bool retain(char* collection, uint8_t* buckets, size_t* outIndex) {
+        size_t index = bucketIndex(collection);
+        std::lock_guard<std::mutex> lock(mutex);
+        if (counts[index] == UINT32_MAX) {
+            return false;
         }
+        if (counts[index]++ == 0) {
+            __atomic_store_n(&buckets[index], static_cast<uint8_t>(1), __ATOMIC_RELEASE);
+        }
+        *outIndex = index;
+        return true;
+    }
+
+    bool release(size_t index, uint8_t* buckets) {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (index >= kSlotCount || counts[index] == 0) {
+            return false;
+        }
+        if (--counts[index] == 0) {
+            __atomic_store_n(&buckets[index], static_cast<uint8_t>(0), __ATOMIC_RELEASE);
+        }
+        return true;
+    }
+
+    static bool mayBeObserved(char* collection, const uint8_t* buckets) {
+        return __atomic_load_n(&buckets[bucketIndex(collection)], __ATOMIC_RELAXED) != 0;
     }
 
 private:
-    static constexpr size_t kSlotBits = 12;
-
-    static uintptr_t sharers(uintptr_t entry) {
-        return entry & 1 ? entry >> 1 : entry != 0;
-    }
-
-    std::array<std::atomic<uintptr_t>, size_t {1} << kSlotBits> slots {};
+    std::mutex mutex;
+    std::array<uint32_t, kSlotCount> counts {};
 };
 
 #endif

@@ -45,6 +45,7 @@ extern "C" thread_local BrixGCAllocationBuffer* brixGCActiveAllocationBuffer = n
 static thread_local BrixGCThreadCache gcFallbackThreadCache = {};
 extern "C" thread_local BrixGCThreadCache* brixGCActiveThreadCache = &gcFallbackThreadCache;
 extern "C" uint64_t brixGCPublicControlWord = 0;
+extern "C" alignas(64) uint8_t brixCollectionObserverBuckets[4096] = {};
 
 #include "BxGC/BxGC.h"
 #include "BxGC/BxGCCollectionObserverFilter.h"
@@ -97,6 +98,9 @@ extern "C" void brixGCDebugUnstoppableFastAllocationRejected(void) {}
 extern "C" unsigned char brixInterruptRequestedFlags = 0;
 static_assert(sizeof(brixInterruptRequestedFlags) == 1, "interrupt flags must be one byte");
 static_assert(sizeof(brixGCPublicControlWord) == sizeof(uint64_t), "GC control word drifted");
+static_assert(
+    sizeof(brixCollectionObserverBuckets) == BrixCollectionObserverFilter::kSlotCount,
+    "collection observer bucket table size drifted");
 static_assert(
     offsetof(BrixGCAllocationBuffer, cursor) == BrixGCAllocationBufferCursorOffset,
     "GC allocation buffer cursor offset drifted");
@@ -6922,7 +6926,7 @@ static std::atomic<size_t> noGCAllocatedObjects {0};
 static std::atomic<size_t> noGCAllocatedBytes {0};
 static std::atomic<size_t> noGCCollectionObserverCount {0};
 static BrixCollectionObserverFilter noGCCollectionObserverFilter;
-static std::unordered_map<size_t, std::atomic<uintptr_t>*> noGCCollectionObserverSlots;
+static std::unordered_map<size_t, size_t> noGCCollectionObserverSlots;
 static std::mutex noGCObjectSidePayloadMutex;
 using BrixNoGCObjectSidePayloads = std::array<char*, BrixObjectSidePayloadLaneCount>;
 static std::unordered_map<char*, BrixNoGCObjectSidePayloads> noGCObjectSidePayloads;
@@ -7620,15 +7624,15 @@ brixCollectionObserverActivate(char* owner) {
     if (!owner) {
         return 0;
     }
-    std::atomic<uintptr_t>& slot = noGCCollectionObserverFilter.slot(owner);
-    if (!BrixCollectionObserverFilter::retain(slot, owner)) {
+    size_t index = 0;
+    if (!noGCCollectionObserverFilter.retain(owner, brixCollectionObserverBuckets, &index)) {
         std::abort();
     }
     size_t cleanup = noGCNextCleanupHandle.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lock(noGCCleanupMutex);
         noGCCleanupHandles.insert(cleanup);
-        noGCCollectionObserverSlots[cleanup] = &slot;
+        noGCCollectionObserverSlots[cleanup] = index;
     }
     noGCCollectionObserverCount.fetch_add(1, std::memory_order_relaxed);
     return cleanup;
@@ -7636,20 +7640,20 @@ brixCollectionObserverActivate(char* owner) {
 
 extern "C" bool
 brixCollectionObserverDeactivate(size_t cleanup) {
-    std::atomic<uintptr_t>* slot = nullptr;
+    size_t index = 0;
     {
         std::lock_guard<std::mutex> lock(noGCCleanupMutex);
         auto found = noGCCollectionObserverSlots.find(cleanup);
         if (found == noGCCollectionObserverSlots.end()) {
             return false;
         }
-        slot = found->second;
+        index = found->second;
         noGCCollectionObserverSlots.erase(found);
     }
     if (!brixGCCancelCleanup(cleanup)) {
         return false;
     }
-    if (!BrixCollectionObserverFilter::release(*slot)) {
+    if (!noGCCollectionObserverFilter.release(index, brixCollectionObserverBuckets)) {
         std::abort();
     }
     size_t count = noGCCollectionObserverCount.load(std::memory_order_relaxed);
@@ -7664,7 +7668,7 @@ brixCollectionObserverDeactivate(size_t cleanup) {
 
 extern "C" bool
 brixCollectionMayBeObserved(char* collection) {
-    return noGCCollectionObserverFilter.mayBeObserved(collection);
+    return BrixCollectionObserverFilter::mayBeObserved(collection, brixCollectionObserverBuckets);
 }
 
 extern "C" size_t

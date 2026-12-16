@@ -121,7 +121,9 @@
     (= ([] items index) item)
     (blank)
     (do @feature-collection-observers
-      (call notify-collection-set this index)
+      (if (call collection-may-be-observed this)
+        (call notify-collection-observers (as this Pointer) (. CollectionMutationKind set) index 0 0 1)
+      )
     )
   )
   (fn-do + replace _
@@ -219,8 +221,8 @@
     (call vacate-raw 0 old-size)
     (blank)
     (do @feature-collection-observers
-      (if old-size
-        (call notify-collection-remove this 0 old-size)
+      (if (and old-size (call collection-may-be-observed this))
+        (call notify-collection-observers (as this Pointer) (. CollectionMutationKind remove) 0 0 0 old-size)
       )
     )
   )
@@ -262,7 +264,9 @@
     (call append-raw item)
     (blank)
     (do @feature-collection-observers
-      (call notify-collection-append this (- size 1))
+      (if (call collection-may-be-observed this)
+        (call notify-collection-observers (as this Pointer) (. CollectionMutationKind append) (- size 1) 0 0 1)
+      )
     )
   )
   (fn-do + (infix this ++= (param items (stream Item))) _
@@ -272,8 +276,8 @@
     )
     (blank)
     (do @feature-collection-observers
-      (if (> size old-size)
-        (call notify-collection-append this old-size (- size old-size))
+      (if (and (> size old-size) (call collection-may-be-observed this))
+        (call notify-collection-observers (as this Pointer) (. CollectionMutationKind append) old-size 0 0 (- size old-size))
       )
     )
   )
@@ -390,7 +394,9 @@
     (call append-raw item)
     (blank)
     (do @feature-collection-observers
-      (call notify-collection-append this (- size 1))
+      (if (call collection-may-be-observed this)
+        (call notify-collection-observers (as this Pointer) (. CollectionMutationKind append) (- size 1) 0 0 1)
+      )
     )
   )
   (fn-do + insert _
@@ -438,7 +444,9 @@
     (call vacate-raw size 1)
     (blank)
     (do @feature-collection-observers
-      (call notify-collection-remove this size)
+      (if (call collection-may-be-observed this)
+        (call notify-collection-observers (as this Pointer) (. CollectionMutationKind remove) size 0 0 1)
+      )
     )
     (return item)
   )
