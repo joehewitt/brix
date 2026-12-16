@@ -773,3 +773,49 @@ true
 ```output
 -1
 ```
+
+### Recursive function whose body foresees anonymous case payloads on trial through a closure argument
+
+```brix
+(main
+  (print (call count 3))
+)
+
+(fn-do + invoke Int
+  (param action _)
+  (param n Int)
+  (return (if-expr (> n 0) (+ (call action) (call count (- n 1))) 0))
+)
+
+(fn-do + count Int
+  (param n Int)
+  (if (<= n 0)
+    (return 0)
+  )
+  (let u
+    (match true
+      (case? true
+        (let step (call invoke (=> () 1) n))
+        (call ..ok step)
+      )
+      (default
+        ..none
+      )
+    )
+  )
+  (return
+    (match u
+      (case (call .ok value)
+        value
+      )
+      (case .none
+        0
+      )
+    )
+  )
+)
+```
+
+```output
+3
+```

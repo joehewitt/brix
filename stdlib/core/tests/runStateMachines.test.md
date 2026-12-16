@@ -7315,3 +7315,89 @@ Exception: A "whenever" trigger fires as what it reads with "#" changes, and thi
             (then idle (trigger whenever feed))
                        ^^^^^^^^^^^^^^^^^^^^^^^
 ```
+
+### A trigger helper with a declared return type may read the machine whose transitions call it.
+
+```brix
+(main
+  (let initial (call watch null))
+  (let actor (call Actor))
+  (print (is (. actor body) .idle))
+  (<- initial 0)
+  (<- (. actor ticks) 1)
+  (do-new
+    (print (is (. actor body) .busy))
+  )
+)
+
+(fn-do + watch (of AsyncChannel Int)
+  (param actor (? Actor))
+  (if actor
+    (if (is (. actor body) .idle)
+      (return (. actor ticks))
+    )
+    (return (. actor ticks))
+  )
+  (return (call (of AsyncChannel Int)))
+)
+
+(type + Actor
+  (prop + ticks (of AsyncChannel Int))
+  (prop + body _
+    (machine
+      (state idle
+        (then (call busy 1) (trigger on (call watch this)))
+      )
+      (state (call busy n))
+    )
+  )
+)
+```
+
+```output
+true
+true
+```
+
+### A transition trigger may pass a converting lambda or function value while payloads are inferred on trial.
+
+```brix
+(main
+  (let actor (call Actor))
+  (print (is (. actor body) .idle))
+  (<- (. actor ticks) 1)
+  (do-new
+    (print (is (. actor body) .busy))
+  )
+)
+
+(type + Mapper1 (is (fn-type I32 (param x I32))))
+(type + Mapper2 (is (fn-type Float (param x I32))))
+
+(fn-do + forward (of AsyncChannel Int)
+  (param source (of AsyncChannel Int))
+  (param a Mapper2)
+  (param b Mapper2)
+  (print (+ (call a 1) (call b 2)))
+  (return source)
+)
+
+(type + Actor
+  (prop + ticks (of AsyncChannel Int))
+  (prop + mapper Mapper1 (= (=> (x) x)))
+  (prop + body _
+    (machine
+      (state idle
+        (then (call busy 1) (trigger on (call forward ticks (=> (x) x) mapper)))
+      )
+      (state (call busy n))
+    )
+  )
+)
+```
+
+```output
+3
+true
+true
+```

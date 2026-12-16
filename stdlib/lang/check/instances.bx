@@ -1298,12 +1298,22 @@
     ; Notes the value a `do` function ends on without returning it.
     (= (. ([] signatures instance) unreturned) statement)
   )
+  (fn-do + is-trial Bool
+    (param instance InstanceId)
+    (let current instance)
+    (while (!= current no-instance)
+      (if (!= (. ([] rows current) probe) 0)
+        (return true)
+      )
+      (= current (. ([] rows current) enclosing))
+    )
+    (return false)
+  )
   (fn-do + mark-read-in-progress _
     (param instance InstanceId)
     (param reader InstanceId)
-    ; Notes that an instance was called while still being checked, and by which instance first.
     (= (. ([] signatures instance) read-in-progress) true)
-    (if (== (. ([] signatures instance) read-by) no-instance)
+    (if (and (== (. ([] signatures instance) read-by) no-instance) (not (call is-trial reader)))
       (= (. ([] signatures instance) read-by) reader)
     )
   )
