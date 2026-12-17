@@ -1505,6 +1505,64 @@ property-dependency-identity-ok
 heterogeneous-tracker-refresh-ok
 ```
 
+### A value that read a property of an object it no longer reads keeps that object until it runs again, so an object made after a collection, wherever it lands, is followed as a new one.
+
+```brix
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let holder (call ReadHolder (call ReadCell 1)))
+  (print (. holder mirror))
+  (let old-address (call replace-read-cell holder))
+  (call C:brixGCCollect)
+  (let landed (call read-cell-near old-address))
+  (= (. holder cell) landed)
+  (print (. holder mirror))
+  (= (. landed value) 7)
+  (print (. holder mirror))
+)
+
+(fn-do _ replace-read-cell U64
+  (param holder ReadHolder)
+  (let address (. (as (. holder cell) Pointer) address))
+  (= (. holder cell) (call ReadCell 2))
+  (return address)
+)
+
+(fn-do _ read-cell-near ReadCell
+  (param address U64)
+  (let kept (call (of List ReadCell)))
+  (let made (call ReadCell 3))
+  (while (and (!= (. (as made Pointer) address) address) (< (. kept length) 1000))
+    (+= kept made)
+    (= made (call ReadCell 3))
+  )
+  (return made)
+)
+
+(type + ReadCell
+  (prop + value Int)
+  (fn-do + This _
+    (param value _)
+  )
+)
+
+(type + ReadHolder
+  (prop + cell ReadCell)
+  (prop + mirror _ (= (* (. #cell #value) 10)))
+  (fn-do + This _
+    (param cell _)
+  )
+)
+```
+
+```output
+10
+30
+70
+```
+
 ### Property subscriptions retain live actions weakly and release their side-payload lane with the observed object.
 
 ```brix
@@ -1849,8 +1907,7 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   (blank)
   (let detach-owner (call OwnerWeakProbe 2))
   (let detach-subscribers (list PropertySubscriber))
-  (let detach-tracker (call PropertyTracker "value" detach-subscribers))
-  (= (. detach-tracker owner) (as detach-owner Pointer))
+  (let detach-tracker (call PropertyTracker "value" detach-subscribers (as detach-owner Pointer)))
   (let detach-action (call LiveAction owner-weak-empty-trackers))
   (call (. detach-tracker attach) detach-action)
   (if (!= (call C:brixGCTestOwnerWeakRegistrationCount) (+ baseline 1))
@@ -1868,8 +1925,7 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   (blank)
   (let shared-owner (call OwnerWeakProbe 9))
   (let shared-subscribers (list PropertySubscriber))
-  (let shared-tracker (call PropertyTracker "value" shared-subscribers))
-  (= (. shared-tracker owner) (as shared-owner Pointer))
+  (let shared-tracker (call PropertyTracker "value" shared-subscribers (as shared-owner Pointer)))
   (let shared-first-action (call LiveAction owner-weak-empty-trackers))
   (let shared-second-action (call LiveAction owner-weak-empty-trackers))
   (call (. shared-tracker attach) shared-first-action)
@@ -1892,8 +1948,7 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   (let prune-owner (call OwnerWeakProbe 3))
   (let prune-subscribers (list PropertySubscriber))
   (let pruned-tracker (call owner-weak-attach-dead-action prune-owner prune-subscribers))
-  (let prune-live-tracker (call PropertyTracker "value" prune-subscribers))
-  (= (. prune-live-tracker owner) (as prune-owner Pointer))
+  (let prune-live-tracker (call PropertyTracker "value" prune-subscribers (as prune-owner Pointer)))
   (let prune-live-action (call LiveAction owner-weak-empty-trackers))
   (call (. prune-live-tracker attach) prune-live-action)
   (call C:brixCollect)
@@ -1927,10 +1982,8 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   (let reentrant-owner (call OwnerWeakProbe 8))
   (let reentrant-subscribers (list PropertySubscriber))
   (let reentrant-probe (call OwnerWeakDispatchProbe))
-  (let reentrant-first-tracker (call PropertyTracker "value" reentrant-subscribers))
-  (= (. reentrant-first-tracker owner) (as reentrant-owner Pointer))
-  (let reentrant-later-tracker (call PropertyTracker "value" reentrant-subscribers))
-  (= (. reentrant-later-tracker owner) (as reentrant-owner Pointer))
+  (let reentrant-first-tracker (call PropertyTracker "value" reentrant-subscribers (as reentrant-owner Pointer)))
+  (let reentrant-later-tracker (call PropertyTracker "value" reentrant-subscribers (as reentrant-owner Pointer)))
   (let reentrant-first-action (call LiveAction (. reentrant-probe detach-later)))
   (let reentrant-later-action (call LiveAction (. reentrant-probe run-later)))
   (= (. reentrant-probe later-tracker) reentrant-later-tracker)
@@ -1954,12 +2007,9 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   (let add-owner (call OwnerWeakProbe 10))
   (let add-subscribers (list PropertySubscriber))
   (let add-probe (call OwnerWeakDispatchProbe))
-  (let add-first-tracker (call PropertyTracker "value" add-subscribers))
-  (= (. add-first-tracker owner) (as add-owner Pointer))
-  (let add-existing-tracker (call PropertyTracker "value" add-subscribers))
-  (= (. add-existing-tracker owner) (as add-owner Pointer))
-  (let add-late-tracker (call PropertyTracker "value" add-subscribers))
-  (= (. add-late-tracker owner) (as add-owner Pointer))
+  (let add-first-tracker (call PropertyTracker "value" add-subscribers (as add-owner Pointer)))
+  (let add-existing-tracker (call PropertyTracker "value" add-subscribers (as add-owner Pointer)))
+  (let add-late-tracker (call PropertyTracker "value" add-subscribers (as add-owner Pointer)))
   (let add-first-action (call LiveAction (. add-probe attach-late)))
   (let add-existing-action (call LiveAction (. add-probe run-existing)))
   (let add-late-action (call LiveAction (. add-probe run-added)))
@@ -1982,8 +2032,7 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   (let self-owner (call OwnerWeakProbe 11))
   (let self-subscribers (list PropertySubscriber))
   (let self-probe (call OwnerWeakDispatchProbe))
-  (let self-tracker (call PropertyTracker "value" self-subscribers))
-  (= (. self-tracker owner) (as self-owner Pointer))
+  (let self-tracker (call PropertyTracker "value" self-subscribers (as self-owner Pointer)))
   (let self-action (call LiveAction (. self-probe remove-self)))
   (= (. self-probe self-tracker) self-tracker)
   (= (. self-probe self-action) self-action)
@@ -1997,10 +2046,8 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   (let nested-owner (call OwnerWeakProbe 12))
   (let nested-subscribers (list PropertySubscriber))
   (let nested-probe (call OwnerWeakDispatchProbe))
-  (let nested-first-tracker (call PropertyTracker "value" nested-subscribers))
-  (= (. nested-first-tracker owner) (as nested-owner Pointer))
-  (let nested-second-tracker (call PropertyTracker "value" nested-subscribers))
-  (= (. nested-second-tracker owner) (as nested-owner Pointer))
+  (let nested-first-tracker (call PropertyTracker "value" nested-subscribers (as nested-owner Pointer)))
+  (let nested-second-tracker (call PropertyTracker "value" nested-subscribers (as nested-owner Pointer)))
   (let nested-first-action (call LiveAction (. nested-probe run-nested-first)))
   (let nested-second-action (call LiveAction (. nested-probe run-nested-second)))
   (= (. nested-probe nested-subscribers) nested-subscribers)
@@ -2077,8 +2124,7 @@ Owner and action dying in the same cycle removes the entry without a surviving s
 (fn-do + owner-weak-attach-dead-action PropertyTracker
   (param owner OwnerWeakProbe)
   (param subscribers (list PropertySubscriber))
-  (let tracker (call PropertyTracker "value" subscribers))
-  (= (. tracker owner) (as owner Pointer))
+  (let tracker (call PropertyTracker "value" subscribers (as owner Pointer)))
   (let action (call LiveAction owner-weak-empty-trackers))
   (call (. tracker attach) action)
   (return tracker)
@@ -2166,8 +2212,7 @@ owner-weak-property-ok
   (call C:brixGCInit)
   (let subscribers (list PropertySubscriber))
   (let action (call LiveAction owner-weak-attach-guard-empty-trackers))
-  (let tracker (call PropertyTracker "value" subscribers))
-  (= (. tracker owner) (as action Pointer))
+  (let tracker (call PropertyTracker "value" subscribers (as action Pointer)))
   (call (. tracker attach) action)
   (call (. tracker attach) action)
 )

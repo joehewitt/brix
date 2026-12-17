@@ -61,19 +61,11 @@
     )
     (return false)
   )
-  (fn-do + adopt-constructed-owner _
-    (param constructed-subscribers Pointer)
-    (param constructed-owner Pointer)
-    (do
-      (inline constructed-subscribers)
-    )
-    (do
-      (inline constructed-owner)
-    )
-  )
 )
 
 (type + SubscriberCallback (is (fn-type Void (?! Error))))
+
+(type _ PropertyOwner)
 
 (type + PropertyTracker
   (implements Tracker)
@@ -81,8 +73,8 @@
   (prop + property-id Size)
   (prop + is-dynamic-name _ (= false))
   (prop + subscribers (list PropertySubscriber))
-  (prop + owner Pointer (= (call Pointer)))
   (blank)
+  (prop _ source PropertyOwner)
   (prop _ subscription U64)
   (prop _ subscriber-slot Index (= 0))
   (prop _ subscription-action U64)
@@ -91,11 +83,18 @@
     (param name _)
     (param property-id _)
     (param subscribers _)
+    (param owner Pointer)
+    (= source (call (of gc-object-from-pointer PropertyOwner) owner))
   )
   (fn-do + This _
     (param name _)
     (param subscribers _)
+    (param owner Pointer)
+    (= source (call (of gc-object-from-pointer PropertyOwner) owner))
     (= is-dynamic-name true)
+  )
+  (fn-expr + owner Pointer :get @inline
+    (as source Pointer)
   )
   (fn-expr + matches-property-dependency Bool
     (param expected-owner Pointer)
@@ -111,13 +110,6 @@
     (default
       (== property-id expected-property-id)
     )
-  )
-  (fn-do + adopt-constructed-owner _
-    (param constructed-subscribers Pointer)
-    (param constructed-owner Pointer)
-    (return-if (if (or (!= owner constructed-subscribers) (!= (as subscribers Pointer) constructed-subscribers))))
-    (blank)
-    (= owner constructed-owner)
   )
   (fn-do + attach _
     (param action LiveAction)
@@ -758,16 +750,6 @@
   (return tracker)
 )
 
-(fn-do + adopt-constructed-trackers _
-  (param trackers (list Tracker))
-  (param subscribers (list PropertySubscriber))
-  (param owner Pointer)
-  (let list (as subscribers Pointer))
-  (for (in tracker trackers)
-    (call (. tracker adopt-constructed-owner) list owner)
-  )
-)
-
 (fn-do + track-collection-dependency _
   (param previous (list Tracker))
   (param next (list Tracker))
@@ -1215,8 +1197,7 @@
     )
   )
   (blank)
-  (let property (call PropertyTracker name property-id subscribers))
-  (= (. property owner) owner)
+  (let property (call PropertyTracker name property-id subscribers owner))
   (= (. property is-dynamic-name) is-dynamic-name)
   (+= next property)
   (probe-count markup.action.tracker-added)
