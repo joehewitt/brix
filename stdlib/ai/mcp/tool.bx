@@ -10,6 +10,10 @@
   (prop + title (? String))
   (prop + description _ (= ""))
   (prop + input-schema JSON)
+  (prop + read-only-hint (? Bool))
+  (prop + destructive-hint (? Bool))
+  (prop + idempotent-hint (? Bool))
+  (prop + open-world-hint (? Bool))
   (prop + call (? MCPToolHandler))
   (fn-do + This _
     (param name String)
@@ -21,10 +25,21 @@
         (:title? title)
         (:description description)
         (entry "inputSchema" schema)
+        (entry? "annotations" (only-if annotations (if (> (. annotations length) 0))))
       )
     )
     (where
       (lazy schema (if-expr (not (is input-schema Null)) input-schema (call mcp-empty-input-schema)))
+      (lazy annotations
+        (call (of Map String JSON)
+          (block
+            (entry? "readOnlyHint" read-only-hint)
+            (entry? "destructiveHint" destructive-hint)
+            (entry? "idempotentHint" idempotent-hint)
+            (entry? "openWorldHint" open-world-hint)
+          )
+        )
+      )
     )
   )
 )

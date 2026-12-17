@@ -73,4 +73,20 @@ BX_SQLITE_API BRIX_WITHOUT_GC const void* brixSQLiteReadBlob(
     int64_t* length
 );
 
+typedef struct BxSQLiteDeadline BxSQLiteDeadline;
+
+BX_SQLITE_API int32_t brixSQLiteSetQueriesOnly(sqlite3* database, int32_t enabled);
+BX_SQLITE_API BxSQLiteDeadline* brixSQLiteArmDeadline(
+    sqlite3* database,
+    BxSQLiteDeadline* existing,
+    int64_t timeoutMs,
+    int32_t vmSteps
+);
+BX_SQLITE_API BRIX_WITHOUT_GC void brixSQLiteDisarmDeadline(
+    sqlite3* database,
+    BxSQLiteDeadline* state
+);
+BX_SQLITE_API BRIX_WITHOUT_GC int32_t brixSQLiteDidTimeOut(BxSQLiteDeadline* state);
+BX_SQLITE_API void brixSQLiteFreeDeadline(sqlite3* database, BxSQLiteDeadline* state);
+
 #endif
