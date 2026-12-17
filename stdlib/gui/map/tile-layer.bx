@@ -113,6 +113,10 @@
 (type + TileDiskCache
   (prop + root Path)
   (prop + extension _ (= "tile"))
+  (fn-do + This _
+    (param root _)
+    (param extension _ (= "tile"))
+  )
   (fn-expr + path-for Path
     (param tile TileId)
     (/ root (str (. tile z)) (str (. tile x)) (str (. tile y) "." extension))
@@ -218,6 +222,7 @@
 (type + TileLayer (is MapLayer)
   (prop + source (? TileSource) (= null))
   (prop + overzoom Int (= 8))
+  (prop + underzoom Int (= 2))
   (prop + max-loads Int (= 6))
   (prop + cache _ (= (call TileCache)))
   (prop + backdrop (? RGBA) (= null))
@@ -251,6 +256,7 @@
     (blank)
     (let ideal (as (call floor (+ (. projection zoom) 0.5 (- (call log2 (/ (. feed tile-size) (. projection tile-size)))))) Int))
     (return-if -1 (if (> ideal (+ (. feed max-zoom) overzoom))))
+    (return-if -1 (if (< ideal (- (. feed min-zoom) underzoom))))
     (return (call clamp ideal (. feed min-zoom) (. feed max-zoom)))
   )
   (fn-do + covering (list TileId)
