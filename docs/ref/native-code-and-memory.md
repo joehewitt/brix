@@ -164,8 +164,9 @@ local, a parameter, or a struct local. A pointer local declared with no value st
   the call.
 - **Context.** To give a callback an object, pass `(as tally Pointer)` where C takes a `void *`,
   and turn it back with `(call (of gc-object-from-pointer Tally) context)`, from
-  `/core/intrinsics`. The object must stay referenced from Brix while C holds it; see
-  [What the collector follows](#what-the-collector-follows).
+  `/core/intrinsics`. The call keeps the object alive until it returns. Where C keeps the context
+  after that, hold the object itself from Brix, not only its address, for as long as C may use it;
+  see [What the collector follows](#what-the-collector-follows).
 - **Panics** in a callback end the task as anywhere else.
 - **Threads C creates.** C may call a callback on a thread of its own, with no task. The
   collector does not start or finish a step while such a callback runs, so a long one, or one that
@@ -372,11 +373,19 @@ The collector frees memory, not resources: close a file, a socket or a subscript
 The collector finds the objects a program can still reach and frees the rest. It does not move
 objects, so an object's address stays the same while it lives.
 
-- **Pointers it follows.** A pointer to values, such as a `Pointer` or an `(of CPointer I32)`, in
-  a local, a field or an array the collector owns, keeps the object it points into alive.
-- **Pointers it does not.** A pointer to pointers, and memory from C, such as `malloc`'s, are not
-  looked into. An object referenced only from there is freed. So an object given to C, as a
-  callback's context, must also stay referenced from Brix for as long as C may use it.
+- **What it follows.** Any value but a pointer, such as an object, an array or a text, in a local,
+  a parameter, a field, a global or an array the collector owns, keeps alive what it refers to.
+- **What it does not.** A `Pointer` or an `(of CPointer T)` is only an address, wherever it is
+  held: a field holding `(as box Pointer)`{.brix} does not keep `box` alive, and a local holding
+  `(. array data)`{.brix} does not keep `array`. Memory from C, such as `malloc`'s, is not looked
+  into either. An object reached only through pointers or from C memory is freed, and the pointers
+  are left pointing at memory the collector reuses.
+- **Keeping an object behind its address.** Where an object's address is stored, as in a `Pointer`
+  field or in a callback's context that C keeps, also hold the object itself, as in a field of its
+  own type beside the address, for as long as the address is used.
+- **During a C call.** Each pointer argument of a C call keeps the object it points into alive
+  until the call returns, however the pointer was made. The pointer a C function returns is held
+  until the call is done, and is only an address from then on.
 - **`/gc`** can run the collector, `(call collect-garbage)`, and run code when an object is freed,
   `on-reclaim`; see the Standard library.
 
@@ -555,8 +564,8 @@ Functions.
 - **When running:** array indexes, including arrays over C memory; arena marks, rewinds and
   allocation after release; and stale views.
 - **Not at all:** pointer indexes, null pointers, memory used after `free`, an arena's storage used
-  after it is freed, memory never freed, and objects referenced only from C memory. Reading through
-  a null pointer ends the program with status 139, with no report.
+  after it is freed, memory never freed, and objects reached only through pointers or from C
+  memory. Reading through a null pointer ends the program with status 139, with no report.
 
 ## Platforms
 
