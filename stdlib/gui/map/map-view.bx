@@ -286,13 +286,7 @@
           (= right (call (. PositionOffset coord) (. #chrome-insets right)))
           (= top (call (. PositionOffset coord) (. #chrome-insets top)))
           (= bearing (. #camera bearing))
-          (for (on event pointer-down)
-            (call (. event cancel))
-          )
-          (for (on event click)
-            (call reset-north)
-            (call (. event cancel))
-          )
+          (= action (=> () :do (call reset-north)))
           (<> Tooltip
             (= text "Reset to North")
           )
@@ -542,7 +536,7 @@
   (fn-do _ press _
     (param event PointerDownEvent)
     (call stop-flight)
-    (return-if (if (!= (. event button) (. PointerButton primary))))
+    (return-if (if (or (!= (. event button) (. PointerButton primary)) (call presses-control event))))
     (blank)
     (= pressed-at (. event point))
     (= is-dragging false)
@@ -604,6 +598,12 @@
       (call (. current click) this pointer)
     )
     (<- clicked pointer)
+  )
+  (fn-do _ presses-control Bool
+    (param event PointerDownEvent)
+    (let control (call (of (?. (. event hit-box) ancestor-or-self) Button)))
+    (return-if false (if (not control)))
+    (return (== (call (of (. control ancestor) MapView)) this))
   )
   (fn-do _ set-hover _
     (param hit (? MapHit))
