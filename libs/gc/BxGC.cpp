@@ -2509,8 +2509,8 @@ beginSweepAtSafepoint() {
         bool drainLateWork = false;
         bool waitForPublisher = false;
         bool needCloseAdmission = false;
-        LifetimeTerminationLocks lifetimeLocks;
         {
+            LifetimeTerminationLocks lifetimeLocks;
             std::lock_guard<std::recursive_mutex> lock(gCollectorMutex);
             if (gPhase == kPhaseMarkTermination) {
                 if (!finishMarkLocked()) {
@@ -2530,6 +2530,7 @@ beginSweepAtSafepoint() {
                     gMarkWork.reopenPublishersForDrain();
                     drainLateWork = true;
                 } else if (!waitForPublisher && gActiveAllocationCount != 0) {
+                    gMarkWork.reopenPublishersForDrain();
                     needCloseAdmission = true;
                 } else if (!waitForPublisher && !drainLateWork) {
                     if (claimDeadObjectSideCleanupsAtTermination(cleanupSideSpans)) {
