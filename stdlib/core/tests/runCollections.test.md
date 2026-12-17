@@ -417,6 +417,97 @@ fourth
 0
 ```
 
+### A collection tracker keeps its collection alive until it detaches.
+
+```brix
+(import /core)
+(import /core/collection)
+(import /core/tracker)
+(import /BxGC/BxGC.h)
+(import /BxGC/BxGCTest.h)
+(blank)
+
+(main
+  (call C:brixGCCollect)
+  (do
+    (inline (call C:brixGCDrainCleanups))
+  )
+  (let trackers (call (of List Tracker)))
+  (let action (call LiveAction ignore-change))
+  (call track-temporary trackers action)
+  (print (call C:brixCollectionObserverActiveCount))
+  (call C:brixGCStartConcurrentMark)
+  (call C:brixGCFinishConcurrentMark)
+  (call C:brixGCStepIncrementalSweep 1)
+  (print (call C:brixCollectionObserverActiveCount))
+  (for (in tracker trackers)
+    (call (. tracker detach) action)
+  )
+  (print (call C:brixCollectionObserverActiveCount))
+)
+
+(fn-do _ track-temporary _
+  (param trackers (list Tracker))
+  (param action LiveAction)
+  (let items (call (of List String) (list "a")))
+  (call track-collection-dependency (call (of List Tracker)) trackers (as items Pointer))
+  (for (in tracker trackers)
+    (call (. tracker attach) action)
+  )
+)
+
+(fn-do _ ignore-change _
+)
+```
+
+```output
+1
+1
+0
+```
+
+### A dropped collection tracker lets its collection be collected.
+
+```brix
+(import /core)
+(import /core/collection)
+(import /core/tracker)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (call C:brixGCCollect)
+  (do
+    (inline (call C:brixGCDrainCleanups))
+  )
+  (call track-and-drop)
+  (print (call C:brixCollectionObserverActiveCount))
+  (call C:brixGCCollect)
+  (do
+    (inline (call C:brixGCDrainCleanups))
+  )
+  (print (call C:brixCollectionObserverActiveCount))
+)
+
+(fn-do _ track-and-drop _
+  (let trackers (call (of List Tracker)))
+  (let action (call LiveAction ignore-change))
+  (let items (call (of List String) (list "a")))
+  (call track-collection-dependency (call (of List Tracker)) trackers (as items Pointer))
+  (for (in tracker trackers)
+    (call (. tracker attach) action)
+  )
+)
+
+(fn-do _ ignore-change _
+)
+```
+
+```output
+1
+0
+```
+
 ### ArrayBuilder detaches finished storage, supports rollback, and leaves ImmutableArray immutable.
 
 ```brix

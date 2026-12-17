@@ -201,11 +201,15 @@
 
 (type + CollectionTracker
   (implements Tracker)
-  (prop + collection Pointer)
+  (prop + source ObservedCollection)
   (blank)
   (prop _ subscriptions (list CollectionSubscription))
   (fn-do + This _
-    (param collection _)
+    (param collection Pointer)
+    (= source (call observed-collection collection))
+  )
+  (fn-expr + collection Pointer :get @inline
+    (as source Pointer)
   )
   (fn-expr + matches-collection-dependency Bool
     (param expected Pointer)
@@ -221,7 +225,7 @@
       (= action-id handle)
       (= (. action tracker-id) action-id)
     )
-    (+= subscriptions (call CollectionSubscription collection action-id handle))
+    (+= subscriptions (call CollectionSubscription source action-id handle))
   )
   (fn-do + detach _
     (param action LiveAction)
@@ -1007,18 +1011,18 @@
 )
 
 (type _ CollectionSubscription
-  (prop + collection Pointer)
+  (prop + source ObservedCollection)
   (prop + action-id U64)
   (prop + handle U64)
   (blank)
   (prop _ observer (? CollectionObserver))
   (fn-do + This _
-    (param collection _)
+    (param source _)
     (param action-id _)
     (param handle _)
     (let new-observer (as (. this notify) CollectionObserver))
     (= observer new-observer)
-    (call observe-collection-pointer collection new-observer)
+    (call observe-collection-pointer (as source Pointer) new-observer)
   )
   (fn-do + notify _
     (param mutation CollectionMutation)
@@ -1036,7 +1040,7 @@
   (fn-do + close _
     (return-if (if (not observer)))
     (blank)
-    (call unobserve-collection-pointer collection observer)
+    (call unobserve-collection-pointer (as source Pointer) observer)
     (= observer null)
     (do
       (inline (call property-subscriber-release handle))
