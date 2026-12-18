@@ -1,8 +1,14 @@
 (import ./bundle-files)
 (import ./ios-device)
+(import /lang/backend/mir-text)
 (import /lang/emit/products)
 (import /lang/target)
+(import /os/file)
 (import /os/path)
+(blank)
+(prop _ sips _ (= "/usr/bin/sips"))
+(prop _ xcrun _ (= "/usr/bin/xcrun"))
+(prop _ ios-icon-files (list String) (= (list "Assets.car" "AppIcon60x60@2x.png" "AppIcon76x76@2x~ipad.png")))
 
 (fn-do + write-ios-app-bundle Path (?! Error)
   (param product AppProduct)
@@ -26,8 +32,24 @@
   (if (is (. target runner) .device)
     (+= kept (as profile String))
   )
+  (let icon (. product icon))
+  (if icon
+    (for (in name ios-icon-files)
+      (+= kept (as (/ bundle name) String))
+    )
+  )
   (call make-directories bundle)
   (call prune bundle kept)
+  (let icon-cache (call Path (str executable ".icons")))
+  (if icon
+    (let built (call build-ios-icons icon-cache icon target))
+    (for (in name ios-icon-files)
+      (call install-file (/ built name) (/ bundle name))
+    )
+    (else-if (. icon-cache is-dir)
+      (call remove-tree icon-cache (. PathKind directory))
+    )
+  )
   (call write-if-changed info (call info-plist product target))
   (if (. inner exists)
     (call (. inner delete))
@@ -57,7 +79,7 @@
     "<dict>"
     "    <key>CFBundleExecutable</key>"
     (str "    " (call plist-string (. product name)))
-    "    <key>CFBundleIdentifier</key>"
+    (str icons "    <key>CFBundleIdentifier</key>")
     (str "    " (call plist-string (. product id)))
     "    <key>CFBundleInfoDictionaryVersion</key>"
     "    <string>6.0</string>"
@@ -77,6 +99,23 @@
     "    <true/>"
     "    <key>MinimumOSVersion</key>"
     (str "    <string>" (call os-version-text (. target minimum-os-version)) "</string>")
+    "    <key>UIApplicationSceneManifest</key>"
+    "    <dict>"
+    "        <key>UIApplicationSupportsMultipleScenes</key>"
+    "        <false/>"
+    "        <key>UISceneConfigurations</key>"
+    "        <dict>"
+    "            <key>UIWindowSceneSessionRoleApplication</key>"
+    "            <array>"
+    "                <dict>"
+    "                    <key>UISceneConfigurationName</key>"
+    "                    <string>Default Configuration</string>"
+    "                    <key>UISceneDelegateClassName</key>"
+    "                    <string>BxGuiSceneDelegate</string>"
+    "                </dict>"
+    "            </array>"
+    "        </dict>"
+    "    </dict>"
     "    <key>UIDeviceFamily</key>"
     "    <array>"
     "        <integer>1</integer>"
@@ -93,8 +132,46 @@
     "        <string>UIInterfaceOrientationLandscapeLeft</string>"
     "        <string>UIInterfaceOrientationLandscapeRight</string>"
     "    </array>"
+    "    <key>UISupportedInterfaceOrientations~ipad</key>"
+    "    <array>"
+    "        <string>UIInterfaceOrientationLandscapeLeft</string>"
+    "        <string>UIInterfaceOrientationLandscapeRight</string>"
+    "    </array>"
     "</dict>"
     "</plist>"
+  )
+  (where
+    (lazy icons (if-expr (. product icon) (str (call icons-plist) "\n") ""))
+  )
+)
+
+(fn-expr _ icons-plist _
+  (paragraph
+    "    <key>CFBundleIcons</key>"
+    "    <dict>"
+    "        <key>CFBundlePrimaryIcon</key>"
+    "        <dict>"
+    "            <key>CFBundleIconFiles</key>"
+    "            <array>"
+    "                <string>AppIcon60x60</string>"
+    "            </array>"
+    "            <key>CFBundleIconName</key>"
+    "            <string>AppIcon</string>"
+    "        </dict>"
+    "    </dict>"
+    "    <key>CFBundleIcons~ipad</key>"
+    "    <dict>"
+    "        <key>CFBundlePrimaryIcon</key>"
+    "        <dict>"
+    "            <key>CFBundleIconFiles</key>"
+    "            <array>"
+    "                <string>AppIcon60x60</string>"
+    "                <string>AppIcon76x76</string>"
+    "            </array>"
+    "            <key>CFBundleIconName</key>"
+    "            <string>AppIcon</string>"
+    "        </dict>"
+    "    </dict>"
   )
 )
 
@@ -106,4 +183,123 @@
 (fn-expr _ supported-platform String
   (param target Target)
   (if-expr (is (. target runner) .device) "iPhoneOS" "iPhoneSimulator")
+)
+
+(fn-expr _ icon-platform String
+  (param target Target)
+  (if-expr (is (. target runner) .device) "iphoneos" "iphonesimulator")
+)
+
+(fn-do _ build-ios-icons Path (?! Error)
+  (param cache Path)
+  (param icon Path)
+  (param target Target)
+  (let bytes (call read-file-bytes icon))
+  (let hex String (as (call fnv-hash (. bytes data) (. bytes length)) Hex))
+  (let name (str ([] hex (... 2)) "-" (call icon-platform target)))
+  (let out (/ cache name))
+  (call make-directories cache)
+  (let kept (list (as out String)))
+  (for (in file ios-icon-files)
+    (+= kept (as (/ out file) String))
+  )
+  (call prune cache kept)
+  (if (call has-all-icons out)
+    (return out)
+  )
+  (let staging (/ cache (str name ".staging")))
+  (if (. staging is-dir)
+    (call remove-tree staging (. PathKind directory))
+  )
+  (let xcassets (/ staging "Assets.xcassets"))
+  (let iconset (/ xcassets "AppIcon.appiconset"))
+  (let compiled (/ staging "out"))
+  (let partial (/ staging "partial.plist"))
+  (call make-directories iconset)
+  (call make-directories compiled)
+  (call write-if-changed (/ xcassets "Contents.json") "{\"info\":{\"author\":\"xcode\",\"version\":1}}\n")
+  (call write-if-changed (/ iconset "Contents.json") "{\"images\":[{\"filename\":\"AppIcon.png\",\"idiom\":\"universal\",\"platform\":\"ios\",\"size\":\"1024x1024\"}],\"info\":{\"author\":\"xcode\",\"version\":1}}\n")
+  (call run-tool
+    (block
+      (arg sips)
+      (arg
+        (call List
+          (block
+            (item "-s")
+            (item "format")
+            (item "png")
+            (item "-z")
+            (item "1024")
+            (item "1024")
+            (item (as icon String))
+            (item "--out")
+            (item (as (/ iconset "AppIcon.png") String))
+          )
+        )
+      )
+    )
+  )
+  (call run-tool
+    (block
+      (arg xcrun)
+      (arg
+        (call List
+          (block
+            (item "actool")
+            (item (as xcassets String))
+            (item "--compile")
+            (item (as compiled String))
+            (item "--platform")
+            (item (call icon-platform target))
+            (item "--minimum-deployment-target")
+            (item (call os-version-text (. target minimum-os-version)))
+            (item "--app-icon")
+            (item "AppIcon")
+            (item "--output-partial-info-plist")
+            (item (as partial String))
+          )
+        )
+      )
+    )
+  )
+  (if (. out is-dir)
+    (call remove-tree out (. PathKind directory))
+  )
+  (call (. compiled move) out)
+  (call remove-tree staging (. PathKind directory))
+  (return out)
+)
+
+(fn-do _ has-all-icons Bool
+  (param directory Path)
+  (for (in name ios-icon-files)
+    (return-if false (if (not (. (/ directory name) is-file))))
+  )
+  (return true)
+)
+
+(fn-do _ install-file _ (?! Error)
+  (param source Path)
+  (param target Path)
+  (if (and (. target is-file) (call same-bytes (call read-file-bytes source) (call read-file-bytes target)))
+    (return)
+  )
+  (if (. target exists)
+    (call (. target delete))
+  )
+  (call (. source copy) target)
+)
+
+(fn-do _ same-bytes Bool
+  (param first ([] Byte))
+  (param second ([] Byte))
+  (if (!= (. first length) (. second length))
+    (return false)
+  )
+  (for (in index (..< 0 (. first length)))
+    (if (!= ([] first index) ([] second index))
+      (return false)
+    )
+  )
+  (return true)
 )

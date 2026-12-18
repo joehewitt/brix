@@ -27,6 +27,12 @@
 
 @class BxGuiWindowHost;
 
+@interface BxGuiSceneDelegate : UIResponder <UIWindowSceneDelegate>
+
+@property(nonatomic, strong) UIWindow* window;
+
+@end
+
 struct BxGuiFrameTiming {
     uint64_t outputTimeNanoseconds;
     uint64_t targetTimeNanoseconds;
@@ -87,6 +93,8 @@ struct BxGuiInputStreamState {
 
 static std::atomic<int32_t> guiAppVisibility(BxGuiPresentationHidden);
 static bool guiAppLaunched = false;
+static UIWindowScene* guiActiveScene = nil;
+static __weak BxGuiSceneDelegate* guiActiveSceneDelegate = nil;
 static std::vector<BxGuiWindowHost*> guiWindows;
 static BxGuiActionCallback guiAppQuitCallback = nullptr;
 static void* guiAppQuitContext = nullptr;
@@ -474,7 +482,7 @@ struct BxGuiRenderFrameCallbackRecord : BxGuiActionCallbackRecord {
     double lastFrameEventTimeSeconds;
 }
 
-- (void)attachToScreen;
+- (void)attachToScene:(UIWindowScene*)windowScene;
 - (void)viewDidLayout;
 - (void)beginFrameUpdate;
 - (void)finishFrameUpdate;
@@ -627,15 +635,27 @@ guiScheduleSizeCallback(BxGuiWindowHost* guiWindow) {
 
 @end
 
+static UIScreen*
+guiCurrentScreen(BxGuiWindowHost* guiWindow) {
+    if (guiWindow && guiWindow->window && guiWindow->window.windowScene && guiWindow->window.windowScene.screen) {
+        return guiWindow->window.windowScene.screen;
+    }
+    if (guiActiveScene && guiActiveScene.screen) {
+        return guiActiveScene.screen;
+    }
+    return [UIScreen mainScreen];
+}
+
 @implementation BxGuiWindowHost
 
-- (void)attachToScreen {
-    if (window || closed) {
+- (void)attachToScene:(UIWindowScene*)windowScene {
+    if (window || closed || !windowScene) {
         return;
     }
-    UIWindow* screenWindow = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    UIWindow* screenWindow = [[UIWindow alloc] initWithWindowScene:windowScene];
     BxGuiRootViewController* controller = [[BxGuiRootViewController alloc] init];
     BxGuiRootView* view = [[BxGuiRootView alloc] initWithFrame:[screenWindow bounds]];
+    view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     view.guiWindow = self;
     view.multipleTouchEnabled = YES;
     view.backgroundColor = [UIColor blackColor];
@@ -644,9 +664,14 @@ guiScheduleSizeCallback(BxGuiWindowHost* guiWindow) {
     screenWindow.rootViewController = controller;
     window = screenWindow;
     rootView = view;
+    BxGuiSceneDelegate* sceneDelegate = guiActiveSceneDelegate;
+    if (sceneDelegate && !sceneDelegate.window) {
+        sceneDelegate.window = screenWindow;
+    }
     if (shown) {
         [window makeKeyAndVisible];
     }
+    [self viewDidLayout];
 }
 
 - (void)detachFromScreen {
@@ -682,12 +707,13 @@ guiScheduleSizeCallback(BxGuiWindowHost* guiWindow) {
     metalLayer.frame = bounds;
     [CATransaction commit];
 
-    CGFloat screenScale = rootView.window ? rootView.window.screen.scale : [UIScreen mainScreen].scale;
+    CGFloat screenScale = guiCurrentScreen(self).scale;
     if (screenScale > 0 && screenScale != scale) {
         scale = screenScale;
         guiScheduleActionCallback(backingScaleCallback, backingScaleContext);
     }
-    if (bounds.size.width != contentWidth || bounds.size.height != contentHeight) {
+    if (bounds.size.width > 0 && bounds.size.height > 0 &&
+        (bounds.size.width != contentWidth || bounds.size.height != contentHeight)) {
         contentWidth = bounds.size.width;
         contentHeight = bounds.size.height;
         guiScheduleSizeCallback(self);
@@ -909,28 +935,45 @@ guiScheduleSizeCallback(BxGuiWindowHost* guiWindow) {
 @implementation BxGuiAppHost
 @end
 
-@interface BxGuiAppDelegate : UIResponder <UIApplicationDelegate>
-@end
+@implementation BxGuiSceneDelegate
 
-@implementation BxGuiAppDelegate
-
-- (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
-    guiAppLaunched = true;
+- (void)scene:(UIScene*)scene
+    willConnectToSession:(UISceneSession*)session
+                 options:(UISceneConnectionOptions*)connectionOptions {
+    if (![scene isKindOfClass:[UIWindowScene class]]) {
+        return;
+    }
+    UIWindowScene* windowScene = (UIWindowScene*)scene;
+    guiActiveScene = windowScene;
+    guiActiveSceneDelegate = self;
     guiAppVisibility.store(BxGuiPresentationUnoccluded);
     guiApplyKeepsDisplayAwake();
     std::vector<BxGuiWindowHost*> windows = guiWindows;
     for (BxGuiWindowHost* guiWindow : windows) {
-        [guiWindow attachToScreen];
+        [guiWindow attachToScene:windowScene];
+    }
+    if (!guiWindows.empty() && guiWindows.front()->window) {
+        self.window = guiWindows.front()->window;
     }
     guiFrameSchedulerResume();
-    return YES;
 }
 
-- (UIWindow*)window {
-    return guiWindows.empty() ? nil : guiWindows.front()->window;
+- (void)sceneDidDisconnect:(UIScene*)scene {
+    if (scene != guiActiveScene) {
+        return;
+    }
+    std::vector<BxGuiWindowHost*> windows = guiWindows;
+    for (BxGuiWindowHost* guiWindow : windows) {
+        [guiWindow detachFromScreen];
+    }
+    guiActiveScene = nil;
+    if (guiActiveSceneDelegate == self) {
+        guiActiveSceneDelegate = nil;
+    }
+    self.window = nil;
 }
 
-- (void)applicationDidBecomeActive:(UIApplication*)application {
+- (void)sceneDidBecomeActive:(UIScene*)scene {
     guiAppVisibility.store(BxGuiPresentationUnoccluded);
     guiApplyKeepsDisplayAwake();
     std::vector<BxGuiWindowHost*> windows = guiWindows;
@@ -939,20 +982,44 @@ guiScheduleSizeCallback(BxGuiWindowHost* guiWindow) {
             [guiWindow dispatchWindowEventKind:9];
         }
     }
+    guiFrameSchedulerResume();
 }
 
-- (void)applicationWillResignActive:(UIApplication*)application {
+- (void)sceneWillResignActive:(UIScene*)scene {
     guiAppVisibility.store(BxGuiPresentationOccluded);
 }
 
-- (void)applicationDidEnterBackground:(UIApplication*)application {
-    guiAppVisibility.store(BxGuiPresentationHidden);
-    guiScheduleBackgroundCallback(application);
-}
-
-- (void)applicationWillEnterForeground:(UIApplication*)application {
+- (void)sceneWillEnterForeground:(UIScene*)scene {
     guiAppVisibility.store(BxGuiPresentationOccluded);
     guiFrameSchedulerResume();
+}
+
+- (void)sceneDidEnterBackground:(UIScene*)scene {
+    guiAppVisibility.store(BxGuiPresentationHidden);
+    guiScheduleBackgroundCallback([UIApplication sharedApplication]);
+}
+
+@end
+
+@interface BxGuiAppDelegate : UIResponder <UIApplicationDelegate>
+@end
+
+@implementation BxGuiAppDelegate
+
+- (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
+    guiAppLaunched = true;
+    guiApplyKeepsDisplayAwake();
+    return YES;
+}
+
+- (UISceneConfiguration*)application:(UIApplication*)application
+    configurationForConnectingSceneSession:(UISceneSession*)connectingSceneSession
+                                   options:(UISceneConnectionOptions*)options {
+    UISceneConfiguration* configuration =
+        [[UISceneConfiguration alloc] initWithName:@"Default Configuration"
+                                       sessionRole:connectingSceneSession.role];
+    configuration.delegateClass = [BxGuiSceneDelegate class];
+    return configuration;
 }
 
 - (void)applicationWillTerminate:(UIApplication*)application {
@@ -1181,7 +1248,7 @@ guiFrameSchedulerRequest(BxGuiWindowHost* guiWindow) {
     if (!guiDisplayLink) {
         BxGuiDisplayLinkTarget* target = [[BxGuiDisplayLinkTarget alloc] init];
         guiDisplayLink = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
-        float maximum = static_cast<float>([UIScreen mainScreen].maximumFramesPerSecond);
+        float maximum = static_cast<float>(guiCurrentScreen(guiWindow).maximumFramesPerSecond);
         guiDisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(maximum, maximum, maximum);
         [guiDisplayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     }
@@ -1438,8 +1505,8 @@ extern "C" double brixGuiStatusItemGetScreenBound(void* item, uint32_t component
 
 extern "C" void*
 brixGuiWindowCreate(const char* title, double width, double height) {
-    UIScreen* screen = [UIScreen mainScreen];
-    CGSize screenSize = screen.bounds.size;
+    UIScreen* screen = guiCurrentScreen(nullptr);
+    CGSize screenSize = guiActiveScene ? guiActiveScene.coordinateSpace.bounds.size : screen.bounds.size;
     BxGuiWindowHost* guiWindow = [[BxGuiWindowHost alloc] init];
     guiWindow->inputStreamState = std::make_shared<BxGuiInputStreamState>();
     guiWindow->contentWidth = std::max(screenSize.width, screenSize.height);
@@ -1452,8 +1519,8 @@ brixGuiWindowCreate(const char* title, double width, double height) {
     layer.hidden = YES;
     guiWindow->metalLayer = layer;
     guiWindows.push_back(guiWindow);
-    if (guiAppLaunched) {
-        [guiWindow attachToScreen];
+    if (guiActiveScene) {
+        [guiWindow attachToScene:guiActiveScene];
     }
     return (__bridge_retained void*)guiWindow;
 }
@@ -1733,7 +1800,7 @@ extern "C" void brixGuiWindowNoteFrameReady(void* window, uint64_t fired, uint64
 
 extern "C" int32_t
 brixGuiWindowGetMaximumFramesPerSecond(void* window) {
-    return static_cast<int32_t>([UIScreen mainScreen].maximumFramesPerSecond);
+    return static_cast<int32_t>(guiCurrentScreen(getWindow(window)).maximumFramesPerSecond);
 }
 
 extern "C" void
