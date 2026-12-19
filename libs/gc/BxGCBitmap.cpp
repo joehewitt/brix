@@ -133,4 +133,83 @@ GCBitmap::findBestFitConsecutive(size_t count, bool value, size_t& result) const
     return bestLength <= bitCount;
 }
 
+bool
+GCBitmap::findFirstConsecutiveAligned(
+    size_t count,
+    size_t alignment,
+    bool value,
+    size_t start,
+    size_t& result
+) const {
+    if (count == 0 || alignment == 0 || count > bitCount) {
+        return false;
+    }
+    if (alignment == 1) {
+        return findFirstConsecutive(count, value, start, result);
+    }
+    size_t index = start;
+    while (index < bitCount) {
+        if (get(index) != value) {
+            ++index;
+            continue;
+        }
+        size_t runStart = index;
+        while (index < bitCount && get(index) == value) {
+            ++index;
+        }
+        size_t alignedStart = alignUp(runStart, alignment);
+        if (alignedStart < index && index - alignedStart >= count) {
+            result = alignedStart;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool
+GCBitmap::findBestFitConsecutiveAligned(
+    size_t count,
+    size_t alignment,
+    bool value,
+    size_t& result
+) const {
+    if (count == 0 || alignment == 0 || count > bitCount) {
+        return false;
+    }
+    if (alignment == 1) {
+        return findBestFitConsecutive(count, value, result);
+    }
+    size_t bestLength = bitCount + 1;
+    size_t bestWastedPrefix = bitCount + 1;
+    size_t index = 0;
+    while (index < bitCount) {
+        if (get(index) != value) {
+            ++index;
+            continue;
+        }
+        size_t start = index;
+        while (index < bitCount && get(index) == value) {
+            ++index;
+        }
+        size_t alignedStart = alignUp(start, alignment);
+        if (alignedStart >= index) {
+            continue;
+        }
+        size_t usable = index - alignedStart;
+        if (usable < count) {
+            continue;
+        }
+        size_t wastedPrefix = alignedStart - start;
+        if (usable < bestLength || (usable == bestLength && wastedPrefix < bestWastedPrefix)) {
+            result = alignedStart;
+            bestLength = usable;
+            bestWastedPrefix = wastedPrefix;
+            if (usable == count && wastedPrefix == 0) {
+                break;
+            }
+        }
+    }
+    return bestLength <= bitCount;
+}
+
 } // namespace BxGC

@@ -218,15 +218,20 @@ GCArena::commitAllocatedRun(size_t offset, size_t pageCount, bool* zeroed) {
 }
 
 char*
-GCArena::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
+GCArena::allocPages(size_t pageCount, bool bestFit, bool* zeroed, size_t pageAlignment) {
     if (!pageCount || allocatedPageCount + pageCount > pageCapacity) {
         return nullptr;
     }
 
     size_t offset = 0;
-    bool found = bestFit
-        ? pageBitmap.findBestFitConsecutive(pageCount, false, offset)
-        : pageBitmap.findFirstConsecutive(pageCount, false, firstFreePage, offset);
+    bool found = pageAlignment > 1
+        ? (bestFit
+            ? pageBitmap.findBestFitConsecutiveAligned(pageCount, pageAlignment, false, offset)
+            : pageBitmap.findFirstConsecutiveAligned(
+                pageCount, pageAlignment, false, firstFreePage, offset))
+        : (bestFit
+            ? pageBitmap.findBestFitConsecutive(pageCount, false, offset)
+            : pageBitmap.findFirstConsecutive(pageCount, false, firstFreePage, offset));
     if (!found) {
         return nullptr;
     }

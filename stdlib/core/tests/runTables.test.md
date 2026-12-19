@@ -7689,38 +7689,84 @@ Exception: ImmutableTableField is read-only
          ^^^^^^^^^^^^^^^^^^^^
 ```
 
-### Arena tables hold structs with SIMD lane fields.
+### Collector-backed table columns and unmanaged arrays at or above 16 KB align to 16 KB whole pages.
 
 ```brix
-(import /core/arena)
-(import /core/lanes)
 (import /core/table)
+(import /BxCore/BxCore.h)
 (blank)
 
 (main
-  (let arena (call Arena 4096))
-  (finally
-    (inline (call (. arena release)))
+  (let page 16384u64)
+  (let noise (call (of Array Byte) 8192))
+  (let mixed-one (call (of Table MixedRow) 1365))
+  (= ([] mixed-one 0) (call MixedRow (call Vec3 1.5 2.5 3.5) (call Vec4 0.0 0.0 0.0 1.0) 2.0 7u32))
+  (= ([] mixed-one 1364) (call MixedRow (call Vec3 4.5 5.5 6.5) (call Vec4 0.0 0.0 1.0 0.0) 3.0 9u32))
+  (let pos1-addr (. mixed-one pos data address))
+  (let rot1-addr (. mixed-one rot data address))
+  (let one-aligned (and (== (% pos1-addr page) 0u64) (== (% rot1-addr page) 0u64)))
+  (let mixed-big (call (of Table MixedRow) 5000))
+  (= ([] mixed-big 4999) (call MixedRow (call Vec3 7.0 8.0 9.0) (call Vec4 0.0 1.0 0.0 0.0) 4.0 11u32))
+  (let big-aligned
+    (and
+      (== (% (. mixed-big pos data address) page) 0u64)
+      (== (% (. mixed-big rot data address) page) 0u64)
+      (== (% (. mixed-big scale data address) page) 0u64)
+      (== (% (. mixed-big tag data address) page) 0u64)
+    )
   )
-  (let rows (call (of Table Vertex) arena 4))
-  (call (. rows append) (call Vertex 1.0f32 (call Color4 (call F32x4 0.25f32 0.5f32 0.75f32 1.0f32))))
-  (call (. rows append) (call Vertex 2.0f32 (call Color4 (call F32x4 1.0f32 0.5f32 0.25f32 0.5f32))))
-  (let fixed (call (. rows finish)))
-  (let c0 ([] (. fixed color) 0))
-  (let c1 ([] (. fixed color) 1))
-  (print (str (. fixed length) " " (. c0 lanes x) " " (. c0 lanes z) " " (. c1 lanes y) " " (. c1 lanes w)))
+  (let uniform-big (call (of Table UniformVec3) 2000))
+  (= ([] uniform-big 1999) (call UniformVec3 (call Vec3 1.0 2.0 3.0) (call Vec3 4.0 5.0 6.0)))
+  (let ua (. uniform-big a data address))
+  (let ub (. uniform-big b data address))
+  (let uniform-ok (and (== (% ua page) 0u64) (== (% ub page) 0u64) (== (- ub ua) 32768u64)))
+  (let visible (call (of Array U32) 4096))
+  (= ([] visible 4095) 1234u32)
+  (let vis-big (call (of Array U32) 10000))
+  (= ([] vis-big 9999) 5678u32)
+  (let arr-ok (and (== (% (. visible data address) page) 0u64) (== (% (. vis-big data address) page) 0u64)))
+  (let tail-ptr (as (+ (as (. visible data) (of CPointer U8)) 16383) (of CPointer U8)))
+  (let tail-ok (== ([] tail-ptr 0) 0u8))
+  (call C:brixCollect)
+  (let survived
+    (and
+      (== (. ([] mixed-one 1364) pos z) 6.5)
+      (== (. ([] mixed-big 4999) scale) 4.0)
+      (== (. ([] uniform-big 1999) b z) 6.0)
+      (== ([] visible 4095) 1234u32)
+      (== ([] vis-big 9999) 5678u32)
+      (>= (. noise length) 0)
+    )
+  )
+  (print (str "gc-paged " one-aligned " " big-aligned " " uniform-ok " " arr-ok " " tail-ok " " survived))
 )
 
-(type + Color4 (is Tuple)
-  (prop + lanes F32x4)
+(type + Vec3 (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
 )
 
-(type + Vertex (is Struct)
-  (prop + weight F32)
-  (prop + color Color4)
+(type + Vec4 (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+  (prop + w F32)
+)
+
+(type + MixedRow (is Struct)
+  (prop + pos Vec3)
+  (prop + rot Vec4)
+  (prop + scale F32)
+  (prop + tag U32)
+)
+
+(type + UniformVec3 (is Struct)
+  (prop + a Vec3)
+  (prop + b Vec3)
 )
 ```
 
 ```output
-2 0.25 0.75 0.5 0.5
+gc-paged true true true true true true
 ```

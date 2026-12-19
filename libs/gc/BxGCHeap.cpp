@@ -260,7 +260,7 @@ GCHeap::retentionTargetPagesLocked() const {
 }
 
 char*
-GCHeap::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
+GCHeap::allocPages(size_t pageCount, bool bestFit, bool* zeroed, size_t pageAlignment) {
     if (!pageCount) {
         return nullptr;
     }
@@ -279,7 +279,7 @@ GCHeap::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
             if (candidate == reserveArena || candidate->dedicated) {
                 continue;
             }
-            char* page = candidate->allocPages(pageCount, bestFit, zeroed);
+            char* page = candidate->allocPages(pageCount, bestFit, zeroed, pageAlignment);
             if (page) {
                 nextArenaSearch = index;
                 totalAllocatedPages += pageCount;
@@ -301,7 +301,7 @@ GCHeap::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
             GCArena* arena = publishArenaLocked(fresh);
             if (arena) {
                 fresh = nullptr;
-                page = arena->allocPages(pageCount, false, zeroed);
+                page = arena->allocPages(pageCount, false, zeroed, pageAlignment);
                 if (page) {
                     totalAllocatedPages += pageCount;
                     recordPageDemandLocked();
@@ -339,13 +339,13 @@ GCHeap::allocPages(size_t pageCount, bool bestFit, bool* zeroed) {
             GCArena* arena = publishArenaLocked(fresh);
             if (arena) {
                 fresh = nullptr;
-                page = arena->allocPages(pageCount, bestFit, zeroed);
+                page = arena->allocPages(pageCount, bestFit, zeroed, pageAlignment);
                 if (page) {
                     totalAllocatedPages += pageCount;
                     recordPageDemandLocked();
                 }
             } else if (reserveArena) {
-                page = reserveArena->allocPages(pageCount, bestFit, zeroed);
+                page = reserveArena->allocPages(pageCount, bestFit, zeroed, pageAlignment);
                 if (page) {
                     reserveArena = nullptr;
                     totalAllocatedPages += pageCount;
@@ -633,8 +633,11 @@ GCHeap::createSpan(SizeClass sizeClass, size_t laneIndex) {
 GCSpan*
 GCHeap::createLargeSpanUnpublished(SizeClass sizeClass) {
     size_t pageCount = largeSpanPageCount(sizeClass.size);
+    size_t pageAlignment = (sizeClass.size % kPageAlignedBufferSize) == 0
+        ? kPageAlignedBufferPages
+        : 1;
     bool zeroed = false;
-    char* pages = allocPages(pageCount, true, &zeroed);
+    char* pages = allocPages(pageCount, true, &zeroed, pageAlignment);
     if (!pages) {
         return nullptr;
     }

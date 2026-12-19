@@ -2999,13 +2999,15 @@ sweepIncrementalStep(size_t workLimit) {
 extern "C" bool brixGCActiveTaskCanUseFastAllocation(void) __attribute__((weak));
 
 static char*
-allocDescribed(size_t size, void* descriptor, bool recordAllocation) {
+allocDescribed(size_t size, void* descriptor, bool recordAllocation, bool pageAligned = false) {
     ensureInitialized();
     if (!validateDescriptorForUse(descriptor, size)) {
         return nullptr;
     }
     size_t allocSize = objectAllocationSize(size);
-    SizeClass sizeClass = sizeClassForSize(allocSize);
+    SizeClass sizeClass = (pageAligned && !descriptor && size >= kPageAlignedBufferSize)
+        ? pageAlignedSizeClassForSize(size)
+        : sizeClassForSize(allocSize);
     size_t metadataSize = descriptor ? size : sizeClass.size;
     if (brixGCActiveTaskCanUseFastAllocation && brixGCActiveTaskCanUseFastAllocation()) {
         uint64_t control = __atomic_load_n(&brixGCPublicControlWord, __ATOMIC_ACQUIRE);
@@ -3348,7 +3350,7 @@ brixGCAllocBuffer(size_t itemSize, size_t count) {
         return nullptr;
     }
     size_t size = itemSize * count;
-    return size ? allocDescribed(size, nullptr, true) : nullptr;
+    return size ? allocDescribed(size, nullptr, true, size >= kPageAlignedBufferSize) : nullptr;
 }
 
 extern "C" char*
@@ -3357,7 +3359,7 @@ brixGCAllocBufferDescribed(size_t itemSize, size_t count, void* descriptor) {
         return nullptr;
     }
     size_t size = itemSize * count;
-    return size ? allocDescribed(size, descriptor, true) : nullptr;
+    return size ? allocDescribed(size, descriptor, true, !descriptor && size >= kPageAlignedBufferSize) : nullptr;
 }
 
 extern "C" char*
@@ -3387,7 +3389,13 @@ brixGCResizeBufferPrepare(
 
     GCSpan* span = GCHeap::pointerToSpan(buffer);
     void* existingDescriptor = span ? span->descriptor(buffer) : nullptr;
-    if (span && span->ownsObject(buffer) && newSize <= span->sizeClass.size) {
+    void* targetDescriptor = descriptor ? descriptor : existingDescriptor;
+    bool alignmentSatisfied = targetDescriptor ||
+        newSize < kPageAlignedBufferSize ||
+        ((reinterpret_cast<uintptr_t>(buffer) % kPageAlignedBufferSize) == 0 &&
+            span &&
+            (span->sizeClass.size % kPageAlignedBufferSize) == 0);
+    if (span && span->ownsObject(buffer) && newSize <= span->sizeClass.size && alignmentSatisfied) {
         if (descriptor && (newSize < oldSize || descriptor != existingDescriptor)) {
             brixGCBulkWriteBarrier(buffer, nullptr, oldSize, existingDescriptor);
         }
@@ -3449,7 +3457,11 @@ brixGCResizeBufferDescribed(char* buffer, size_t oldSize, size_t newSize, void* 
     if (resize == BrixGCBufferResizeInPlace) {
         return buffer;
     }
-    char* resized = allocDescribed(newSize, replacementDescriptor, true);
+    char* resized = allocDescribed(
+        newSize,
+        replacementDescriptor,
+        true,
+        !replacementDescriptor && newSize >= kPageAlignedBufferSize);
     if (!resized) {
         return nullptr;
     }

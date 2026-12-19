@@ -25,7 +25,20 @@ struct GCBitmap {
 
     bool findFirstConsecutive(size_t count, bool value, size_t start, size_t& result) const;
 
+    bool findFirstConsecutiveAligned(
+        size_t count,
+        size_t alignment,
+        bool value,
+        size_t start,
+        size_t& result) const;
+
     bool findBestFitConsecutive(size_t count, bool value, size_t& result) const;
+
+    bool findBestFitConsecutiveAligned(
+        size_t count,
+        size_t alignment,
+        bool value,
+        size_t& result) const;
 };
 
 } // namespace BxGC

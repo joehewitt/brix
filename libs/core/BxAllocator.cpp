@@ -432,6 +432,7 @@ static constexpr size_t kBrixGCAdaptiveReservedSlotCountByte = 3;
 static constexpr size_t kBrixGCCompilerRangePacerCreditBytes = 64 * 1024;
 static constexpr size_t kBrixGCGenericRangePacerCreditBytes = 64 * 1024;
 static constexpr size_t kBrixGCObjectAlignment = 8;
+static constexpr size_t kBrixGCPageAlignedBufferSize = 16384;
 static constexpr size_t kBrixGCThreadCounterCompilerRefills = 0;
 static constexpr size_t kBrixGCThreadCounterBarrierCalls = 1;
 static constexpr size_t kBrixGCThreadCounterBarrierSlowEntries = 2;
@@ -6570,6 +6571,16 @@ brixAllocBuffer(size_t itemSize, size_t count) {
     brixGCRecordPublicAllocationCall(hot, BrixGCAllocationCallBuffer);
     brixGCSafepointIfRequested();
     brixEnsureGCInitialized();
+    if (size >= kBrixGCPageAlignedBufferSize) {
+        if (size > std::numeric_limits<size_t>::max() - (kBrixGCPageAlignedBufferSize - 1)) {
+            return NULL;
+        }
+        size_t padded = (size + kBrixGCPageAlignedBufferSize - 1) & ~(kBrixGCPageAlignedBufferSize - 1);
+        brixGCChargeGenericRangePacerBytes(hot, padded);
+        return brixCallGCFallbackAllocation([&]() {
+            return brixGCAllocBuffer(itemSize, count);
+        });
+    }
     brixGCChargeGenericRangePacerBytes(hot, brixGCObjectAllocationSize(size));
     if (char* fast = brixTryFastGCAllocation(hot, size, nullptr)) {
         return fast;
@@ -6581,7 +6592,8 @@ brixAllocBuffer(size_t itemSize, size_t count) {
 
 extern "C" char*
 brixTryAllocBufferWithoutSafepoint(size_t size) {
-    if (size == 0 || !gcInitialized.load(std::memory_order_acquire) ||
+    if (size == 0 || size >= kBrixGCPageAlignedBufferSize ||
+            !gcInitialized.load(std::memory_order_acquire) ||
             !brixGCActiveTaskCanUseFastAllocation() ||
             brixGCVerificationSlowPathsEnabled()) {
         return nullptr;
@@ -6642,8 +6654,18 @@ brixAllocBufferDescribed(size_t itemSize, size_t count, void* descriptor) {
     brixGCRecordPublicAllocationCall(hot, BrixGCAllocationCallDescribedBuffer);
     brixGCSafepointIfRequested();
     brixEnsureGCInitialized();
-    brixGCChargeGenericRangePacerBytes(hot, brixGCObjectAllocationSize(size));
     if (!descriptor) {
+        if (size >= kBrixGCPageAlignedBufferSize) {
+            if (size > std::numeric_limits<size_t>::max() - (kBrixGCPageAlignedBufferSize - 1)) {
+                return NULL;
+            }
+            size_t padded = (size + kBrixGCPageAlignedBufferSize - 1) & ~(kBrixGCPageAlignedBufferSize - 1);
+            brixGCChargeGenericRangePacerBytes(hot, padded);
+            return brixCallGCFallbackAllocation([&]() {
+                return brixGCAllocBuffer(itemSize, count);
+            });
+        }
+        brixGCChargeGenericRangePacerBytes(hot, brixGCObjectAllocationSize(size));
         if (char* fast = brixTryFastGCAllocation(hot, size, nullptr)) {
             return fast;
         }
@@ -6651,6 +6673,7 @@ brixAllocBufferDescribed(size_t itemSize, size_t count, void* descriptor) {
             return brixGCAllocBuffer(itemSize, count);
         });
     }
+    brixGCChargeGenericRangePacerBytes(hot, brixGCObjectAllocationSize(size));
     if (char* fast = brixTryFastGCAllocation(hot, size, descriptor)) {
         return fast;
     }
@@ -6680,12 +6703,19 @@ brixResizeBufferDescribed(char* buf, size_t oldSize, size_t newSize, void* descr
     brixEnsureGCInitialized();
     BrixGCTemporaryRoot oldBufferRoot((buf && oldSize > 0) ? buf : nullptr);
     brixGCSafepointIfRequested();
-    if (buf && oldSize > 0 && newSize <= oldSize && !descriptor) {
+    if (buf && oldSize > 0 && newSize <= oldSize && !descriptor &&
+            (newSize < kBrixGCPageAlignedBufferSize ||
+                (reinterpret_cast<uintptr_t>(buf) % kBrixGCPageAlignedBufferSize) == 0)) {
         return buf;
     }
 
     if (!buf || oldSize == 0 || newSize > oldSize) {
-        brixGCChargeGenericRangePacerBytes(hot, brixGCObjectAllocationSize(newSize));
+        size_t pacerBytes = (!descriptor && newSize >= kBrixGCPageAlignedBufferSize)
+            ? ((newSize > std::numeric_limits<size_t>::max() - (kBrixGCPageAlignedBufferSize - 1))
+                ? std::numeric_limits<size_t>::max()
+                : ((newSize + kBrixGCPageAlignedBufferSize - 1) & ~(kBrixGCPageAlignedBufferSize - 1)))
+            : brixGCObjectAllocationSize(newSize);
+        brixGCChargeGenericRangePacerBytes(hot, pacerBytes);
     }
     bool copiesOldBuffer = buf && oldSize > 0;
     void* replacementDescriptor = descriptor;
@@ -6706,7 +6736,10 @@ brixResizeBufferDescribed(char* buf, size_t oldSize, size_t newSize, void* descr
         }
     }
 
-    char* replacement = brixTryFastGCAllocation(hot, newSize, replacementDescriptor);
+    bool pageAligned = !replacementDescriptor && newSize >= kBrixGCPageAlignedBufferSize;
+    char* replacement = pageAligned
+        ? nullptr
+        : brixTryFastGCAllocation(hot, newSize, replacementDescriptor);
     if (!replacement) {
         replacement = brixCallGCFallbackAllocation([&]() {
             return brixGCAllocBufferDescribed(1, newSize, replacementDescriptor);
@@ -7166,11 +7199,31 @@ brixAllocObjectDescribed(size_t size, void*) {
     return brixNoGCAllocate(size);
 }
 
+static char*
+brixNoGCAllocatePageAligned(size_t size) {
+    static constexpr size_t kNoGCPageAlignment = 16384;
+    if (size > std::numeric_limits<size_t>::max() - (kNoGCPageAlignment - 1)) {
+        std::fprintf(stderr, "Brix no-GC page-aligned allocation size overflow\n");
+        std::abort();
+    }
+    size_t alignedSize = (size + kNoGCPageAlignment - 1) & ~(kNoGCPageAlignment - 1);
+    brixNoGCRecordAllocation(alignedSize);
+    void* memory = nullptr;
+    if (posix_memalign(&memory, kNoGCPageAlignment, alignedSize) != 0 || !memory) {
+        return nullptr;
+    }
+    std::memset(memory, 0, alignedSize);
+    return static_cast<char*>(memory);
+}
+
 extern "C" char*
 brixAllocBuffer(size_t itemSize, size_t count) {
     size_t size = 0;
     if (!brixNoGCAllocationSize(itemSize, count, size) || size == 0) {
         return nullptr;
+    }
+    if (size >= 16384) {
+        return brixNoGCAllocatePageAligned(size);
     }
     return brixNoGCAllocate(size);
 }
@@ -7181,8 +7234,15 @@ brixTryAllocBufferWithoutSafepoint(size_t size) {
 }
 
 extern "C" char*
-brixAllocBufferDescribed(size_t itemSize, size_t count, void*) {
-    return brixAllocBuffer(itemSize, count);
+brixAllocBufferDescribed(size_t itemSize, size_t count, void* descriptor) {
+    size_t size = 0;
+    if (!brixNoGCAllocationSize(itemSize, count, size) || size == 0) {
+        return nullptr;
+    }
+    if (!descriptor && size >= 16384) {
+        return brixNoGCAllocatePageAligned(size);
+    }
+    return brixNoGCAllocate(size);
 }
 
 extern "C" char*
@@ -7198,7 +7258,9 @@ brixResizeBufferDescribed(char* buffer, size_t oldSize, size_t newSize, void* de
     if (newSize == 0) {
         return nullptr;
     }
-    char* resized = brixNoGCAllocate(newSize);
+    char* resized = (!descriptor && newSize >= 16384)
+        ? brixNoGCAllocatePageAligned(newSize)
+        : brixNoGCAllocate(newSize);
     if (buffer && oldSize) {
         std::memcpy(resized, buffer, std::min(oldSize, newSize));
     }

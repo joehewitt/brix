@@ -96,7 +96,11 @@ struct GCHeap {
 
     void* objectDescriptor(char* pointer);
 
-    char* allocPages(size_t pageCount, bool bestFit = false, bool* zeroed = nullptr);
+    char* allocPages(
+        size_t pageCount,
+        bool bestFit = false,
+        bool* zeroed = nullptr,
+        size_t pageAlignment = 1);
 
     char* allocPagesUpTo(
         size_t minPages,

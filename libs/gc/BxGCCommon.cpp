@@ -140,6 +140,23 @@ sizeClassForSize(size_t size) {
     };
 }
 
+SizeClass
+pageAlignedSizeClassForSize(size_t size) {
+    static_assert(
+        kPageAlignedBufferSize % kPageSize == 0 && kPageAlignedBufferPages >= 1,
+        "page-aligned buffer size must be a positive multiple of GC page size");
+    size = objectAllocationSize(size);
+    if (size > std::numeric_limits<size_t>::max() - (kPageAlignedBufferSize - 1)) {
+        abortGC("GC allocation size overflow");
+    }
+    size = alignUp(size, kPageAlignedBufferSize);
+    return SizeClass {
+        static_cast<uint8_t>(kLargeSizeClass),
+        size,
+        slotDivisionMagic(size)
+    };
+}
+
 size_t
 sizeClassPageCount(size_t index) {
     return index < kSizeClassesCount ? kSizeClassPageCounts[index] : 0;
