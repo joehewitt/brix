@@ -49,6 +49,30 @@
   (as (call clamp sway 0.0 4.0) F32)
 )
 
+(prop _ haze-fade-start F64 (= 0.96))
+(prop _ haze-fade-end F64 (= 0.99))
+(prop _ fixed-fade-start F64 (= 0.85))
+
+(type + DrawDistance (is Union)
+  (variant haze)
+  (variant unlimited)
+  (variant Meters)
+  (fn-expr + fade-range (tuple F32 F32)
+    (param sky (? Sky))
+    (match this
+      (case .unlimited
+        (tuple 0.0f32 0.0f32)
+      )
+      (case .haze
+        (if-expr sky (. sky haze-fade-range) (tuple 0.0f32 0.0f32))
+      )
+      (case (: limit Meters)
+        (tuple (as (* (call max (as limit F64) 1.0e-3) fixed-fade-start) F32) (as (call max (as limit F64) 1.0e-3) F32))
+      )
+    )
+  )
+)
+
 (type + SurfaceStyle (is Style)
   (prop + base-color RGBA @inherited (= (call RGBA 0.8 0.8 0.8 1.0)))
   (prop + roughness F64 @inherited (= 0.45))
@@ -58,6 +82,7 @@
   (prop + two-sided Bool @inherited (= false))
   (prop + wind-sway F64 @inherited (= 0.0))
   (prop + casts-shadows Bool @inherited (= true))
+  (prop + draw-distance DrawDistance @inherited (= (. DrawDistance haze)))
   (style-domains base-color (domain scene-surface))
   (style-domains roughness (domain scene-surface))
   (style-domains metalness (domain scene-surface))
@@ -66,6 +91,7 @@
   (style-domains two-sided (domain scene-surface))
   (style-domains wind-sway (domain scene-surface))
   (style-domains casts-shadows (domain scene-surface))
+  (style-domains draw-distance (domain scene-surface))
 )
 
 (type + DirectionalLight (is Tuple)
@@ -97,6 +123,23 @@
   (prop + haze-density F64 (= 0.01))
   (prop + haze-start Meters (= 30meters))
   (prop + sun-glow F64 (= 0.4))
+  (fn-expr + haze-distance (? Meters)
+    (param amount F64)
+    (if-expr (and (> haze-density 0.0) (> amount 0.0) (< amount 1.0))
+      (+ haze-start (as (/ (call sqrt (- (call log (- 1.0 amount)))) haze-density) Meters))
+      null
+    )
+  )
+  (fn-expr + haze-fade-range (tuple F32 F32) :get
+    (if-expr (and start end)
+      (tuple (as (as start F64) F32) (as (as end F64) F32))
+      (tuple 0.0f32 0.0f32)
+    )
+    (where
+      (lazy start (call haze-distance haze-fade-start))
+      (lazy end (call haze-distance haze-fade-end))
+    )
+  )
 )
 
 (type + Wind (is Tuple)

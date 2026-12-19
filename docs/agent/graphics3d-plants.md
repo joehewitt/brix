@@ -81,6 +81,14 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
 - `Scene.sky` takes a `Sky` (`zenith-color`, `horizon-color`, `haze-density`, `haze-start`,
   `sun-glow`). With a sky the renderer draws a gradient behind the scene, with a glow around the
   sun, and fades geometry beyond `haze-start` into the horizon color.
+- The `draw-distance` style prop is a `DrawDistance`: `.haze` (the default), `.unlimited`, or a
+  `Meters` value. `.haze` stops drawing instances where the sky's haze hides them: they shrink
+  away between 96% and 99% haze (`Sky.haze-distance` gives the distance for a haze amount), about
+  380 to 447 m for the garden sky, and leave the pixels within a few levels of an uncut frame. A
+  `Meters` value shrinks instances away over its last 15%. `.unlimited`, or a scene with no sky,
+  draws every instance the frustum keeps. Set it on the `Scene` or a `SceneGroup` to cover
+  everything below, or on one `Instances` node. Culling applies it to whole clusters and to
+  single rows, and the vertex shaders apply the same fade to the main and shadow passes.
 - `ForwardRenderer.last-timings` and `Graphics3DView.last-timings` are `FrameTimings`: `settle-ns`,
   `cull-ns` (classify and gather), `shadow-cull-ns` (the same for every shadow cascade),
   `encode-ns`, `gpu-ns` (GPU time of the whole frame), `shadow-gpu-ns` (the shadow passes' share
@@ -91,6 +99,32 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
   about 2M plants in one `Instances` node per species, and renders 32 hero and eye-level orbit
   frames at 1600x900 with 4x MSAA and sun shadows, where per-instance culling and far LOD2
   geometry dominate the frame.
+
+## Spatial Clusters
+
+Culling works on clusters of instance rows so that its cost follows what is near the camera
+rather than the number of rows. `Instances.clusters` is an `InstanceClusters`: the rows split into
+runs of `rows-per-cluster` (default 512) consecutive rows, each with a box around its positions and
+its smallest and largest scale. It rebuilds when the rows' `revision`, storage or length changes.
+
+- Row order decides how tight the boxes are. Rows stay where the app puts them, so a row index
+  keeps naming the same instance; apps that scatter instances should order them spatially once,
+  with `sort-instances-spatially`, which sorts rows along a Morton curve. `plant-rows` in the
+  garden does this.
+- `classify-instance-clusters` gives each cluster one byte: rejected, row-tested, or inside, with
+  the lowest and highest LOD its rows can take. Rejected clusters cost nothing more; inside
+  clusters skip the frustum and distance tests and compute only each row's LOD, and an inside
+  cluster whose rows all share one LOD appends its rows without touching them.
+  `cull-instance-clusters` then runs `classify-instances` or `classify-instance-levels` and
+  `gather-instances` over the surviving runs. `instance-cluster-capacity` gives each LOD list's
+  upper bound, so visible lists are sized to what the view can hold rather than the row count.
+- Shadows do the same per cascade with `classify-cascade-clusters`,
+  `cascade-cluster-capacity` and `cull-cascade-clusters`, projecting rows into light space as
+  they are classified.
+- Every cluster function takes a first and end cluster and a starting count, so a range of
+  clusters is an independent unit of work whose lists can be written separately and
+  concatenated. `brix/stdlib/graphics3d/tests/instances.bx` checks that cluster culling lists
+  the same rows at the same LODs as the per-row kernels.
 
 ## Sun Shadows
 
@@ -109,10 +143,10 @@ between cascades and fades the last one out toward `distance`.
   camera moves. `shadow-cascade-splits` and `fit-shadow-cascades` expose the math.
 - The `casts-shadows` style prop (default `true`) keeps a node or `SceneGroup` out of the shadow
   passes while it still receives shadows.
-- Shadow culling classifies every cascade in one pass over the instance rows: it projects each
-  row into light space once (cached while the instances and the sun stay put),
-  `classify-cascade-instances` packs a 2-bit LOD or culled code per cascade into one byte per row,
-  and `gather-cascade-instances` fills every cascade's LOD lists in one sweep. A cascade's
+- Shadow culling classifies every cascade in one pass over the rows of the clusters that reach a
+  cascade: `classify-cascade-instances` projects each row into light space and packs a 2-bit LOD
+  or culled code per cascade into one byte, and `gather-cascade-instances` fills every cascade's
+  LOD lists in one sweep. A cascade's
   `CascadeCullBounds` drops instances whose bounding radius is under 1.5 of its texels and raises
   their LOD as texels coarsen. `ForwardRenderer` reports `last-shadow-cascades`,
   `last-shadow-draw-calls` and `last-shadow-instance-count`.

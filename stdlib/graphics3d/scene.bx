@@ -394,6 +394,7 @@
   (prop _ scene-last-source-len Size (= -1))
   (prop _ scene-last-source-addr U64 (= 0u64))
   (prop _ scene-compose-runs U64 (= 0u64))
+  (prop _ scene-clusters InstanceClusters (= (call InstanceClusters)))
   (depends scene-instances-rows-changed rows)
   (depends scene-instances-prop-changed mesh visible)
   (fn-expr + levels (? MeshLevels) :get
@@ -418,6 +419,13 @@
   )
   (fn-expr + resolved-rows (? (of Table Instance)) :get
     (if-expr scene-uses-composed scene-composed-rows rows)
+  )
+  (fn-do + clusters InstanceClusters :get
+    (let source resolved-rows)
+    (if source
+      (call (. scene-clusters refresh) source instance-count)
+    )
+    (return scene-clusters)
   )
   (fn-expr + is-effectively-visible Bool :get
     (and visible (if-expr scene-parent-group (. scene-parent-group is-effectively-visible) true))
