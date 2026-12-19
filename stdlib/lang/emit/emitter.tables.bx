@@ -2354,7 +2354,7 @@
     (if (== (call table-op id) (. TableOp table-span))
       (return (call emit-table-span id object key))
     )
-    (if (== (call table-op id) (. TableOp table-item))
+    (if (or (== (call table-op id) (. TableOp table-item)) (== (call table-op id) (. TableOp proven-item)))
       (return (call emit-table-item id object key))
     )
     (if (== (call table-op id) (. TableOp table-select))
@@ -2979,13 +2979,15 @@
       (call refuse .refused-expression id)
       (return (call Typed none no-type))
     )
-    (return (call column-item id (. column operand) type (. index operand)))
+    (let proven (or (== (call table-op id) (. TableOp proven-item)) (call is-guarded-item object key)))
+    (return (call column-item id (. column operand) type (. index operand) proven))
   )
   (fn-do + column-item Typed
     (param id SyntaxId)
     (param column Operand)
     (param type TypeId)
     (param index Operand)
+    (param proven Bool (= false))
     ; The item at an index of a view of a field's column, as `emit-table-item` reads it.
     (let none (call make-operand .operand-void 0))
     (let immutable (== (call intrinsic type) .immutable-table-column))
@@ -3006,12 +3008,14 @@
         )
       )
     )
-    (let named (if-expr immutable "ImmutableTableField" "TableField"))
-    (call fail-if
-      (block
-        (arg id)
-        (arg (call compare id .compare-greater-equal index (. (call part column layout 1 id) operand)))
-        (arg (str named " index is out of bounds"))
+    (if (not proven)
+      (let named (if-expr immutable "ImmutableTableField" "TableField"))
+      (call fail-if
+        (block
+          (arg id)
+          (arg (call compare id .compare-greater-equal index (. (call part column layout 1 id) operand)))
+          (arg (str named " index is out of bounds"))
+        )
       )
     )
     (return
@@ -3032,7 +3036,8 @@
     ; converted to one; the data is found, the index checked against the view's length, and the
     ; value, converted to the item's type, stored; where the table grows its mutation generation is
     ; then counted on.
-    (if (!= (call table-op id) (. TableOp table-item-store))
+    (let op (call table-op id))
+    (if (and (!= op (. TableOp table-item-store)) (!= op (. TableOp proven-item-store)))
       (call refuse .refused-statement id)
       (return)
     )
@@ -3053,20 +3058,23 @@
     (let item-layout (call layout-of item id))
     (let meta (call column-meta id (. column operand) layout))
     (let data (call column-data id (. column operand) layout meta item-layout))
-    (call fail-if
-      (block
-        (arg id)
-        (arg
-          (call compare
-            (block
-              (arg id)
-              (arg .compare-greater-equal)
-              (arg (. index operand))
-              (arg (. (call part (. column operand) layout 1 id) operand))
+    (let proven (or (== op (. TableOp proven-item-store)) (call is-guarded-item object key)))
+    (if (not proven)
+      (call fail-if
+        (block
+          (arg id)
+          (arg
+            (call compare
+              (block
+                (arg id)
+                (arg .compare-greater-equal)
+                (arg (. index operand))
+                (arg (. (call part (. column operand) layout 1 id) operand))
+              )
             )
           )
+          (arg "TableField index is out of bounds")
         )
-        (arg "TableField index is out of bounds")
       )
     )
     (let value (call convert rhs .reason-argument (call Typed given given-type)))
@@ -4929,7 +4937,7 @@
           (block
             (arg (. ([] proven-items proven) columns))
             (arg (. (call part (. value operand) layout 1 id) operand))
-            (arg (call no-meta))
+            (arg (. ([] proven-items proven) meta))
           )
         )
       )
@@ -5071,19 +5079,24 @@
     (if (!= (. value type) (. field type))
       (call refuse .refused-conversion rhs)
     )
+    (let target-place (if-expr (== column (. U32 max)) (call table-slot lhs) column))
     (let cell
       (call table-cell
         (block
           (arg lhs)
           (arg (. cursor columns))
           (arg (. cursor index))
-          (arg (if-expr (== column (. U32 max)) (call table-slot lhs) column))
+          (arg target-place)
           (arg (. field layout))
         )
       )
     )
     (call store-row-cell lhs cell (. field layout) (. value operand) (. cursor meta))
     (call invalidate-marks lhs (. cursor meta))
+    (let written-proven (call proven-table object))
+    (if (!= written-proven (. U32 max))
+      (call forget-read (. ([] proven-tables written-proven) loop node) target-place)
+    )
     (return (call Assignment (call Typed (. value operand) (. field type)) given))
   )
   (fn-do + store-row-cell _

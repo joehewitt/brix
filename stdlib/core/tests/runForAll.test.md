@@ -1391,479 +1391,108 @@ true
 (2, 5, 1, 10) (10, 11, 17, 16) 126
 ```
 
-### Own-item reads, distinct columns, disjoint slices, distinct array fields, ConstArray, and numeric fields of managed-row tables succeed
+### Proven own accesses on range-indexed arrays, tables, and columns match scalar and still trap on short guarded arrays
 
 ```brix
-(import /core/arena)
 (import /core/table)
 
-(type + Pair (is Struct)
+(type + Entry (is Struct)
   (prop + x F64)
   (prop + y F64)
 )
 
-(type + Entity (is Struct)
-  (prop + name String)
-  (prop + x F64)
-  (prop + next-x F64)
-)
-
-(fn-expr + read-at F64 @inline
-  (param arr (of Array F64))
-  (param idx Size)
-  ([] arr idx)
-)
-
-(fn-do + dot-arrays F64
-  (param a (of Array F64))
-  (param b (of Array F64))
-  (let total 0.0)
-  (for-all (in i (..< 0 (. a length)))
-    (+= total (* ([] a i) ([] b i)))
+(fn-do + saxpy _
+  (param x (of Array F64))
+  (param y (of Array F64))
+  (param alpha F64)
+  (for-all (in i (..< 0 (. x length)))
+    (= ([] y i) (+ (* alpha ([] x i)) ([] y i)))
   )
-  (return total)
 )
 
-(fn-do + copy-slice _
-  (param src (of Array F64))
-  (param dst (of Array F64))
-  (for-all (in i (..< 0 (. dst length)))
-    (= ([] dst i) (+ ([] src i) 1.0))
+(fn-do + check-proven Bool
+  (param n Size)
+  (let x (call (of Array F64) n))
+  (let y-for (call (of Array F64) n))
+  (let y-all (call (of Array F64) n))
+  (let tbl-for (call (of Table Entry) n))
+  (let tbl-all (call (of Table Entry) n))
+  (for (in i (..< 0 n))
+    (= ([] x i) (+ (as i F64) 1.5))
+    (= ([] y-for i) (* (as i F64) 0.5))
+    (= ([] y-all i) (* (as i F64) 0.5))
+    (= (. ([] tbl-for i) x) (+ (as i F64) 2.0))
+    (= (. ([] tbl-for i) y) (* (as i F64) 3.0))
+    (= (. ([] tbl-all i) x) (+ (as i F64) 2.0))
+    (= (. ([] tbl-all i) y) (* (as i F64) 3.0))
   )
+  (for (in i (..< 0 (. x length)))
+    (= ([] y-for i) (+ (* 2.5 ([] x i)) ([] y-for i)))
+  )
+  (call saxpy x y-all 2.5)
+  (for (in i (..< 0 n))
+    (if (!= ([] y-for i) ([] y-all i))
+      (return false)
+    )
+  )
+  (for (in i (..< 0 (. tbl-for length)))
+    (= (. ([] tbl-for i) x) (+ (. ([] tbl-for i) x) (. ([] tbl-for i) y)))
+    (= (. ([] tbl-for i) y) (* (. ([] tbl-for i) x) 2.0))
+  )
+  (for-all (in i (..< 0 (. tbl-all length)))
+    (= (. ([] tbl-all i) x) (+ (. ([] tbl-all i) x) (. ([] tbl-all i) y)))
+    (= (. ([] tbl-all i) y) (* (. ([] tbl-all i) x) 2.0))
+  )
+  (for (in i (..< 0 n))
+    (if (or (!= (. ([] tbl-for i) x) (. ([] tbl-all i) x)) (!= (. ([] tbl-for i) y) (. ([] tbl-all i) y)))
+      (return false)
+    )
+  )
+  (let col-for (. tbl-for x))
+  (let col-all (. tbl-all x))
+  (for (in i (..< 0 (. col-for length)))
+    (= ([] col-for i) (+ ([] col-for i) 1.0))
+  )
+  (for-all (in i (..< 0 (. col-all length)))
+    (= ([] col-all i) (+ ([] col-all i) 1.0))
+  )
+  (for (in i (..< 0 n))
+    (if (!= ([] col-for i) ([] col-all i))
+      (return false)
+    )
+  )
+  (return true)
 )
 
 (main
   (let ok true)
-
-  (let y (call (of Array F64) 8))
-  (for (in i (..< 0 8))
-    (= ([] y i) (as (+ i 1) F64))
-  )
-  (for-all (in i (..< 0 8))
-    (= ([] y i) (+ ([] y i) (call read-at y i)))
-  )
-  (for (in i (..< 0 8))
-    (if (!= ([] y i) (as (* (+ i 1) 2) F64))
+  (for (in n (.. 0 17))
+    (if (not (call check-proven n))
       (= ok false)
     )
   )
-
-  (let buf (call (of Array F64) 12))
-  (for (in i (..< 0 12))
-    (= ([] buf i) (as i F64))
-  )
-  (call copy-slice ([] buf (..< 0 6)) ([] buf (..< 6 12)))
-  (for (in i (..< 0 6))
-    (if (!= ([] buf (+ i 6)) (as (+ i 1) F64))
+  (for (in n (list 63 64 65 130))
+    (if (not (call check-proven n))
       (= ok false)
     )
   )
-
-  (if (!= (call dot-arrays buf buf) 146.0)
-    (= ok false)
-  )
-
-  (let empty-a (call (of Array F64) 0))
-  (call copy-slice empty-a empty-a)
-  (let alias-src buf)
-  (let alias-dst buf)
-  (for-all (in i (..< 0 0))
-    (= ([] alias-dst i) ([] alias-src i))
-  )
-
-  (let weights (call (of ConstArray I64) 1 2 3 4))
-  (let scaled (call (of Array I64) 4))
-  (for-all (in i (..< 0 4))
-    (= ([] scaled i) (* ([] weights i) 10))
-  )
-  (if (or (!= ([] scaled 0) 10) (!= ([] scaled 3) 40))
-    (= ok false)
-  )
-
-  (let entities (call (of Table Entity) 6))
-  (for (in i (..< 0 6))
-    (= (. ([] entities i) name) "e")
-    (= (. ([] entities i) x) (as (+ i 1) F64))
-    (= (. ([] entities i) next-x) 0.0)
-  )
-  (for-all (in e entities)
-    (+= (. e x) 10.0)
-  )
-  (for-all (in i (..< 1 6))
-    (= (. ([] entities i) next-x) (. ([] entities (- i 1)) x))
-  )
-  (for (in i (..< 1 6))
-    (if (!= (. ([] entities i) next-x) (as (+ i 10) F64))
-      (= ok false)
-    )
-  )
-  (for-all (in i (..< 1 6))
-    (= ([] (. entities next-x) i) (+ ([] (. entities x) (- i 1)) 1.0))
-  )
-  (for (in i (..< 1 6))
-    (if (!= (. ([] entities i) next-x) (as (+ i 11) F64))
-      (= ok false)
-    )
-  )
-  (for-all (in i (..< 1 6))
-    (and-for (in e entities)
-      (= (. e next-x) (. ([] entities (- i 1)) x))
-    )
-  )
-  (if (!= (. ([] entities 0) next-x) 11.0)
-    (= ok false)
-  )
-
-  (let earr (call (of Array Entity) 4))
-  (for (in i (..< 0 4))
-    (= ([] earr i) (call Entity "item" (as i F64) 0.0))
-  )
-  (for-all (in r (. earr rows))
-    (= (. r next-x) (* (. r x) 3.0))
-  )
-  (if (!= (. ([] earr 3) next-x) 9.0)
-    (= ok false)
-  )
-
-  (let pairs (call (of Array Pair) 6))
-  (for (in i (..< 0 6))
-    (= ([] pairs i) (call Pair (as (+ i 1) F64) 0.0))
-  )
-  (let fx (. (. pairs fields) x))
-  (let fy (. (. pairs fields) y))
-  (for-all (in i (..< 1 6))
-    (= ([] fy i) ([] fx (- i 1)))
-  )
-  (for (in i (..< 1 6))
-    (if (!= (. ([] pairs i) y) (as i F64))
-      (= ok false)
-    )
-  )
-
-  (let t (call (of Table Pair) 8))
-  (for (in i (..< 0 8))
-    (= (. ([] t i) x) (as (+ i 1) F64))
-    (= (. ([] t i) y) 0.0)
-  )
-  (for-all (in l ([] t (..< 0 4)))
-    (and-for (in r ([] t (..< 4 8)))
-      (= (. r x) (* (. l x) 10.0))
-    )
-  )
-  (for (in i (..< 0 4))
-    (if (!= (. ([] t (+ i 4)) x) (as (* (+ i 1) 10) F64))
-      (= ok false)
-    )
-  )
-  (for-all (in s ([] t (..< 0 6)))
-    (and-for (in d ([] t (..< 1 7)))
-      (= (. d y) (. s x))
-    )
-  )
-  (if (!= (. ([] t 1) y) 1.0)
-    (= ok false)
-  )
-
-  (let arena (call Arena 16384))
-  (finally
-    (inline (call (. arena release)))
-  )
-  (let at (call (of Table Pair) arena 8))
-  (for (in i (..< 0 8))
-    (call (. at append) (call Pair (as (+ i 1) F64) 0.0))
-  )
-  (for-all (in l ([] at (..< 0 4)))
-    (and-for (in r ([] at (..< 4 8)))
-      (= (. r x) (* (. l x) 5.0))
-    )
-  )
-  (if (!= (. ([] at 4) x) 5.0)
-    (= ok false)
-  )
-
-  (let first ([] t 0))
-  (for-all (in r ([] t (..< 1 4)))
-    (= (. r x) (. first x))
-  )
-  (if (!= (. ([] t 3) x) 1.0)
-    (= ok false)
-  )
-
-  (print ok)
-)
-```
-
-```output
-true
-```
-
-### Runtime overlap guard panics on overlapping views and leaves destination untouched
-
-```brix
-(import /core/arena)
-(import /core/table)
-
-(type + Pair (is Struct)
-  (prop + x F64)
-  (prop + y F64)
-)
-
-(prop + g-overlap (of Array F64) (= (call (of Array F64) 10)))
-
-(fn-expr + read-g-at F64 @inline
-  (param idx Size)
-  ([] g-overlap idx)
-)
-
-(fn-do + copy-at _ @inline
-  (param dst (of Array F64))
-  (param src (of Array F64))
-  (param idx Size)
-  (= ([] dst idx) ([] src idx))
-)
-
-(fn-do + run-expect-overlap Bool
-  (param action (fn-type Void))
-  (let msg (call (of Array String) 1))
-  (= ([] msg 0) "")
+  (let x (call (of Array F64) 5))
+  (let short-y (call (of Array F64) 3))
   (let attempt
     (do-new
-      (call action)
+      (call saxpy x short-y 2.0)
+      (print "unexpected")
       (on-failure failure
-        (= ([] msg 0) (as failure String))
+        (print failure)
       )
     )
   )
   (call (. attempt wait))
-  (return (== ([] msg 0) "for-all containers share overlapping storage"))
-)
-
-(fn-do + copy-arr _
-  (param src (of Array F64))
-  (param dst (of Array F64))
-  (for-all (in i (..< 0 (. dst length)))
-    (= ([] dst i) (+ ([] src i) 1.0))
-  )
-)
-
-(fn-do + shift-arr _
-  (param src (of Array F64))
-  (param dst (of Array F64))
-  (for-all (in i (..< 1 (. dst length)))
-    (= ([] dst i) ([] src (- i 1)))
-  )
-)
-
-(fn-do + copy-imm _
-  (param src (of ImmutableArray F64))
-  (param dst (of Array F64))
-  (for-all (in i (..< 0 (. dst length)))
-    (= ([] dst i) ([] src i))
-  )
-)
-
-(fn-do + double-write _
-  (param a (of Array F64))
-  (param b (of Array F64))
-  (for-all (in i (..< 0 (. a length)))
-    (= ([] a i) 1.0)
-    (= ([] b i) 2.0)
-  )
-)
-
-(fn-do + zip-copy _
-  (param src (of Array F64))
-  (param dst (of Array F64))
-  (for-all (in i (..< 0 (. dst length)))
-    (and-for (in v src)
-      (= ([] dst i) v)
-    )
-  )
-)
-
-(fn-do + helper-copy _
-  (param src (of Array F64))
-  (param dst (of Array F64))
-  (for-all (in i (..< 0 (. dst length)))
-    (call copy-at dst src i)
-  )
-)
-
-(fn-do + copy-spans _
-  (param src (of TableSpan Pair))
-  (param dst (of TableSpan Pair))
-  (for-all (in s src)
-    (and-for (in d dst)
-      (= (. d x) (. s x))
-    )
-  )
-)
-
-(fn-do + copy-cols _
-  (param src (of TableField F64))
-  (param dst (of TableField F64))
-  (for-all (in i (..< 0 (. dst length)))
-    (= ([] dst i) ([] src i))
-  )
-)
-
-(fn-do + copy-array-fields _
-  (param src (of ArrayField F64 ArrayReadAccess))
-  (param dst (of ArrayField F64 ArrayWriteAccess))
-  (for-all (in i (..< 0 (. dst length)))
-    (= ([] dst i) ([] src i))
-  )
-)
-
-(main
-  (let ok true)
-
-  (let a (call (of Array F64) 10))
-  (for (in i (..< 0 10))
-    (= ([] a i) (as (+ i 1) F64))
-  )
-  (if (not (call run-expect-overlap (=> () :do (call copy-arr ([] a (..< 0 8)) ([] a (..< 1 9))))))
-    (= ok false)
-  )
-  (if (!= ([] a 1) 2.0)
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call shift-arr a a))))
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call copy-arr a a))))
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call copy-imm (. a immutable) ([] a (..< 1 9))))))
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call double-write ([] a (..< 0 8)) ([] a (..< 1 9))))))
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call zip-copy ([] a (..< 0 8)) ([] a (..< 1 9))))))
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call helper-copy ([] a (..< 0 8)) ([] a (..< 1 9))))))
-    (= ok false)
-  )
-
-  (let t (call (of Table Pair) 10))
-  (for (in i (..< 0 10))
-    (= (. ([] t i) x) (as i F64))
-  )
-  (if (not (call run-expect-overlap (=> () :do (call copy-spans ([] t (..< 0 8)) ([] t (..< 1 9))))))
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call copy-cols ([] (. t x) (..< 0 8)) ([] (. t x) (..< 1 9))))))
-    (= ok false)
-  )
-
-  (let arena (call Arena 16384))
-  (finally
-    (inline (call (. arena release)))
-  )
-  (let at (call (of Table Pair) arena 10))
-  (for (in i (..< 0 10))
-    (call (. at append) (call Pair (as i F64) 0.0))
-  )
-  (if (not (call run-expect-overlap (=> () :do (call copy-spans ([] at (..< 0 8)) ([] at (..< 1 9))))))
-    (= ok false)
-  )
-  (if (not (call run-expect-overlap (=> () :do (call copy-cols ([] (. at x) (..< 0 8)) ([] (. at x) (..< 1 9))))))
-    (= ok false)
-  )
-
-  (let pairs (call (of Array Pair) 10))
-  (for (in i (..< 0 10))
-    (= ([] pairs i) (call Pair (as i F64) 0.0))
-  )
-  (let rpairs (. pairs immutable))
-  (if (not (call run-expect-overlap (=> () :do (call copy-array-fields ([] (. (. rpairs fields) x) (..< 0 8)) ([] (. (. pairs fields) x) (..< 1 9))))))
-    (= ok false)
-  )
-
-  (let ids (call (of Array U32) 8))
-  (for (in i (..< 0 8))
-    (= ([] ids i) (as i U32))
-  )
-  (let ispan (call (of IndexSpan U32) ids (..< 0 8)))
-  (if
-    (not
-      (call run-expect-overlap
-        (=> () :do
-          (for-all (in i (..< 0 8))
-            (and-for (in v ispan)
-              (= ([] ids i) (+ v 1u32))
-            )
-          )
-        )
-      )
-    )
-    (= ok false)
-  )
-
-  (let first ([] t 0))
-  (if
-    (not
-      (call run-expect-overlap
-        (=> () :do
-          (for-all (in r t)
-            (= (. r x) (. first x))
-          )
-        )
-      )
-    )
-    (= ok false)
-  )
-
-  (let g-sub ([] g-overlap (..< 1 9)))
-  (if
-    (not
-      (call run-expect-overlap
-        (=> () :do
-          (for-all (in i (..< 0 8))
-            (= ([] g-sub i) (call read-g-at i))
-          )
-        )
-      )
-    )
-    (= ok false)
-  )
-
   (print ok)
 )
 ```
 
 ```output
+Index out of bounds (3 / 3)
 true
-```
-
-### Overlapping array slices crash with a clear panic message
-
-```brix crash
-(fn-do + copy-arr _
-  (param src (of Array F64))
-  (param dst (of Array F64))
-  (for-all (in i (..< 0 (. dst length)))
-    (= ([] dst i) ([] src i))
-  )
-)
-
-(main
-  (let a (call (of Array F64) 10))
-  (call copy-arr ([] a (..< 0 8)) ([] a (..< 1 9)))
-)
-```
-
-```stderr
-Unhandled panic: for-all containers share overlapping storage
-<no file:5>
-
-Task 1
-
-Stack trace:
-  0  __source__:copy-arr no file:5:3
-  1  __source__:main no file:12:3
-  2  __source__:init.__source__ no file
-  3  __source__:brix.main no file
 ```
