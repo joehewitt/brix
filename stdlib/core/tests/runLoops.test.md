@@ -4827,3 +4827,223 @@ true
 true
 true
 ```
+
+### Compound condition before min-like phi in for and while loops does not fold bounds check
+
+```brix
+(fn-do _ for-and-signed I64
+  (param n I64)
+  (param limit I64)
+  (param enabled Bool)
+  (let hits I64 0)
+  (for (in i (..< 0 n))
+    (let j I64 0)
+    (if (and (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (< j n)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do _ for-and-unsigned I64
+  (param n I64)
+  (param limit32 U32)
+  (param enabled Bool)
+  (let limit (as limit32 U64))
+  (let nu (as n U64))
+  (let hits I64 0)
+  (for (in i (..< 0 n))
+    (let iu (as i U64))
+    (let j U64 0)
+    (if (and (< iu limit) enabled)
+      (= j iu)
+      (else
+        (= j limit)
+      )
+    )
+    (if (< j nu)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do _ for-or-signed I64
+  (param n I64)
+  (param limit I64)
+  (param enabled Bool)
+  (let hits I64 0)
+  (for (in i (..< 0 n))
+    (let j I64 0)
+    (if (or (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (<= j limit)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do _ for-or-unsigned I64
+  (param n I64)
+  (param limit32 U32)
+  (param enabled Bool)
+  (let limit (as limit32 U64))
+  (let hits I64 0)
+  (for (in i (..< 0 n))
+    (let iu (as i U64))
+    (let j U64 0)
+    (if (or (< iu limit) enabled)
+      (= j iu)
+      (else
+        (= j limit)
+      )
+    )
+    (if (<= j limit)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do _ while-and-signed I64
+  (param n I64)
+  (param limit I64)
+  (param enabled Bool)
+  (let hits I64 0)
+  (let i I64 0)
+  (while (< i n)
+    (let j I64 0)
+    (if (and (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (< j n)
+      (+= hits 1)
+    )
+    (+= i 1)
+  )
+  (return hits)
+)
+
+(fn-do _ while-and-unsigned I64
+  (param n I64)
+  (param limit32 U32)
+  (param enabled Bool)
+  (let limit (as limit32 U64))
+  (let nu (as n U64))
+  (let hits I64 0)
+  (let i I64 0)
+  (while (< i n)
+    (let iu (as i U64))
+    (let j U64 0)
+    (if (and (< iu limit) enabled)
+      (= j iu)
+      (else
+        (= j limit)
+      )
+    )
+    (if (< j nu)
+      (+= hits 1)
+    )
+    (+= i 1)
+  )
+  (return hits)
+)
+
+(fn-do _ while-or-signed I64
+  (param n I64)
+  (param limit I64)
+  (param enabled Bool)
+  (let hits I64 0)
+  (let i I64 0)
+  (while (< i n)
+    (let j I64 0)
+    (if (or (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (<= j limit)
+      (+= hits 1)
+    )
+    (+= i 1)
+  )
+  (return hits)
+)
+
+(fn-do _ while-or-unsigned I64
+  (param n I64)
+  (param limit32 U32)
+  (param enabled Bool)
+  (let limit (as limit32 U64))
+  (let hits I64 0)
+  (let i I64 0)
+  (while (< i n)
+    (let iu (as i U64))
+    (let j U64 0)
+    (if (or (< iu limit) enabled)
+      (= j iu)
+      (else
+        (= j limit)
+      )
+    )
+    (if (<= j limit)
+      (+= hits 1)
+    )
+    (+= i 1)
+  )
+  (return hits)
+)
+
+(main
+  (print (call for-and-signed 4 10 false))
+  (print (call for-and-signed 4 10 true))
+  (print (call for-and-unsigned 4 10u32 false))
+  (print (call for-and-unsigned 4 10u32 true))
+  (print (call for-or-signed 4 2 true))
+  (print (call for-or-signed 4 2 false))
+  (print (call for-or-unsigned 4 2u32 true))
+  (print (call for-or-unsigned 4 2u32 false))
+  (print (call while-and-signed 4 10 false))
+  (print (call while-and-signed 4 10 true))
+  (print (call while-and-unsigned 4 10u32 false))
+  (print (call while-and-unsigned 4 10u32 true))
+  (print (call while-or-signed 4 2 true))
+  (print (call while-or-signed 4 2 false))
+  (print (call while-or-unsigned 4 2u32 true))
+  (print (call while-or-unsigned 4 2u32 false))
+)
+```
+
+```output
+0
+4
+0
+4
+3
+4
+3
+4
+0
+4
+0
+4
+3
+4
+3
+4
+```

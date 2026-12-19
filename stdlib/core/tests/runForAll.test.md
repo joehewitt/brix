@@ -2752,3 +2752,118 @@ true
 ```output
 true
 ```
+
+### Compound condition before min-like phi does not fold bounds check
+
+```brix
+(fn-do _ forall-and-signed I64 (without safepoints)
+  (param arr (of Array I64))
+  (param limit I64)
+  (param enabled Bool)
+  (let end (. arr length))
+  (let hits I64 0)
+  (for-all (in raw (..< 0 (. arr length)))
+    (let i (as raw I64))
+    (let j I64 0)
+    (if (and (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (< j end)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do _ forall-and-unsigned I64 (without safepoints)
+  (param arr (of Array I64))
+  (param limit32 U32)
+  (param enabled Bool)
+  (let limit (as limit32 U64))
+  (let end (as (. arr length) U64))
+  (let hits I64 0)
+  (for-all (in raw (..< 0 (. arr length)))
+    (let i (as raw U64))
+    (let j U64 0)
+    (if (and (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (< j end)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do _ forall-or-signed I64 (without safepoints)
+  (param arr (of Array I64))
+  (param limit I64)
+  (param enabled Bool)
+  (let hits I64 0)
+  (for-all (in raw (..< 0 (. arr length)))
+    (let i (as raw I64))
+    (let j I64 0)
+    (if (or (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (<= j limit)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do _ forall-or-unsigned I64 (without safepoints)
+  (param arr (of Array I64))
+  (param limit32 U32)
+  (param enabled Bool)
+  (let limit (as limit32 U64))
+  (let hits I64 0)
+  (for-all (in raw (..< 0 (. arr length)))
+    (let i (as raw U64))
+    (let j U64 0)
+    (if (or (< i limit) enabled)
+      (= j i)
+      (else
+        (= j limit)
+      )
+    )
+    (if (<= j limit)
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(main
+  (let arr (call (of Array I64) 4))
+  (print (call forall-and-signed arr 10 false))
+  (print (call forall-and-signed arr 10 true))
+  (print (call forall-and-unsigned arr 10u32 false))
+  (print (call forall-and-unsigned arr 10u32 true))
+  (print (call forall-or-signed arr 2 true))
+  (print (call forall-or-signed arr 2 false))
+  (print (call forall-or-unsigned arr 2u32 true))
+  (print (call forall-or-unsigned arr 2u32 false))
+)
+```
+
+```output
+0
+4
+0
+4
+3
+4
+3
+4
+```
