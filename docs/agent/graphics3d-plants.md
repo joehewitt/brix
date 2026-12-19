@@ -87,6 +87,10 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
   of it), `scene-gpu-ns` (the rest), `frame-ns`, and `cpu-ns` for settle, both culls and encode.
 - The `graphics3d/garden-frame` benchmark renders 64 orbiting 4x MSAA frames of a 200K-plant scene,
   and `brix/stdlib/graphics3d/tests/sky-and-timings.bx` checks vertex colors, the sky and timings.
+- The `graphics3d/garden-scale` benchmark tiles the garden example ten times over one terrain,
+  about 2M plants in one `Instances` node per species, and renders 32 hero and eye-level orbit
+  frames at 1600x900 with 4x MSAA and sun shadows, where per-instance culling and far LOD2
+  geometry dominate the frame.
 
 ## Sun Shadows
 

@@ -1,0 +1,306 @@
+; benchmark.meta description: Tiles the garden example ten times over one terrain (about 2M plants) and renders 32 orbiting 1600x900 4x MSAA frames with sun shadows.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: timing
+
+(import ../../../../examples/graphics3d/garden-scene)
+(import /core/arena)
+(import /core/table)
+(import /graphics/canvas)
+(import /graphics/color)
+(import /graphics/point)
+(import /graphics/surface)
+(import /graphics3d)
+(import /graphics3d/renderer)
+(import /math)
+(import /units)
+
+(prop _ tile-pitch F32 (= 158.0f32))
+
+(type _ Tile (is Tuple)
+  (prop + i Index)
+  (prop + j Index)
+)
+
+(fn-do _ ring-tiles (list Tile)
+  (param count Size)
+  (let tiles (call (of List Tile)))
+  (for (in r2 (..< 0 64))
+    (for (in i (..< -8 9))
+      (for (in j (..< -8 9))
+        (if (and (== (+ (* i i) (* j j)) r2) (< (. tiles length) count))
+          (+= tiles (call Tile i j))
+        )
+      )
+    )
+  )
+  (return tiles)
+)
+
+(fn-do _ has-tile Bool
+  (param tiles (list Tile))
+  (param i Index)
+  (param j Index)
+  (for (in t tiles)
+    (if (and (== (. t i) i) (== (. t j) j))
+      (return true)
+    )
+  )
+  (return false)
+)
+
+(fn-expr _ smooth F32
+  (param edge0 F32)
+  (param edge1 F32)
+  (param value F32)
+  (* t t (- 3.0f32 (* 2.0f32 t)))
+  (where
+    (lazy t (call clamp (/ (- value edge0) (- edge1 edge0)) 0.0f32 1.0f32))
+  )
+)
+
+(fn-do _ tiled-terrain Terrain
+  (param tiles (list Tile))
+  (let imin 0)
+  (let imax 0)
+  (let jmin 0)
+  (let jmax 0)
+  (for (in t tiles)
+    (= imin (call min imin (. t i)))
+    (= imax (call max imax (. t i)))
+    (= jmin (call min jmin (. t j)))
+    (= jmax (call max jmax (. t j)))
+  )
+  (let x0 (- (* (as imin F32) tile-pitch) 82.0f32))
+  (let y0 (- (* (as jmin F32) tile-pitch) 82.0f32))
+  (let wx (+ (* (as (- imax imin) F32) tile-pitch) 164.0f32))
+  (let wy (+ (* (as (- jmax jmin) F32) tile-pitch) 164.0f32))
+  (let cell (call max 0.3f32 (/ (call max wx wy) 545.0f32)))
+  (let cols (+ (as (call ceil (/ wx cell)) Size) 1))
+  (let rows (+ (as (call ceil (/ wy cell)) Size) 1))
+  (let raw (call (. Terrain from-noise) cols rows cell 2.4f32 0.016f32 4 7u64 (call Vec2 x0 y0)))
+  (let base0 (call (. raw height-at) 0.0f32 0.0f32))
+  (let heights (. raw heights))
+  (let shaped (call (of Array F32) (. heights length)))
+  (for (in r (..< 0 rows))
+    (let y (call fma (as r F32) cell y0))
+    (for (in c (..< 0 cols))
+      (let x (call fma (as c F32) cell x0))
+      (let ti (as (call round (/ x tile-pitch)) Index))
+      (let tj (as (call round (/ y tile-pitch)) Index))
+      (let index (+ (* r cols) c))
+      (let h ([] heights index))
+      (if (call has-tile tiles ti tj)
+        (let cx (* (as ti F32) tile-pitch))
+        (let cy (* (as tj F32) tile-pitch))
+        (let base (call (. raw height-at) cx cy))
+        (let rise (call smooth 3.0f32 26.0f32 (call lawn-edge-distance (- x cx) (- y cy))))
+        (= ([] shaped index) (+ (- base base0) (* (- h base) rise)))
+        (else
+          (= ([] shaped index) (- h base0))
+        )
+      )
+    )
+  )
+  (return (call (. Terrain create) cols rows cell shaped (call Vec2 x0 y0)))
+)
+
+(fn-do _ tile-rows (of Table Instance)
+  (param rows (of Table Instance))
+  (param tiles (list Tile))
+  (param small Terrain)
+  (param big Terrain)
+  (let n (. rows length))
+  (let out (call (of Table Instance) (* n (. tiles length))))
+  (if (== n 0)
+    (return out)
+  )
+  (let src-pos (. rows position))
+  (let lift (call (of Array F32) n))
+  (for (in i (..< 0 n))
+    (let p ([] src-pos i))
+    (= ([] lift i) (- (. p z) (call (. small height-at) (. p x) (. p y))))
+  )
+  (let pos (. out position))
+  (for (in k (..< 0 (. tiles length)))
+    (let t ([] tiles k))
+    (let ox (* (as (. t i) F32) tile-pitch))
+    (let oy (* (as (. t j) F32) tile-pitch))
+    (let start (* k n))
+    (= ([] out (..< start (+ start n))) ([] rows (..< 0 n)))
+    (for (in i (..< 0 n))
+      (let p ([] src-pos i))
+      (let gx (+ (. p x) ox))
+      (let gy (+ (. p y) oy))
+      (= ([] pos (+ start i)) (call Vec3 gx gy (+ (call (. big height-at) gx gy) ([] lift i))))
+    )
+  )
+  (return out)
+)
+
+(fn-expr _ layer-roughness F64
+  (param layer GardenLayer)
+  (match layer
+    (case .grass
+      0.62
+    )
+    (case .perennial
+      0.55
+    )
+    (case .bloom
+      0.5
+    )
+    (default
+      0.6
+    )
+  )
+)
+
+(fn-expr _ layer-translucency F64
+  (param layer GardenLayer)
+  (match layer
+    (case .grass
+      0.55
+    )
+    (case .perennial
+      0.45
+    )
+    (case .bloom
+      0.4
+    )
+    (default
+      0.35
+    )
+  )
+)
+
+(fn-expr _ layer-foliage F64
+  (param layer GardenLayer)
+  (match layer
+    (case .bloom
+      0.7
+    )
+    (case .grass
+      0.92
+    )
+    (default
+      0.85
+    )
+  )
+)
+
+(fn-expr _ layer-sway F64
+  (param layer GardenLayer)
+  (match layer
+    (case .grass
+      1.0
+    )
+    (case .perennial
+      0.5
+    )
+    (case .bloom
+      1.1
+    )
+    (default
+      0.2
+    )
+  )
+)
+
+(main
+  (let frames 32)
+  (let width I32 1600)
+  (let height I32 900)
+  (let tiles (call ring-tiles 10))
+  (let small (call garden-terrain))
+  (let arena (call Arena 8388608))
+  (finally
+    (call (. arena release))
+  )
+  (let plantings (call plant-garden small arena 1.0))
+  (let big (call tiled-terrain tiles))
+  (let ground (call (. big to-mesh)))
+  (let tiled (call (of List (of Table Instance))))
+  (let planted U64 0u64)
+  (for (in planting plantings)
+    (let rows (call tile-rows (. planting rows) tiles small big))
+    (+= planted (as (. rows length) U64))
+    (+= tiled rows)
+  )
+  (<> Scene (id: scene)
+    (= background (call garden-horizon 18.0))
+    (= sky (call garden-sky 18.0))
+    (= light (call garden-sun 18.0))
+    (= shadows (call SunShadows (:cascades 4) (:distance 100meters)))
+    (= wind (call (. Wind breeze) 24° 0.45))
+    (<> MeshNode
+      (= mesh ground)
+      (= roughness 0.96)
+    )
+    (for (in k (..< 0 (. plantings length)))
+      (<> Instances
+        (= name (. ([] plantings k) species name))
+        (= mesh (. ([] plantings k) levels))
+        (= rows ([] tiled k))
+        (= roughness (call layer-roughness (. ([] plantings k) species layer)))
+        (= translucency (call layer-translucency (. ([] plantings k) species layer)))
+        (= foliage (call layer-foliage (. ([] plantings k) species layer)))
+        (= wind-sway (call layer-sway (. ([] plantings k) species layer)))
+      )
+    )
+  )
+  (finally
+    (call (. scene close))
+    (call (. ground close))
+  )
+  (let renderer (call ForwardRenderer))
+  (= (. renderer sample-count) 4)
+  (finally
+    (call (. renderer close))
+  )
+  (let surface (call SharedSurface width height))
+  (let canvas (call (. surface canvas) 1.0))
+  (let target (call (. renderer create-target) surface))
+  (finally
+    (call (. renderer release-target) target)
+    (if canvas
+      (call (. canvas close))
+    )
+    (call (. surface close))
+  )
+  (let hero-focus (call Point3 -2meters 1meters 0.5meters))
+  (let eye-focus (call Point3 -1meters 0meters 0.9meters))
+  (let visible-sum U64 0u64)
+  (let shadow-sum U64 0u64)
+  (let draw-sum U64 0u64)
+  (for (in f (..< 0 frames))
+    (= (. scene time) (+ 2.0 (* (as f F64) 0.016)))
+    (let az (as (+ 52.0 (* (as f F64) 22.5)) Degrees))
+    (let camera
+      (if-expr (< f (/ frames 2))
+        (call (. Camera orbit) hero-focus 44meters az 22° 44° 0.2meters 600meters)
+        (call (. Camera orbit) eye-focus 18meters az 4° 55° 0.1meters 600meters)
+      )
+    )
+    (call (. renderer render) scene camera target width height)
+    (let vc (. renderer last-visible-counts))
+    (+= visible-sum (+ (as (. vc lod0) U64) (* (as (. vc lod1) U64) 3u64) (* (as (. vc lod2) U64) 7u64)))
+    (+= shadow-sum (as (. renderer last-shadow-instance-count) U64))
+    (+= draw-sum (as (+ (. renderer last-draw-calls) (. renderer last-shadow-draw-calls)) U64))
+  )
+  (let checksum (+ planted visible-sum (* shadow-sum 5u64) (* draw-sum 1000003u64)))
+  (if canvas
+    (call (. canvas surface-changed))
+    (let sample (call (. canvas pixel-color) (call Point 800 600)))
+    (+= checksum
+      (as
+        (+
+          (as (call round (* (as (. sample red) F64) 255.0)) I64)
+          (as (call round (* (as (. sample green) F64) 255.0)) I64)
+          (as (call round (* (as (. sample blue) F64) 255.0)) I64)
+        )
+        U64
+      )
+    )
+  )
+  (print (str "bench-result graphics3d/garden-scale checksum=" checksum))
+)
