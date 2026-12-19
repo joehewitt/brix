@@ -2982,6 +2982,17 @@
     (let proven (or (== (call table-op id) (. TableOp proven-item)) (call is-guarded-item object key)))
     (return (call column-item id (. column operand) type (. index operand) proven))
   )
+  (fn-do + hoisted-column-base Operand
+    (param site SyntaxId)
+    (param column Operand)
+    (param type TypeId)
+    (let layout (call layout-of type site))
+    (if (== (call intrinsic type) .immutable-table-column)
+      (return (. (call part-address site column layout 0) operand))
+    )
+    (let item-layout (call layout-of (call viewed-item type) site))
+    (return (. (call column-data site column layout (call column-meta site column layout) item-layout) operand))
+  )
   (fn-do + column-item Typed
     (param id SyntaxId)
     (param column Operand)

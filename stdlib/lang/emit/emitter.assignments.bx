@@ -2204,7 +2204,7 @@
     (param row Operand)
     (param held TypeId)
     (param object SyntaxId)
-    (if (== (call (. facts plan-of) (. unit reading) object) .plan-proven-row)
+    (if (or (== (call (. facts plan-of) (. unit reading) object) .plan-proven-row) (call is-proven-array-row object))
       (return (. (call part row (call layout-of held id) 0 id) operand))
     )
     (return (call view-cell id row (call layout-of held id) (call integer .machine-u64 0)))
@@ -2471,11 +2471,20 @@
     (param object SyntaxId)
     (param index SyntaxId)
     (param rhs SyntaxId)
+    (let proven (or (call (. facts is-proven) (. unit reading) site) (call is-guarded-item object index)))
+    (let base-local (if-expr proven (call hoisted-base-of object) no-local))
     (let emitted (call emit-expression rhs))
     (let value (call apart emitted rhs (or (not (call is-inert object)) (not (call is-inert index)))))
     (let given (. emitted type))
-    (let receiver (call convert object .reason-receiver (call emit-expression object)))
-    (let receiver-type (. receiver type))
+    (let receiver (call Typed (call make-operand .operand-void 0) no-type))
+    (let receiver-type no-type)
+    (if (!= base-local no-local)
+      (= receiver-type (call (. facts node-type) (. unit reading) object))
+      (else
+        (= receiver (call convert object .reason-receiver (call emit-expression object)))
+        (= receiver-type (. receiver type))
+      )
+    )
     (let key (call convert index .reason-argument (call emit-expression index)))
     (let key-type (. key type))
     (let stored (call convert rhs .reason-argument (call Typed value given)))
@@ -2488,9 +2497,8 @@
     (let layout (call layout-of receiver-type site))
     (let key-layout (call layout-of key-type site))
     (let item-layout (call layout-of (. stored type) site))
-    (let data (call part (. receiver operand) layout 0 site))
-    (let data-layout (call layout-of (. data type) site))
-    (let proven (or (call (. facts is-proven) (. unit reading) site) (call is-guarded-item object index)))
+    (let data (if-expr (!= base-local no-local) (call Typed (call make-operand .operand-void 0) no-type) (call part (. receiver operand) layout 0 site)))
+    (let data-layout (if-expr (!= base-local no-local) pointer-layout (call layout-of (. data type) site)))
     (let size
       (block
         (case? proven
@@ -2518,11 +2526,12 @@
       )
     )
     (if proven
+      (let base-ptr (if-expr (!= base-local no-local) (call load-local base-local site) (call num-cast site (. data operand) (call (. ir operand-layout) (. data operand)) pointer-layout)))
       (let moved
         (call moved-bytes
           (block
             (arg site)
-            (arg (call num-cast site (. data operand) (call (. ir operand-layout) (. data operand)) pointer-layout))
+            (arg base-ptr)
             (arg (call arithmetic site .arithmetic-multiply wide stride u64-layout))
           )
         )
