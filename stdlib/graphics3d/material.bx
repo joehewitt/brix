@@ -1,6 +1,7 @@
 (import ./space)
 (import ./vec)
 (import /core/intrinsics)
+(import /core/style)
 (import /graphics/color)
 (import /math)
 
@@ -22,21 +23,30 @@
   )
 )
 
-(type + Material (is Tuple)
-  (prop + base-color RGBA (= (call RGBA 0.8 0.8 0.8 1.0)))
-  (prop + roughness F64 (= 0.45))
-  (prop + metalness F64)
-  (fn-expr + linear-base-color Vec4 :get @inline
-    (call rgba-to-linear-vec4 base-color)
-  )
-  (fn-expr + packed-params Vec4 :get @inline
-    (call Vec4
-      (as (call clamp roughness 0.04 1.0) F32)
-      (as (call clamp metalness 0.0 1.0) F32)
-      0.0
-      0.0
-    )
-  )
+(fn-expr + clamp-roughness F32 @inline
+  (param roughness F64)
+  (as (call clamp roughness 0.04 1.0) F32)
+)
+
+(fn-expr + clamp-metalness F32 @inline
+  (param metalness F64)
+  (as (call clamp metalness 0.0 1.0) F32)
+)
+
+(fn-expr + clamp-translucency F32 @inline
+  (param translucency F64)
+  (as (call clamp translucency 0.0 1.0) F32)
+)
+
+(type + SurfaceStyle (is Style)
+  (prop + base-color RGBA @inherited (= (call RGBA 0.8 0.8 0.8 1.0)))
+  (prop + roughness F64 @inherited (= 0.45))
+  (prop + metalness F64 @inherited (= 0.0))
+  (prop + translucency F64 @inherited (= 0.0))
+  (style-domains base-color (domain scene-surface))
+  (style-domains roughness (domain scene-surface))
+  (style-domains metalness (domain scene-surface))
+  (style-domains translucency (domain scene-surface))
 )
 
 (type + DirectionalLight (is Tuple)
