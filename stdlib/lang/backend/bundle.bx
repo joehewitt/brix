@@ -478,7 +478,7 @@
     ; Records how far each data symbol the bundle defines is aligned, up to eight bytes, so that an
     ; access takes a symbol's page offset only where the linker can scale it by the access's size.
     (for (in literal literals)
-      (call note-alignment (. literal name) 8)
+      (call note-alignment (. literal name) (if-expr (== (. literal bytes length) 16) 16 8))
       (call mark-immutable-data (. literal name))
     )
     (for (in number numbers)
@@ -500,7 +500,7 @@
       (return)
     )
     (let power U32)
-    (while (and (< power 3) (<= (/lshift/ 2u32 power) alignment))
+    (while (and (< power 4) (<= (/lshift/ 2u32 power) alignment))
       (+= power 1)
     )
     (= ([] symbol-flags symbol) (/or/ (/and/ ([] symbol-flags symbol) non-alignment-flags) alignment-bits))

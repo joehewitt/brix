@@ -52,7 +52,8 @@ These core modules must be imported by name:
 | `/core/keyed-list` | Immutable keyed-list helpers (`index-by-key`, `find-by-key`, `replace-by-key`, `update-by-key`, `insert-after-key`, `move-by-key`, `move-after-key`, `remove-by-key`). |
 | `/core/dom` | `Node`: a generic tree of content nodes. |
 | `/core/pattern-helpers` | Helpers for grammars that keep state while they match. |
-| `/core/intrinsics` | Low-level operations, such as counting leading zero bits. |
+| `/core/lanes` | `F32x4`, `F64x2`, `I32x4`, `U32x4`, `I64x2`, `U64x2`, `Mask32x4`, `Mask64x2`, `select`, `bits` and array-to-lane views. See [Lane types](lanes.md). |
+| `/core/intrinsics` | Low-level operations, including leading-zero counts and scalar and lane float math (`sqrt`, `abs`, `min`, `max`, `floor`, `ceil`, `round`, `trunc`, `fma`). |
 
 ### stream
 

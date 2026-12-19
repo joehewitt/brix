@@ -866,3 +866,151 @@ holder
 2.5 2.5 3.5 4.5 5.5
 11.5 20.5 30.5 40.5 50.5
 ```
+
+### regalloc vec128: more live lane values than registers with fma and select
+
+```brix
+(import /core/lanes)
+(import /core/intrinsics)
+
+(main
+  (let v0 (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32))
+  (let v1 (+ v0 1.0f32))
+  (let v2 (+ v1 1.0f32))
+  (let v3 (+ v2 1.0f32))
+  (let v4 (+ v3 1.0f32))
+  (let v5 (+ v4 1.0f32))
+  (let v6 (+ v5 1.0f32))
+  (let v7 (+ v6 1.0f32))
+  (let v8 (+ v7 1.0f32))
+  (let v9 (+ v8 1.0f32))
+  (let v10 (+ v9 1.0f32))
+  (let v11 (+ v10 1.0f32))
+  (let v12 (+ v11 1.0f32))
+  (let v13 (+ v12 1.0f32))
+  (let v14 (+ v13 1.0f32))
+  (let v15 (+ v14 1.0f32))
+  (let v16 (+ v15 1.0f32))
+  (let v17 (+ v16 1.0f32))
+  (let v18 (+ v17 1.0f32))
+  (let v19 (+ v18 1.0f32))
+  (let v20 (+ v19 1.0f32))
+  (let v21 (+ v20 1.0f32))
+  (let v22 (+ v21 1.0f32))
+  (let v23 (+ v22 1.0f32))
+  (let v24 (+ v23 1.0f32))
+  (let v25 (+ v24 1.0f32))
+  (let v26 (+ v25 1.0f32))
+  (let v27 (+ v26 1.0f32))
+  (let v28 (+ v27 1.0f32))
+  (let v29 (+ v28 1.0f32))
+  (let v30 (+ v29 1.0f32))
+  (let v31 (+ v30 1.0f32))
+  (let v32 (+ v31 1.0f32))
+  (let v33 (+ v32 1.0f32))
+  (let v34 (+ v33 1.0f32))
+  (let v35 (+ v34 1.0f32))
+  (let m (call Mask32x4 true false true false))
+  (let acc (call F32x4 0.0f32))
+  (for (in i (..< 0 3))
+    (+= v0 0.5f32)
+    (+= v35 0.5f32)
+    (let f (call fma v0 v17 v35))
+    (let s (call select m v1 v34))
+    (+= acc (+ f s v2 v3 v4 v5 v6 v7 v8 v9 v10 v11 v12 v13 v14 v15 v16 v18 v19 v20 v21 v22 v23 v24 v25 v26 v27 v28 v29 v30 v31 v32 v33))
+  )
+  (print (. acc sum))
+)
+```
+
+```output
+8982
+```
+
+### regalloc vec128: lane values survive repeated calls
+
+```brix
+(import /core/lanes)
+
+(fn-do + touch-vecs F32x4
+  (param x F32x4)
+  (let a (+ x (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32)))
+  (let b (* a 2.0f32))
+  (return (- b x))
+)
+
+(main
+  (let v0 (call F32x4 1.0f32))
+  (let v1 (call F32x4 2.0f32))
+  (let v2 (call F32x4 3.0f32))
+  (let v3 (call F32x4 4.0f32))
+  (let v4 (call F32x4 5.0f32))
+  (let v5 (call F32x4 6.0f32))
+  (let v6 (call F32x4 7.0f32))
+  (let v7 (call F32x4 8.0f32))
+  (let v8 (call F32x4 9.0f32))
+  (let v9 (call F32x4 10.0f32))
+  (let v10 (call F32x4 11.0f32))
+  (let v11 (call F32x4 12.0f32))
+  (let total (call F32x4 0.0f32))
+  (for (in i (..< 0 4))
+    (let r (call touch-vecs v0))
+    (+= v0 1.0f32)
+    (+= v1 1.0f32)
+    (+= v2 1.0f32)
+    (+= v3 1.0f32)
+    (+= v4 1.0f32)
+    (+= v5 1.0f32)
+    (+= v6 1.0f32)
+    (+= v7 1.0f32)
+    (+= v8 1.0f32)
+    (+= v9 1.0f32)
+    (+= v10 1.0f32)
+    (+= v11 1.0f32)
+    (+= total (+ r v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10 v11))
+  )
+  (print (. total sum))
+)
+```
+
+```output
+1848
+```
+
+### regalloc vec128: lane swaps and rotations in loops
+
+```brix
+(import /core/lanes)
+
+(main
+  (let a (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32))
+  (let b (call F32x4 5.0f32 6.0f32 7.0f32 8.0f32))
+  (let c (call F32x4 9.0f32 10.0f32 11.0f32 12.0f32))
+  (let x (call I64x2 10 20))
+  (let y (call I64x2 30 40))
+  (for (in i (..< 0 7))
+    (let next-a b)
+    (let next-b c)
+    (let next-c (+ a 1.0f32))
+    (= a next-a)
+    (= b next-b)
+    (= c next-c)
+    (let tmp x)
+    (= x (+ y 1))
+    (= y tmp)
+  )
+  (print a)
+  (print b)
+  (print c)
+  (print x)
+  (print y)
+)
+```
+
+```output
+(7, 8, 9, 10)
+(11, 12, 13, 14)
+(4, 5, 6, 7)
+(34, 44)
+(13, 23)
+```

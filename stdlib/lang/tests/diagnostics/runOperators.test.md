@@ -217,3 +217,113 @@ Exception: Operator "==" is not defined for I64 and Bool
       (print (== 1 true))
              ^^^^^^^^^^^
 ```
+
+### ordering operator on a lane type
+
+```brix crash
+(import /core/lanes)
+
+(main
+  (let a (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32))
+  (let b (call F32x4 2.0f32 2.0f32 2.0f32 2.0f32))
+  (print (< a b))
+)
+```
+
+```output
+Exception: Ordering operator '<' is not supported on lane type F32x4; use 'less' for a per-lane mask
+<no file:7>
+      (print (< a b))
+             ^^^^^^^
+```
+
+### greater-equal ordering operator on an integer lane type
+
+```brix crash
+(import /core/lanes)
+
+(main
+  (let a (call I32x4 1i32 2i32 3i32 4i32))
+  (print (>= a 2i32))
+)
+```
+
+```output
+Exception: Ordering operator '>=' is not supported on lane type I32x4; use 'greater-equal' for a per-lane mask
+<no file:6>
+      (print (>= a 2i32))
+             ^^^^^^^^^^^
+```
+
+### cross-lane-count cast on a lane type
+
+```brix crash
+(import /core/lanes)
+
+(main
+  (let a (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32))
+  (print (as a F64x2))
+)
+```
+
+```output
+Exception: F32x4 cannot be cast to F64x2; there is no conversion between them
+<no file:6>
+      (print (as a F64x2))
+             ^^^^^^^^^^^^
+```
+
+### non-constant lane index
+
+```brix crash
+(import /core/lanes)
+
+(main
+  (let a (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32))
+  (let k 1)
+  (print ([] a k))
+)
+```
+
+```output
+Exception: Lane index must be a compile-time constant integer
+<no file:7>
+      (print ([] a k))
+                   ^
+```
+
+### out-of-range lane index
+
+```brix crash
+(import /core/lanes)
+
+(main
+  (let a (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32))
+  (print ([] a 4))
+)
+```
+
+```output
+Exception: Lane index 4 is out of range for F32x4 (0..3)
+<no file:6>
+      (print ([] a 4))
+                   ^
+```
+
+### mutating a lane element
+
+```brix crash
+(import /core/lanes)
+
+(main
+  (let a (call F32x4 1.0f32 2.0f32 3.0f32 4.0f32))
+  (= ([] a 0) 9.0f32)
+)
+```
+
+```output
+Exception: Lane type F32x4 is immutable; construct a new value instead
+<no file:6>
+      (= ([] a 0) 9.0f32)
+         ^^^^^^^^
+```

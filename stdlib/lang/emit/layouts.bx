@@ -9,7 +9,7 @@
 (import /lang/check/types)
 (blank)
 (prop + no-layout LayoutId (= (. U32 max)))
-(prop + first-struct-layout LayoutId (= 14))
+(prop + first-struct-layout LayoutId (= 22))
 (prop + object-header-fields U32 (= 2))
 (prop + large-struct-size U32 (= 16))
 (prop + void-layout LayoutId (= 0))
@@ -25,6 +25,14 @@
 (prop + i64-layout LayoutId (= 10))
 (prop + f32-layout LayoutId (= 11))
 (prop + f64-layout LayoutId (= 12))
+(prop + f32x4-layout LayoutId (= 13))
+(prop + f64x2-layout LayoutId (= 14))
+(prop + i32x4-layout LayoutId (= 15))
+(prop + u32x4-layout LayoutId (= 16))
+(prop + i64x2-layout LayoutId (= 17))
+(prop + u64x2-layout LayoutId (= 18))
+(prop + mask32x4-layout LayoutId (= 19))
+(prop + mask64x2-layout LayoutId (= 20))
 (prop + compiler-buffer-count U32 (= 512))
 (prop + plain-site-count U32 (= 129))
 (blank)
@@ -70,6 +78,115 @@
 (fn-expr + is-managed-pointer Bool
   (param layout LayoutId)
   (== layout managed-layout)
+)
+
+(fn-expr + is-lane Bool
+  (param layout LayoutId)
+  (and (>= layout f32x4-layout) (<= layout mask64x2-layout))
+)
+
+(fn-expr + is-numeric-lane Bool
+  (param layout LayoutId)
+  (and (>= layout f32x4-layout) (<= layout u64x2-layout))
+)
+
+(fn-expr + is-float-lane Bool
+  (param layout LayoutId)
+  (or (== layout f32x4-layout) (== layout f64x2-layout))
+)
+
+(fn-expr + is-int-lane Bool
+  (param layout LayoutId)
+  (and (>= layout i32x4-layout) (<= layout u64x2-layout))
+)
+
+(fn-expr + is-signed-lane Bool
+  (param layout LayoutId)
+  (or (== layout i32x4-layout) (== layout i64x2-layout))
+)
+
+(fn-expr + is-mask-lane Bool
+  (param layout LayoutId)
+  (or (== layout mask32x4-layout) (== layout mask64x2-layout))
+)
+
+(fn-expr + lane-count U32
+  (param layout LayoutId)
+  (match layout
+    (case= f32x4-layout
+      4u32
+    )
+    (case= i32x4-layout
+      4u32
+    )
+    (case= u32x4-layout
+      4u32
+    )
+    (case= mask32x4-layout
+      4u32
+    )
+    (case= f64x2-layout
+      2u32
+    )
+    (case= i64x2-layout
+      2u32
+    )
+    (case= u64x2-layout
+      2u32
+    )
+    (case= mask64x2-layout
+      2u32
+    )
+    (default
+      0u32
+    )
+  )
+)
+
+(fn-expr + lane-element-layout LayoutId
+  (param layout LayoutId)
+  (match layout
+    (case= f32x4-layout
+      f32-layout
+    )
+    (case= f64x2-layout
+      f64-layout
+    )
+    (case= i32x4-layout
+      i32-layout
+    )
+    (case= u32x4-layout
+      u32-layout
+    )
+    (case= i64x2-layout
+      i64-layout
+    )
+    (case= u64x2-layout
+      u64-layout
+    )
+    (case= mask32x4-layout
+      u8-layout
+    )
+    (case= mask64x2-layout
+      u8-layout
+    )
+    (default
+      no-layout
+    )
+  )
+)
+
+(fn-expr + lane-mask-layout LayoutId
+  (param layout LayoutId)
+  (case? (== (call lane-count layout) 4)
+    mask32x4-layout
+  )
+  (case? (== (call lane-count layout) 2)
+    mask64x2-layout
+  )
+  (default
+    no-layout
+  )
 )
 
 (type + Layout (is Struct)
@@ -163,6 +280,14 @@
     (call add-scalar .machine-i64 8)
     (call add-scalar .machine-f32 4)
     (call add-scalar .machine-f64 8)
+    (call add-scalar .machine-f32x4 16)
+    (call add-scalar .machine-f64x2 16)
+    (call add-scalar .machine-i32x4 16)
+    (call add-scalar .machine-u32x4 16)
+    (call add-scalar .machine-i64x2 16)
+    (call add-scalar .machine-u64x2 16)
+    (call add-scalar .machine-mask32x4 16)
+    (call add-scalar .machine-mask64x2 16)
     (call (. rows append) (call Layout .machine-struct 0 1 (call Span) false))
     (= (. ([] rows managed-layout) descriptor) (call (. bundle intern) pointer-descriptor-name))
     (= (. ([] rows managed-layout) buffer) (call (. bundle intern) pointer-buffer-name))
@@ -584,6 +709,30 @@
       (case= .uint64
         (return u64-layout)
       )
+      (case= .f32x4
+        (return f32x4-layout)
+      )
+      (case= .f64x2
+        (return f64x2-layout)
+      )
+      (case= .i32x4
+        (return i32x4-layout)
+      )
+      (case= .u32x4
+        (return u32x4-layout)
+      )
+      (case= .i64x2
+        (return i64x2-layout)
+      )
+      (case= .u64x2
+        (return u64x2-layout)
+      )
+      (case= .mask32x4
+        (return mask32x4-layout)
+      )
+      (case= .mask64x2
+        (return mask64x2-layout)
+      )
       (case= .tuple
         (let is-view (call traces-array-view type))
         (return (call struct-layout type false (or is-view (call collects-storage type)) is-view))
@@ -987,7 +1136,7 @@
     (param layout LayoutId)
     ; How a struct travels: up to four floats of one size in float registers, 16 bytes or less
     ; in one or two general registers, and anything else through memory.
-    (case? (and (or (== leaf f32-layout) (== leaf f64-layout)) (<= (call leaf-count layout leaf) 4))
+    (case? (and (or (== leaf f32-layout) (== leaf f64-layout) (call is-lane leaf)) (<= (call leaf-count layout leaf) 4))
       (. StructFormat hfa-format)
     )
     (case? (> (. ([] rows layout) size) large-struct-size)
@@ -1018,7 +1167,7 @@
     ; How many fields a struct holds when each is of one scalar layout, inside any struct it
     ; holds too. More than four for a struct that holds anything else, or none.
     (if (< layout first-struct-layout)
-      (return (if-expr (== layout leaf) 1 5))
+      (return (if-expr (or (== layout leaf) (and (call is-lane layout) (call is-lane leaf))) 1 5))
     )
     (let row ([] rows layout))
     (if (== (. row fields count) 0)
@@ -1212,7 +1361,15 @@
   (variant machine-i64 (= 10))
   (variant machine-f32 (= 11))
   (variant machine-f64 (= 12))
-  (variant machine-struct (= 13))
+  (variant machine-f32x4 (= 13))
+  (variant machine-f64x2 (= 14))
+  (variant machine-i32x4 (= 15))
+  (variant machine-u32x4 (= 16))
+  (variant machine-i64x2 (= 17))
+  (variant machine-u64x2 (= 18))
+  (variant machine-mask32x4 (= 19))
+  (variant machine-mask64x2 (= 20))
+  (variant machine-struct (= 21))
 )
 
 (type + LayoutField (is Struct)

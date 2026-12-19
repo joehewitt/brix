@@ -42,6 +42,13 @@
         (item "inlined-name")
         (item "load-acquire")
         (item "store-release")
+        (item "lane-fill")
+        (item "lane-read")
+        (item "lane-write")
+        (item "lane-shuffle")
+        (item "lane-reduce")
+        (item "lane-select")
+        (item "lane-bits")
       )
     )
   )
@@ -147,6 +154,15 @@
         (item "i64")
         (item "f32")
         (item "f64")
+        (item "f32x4")
+        (item "f64x2")
+        (item "i32x4")
+        (item "u32x4")
+        (item "i64x2")
+        (item "u64x2")
+        (item "mask32x4")
+        (item "mask64x2")
+        (item "struct")
       )
     )
   )
@@ -155,6 +171,7 @@
 (prop _ bitwise-names (list String) (= (list "and" "or" "xor" "shift-left" "shift-right" "shift-right-zero")))
 (prop _ compare-names (list String) (= (list "equal" "not-equal" "less" "less-equal" "greater" "greater-equal")))
 (prop _ float-math-names (list String) (= (list "sqrt" "abs" "min" "max" "floor" "ceil" "round" "trunc" "fma")))
+(prop _ lane-reduce-names (list String) (= (list "sum" "min" "max" "any" "all" "count")))
 
 (type + IRText
   ; A function's IR as text, for reading while debugging the emitter.
@@ -333,6 +350,28 @@
       )
       (case= .op-store-release
         (call offset-text payload false)
+      )
+      (case= .op-lane-read
+        (call (. out byte) 46)
+        (call (. out unsigned) (. row aux))
+      )
+      (case= .op-lane-write
+        (call (. out byte) 46)
+        (call (. out unsigned) (. row aux))
+      )
+      (case= .op-lane-shuffle
+        (call (. out byte) 46)
+        (call (. out unsigned) (/and/ (. row aux) 0xff))
+        (call (. out byte) 44)
+        (call (. out unsigned) (/and/ (/zrshift/ (. row aux) 8) 0xff))
+        (call (. out byte) 44)
+        (call (. out unsigned) (/and/ (/zrshift/ (. row aux) 16) 0xff))
+        (call (. out byte) 44)
+        (call (. out unsigned) (/and/ (/zrshift/ (. row aux) 24) 0xff))
+      )
+      (case= .op-lane-reduce
+        (call (. out byte) 46)
+        (call (. out text) ([] lane-reduce-names (. row aux)))
       )
       (default
         (return)

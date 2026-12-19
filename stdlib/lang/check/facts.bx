@@ -943,6 +943,13 @@
   (variant plan-float-round (= 122))
   (variant plan-float-trunc (= 123))
   (variant plan-float-fma (= 124))
+  (variant plan-lane-construct (= 125))
+  (variant plan-lane-read (= 126))
+  (variant plan-lane-shuffle (= 127))
+  (variant plan-lane-select (= 128))
+  (variant plan-lane-bits (= 129))
+  (variant plan-lane-reduce (= 130))
+  (variant plan-lane-compare (= 131))
 )
 
 (type + TableOp (is U32)
@@ -1013,6 +1020,11 @@
   (or (== plan .plan-cursor-loop) (== plan .plan-cursor-place-loop))
 )
 
+(fn-expr + is-lane-plan Bool
+  (param plan OperatorPlan)
+  (and (>= plan .plan-lane-construct) (<= plan .plan-lane-compare))
+)
+
 (fn-expr + is-intrinsic-plan Bool
   (param plan OperatorPlan)
   (or (== plan .plan-store-untraced) (== plan .plan-table) relates sides objects numeric)
@@ -1022,13 +1034,13 @@
     (lazy objects (or built (== plan .plan-builder-reserve) (== plan .plan-invoke-lowered) witnesses))
     (lazy built (or (== plan .plan-object-from-pointer) (== plan .plan-builder-append) (== plan .plan-module-dir)))
     (lazy witnesses (or (== plan .plan-witness-pointer) (== plan .plan-interface-from-pointer)))
-    (lazy numeric (or (== plan .plan-count-leading-zeros) (call is-float-math plan)))
+    (lazy numeric (or (== plan .plan-count-leading-zeros) (call is-float-math plan) (call is-lane-plan plan)))
   )
 )
 
 (fn-expr + is-in-place-plan Bool
   (param plan OperatorPlan)
-  (or (== plan .plan-count-leading-zeros) (call is-float-math plan) (== plan .plan-object-from-pointer) (== plan .plan-module-dir) witnesses)
+  (or (== plan .plan-count-leading-zeros) (call is-float-math plan) (call is-lane-plan plan) (== plan .plan-object-from-pointer) (== plan .plan-module-dir) witnesses)
   (where
     (lazy witnesses (or (== plan .plan-witness-pointer) (== plan .plan-interface-from-pointer)))
   )

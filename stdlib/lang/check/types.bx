@@ -302,6 +302,14 @@
   (variant array-builder (= 50))
   (variant style (= 51))
   (variant style-sheet (= 52))
+  (variant f32x4 (= 53))
+  (variant f64x2 (= 54))
+  (variant i32x4 (= 55))
+  (variant u32x4 (= 56))
+  (variant i64x2 (= 57))
+  (variant u64x2 (= 58))
+  (variant mask32x4 (= 59))
+  (variant mask64x2 (= 60))
 )
 
 (fn-expr + intrinsic-name String
@@ -451,6 +459,30 @@
     (case= .style-sheet
       "StyleSheetType"
     )
+    (case= .f32x4
+      "F32x4Type"
+    )
+    (case= .f64x2
+      "F64x2Type"
+    )
+    (case= .i32x4
+      "I32x4Type"
+    )
+    (case= .u32x4
+      "U32x4Type"
+    )
+    (case= .i64x2
+      "I64x2Type"
+    )
+    (case= .u64x2
+      "U64x2Type"
+    )
+    (case= .mask32x4
+      "Mask32x4Type"
+    )
+    (case= .mask64x2
+      "Mask64x2Type"
+    )
     (default
       "-"
     )
@@ -502,6 +534,30 @@
     (case= .cpointer
       64u32
     )
+    (case= .f32x4
+      128u32
+    )
+    (case= .f64x2
+      128u32
+    )
+    (case= .i32x4
+      128u32
+    )
+    (case= .u32x4
+      128u32
+    )
+    (case= .i64x2
+      128u32
+    )
+    (case= .u64x2
+      128u32
+    )
+    (case= .mask32x4
+      128u32
+    )
+    (case= .mask64x2
+      128u32
+    )
     (default
       0u32
     )
@@ -533,6 +589,18 @@
       true
     )
     (case= .float64
+      true
+    )
+    (case= .f32x4
+      true
+    )
+    (case= .f64x2
+      true
+    )
+    (case= .i32x4
+      true
+    )
+    (case= .i64x2
       true
     )
     (default
@@ -990,6 +1058,110 @@
     (default
       false
     )
+  )
+)
+
+(fn-expr + intrinsic-is-lane Bool
+  (param type IntrinsicKind)
+  (and (>= type .f32x4) (<= type .mask64x2))
+)
+
+(fn-expr + intrinsic-is-numeric-lane Bool
+  (param type IntrinsicKind)
+  (and (>= type .f32x4) (<= type .u64x2))
+)
+
+(fn-expr + intrinsic-is-float-lane Bool
+  (param type IntrinsicKind)
+  (or (== type .f32x4) (== type .f64x2))
+)
+
+(fn-expr + intrinsic-is-int-lane Bool
+  (param type IntrinsicKind)
+  (and (>= type .i32x4) (<= type .u64x2))
+)
+
+(fn-expr + intrinsic-is-mask-lane Bool
+  (param type IntrinsicKind)
+  (or (== type .mask32x4) (== type .mask64x2))
+)
+
+(fn-expr + intrinsic-lane-count U32
+  (param type IntrinsicKind)
+  (match type
+    (case= .f32x4
+      4u32
+    )
+    (case= .i32x4
+      4u32
+    )
+    (case= .u32x4
+      4u32
+    )
+    (case= .mask32x4
+      4u32
+    )
+    (case= .f64x2
+      2u32
+    )
+    (case= .i64x2
+      2u32
+    )
+    (case= .u64x2
+      2u32
+    )
+    (case= .mask64x2
+      2u32
+    )
+    (default
+      0u32
+    )
+  )
+)
+
+(fn-expr + intrinsic-lane-element IntrinsicKind
+  (param type IntrinsicKind)
+  (match type
+    (case= .f32x4
+      .float32
+    )
+    (case= .f64x2
+      .float64
+    )
+    (case= .i32x4
+      .int32
+    )
+    (case= .u32x4
+      .uint32
+    )
+    (case= .i64x2
+      .int64
+    )
+    (case= .u64x2
+      .uint64
+    )
+    (case= .mask32x4
+      .bool
+    )
+    (case= .mask64x2
+      .bool
+    )
+    (default
+      .none
+    )
+  )
+)
+
+(fn-expr + intrinsic-lane-mask IntrinsicKind
+  (param type IntrinsicKind)
+  (case? (== (call intrinsic-lane-count type) 4u32)
+    .mask32x4
+  )
+  (case? (== (call intrinsic-lane-count type) 2u32)
+    .mask64x2
+  )
+  (default
+    .none
   )
 )
 

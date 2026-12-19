@@ -48,9 +48,11 @@ covered here. The rest of the standard library is surveyed in its own chapter.
 23. [Probes](probes.md): recording what a program does, and reading what it recorded.
 24. [Native code and memory](native-code-and-memory.md): C calls, C types, and memory outside the
     collector.
-25. [Built-in types](built-in-types.md): the types every module can use without an import.
-26. [The standard library](standard-library.md): what each library holds and how to import it.
-27. [Platforms](platforms.md): the platforms programs build for, and the native libraries that limit
+25. [Lane types](lanes.md): 16-byte SIMD lane types, masks, shuffles, reductions, `bits` and array
+    views.
+26. [Built-in types](built-in-types.md): the types every module can use without an import.
+27. [The standard library](standard-library.md): what each library holds and how to import it.
+28. [Platforms](platforms.md): the platforms programs build for, and the native libraries that limit
     some modules to some of them.
 
 Two indexes close the reference, each pointing to the entry that explains what it lists:

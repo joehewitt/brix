@@ -399,13 +399,13 @@
           (call vec-fp-three 0x0ea0d400 a b c d)
         )
         (case= .vfmul
-          (call vec-fp-three 0x2e20dc00 a b c d)
+          (if-expr (== (. operands length) 5) (call vec-fp-by-element 0x0f809000 operands) (call vec-fp-three 0x2e20dc00 a b c d))
         )
         (case= .vfdiv
           (call vec-fp-three 0x2e20fc00 a b c d)
         )
         (case= .vfmla
-          (call vec-fp-three 0x0e20cc00 a b c d)
+          (if-expr (== (. operands length) 5) (call vec-fp-by-element 0x0f801000 operands) (call vec-fp-three 0x0e20cc00 a b c d))
         )
         (case= .vfmls
           (call vec-fp-three 0x0ea0cc00 a b c d)
@@ -562,6 +562,45 @@
         )
         (case= .vfmov
           (call vec-fmov a b c)
+        )
+        (case= .vneg
+          (call vec-int-two 0x2e20b800 a b c)
+        )
+        (case= .vcmge
+          (call vec-int-three 0x0e203c00 a b c d true)
+        )
+        (case= .vcmhs
+          (call vec-int-three 0x2e203c00 a b c d true)
+        )
+        (case= .vfrintm
+          (call vec-fp-two 0x0e219800 a b c)
+        )
+        (case= .vfrintp
+          (call vec-fp-two 0x0ea18800 a b c)
+        )
+        (case= .vfrinta
+          (call vec-fp-two 0x2e218800 a b c)
+        )
+        (case= .vfrintz
+          (call vec-fp-two 0x0ea19800 a b c)
+        )
+        (case= .vsminv
+          (call vec-int-minmaxv 0x4eb1a800 a b c)
+        )
+        (case= .vsmaxv
+          (call vec-int-minmaxv 0x4eb0a800 a b c)
+        )
+        (case= .vuminv
+          (call vec-int-minmaxv 0x6eb1a800 a b c)
+        )
+        (case= .vumaxv
+          (call vec-int-minmaxv 0x6eb0a800 a b c)
+        )
+        (case= .vfminp
+          (call vec-fminmaxp 0x7ef0f800 a b c)
+        )
+        (case= .vfmaxp
+          (call vec-fminmaxp 0x7e70f800 a b c)
         )
         (default
           (call unsupported opcode)
@@ -1654,6 +1693,57 @@
     )
     (return (call vec-fp-three reg-base dest lhs rhs arr-operand))
   )
+  (fn-do _ vec-int-two U32
+    (param base U32)
+    (param dest OperandId)
+    (param src OperandId)
+    (param arr-operand OperandId)
+    (let arr (call lane arr-operand))
+    (return (/or/ base (/lshift/ (call arr-q arr) 30) (/lshift/ (call arr-size arr) 22) (/lshift/ (call vec-reg src) 5) (call vec-reg dest)))
+  )
+  (fn-do _ vec-fp-by-element U32
+    (param base U32)
+    (param operands IdList)
+    (let rd (call vec-reg ([] operands 0)))
+    (let rn (call vec-reg ([] operands 1)))
+    (let rm (call vec-reg ([] operands 2)))
+    (let idx (call int ([] operands 3)))
+    (let arr (call lane ([] operands 4)))
+    (let q (call arr-q arr))
+    (let sz (call arr-fp-sz arr))
+    (let l-bit U32)
+    (let h-bit U32)
+    (if (== sz 1)
+      (throw (call Panic (str "Vector by-element index out of range: " idx)) (if (or (< idx 0) (> idx 1))))
+      (= h-bit (as idx U32))
+      (else
+        (throw (call Panic (str "Vector by-element index out of range: " idx)) (if (or (< idx 0) (> idx 3))))
+        (= l-bit (as (/and/ idx 1) U32))
+        (= h-bit (as (/and/ (/zrshift/ idx 1) 1) U32))
+      )
+    )
+    (let m-bit (/and/ (/zrshift/ rm 4) 1))
+    (let rm4 (/and/ rm 15))
+    (return (/or/ base (/lshift/ q 30) (/lshift/ sz 22) (/lshift/ l-bit 21) (/lshift/ m-bit 20) (/lshift/ rm4 16) (/lshift/ h-bit 11) (/lshift/ rn 5) rd))
+  )
+  (fn-do _ vec-int-minmaxv U32
+    (param base U32)
+    (param dest OperandId)
+    (param src OperandId)
+    (param arr-operand OperandId)
+    (let arr (call lane arr-operand))
+    (throw (call Panic "Vector integer min/max reduction requires .4s arrangement and fpr32 destination") (if (or (!= arr .s4) (not (call is-fpr32 dest)))))
+    (return (/or/ base (/lshift/ (call vec-reg src) 5) (call reg dest)))
+  )
+  (fn-do _ vec-fminmaxp U32
+    (param base U32)
+    (param dest OperandId)
+    (param src OperandId)
+    (param arr-operand OperandId)
+    (let arr (call lane arr-operand))
+    (throw (call Panic "Scalar VFMINP/VFMAXP requires .2d arrangement and fpr64 destination") (if (or (!= arr .d2) (not (call is-fpr64 dest)))))
+    (return (/or/ base (/lshift/ (call vec-reg src) 5) (call reg dest)))
+  )
   (fn-do _ vec-int-three U32
     (param base U32)
     (param dest OperandId)
@@ -1784,8 +1874,8 @@
       (return (/or/ 0x0e000c00 (/lshift/ q 30) (/lshift/ imm5 16) (/lshift/ (call reg src) 5) rd))
     )
     (throw (call Panic "VDUP requires 3 or 4 operands") (if (!= len 4)))
-    (let rd (call vec-reg ([] operands 0)))
-    (let rn (call vec-reg ([] operands 1)))
+    (let dest ([] operands 0))
+    (let src ([] operands 1))
     (let idx (call int ([] operands 2)))
     (let arr (call lane ([] operands 3)))
     (let q (call arr-q arr))
@@ -1793,6 +1883,19 @@
     (let max-lanes I64 (/zrshift/ 16i64 (as size I64)))
     (throw (call Panic (str "VDUP lane index out of range: " idx)) (if (or (< idx 0) (>= idx max-lanes))))
     (let imm5 (/or/ (/lshift/ (as idx U32) (+ size 1)) (/lshift/ 1u32 size)))
+    (if (or (call is-fpr32 dest) (call is-fpr64 dest))
+      (throw (call Panic "Scalar VDUP width does not match arrangement") (if (or (and (call is-fpr32 dest) (!= size 2)) (and (call is-fpr64 dest) (!= size 3)))))
+      (return (/or/ 0x5e000400 (/lshift/ imm5 16) (/lshift/ (call vec-reg src) 5) (call reg dest)))
+    )
+    (let rd (call vec-reg dest))
+    (let rn U32)
+    (if (or (call is-fpr32 src) (call is-fpr64 src))
+      (throw (call Panic "Scalar-source VDUP requires lane index 0 and matching width") (if (or (!= idx 0) (and (call is-fpr32 src) (!= size 2)) (and (call is-fpr64 src) (!= size 3)))))
+      (= rn (call reg src))
+      (else
+        (= rn (call vec-reg src))
+      )
+    )
     (return (/or/ 0x0e000400 (/lshift/ q 30) (/lshift/ imm5 16) (/lshift/ rn 5) rd))
   )
   (fn-do _ vec-ins U32
@@ -1817,13 +1920,21 @@
     )
     (throw (call Panic "VINS requires 4 or 5 operands") (if (!= len 5)))
     (let rd (call vec-reg ([] operands 0)))
-    (let rn (call vec-reg ([] operands 1)))
+    (let src ([] operands 1))
     (let dst-idx (call int ([] operands 2)))
     (let src-idx (call int ([] operands 3)))
     (let arr (call lane ([] operands 4)))
     (let size (call arr-size arr))
     (let max-lanes I64 (/zrshift/ 16i64 (as size I64)))
     (throw (call Panic "VINS element lane index out of range") (if (or (< dst-idx 0) (>= dst-idx max-lanes) (< src-idx 0) (>= src-idx max-lanes))))
+    (let rn U32)
+    (if (or (call is-fpr32 src) (call is-fpr64 src))
+      (throw (call Panic "Scalar-source VINS requires source lane 0 and matching width") (if (or (!= src-idx 0) (and (call is-fpr32 src) (!= size 2)) (and (call is-fpr64 src) (!= size 3)))))
+      (= rn (call reg src))
+      (else
+        (= rn (call vec-reg src))
+      )
+    )
     (let imm5 (/or/ (/lshift/ (as dst-idx U32) (+ size 1)) (/lshift/ 1u32 size)))
     (let imm4 (/lshift/ (as src-idx U32) size))
     (return (/or/ 0x6e000400 (/lshift/ imm5 16) (/lshift/ imm4 11) (/lshift/ rn 5) rd))
