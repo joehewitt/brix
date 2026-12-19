@@ -614,6 +614,48 @@
         (case= .vorn
           (call vec-bitwise-three 0x4ee01c00 a b c)
         )
+        (case= .vfcvtn
+          (call vec-fcvtn 0x0e616800 .s2 a b c)
+        )
+        (case= .vfcvtn2
+          (call vec-fcvtn 0x4e616800 .s4 a b c)
+        )
+        (case= .vfcvtl
+          (call vec-fcvtl 0x0e617800 a b c)
+        )
+        (case= .vfcvtl2
+          (call vec-fcvtl 0x4e617800 a b c)
+        )
+        (case= .vuxtl
+          (call vec-extl 0x2f00a400 a b c)
+        )
+        (case= .vuxtl2
+          (call vec-extl 0x6f00a400 a b c)
+        )
+        (case= .vsxtl
+          (call vec-extl 0x0f00a400 a b c)
+        )
+        (case= .vsxtl2
+          (call vec-extl 0x4f00a400 a b c)
+        )
+        (case= .vxtn
+          (call vec-xtn 0x0e212800 false a b c)
+        )
+        (case= .vxtn2
+          (call vec-xtn 0x4e212800 true a b c)
+        )
+        (case= .vsqxtn
+          (call vec-xtn 0x0e214800 false a b c)
+        )
+        (case= .vsqxtn2
+          (call vec-xtn 0x4e214800 true a b c)
+        )
+        (case= .vuqxtn
+          (call vec-xtn 0x2e214800 false a b c)
+        )
+        (case= .vuqxtn2
+          (call vec-xtn 0x6e214800 true a b c)
+        )
         (default
           (call unsupported opcode)
         )
@@ -2091,6 +2133,58 @@
     (let abc (/and/ (/zrshift/ imm8 5) 7))
     (let defgh (/and/ imm8 0x1f))
     (return (/or/ 0x0f000400 (/lshift/ q 30) (/lshift/ op-bit 29) (/lshift/ abc 16) (/lshift/ cmode 12) (/lshift/ defgh 5) rd))
+  )
+  (fn-do _ vec-fcvtn U32
+    (param base U32)
+    (param expected VecArrangement)
+    (param dest OperandId)
+    (param src OperandId)
+    (param arr-operand OperandId)
+    (let arr (call lane arr-operand))
+    (throw (call Panic "VFCVTN/VFCVTN2 arrangement mismatch") (if (!= arr expected)))
+    (return (/or/ base (/lshift/ (call vec-reg src) 5) (call vec-reg dest)))
+  )
+  (fn-do _ vec-fcvtl U32
+    (param base U32)
+    (param dest OperandId)
+    (param src OperandId)
+    (param arr-operand OperandId)
+    (let arr (call lane arr-operand))
+    (throw (call Panic "VFCVTL/VFCVTL2 requires .2d arrangement") (if (!= arr .d2)))
+    (return (/or/ base (/lshift/ (call vec-reg src) 5) (call vec-reg dest)))
+  )
+  (fn-do _ vec-extl U32
+    (param base U32)
+    (param dest OperandId)
+    (param src OperandId)
+    (param arr-operand OperandId)
+    (let arr (call lane arr-operand))
+    (let immh U32)
+    (if (== arr .h8)
+      (= immh 1)
+      (else-if (== arr .s4)
+        (= immh 2)
+      )
+      (else-if (== arr .d2)
+        (= immh 4)
+      )
+      (else
+        (throw (call Panic "VUXTL/VSXTL requires .8h, .4s, or .2d arrangement"))
+      )
+    )
+    (return (/or/ base (/lshift/ immh 19) (/lshift/ (call vec-reg src) 5) (call vec-reg dest)))
+  )
+  (fn-do _ vec-xtn U32
+    (param base U32)
+    (param is-high Bool)
+    (param dest OperandId)
+    (param src OperandId)
+    (param arr-operand OperandId)
+    (let arr (call lane arr-operand))
+    (let q (call arr-q arr))
+    (let size (call arr-size arr))
+    (throw (call Panic "VXTN/VSQXTN/VUQXTN arrangement mismatch") (if (or (== size 3) (!= (== q 1) is-high))))
+    (return (/or/ base (/lshift/ size 22) (/lshift/ (call vec-reg src) 5) (call vec-reg dest)))
   )
   (fn-do _ vec-fmov U32
     (param dest OperandId)
