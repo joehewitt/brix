@@ -1,0 +1,85 @@
+; benchmark.meta description: Frustum culls and assigns LOD levels for 1M Instance rows across 128 passes using for-all.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: timing,compile-timing
+(blank)
+(import /core/table)
+(import /graphics3d/geometry)
+(import /graphics3d/instance)
+(import /graphics3d/vec)
+(import /string.h)
+(blank)
+
+(main
+  (let count Size 1000000)
+  (let tile Size 4096)
+  (let passes Size 128)
+  (let instances (call (of Table Instance) count))
+  (let out (call (of Array U8) count))
+  (for (in i (..< 0 tile))
+    (= ([] instances i) (call instance-for-index i))
+  )
+  (call tile-fill-table instances tile)
+  (let p1 (call FrustumPlane -0.875f32 0.0f32 0.25f32 24.0f32))
+  (let p2 (call FrustumPlane 0.0f32 0.875f32 0.25f32 20.0f32))
+  (let p3 (call FrustumPlane 0.0f32 -0.875f32 0.25f32 20.0f32))
+  (let p4 (call FrustumPlane 0.0f32 0.0f32 1.0f32 16.0f32))
+  (let p5 (call FrustumPlane 0.0f32 0.0f32 -1.0f32 64.0f32))
+  (blank)
+  (let checksum U64)
+  (for (in pass (..< 0 passes))
+    (let p0 (call FrustumPlane 0.875f32 0.0f32 0.25f32 (+ 24.0f32 (* (as pass F32) 0.125f32))))
+    (let frustum (call Frustum p0 p1 p2 p3 p4 p5))
+    (let cam (call Vec3 (* (as (/and/ pass 7) F32) 0.25f32) -4.0f32 -18.0f32))
+    (call classify-instances instances out frustum 1.0f32 cam 1.5f32 0.12f32 0.04f32)
+    (+= checksum (as ([] out (% (* pass 997) count)) U64))
+  )
+  (blank)
+  (for (in i (..< 0 count (by: 61)))
+    (+= checksum (* (as ([] out i) U64) (as (+ (/and/ i 255) 1) U64)))
+  )
+  (print (str "bench-result graphics3d/classify checksum=" checksum))
+)
+
+(fn-do _ tile-fill-bytes _
+  (param base (of CPointer Byte))
+  (param stride Size)
+  (param tile Size)
+  (param total Size)
+  (let filled tile)
+  (while (< filled total)
+    (let remaining (- total filled))
+    (let chunk (if-expr (< filled remaining) filled remaining))
+    (call C:memcpy (+ base (* filled stride)) base (* chunk stride))
+    (+= filled chunk)
+  )
+)
+
+(fn-do _ tile-fill-table _
+  (param table (of Table Instance))
+  (param tile Size)
+  (let total (. table length))
+  (call tile-fill-bytes (as (. (. table position) data) (of CPointer Byte)) (. Vec3 size) tile total)
+  (call tile-fill-bytes (as (. (. table rotation) data) (of CPointer Byte)) (. Quat size) tile total)
+  (call tile-fill-bytes (as (. (. table scale) data) (of CPointer Byte)) (. F32 size) tile total)
+  (call tile-fill-bytes (as (. (. table tint) data) (of CPointer Byte)) (. Vec3 size) tile total)
+)
+
+(fn-expr _ instance-for-index Instance
+  (param i Index)
+  (call Instance
+    (block
+      (arg
+        (call Vec3
+          (block
+            (arg (* (as (- (/and/ i 255) 128) F32) 0.5f32))
+            (arg (* (as (- (/and/ (+ (* i 3) 17) 255) 128) F32) 0.5f32))
+            (arg (* (as (- (/and/ (+ (* i 7) 31) 255) 64) F32) 0.5f32))
+          )
+        )
+      )
+      (arg (call (. Quat identity)))
+      (arg (if-expr (== (/and/ i 31) 0) 0.0f32 (* (as (+ (/and/ i 15) 1) F32) 0.25f32)))
+      (arg (call (. Vec3 one)))
+    )
+  )
+)
