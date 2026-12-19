@@ -113,6 +113,31 @@
     (param world-origin Point3)
     (* (call projection-matrix aspect) (call view-matrix-relative world-origin))
   )
+  (fn-expr + frustum Frustum
+    (param aspect F32)
+    (call (. Frustum from-view-projection) (call view-projection-matrix aspect))
+  )
+  (fn-expr + frustum-relative Frustum
+    (param aspect F32)
+    (param world-origin Point3)
+    (call (. Frustum from-view-projection) (call view-projection-relative aspect world-origin))
+  )
+  (fn-do + projection-scale F32
+    (param viewport-height F32 (= 1.0f32))
+    (match lens
+      (case .perspective
+        (let half-tan (call tan (* (as (as fov Radians) F64) 0.5)))
+        (return (as (/ (as viewport-height F64) half-tan) F32))
+      )
+      (case (call .orthographic ortho-height)
+        (let h (as ortho-height F64))
+        (if (<= h 0.0)
+          (return 0.0f32)
+        )
+        (return (as (/ (* (as viewport-height F64) 2.0) h) F32))
+      )
+    )
+  )
   (fn-do + orbited Camera
     (param target Point3)
     (param delta-azimuth Radians)
