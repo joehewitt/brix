@@ -869,3 +869,104 @@ true true true true
 ```output
 true true true true
 ```
+
+### Widened left-broadcast multiply and fma preserve NaN payload order
+
+```brix warn
+(import /core)
+(import /core/intrinsics)
+(import /core/lanes)
+
+(fn-do _ left-broadcast-mul _
+  (param coeffs F32x4)
+  (param xs (of Array F32))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. out length)))
+    (= ([] out i) (* (. coeffs y) ([] xs i)))
+  )
+)
+
+(fn-do _ left-broadcast-fma _
+  (param coeffs F32x4)
+  (param xs (of Array F32))
+  (param ys (of Array F32))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. out length)))
+    (= ([] out i) (call fma (. coeffs y) ([] xs i) ([] ys i)))
+  )
+)
+
+(fn-do _ right-broadcast-mul _
+  (param coeffs F32x4)
+  (param xs (of Array F32))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. out length)))
+    (= ([] out i) (* ([] xs i) (. coeffs y)))
+  )
+)
+
+(fn-do _ right-broadcast-fma _
+  (param coeffs F32x4)
+  (param xs (of Array F32))
+  (param ys (of Array F32))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. out length)))
+    (= ([] out i) (call fma ([] xs i) (. coeffs y) ([] ys i)))
+  )
+)
+
+(main
+  (let nan1 (call (of bits F32) 0x7fc00001u32))
+  (let nan2 (call (of bits F32) 0x7fc00002u32))
+  (let coeffs (call F32x4 0.5f32 nan1 2.0f32 3.0f32))
+  (let n Size 5)
+  (let xs (call (of Array F32) n))
+  (let ys (call (of Array F32) n))
+  (let out-lmul (call (of Array F32) n))
+  (let out-lfma (call (of Array F32) n))
+  (let out-rmul (call (of Array F32) n))
+  (let out-rfma (call (of Array F32) n))
+  (for (in i (..< 0 n))
+    (= ([] xs i) nan2)
+    (= ([] ys i) 1.0f32)
+  )
+  (call left-broadcast-mul coeffs xs out-lmul)
+  (call left-broadcast-fma coeffs xs ys out-lfma)
+  (call right-broadcast-mul coeffs xs out-rmul)
+  (call right-broadcast-fma coeffs xs ys out-rfma)
+  (let ok-lmul true)
+  (let ok-lfma true)
+  (let ok-rmul true)
+  (let ok-rfma true)
+  (for (in i (..< 0 n))
+    (let ref-lmul (call (of bits U32) (* (. coeffs y) ([] xs i))))
+    (let ref-lfma (call (of bits U32) (call fma (. coeffs y) ([] xs i) ([] ys i))))
+    (let ref-rmul (call (of bits U32) (* ([] xs i) (. coeffs y))))
+    (let ref-rfma (call (of bits U32) (call fma ([] xs i) (. coeffs y) ([] ys i))))
+    (let got-lmul (call (of bits U32) ([] out-lmul i)))
+    (let got-lfma (call (of bits U32) ([] out-lfma i)))
+    (let got-rmul (call (of bits U32) ([] out-rmul i)))
+    (let got-rfma (call (of bits U32) ([] out-rfma i)))
+    (if (or (!= got-lmul ref-lmul) (!= got-lmul 0x7fc00001u32))
+      (= ok-lmul false)
+    )
+    (if (or (!= got-lfma ref-lfma) (!= got-lfma 0x7fc00001u32))
+      (= ok-lfma false)
+    )
+    (if (or (!= got-rmul ref-rmul) (!= got-rmul 0x7fc00002u32))
+      (= ok-rmul false)
+    )
+    (if (or (!= got-rfma ref-rfma) (!= got-rfma 0x7fc00002u32))
+      (= ok-rfma false)
+    )
+  )
+  (print (str ok-lmul " " ok-lfma " " ok-rmul " " ok-rfma))
+)
+```
+
+```stderr
+```
+
+```output
+true true true true
+```
