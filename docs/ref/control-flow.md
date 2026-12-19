@@ -514,10 +514,11 @@ yet: `Not supported by emission: this statement`.
 
 ### `for-all`
 
-`(for-all (in item source) body)`{.brix} runs its body once for each item, as `for` does, with one
-promise: no pass depends on another. In rows, it is written `for-all item in source`{.rows}. Every
-rule below is checked as the program compiles, and every violation is a compile error naming the
-offending construct; there is never a silent fallback.
+`(for-all (in item source) body)`{.brix} runs its body once for each item, as `for` does, with two
+promises: no pass depends on another, and the loop widens to SIMD lanes. In rows, it is written
+`for-all item in source`{.rows}. Every rule below is checked as the program compiles, and any
+violation or loop the compiler cannot widen is a compile error naming why; there is never a silent
+fallback to scalar execution.
 
 ```brix
 (import /core/intrinsics)
@@ -565,8 +566,9 @@ offending construct; there is never a silent fallback.
   (`Array`, `ImmutableArray`, `ConstArray`, and struct array views `rows` and `fields`), integer
   ranges (`..<`, `..`, and integer `Range` values), and several of these zipped with `and-for`. It
   does not accept lists, maps, text, float ranges, `TableSelection`, `on`, `or-for`, loop clauses
-  (`when`, `while`, `until`, `keyed-by`), failable or grammar patterns, or columns or arrays whose
-  elements hold managed (garbage-collected) pointers.
+  (`when`, `while`, `until`, `keyed-by`), failable or grammar patterns, columns or arrays whose
+  elements hold managed (garbage-collected) pointers, or columns or arrays whose element type is
+  already a SIMD lane type (such as `F32x4` or `Mask32x4`; use a plain `for` loop for those).
 - **Allowed in a pass.** A pass may read its own item and anything that does not change during the
   loop, read other rows or elements of containers and columns the loop does not write, write its
   own row's unmanaged fields (or its own index in a range loop), declare and update locals, branch
@@ -600,7 +602,13 @@ offending construct; there is never a silent fallback.
   `r[i mod 8]`. At the end of the loop, the eight results combine in the fixed adjacent-pairs tree
   `((r[0] ⊕ r[1]) ⊕ (r[2] ⊕ r[3])) ⊕ ((r[4] ⊕ r[5]) ⊕ (r[6] ⊕ r[7]))`. Float `min` and `max`
   follow IEEE 754-2019 semantics, propagating `NaN` and ordering `-0.0` before `+0.0`.
-- **Panics.** When a pass panics (such as on an out-of-bounds index or division by zero), which
+- **Widening.** A `for-all` loop must widen to SIMD lanes (with a scalar tail for remaining items).
+  If the compiler cannot widen the loop — for example because a call exceeds the inliner depth
+  limit, a per-row struct holds managed fields, a store precedes a potentially trapping bounds
+  check, a varying branch contains a loop, or an operation has no lane mapping — compilation fails
+  with a `Cannot widen for-all` error naming the reason rather than falling back to scalar
+  execution.
+- **Panics.** When a pass panics (such as on an out-of-bounds index or an overflow check), which
   other passes ran is unspecified.
 - **Table mutation generation.** A `for-all` loop that writes to a growable table bumps the table's
   mutation generation once for the loop rather than once per write.
