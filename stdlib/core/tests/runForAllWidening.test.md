@@ -6423,3 +6423,73 @@ true
 ```output
 true
 ```
+
+### If-conversion widens before gather and checked inline array stores
+
+```brix warn
+(import /core)
+
+(prop + g-lut (of Array I64) (= (call (of Array I64) 8)))
+
+(fn-do _ write-at-val _ @inline
+  (param arr (of Array I64))
+  (param idx Size)
+  (param value I64)
+  (= ([] arr idx) value)
+)
+
+(fn-expr _ read-g-lut I64 @inline
+  (param idx Size)
+  ([] g-lut idx)
+)
+
+(fn-do _ if-before-gather-wide _
+  (param lut (of Array I64))
+  (param out (of Array I64))
+  (for-all (in i (..< 0 (. out length)))
+    (let res (if-expr (== (% i 3) 0) -1 (+ i 10)))
+    (= ([] out i) (+ res ([] lut (% i 8))))
+  )
+)
+
+(fn-do _ if-before-write-helper-wide _
+  (param out (of Array I64))
+  (for-all (in i (..< 0 (. out length)))
+    (let res (if-expr (== (% i 3) 0) -1 (+ i 10)))
+    (let gv (call read-g-lut (% i 8)))
+    (call write-at-val out i (+ res gv))
+  )
+)
+
+(main
+  (for (in j (..< 0 8))
+    (= ([] g-lut j) (* (+ j 1) 100))
+  )
+  (let ok true)
+  (for (in n (.. 0 17))
+    (let lut (call (of Array I64) 8))
+    (for (in j (..< 0 8))
+      (= ([] lut j) (+ (* j 7) 3))
+    )
+    (let out1 (call (of Array I64) n))
+    (let out2 (call (of Array I64) n))
+    (call if-before-gather-wide lut out1)
+    (call if-before-write-helper-wide out2)
+    (for (in i (..< 0 n))
+      (let e1 (+ (if-expr (== (% i 3) 0) -1 (+ i 10)) ([] lut (% i 8))))
+      (let e2 (+ (if-expr (== (% i 3) 0) -1 (+ i 10)) ([] g-lut (% i 8))))
+      (if (or (!= ([] out1 i) e1) (!= ([] out2 i) e2))
+        (= ok false)
+      )
+    )
+  )
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
