@@ -7,14 +7,75 @@
 (import /math)
 (import /units)
 
+(style FirstLightSceneStyle
+  (using SurfaceStyle)
+  (rule plinth
+    (= base-color (call RGBA 0.24 0.26 0.30 1.0))
+    (= roughness 0.88)
+    (= metalness 0.0)
+  )
+  (rule ceramic-cube
+    (= base-color (call RGBA 0.23 0.56 0.62 1.0))
+    (= roughness 0.42)
+    (= metalness 0.08)
+  )
+  (rule steel-column
+    (= base-color (call RGBA 0.76 0.79 0.84 1.0))
+    (= roughness 0.28)
+    (= metalness 0.92)
+  )
+)
+
+(type + FirstLightScene (is Scene)
+  (using FirstLightSceneStyle)
+  (prop + sphere-color RGBA (= (call RGBA 0.86 0.64 0.28 1.0)))
+  (prop + sphere-roughness F64 (= 0.24))
+  (prop + sphere-metalness F64 (= 0.88))
+  (prop + box-twist-deg F64 (= 28.0))
+  (prop _ mesh-arena Arena (= (call Arena 65536)))
+  (prop _ plinth-mesh Mesh (:= (call cylinder-mesh 2.4meters 0.10meters 64 true mesh-arena)))
+  (prop _ sphere-geom Mesh (:= (call sphere-mesh 0.72meters 48 24 mesh-arena)))
+  (prop _ cube-mesh Mesh (:= (call box-mesh 0.94meters 0.94meters 0.94meters mesh-arena)))
+  (prop _ pillar-mesh Mesh (:= (call cylinder-mesh 0.36meters 1.38meters 48 true mesh-arena)))
+  (content
+    (<> This
+      (= background (call RGBA 0.10 0.12 0.16 1.0))
+      (= light (call (. DirectionalLight from-sun) 108° 38° (call RGBA 1.0 0.97 0.92 1.0) 3.8 (call RGBA 0.56 0.70 0.92 1.0) 0.48))
+      (<> MeshNode (• plinth)
+        (= name "Plinth")
+        (= mesh plinth-mesh)
+        (= position (call Point3 0meters 0.2meters -0.05meters))
+      )
+      (<> MeshNode
+        (= name "Hero Sphere")
+        (= mesh sphere-geom)
+        (= position (call Point3 -0.76meters -0.06meters 0.72meters))
+        (= base-color #sphere-color)
+        (= roughness #sphere-roughness)
+        (= metalness #sphere-metalness)
+      )
+      (<> MeshNode (• ceramic-cube)
+        (= name "Ceramic Cube")
+        (= mesh cube-mesh)
+        (= position (call Point3 0.86meters 0.10meters 0.47meters))
+        (= rotation (call rotation-about (call (. Vector3 up)) (as #box-twist-deg Degrees)))
+      )
+      (<> MeshNode (• steel-column)
+        (= name "Steel Column")
+        (= mesh pillar-mesh)
+        (= position (call Point3 0.08meters 1.02meters 0.69meters))
+      )
+    )
+  )
+  (fn-do + close _
+    (call (. super close))
+    (call (. mesh-arena release))
+  )
+)
+
 (type + FirstLightStudio (is Box)
   (using FirstLightTheme)
-  (prop + scene Scene)
-  (prop _ mesh-arena Arena (= (call Arena 65536)))
-  (prop + sphere-node (? SceneNode) (= null))
-  (prop + box-node (? SceneNode) (= null))
-  (prop + cylinder-node (? SceneNode) (= null))
-  (prop + ground-node (? SceneNode) (= null))
+  (prop + scene FirstLightScene)
   (prop + preset String (= "Brass"))
   (prop + sphere-color RGBA (= (call RGBA 0.86 0.64 0.28 1.0)))
   (prop + sphere-roughness F64 (= 0.24))
@@ -26,46 +87,18 @@
   (prop _ is-clay _ (= (== #preset "Clay")))
   (prop _ is-jade _ (= (== #preset "Jade")))
   (prop _ is-cobalt _ (= (== #preset "Cobalt")))
-  (depends sync-sphere-material sphere-color sphere-roughness sphere-metalness)
-  (depends sync-box-transform box-twist-deg)
-  (fn-do + This _
-    (= (. scene background) (call RGBA 0.10 0.12 0.16 1.0))
-    (= (. scene light) (call (. DirectionalLight from-sun) 108° 38° (call RGBA 1.0 0.97 0.92 1.0) 3.8 (call RGBA 0.56 0.70 0.92 1.0) 0.48))
-    (let ground (call cylinder-mesh 2.4meters 0.10meters 64 true mesh-arena))
-    (= ground-node
-      (call (. scene add-mesh) ground
-        (call (. Transform translated) (call Point3 0meters 0.2meters -0.05meters))
-        (call Material (call RGBA 0.24 0.26 0.30 1.0) 0.88 0.0)
-        "Plinth"
-      )
-    )
-    (let sphere (call sphere-mesh 0.72meters 48 24 mesh-arena))
-    (= sphere-node
-      (call (. scene add-mesh) sphere
-        (call (. Transform translated) (call Point3 -0.76meters -0.06meters 0.72meters))
-        (call Material sphere-color sphere-roughness sphere-metalness)
-        "Hero Sphere"
-      )
-    )
-    (let cube (call box-mesh 0.94meters 0.94meters 0.94meters mesh-arena))
-    (= box-node
-      (call (. scene add-mesh) cube
-        (call Transform (call Point3 0.86meters 0.10meters 0.47meters) (call rotation-about (call (. Vector3 up)) (as box-twist-deg Degrees)) (call (. Vector3 one)))
-        (call Material (call RGBA 0.23 0.56 0.62 1.0) 0.42 0.08)
-        "Ceramic Cube"
-      )
-    )
-    (let pillar (call cylinder-mesh 0.36meters 1.38meters 48 true mesh-arena))
-    (= cylinder-node
-      (call (. scene add-mesh) pillar
-        (call (. Transform translated) (call Point3 0.08meters 1.02meters 0.69meters))
-        (call Material (call RGBA 0.76 0.79 0.84 1.0) 0.28 0.92)
-        "Steel Column"
-      )
-    )
-  )
   (content
     (<> This (• studio-root)
+      (do
+        (= scene
+          (<> FirstLightScene
+            (= sphere-color #sphere-color)
+            (= sphere-roughness #sphere-roughness)
+            (= sphere-metalness #sphere-metalness)
+            (= box-twist-deg #box-twist-deg)
+          )
+        )
+      )
       (<> Graphics3DView (id: view) (• flex 1)
         (= scene #scene)
         (= camera #initial-camera)
@@ -185,7 +218,7 @@
               (= text "Last row update")
             )
             (<> Label (• stat-val)
-              (= text (str (?? (?. #viewport #last-row-rewrites) 0) " / " (. #scene node-count)))
+              (= text (str (?? (?. #viewport #last-row-rewrites) 0) " / " (. #scene mesh-node-count)))
             )
           )
           (<> Box (• stat-row)
@@ -229,28 +262,9 @@
       (call (. v orbit-by) delta-azimuth delta-elevation)
     )
   )
-  (fn-do _ sync-sphere-material _
-    (let node sphere-node)
-    (if node
-      (= (. node material) (call Material sphere-color sphere-roughness sphere-metalness))
-    )
-  )
-  (fn-do _ sync-box-transform _
-    (let node box-node)
-    (if node
-      (= (. node transform)
-        (call Transform
-          (call Point3 0.86meters 0.10meters 0.47meters)
-          (call rotation-about (call (. Vector3 up)) (as box-twist-deg Degrees))
-          (call (. Vector3 one))
-        )
-      )
-    )
-  )
   (fn-do + close _
     (call (. scene close))
     (call (. super close))
-    (call (. mesh-arena release))
   )
 )
 

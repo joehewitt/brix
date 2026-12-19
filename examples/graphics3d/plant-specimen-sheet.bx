@@ -201,13 +201,6 @@
   (print (str "Wrote specimen sheet to " output-str))
 )
 
-(fn-do _ setup-studio-scene Scene
-  (let scene (call Scene))
-  (= (. scene background) (call RGBA 0.15 0.18 0.21 1.0))
-  (= (. scene light) (call (. DirectionalLight from-sun) 128° 44° (call RGBA 1.0 0.97 0.90 1.0) 3.9 (call RGBA 0.55 0.70 0.88 1.0) 0.62))
-  (return scene)
-)
-
 (fn-do _ render-single-specimen _
   (param renderer ForwardRenderer)
   (param target G3DHandle)
@@ -220,10 +213,6 @@
   (param elev-deg Degrees)
   (param azim-deg Degrees)
   (param arena Arena)
-  (let scene (call setup-studio-scene))
-  (finally
-    (call (. scene close))
-  )
   (let bounds (. mesh bounds))
   (let span-xy (call max (call max (as (. bounds width) F64) (as (. bounds depth) F64)) 0.20))
   (let h (call max (as (. bounds height) F64) 0.16))
@@ -231,15 +220,29 @@
   (let plinth-r (as (call max (* span-xy 0.52) (* h 0.22)) Meters))
   (let plinth-h (as (call max (* plinth-r 0.08) 0.015) Meters))
   (let plinth (call cylinder-mesh plinth-r plinth-h 40 true arena))
-  (call (. scene add-mesh) plinth
-    (call (. Transform translated) (call Point3 0meters 0meters (* plinth-h -0.5)))
-    (call Material (call RGBA 0.24 0.23 0.21 1.0) 0.88 0.0)
-    "Plinth"
+  (let scene
+    (<> Scene
+      (= background (call RGBA 0.15 0.18 0.21 1.0))
+      (= light (call (. DirectionalLight from-sun) 128° 44° (call RGBA 1.0 0.97 0.90 1.0) 3.9 (call RGBA 0.55 0.70 0.88 1.0) 0.62))
+      (<> MeshNode
+        (= name "Plinth")
+        (= mesh plinth)
+        (= position (call Point3 0meters 0meters (* plinth-h -0.5)))
+        (= base-color (call RGBA 0.24 0.23 0.21 1.0))
+        (= roughness 0.88)
+        (= metalness 0.0)
+      )
+      (<> MeshNode
+        (= name "Specimen")
+        (= mesh mesh)
+        (= base-color color)
+        (= roughness roughness)
+        (= metalness 0.0)
+      )
+    )
   )
-  (call (. scene add-mesh) mesh
-    (call (. Transform identity))
-    (call Material color roughness 0.0)
-    "Specimen"
+  (finally
+    (call (. scene close))
   )
   (let aspect (/ (as width F64) (as height F64)))
   (let tan-v (call tan (* (as (as 38° Radians) F64) 0.5)))
@@ -271,10 +274,6 @@
   (param elev-deg Degrees)
   (param azim-deg Degrees)
   (param arena Arena)
-  (let scene (call setup-studio-scene))
-  (finally
-    (call (. scene close))
-  )
   (let bounds (. (. levels lod0) bounds))
   (let span-xy (call max (call max (as (. bounds width) F64) (as (. bounds depth) F64)) 0.25))
   (let h (call max (as (. bounds height) F64) 0.20))
@@ -282,13 +281,39 @@
   (let plinth-r (as (call max (* span-xy 0.50) (* h 0.22)) Meters))
   (let plinth-h (as (call max (* plinth-r 0.08) 0.015) Meters))
   (let plinth (call cylinder-mesh plinth-r plinth-h 32 true arena))
-  (let mat (call Material color roughness 0.0))
-  (let plinth-mat (call Material (call RGBA 0.24 0.23 0.21 1.0) 0.88 0.0))
   (let xs (list (- spacing) 0meters spacing))
-  (for (in i (..< 0 3))
-    (let x ([] xs i))
-    (call (. scene add-mesh) plinth (call (. Transform translated) (call Point3 x 0meters (* plinth-h -0.5))) plinth-mat "Plinth")
-    (call (. scene add-mesh) (call (. levels level) i) (call (. Transform translated) (call Point3 x 0meters 0meters)) mat "LOD")
+  (let scene
+    (<> Scene
+      (= background (call RGBA 0.15 0.18 0.21 1.0))
+      (= light (call (. DirectionalLight from-sun) 128° 44° (call RGBA 1.0 0.97 0.90 1.0) 3.9 (call RGBA 0.55 0.70 0.88 1.0) 0.62))
+      (<> SceneGroup
+        (= base-color (call RGBA 0.24 0.23 0.21 1.0))
+        (= roughness 0.88)
+        (= metalness 0.0)
+        (for (in i (..< 0 3))
+          (<> MeshNode
+            (= name "Plinth")
+            (= mesh plinth)
+            (= position (call Point3 ([] xs i) 0meters (* plinth-h -0.5)))
+          )
+        )
+      )
+      (<> SceneGroup
+        (= base-color color)
+        (= roughness roughness)
+        (= metalness 0.0)
+        (for (in i (..< 0 3))
+          (<> MeshNode
+            (= name "LOD")
+            (= mesh (call (. levels level) i))
+            (= position (call Point3 ([] xs i) 0meters 0meters))
+          )
+        )
+      )
+    )
+  )
+  (finally
+    (call (. scene close))
   )
   (let aspect (/ (as width F64) (as height F64)))
   (let tan-v (call tan (* (as (as 34° Radians) F64) 0.5)))
