@@ -61,7 +61,7 @@
   (if (not (. renderer is-available))
     (return t)
   )
-  (call (. t expect) "FrameUniforms size is 128 bytes" 128 (. renderer frame-uniform-bytes))
+  (call (. t expect) "FrameUniforms size is 160 bytes" 160 (. renderer frame-uniform-bytes))
 
   (let surface (call SharedSurface 160 120))
   (let canvas (call (. surface canvas) 1.0))
@@ -132,11 +132,11 @@
   (for (in _ (..< 0 4))
     (= orbit-cam (call (. orbit-cam orbited) (call Point3 0meters 0meters 0meters) 12° 0°))
     (let ok-o (call (. renderer render) scene orbit-cam target 160 120))
-    (if (or (not ok-o) (!= (. renderer last-draw-calls) 1) (!= (. renderer last-instance-count) count) (!= (. renderer last-upload-bytes) 128))
+    (if (or (not ok-o) (!= (. renderer last-draw-calls) 1) (!= (. renderer last-instance-count) count) (!= (. renderer last-upload-bytes) (. renderer frame-uniform-bytes)))
       (= all-orbit-frame-only false)
     )
   )
-  (call (. t check) "orbiting 100k instances uploads only 128-byte frame uniforms each frame" all-orbit-frame-only)
+  (call (. t check) "orbiting 100k instances uploads only frame uniforms each frame" all-orbit-frame-only)
   (call (. t expect) "zero buffer rewraps during orbit" 0u64 (. renderer total-buffer-rewraps))
 
   (let cyan (call Vec3 0.1f32 0.85f32 0.95f32))
@@ -146,7 +146,7 @@
   )
   (let ok-mut (call (. renderer render) scene cam target 160 120))
   (call (. t expect) "in-place tint update renders cleanly" true ok-mut)
-  (call (. t expect) "in-place update on zero-copy columns uploads only 128 bytes" 128 (. renderer last-upload-bytes))
+  (call (. t expect) "in-place update on zero-copy columns uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
   (if canvas
     (call (. canvas surface-changed))
     (let center-cyan (call (. canvas pixel-color) (call Point 80 60)))
@@ -181,7 +181,7 @@
   (call (. renderer set-visible) batch lod0 (. vis-counts2 lod0))
   (let ok-vis2 (call (. renderer render) scene cam2 target 160 120))
   (call (. t expect) "second visible-list frame succeeds" true ok-vis2)
-  (call (. t expect) "re-gathered shared visible list uploads only 128-byte frame uniforms" 128 (. renderer last-upload-bytes))
+  (call (. t expect) "re-gathered shared visible list uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
   (if binding
     (call (. t expect) "re-gathered visible list does not rewrap" 0u64 (. binding visible rewrap-count))
   )
@@ -191,7 +191,7 @@
   (call markup-remove scene batch)
   (let ok-empty (call (. renderer render) scene cam2 target 160 120))
   (call (. t expect) "post-remove render succeeds" true ok-empty)
-  (call (. t expect) "removing batch releases draw and unused mesh buffers" (- live-before 10) (. renderer live-buffers))
+  (call (. t expect) "removing batch releases draw and unused mesh buffers" (- live-before 11) (. renderer live-buffers))
   (call (. t expect) "removing batch releases all 5 zero-copy buffers" (- nocopy-before 5) (. renderer no-copy-buffers))
   (return t)
 )
@@ -266,12 +266,11 @@
   (let cam-orbit (call (. cam orbited) (call Point3 0meters 0meters 0meters) 8° 0°))
   (let ok2 (call (. renderer render) scene cam-orbit target 120 120))
   (call (. t expect) "sub-page orbit render succeeds" true ok2)
-  (call (. t expect) "unchanged sub-page table uploads only 128-byte frame uniforms" 128 (. renderer last-upload-bytes))
-
+  (call (. t expect) "unchanged sub-page table uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
   (= (. ([] small 0) tint) (call Vec3 0.1f32 0.95f32 0.2f32))
   (let ok3 (call (. renderer render) scene cam target 120 120))
   (call (. t expect) "mutated sub-page table render succeeds" true ok3)
-  (call (. t check) "mutated sub-page tint uploads changed column bytes" (> (. renderer last-upload-bytes) 128))
+  (call (. t check) "mutated sub-page tint uploads changed column bytes" (> (. renderer last-upload-bytes) (. renderer frame-uniform-bytes)))
   (if canvas
     (call (. canvas surface-changed))
     (let c3 (call (. canvas pixel-color) (call Point 60 60)))
@@ -422,7 +421,7 @@
   (let cam2 (call (. cam orbited) (call Point3 0meters 0meters 0meters) 10° 0°))
   (let ok5 (call (. renderer render) scene cam2 target 120 120))
   (call (. t expect) "orbit after growth succeeds" true ok5)
-  (call (. t expect) "orbit after growth uploads only 128 bytes" 128 (. renderer last-upload-bytes))
+  (call (. t expect) "orbit after growth uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
   (return t)
 )
 

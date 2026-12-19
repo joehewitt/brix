@@ -95,7 +95,7 @@
   (= (. n-front metalness) 0.0)
   (let ok2 (call (. renderer render) scene cam target 160 120))
   (call (. t expect) "second render succeeds" true ok2)
-  (call (. t expect) "editing one material uploads only frame plus 32-byte draw uniforms" (+ (. renderer frame-uniform-bytes) 32) (. renderer last-upload-bytes))
+  (call (. t expect) "editing one material uploads only frame plus draw uniforms" (+ (. renderer frame-uniform-bytes) (. renderer draw-uniform-bytes)) (. renderer last-upload-bytes))
   (if canvas
     (call (. canvas surface-changed))
     (let center-green (call (. canvas pixel-color) (call Point 80 60)))
@@ -159,7 +159,7 @@
   (call (. view paint-self) out)
   (call (. t expect) "initial paint renders once" 1u (. view render-count))
   (call (. t expect) "initial paint rewrites 2 rows" 2 (. view last-row-rewrites))
-  (call (. t check) "initial paint uploads frame and scene buffers" (> (. view last-upload-bytes) 128))
+  (call (. t check) "initial paint uploads frame and scene buffers" (> (. view last-upload-bytes) 160))
 
   (call (. view paint-self) out)
   (call (. view paint-self) out)
@@ -171,7 +171,7 @@
   (call (. view paint-self) out)
   (call (. t expect) "surface edit triggers 1 render" 2u (. view render-count))
   (call (. t expect) "surface edit rewrites 0 transform rows" 0 (. view last-row-rewrites))
-  (call (. t expect) "surface edit uploads frame plus 32-byte draw uniforms" 160 (. view last-upload-bytes))
+  (call (. t expect) "surface edit uploads frame plus draw uniforms" 208 (. view last-upload-bytes))
 
   (= (. n1 position) (call Point3 0.8meters 0.1meters 0meters))
   (call (. view paint-self) out)
@@ -182,7 +182,7 @@
   (call (. view paint-self) out)
   (call (. t expect) "orbit triggers 1 render" 4u (. view render-count))
   (call (. t expect) "orbit rewrites 0 scene rows" 0 (. view last-row-rewrites))
-  (call (. t expect) "orbit uploads only 128-byte frame uniforms" 128 (. view last-upload-bytes))
+  (call (. t expect) "orbit uploads only 160-byte frame uniforms" 160 (. view last-upload-bytes))
 
   (call (. view paint-self) out)
   (call (. t expect) "idle paint after orbit does not re-render" 4u (. view render-count))
