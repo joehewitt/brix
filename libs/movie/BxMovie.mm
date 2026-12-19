@@ -266,14 +266,9 @@ brixMovieCreate(
         movie->videoInput = [[AVAssetWriterInput alloc] initWithMediaType:AVMediaTypeVideo outputSettings:settings];
         movie->videoInput.expectsMediaDataInRealTime = NO;
         movie->videoInput.mediaTimeScale = movie->timescale;
-        NSDictionary* buffers = @{
-            (NSString*)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
-            (NSString*)kCVPixelBufferWidthKey: @(width),
-            (NSString*)kCVPixelBufferHeightKey: @(height),
-        };
         movie->adaptor = [[AVAssetWriterInputPixelBufferAdaptor alloc]
             initWithAssetWriterInput:movie->videoInput
-            sourcePixelBufferAttributes:buffers];
+            sourcePixelBufferAttributes:nil];
         [movie->writer addInput:movie->videoInput];
 
         if (movie->hasAudio) {
@@ -572,8 +567,13 @@ brixMovieAppendCanvas(void* ptr, void* canvas) {
         }
 
         CVPixelBufferRef buffer = nullptr;
-        CVPixelBufferPoolRef pool = [movie->adaptor pixelBufferPool];
-        if (!pool || CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, pool, &buffer) != kCVReturnSuccess) {
+        if (CVPixelBufferCreate(
+                kCFAllocatorDefault,
+                movie->width,
+                movie->height,
+                kCVPixelFormatType_32BGRA,
+                nullptr,
+                &buffer) != kCVReturnSuccess || !buffer) {
             CGImageRelease(image);
             movieFailLocked(movie, @"The encoder has no room for a frame");
             movieDiscardLocked(movie);
