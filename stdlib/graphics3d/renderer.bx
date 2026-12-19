@@ -6,6 +6,7 @@
 (import ./shaders)
 (import ./space)
 (import ./vec)
+(import /BxCore/BxCore.h)
 (import /BxGraphics3D/BxGraphics3D.h)
 (import /core/map)
 (import /core/table)
@@ -78,6 +79,12 @@
   )
 )
 
+(type _ ColumnSource (is Union)
+  (variant none)
+  (variant (of Table Instance))
+  (variant (of Array U32))
+)
+
 (type + ColumnBufferBinding
   (prop + handle G3DHandle (= (call (. G3DHandle empty))))
   (prop + source-address U64 (= 0u64))
@@ -87,6 +94,7 @@
   (prop + wrap-count U64 (= 0u64))
   (prop + rewrap-count U64 (= 0u64))
   (prop + copy-upload-count U64 (= 0u64))
+  (prop _ pinned-source ColumnSource (= (. ColumnSource none)))
 )
 
 (type + InstanceDrawGPURecord
@@ -131,6 +139,21 @@
   (where
     (lazy tail (if-expr (< stride 16) (as (- 16 stride) U64) 0u64))
   )
+)
+
+(fn-do + page-aligned-u32-array (of Array U32)
+  (param count Size)
+  (if (<= count 0)
+    (return (call (of Array U32) 0))
+  )
+  (if (> count (/ (. Size max) (. U32 size)))
+    (throw (call Panic "Array size overflow"))
+  )
+  (let raw (call C:brixAllocPageAlignedBuffer (. U32 size) count))
+  (if (== (. raw address) 0)
+    (throw (call Panic "Array allocation failed"))
+  )
+  (return (call (of Array U32) (as raw (of CPointer U32)) count))
 )
 
 (fn-expr _ align-up-page U64 @inline
@@ -549,6 +572,7 @@
       (call sync-column-buffer
         (block
           (arg (. draw-record position))
+          (arg instances)
           (arg (. instances position data address))
           (arg (as (* row-length (. Vec3 size)) U64))
           (arg (call padded-table-column-bytes row-capacity (. Vec3 size)))
@@ -561,6 +585,7 @@
       (call sync-column-buffer
         (block
           (arg (. draw-record rotation))
+          (arg instances)
           (arg (. instances rotation data address))
           (arg (as (* row-length (. Quat size)) U64))
           (arg (call padded-table-column-bytes row-capacity (. Quat size)))
@@ -573,6 +598,7 @@
       (call sync-column-buffer
         (block
           (arg (. draw-record scale))
+          (arg instances)
           (arg (. instances scale data address))
           (arg (as (* row-length (. F32 size)) U64))
           (arg (call padded-table-column-bytes row-capacity (. F32 size)))
@@ -585,6 +611,7 @@
       (call sync-column-buffer
         (block
           (arg (. draw-record tint))
+          (arg instances)
           (arg (. instances tint data address))
           (arg (as (* row-length (. Vec3 size)) U64))
           (arg (call padded-table-column-bytes row-capacity (. Vec3 size)))
@@ -603,6 +630,7 @@
         (call sync-column-buffer
           (block
             (arg (. draw-record visible))
+            (arg vis)
             (arg (. vis data address))
             (arg (as (* draw-count (. U32 size)) U64))
             (arg (as (* (. vis length) (. U32 size)) U64))
@@ -674,6 +702,7 @@
   )
   (fn-do _ sync-column-buffer Bool
     (param binding ColumnBufferBinding)
+    (param source ColumnSource)
     (param addr U64)
     (param active-bytes U64)
     (param backing-bytes U64)
@@ -683,11 +712,19 @@
       (return false)
     )
     (let effective-backing (if-expr (>= backing-bytes active-bytes) backing-bytes active-bytes))
-    (let can-no-copy (and (> page-size 0u64) (>= effective-backing page-size) (== (% addr page-size) 0u64)))
+    (let can-no-copy
+      (and
+        (> page-size 0u64)
+        (>= effective-backing page-size)
+        (== (% addr page-size) 0u64)
+        (call C:brixBufferHasPageAlignedBacking (as addr Pointer) effective-backing)
+      )
+    )
     (if can-no-copy
       (let aligned-backing (call align-up-page effective-backing page-size))
       (if (and (. binding handle is-valid) (. binding is-no-copy) (== (. binding source-address) addr) (>= (. binding backing-bytes) aligned-backing))
         (= (. binding active-bytes) active-bytes)
+        (= (. binding pinned-source) source)
         (return true)
       )
       (let had-previous (. binding handle is-valid))
@@ -705,6 +742,7 @@
       (= (. binding backing-bytes) (if-expr is-nc aligned-backing effective-backing))
       (= (. binding active-bytes) active-bytes)
       (= (. binding is-no-copy) is-nc)
+      (= (. binding pinned-source) (if-expr is-nc source (. ColumnSource none)))
       (+= (. binding wrap-count) 1u64)
       (+= total-buffer-wraps 1u64)
       (if had-previous
@@ -735,6 +773,7 @@
       (= (. binding backing-bytes) alloc-cap)
       (= (. binding active-bytes) 0u64)
       (= (. binding is-no-copy) false)
+      (= (. binding pinned-source) (. ColumnSource none))
       (+= (. binding wrap-count) 1u64)
       (+= total-buffer-wraps 1u64)
       (if had-previous
@@ -759,7 +798,7 @@
     (param scene-id U32)
     (let has-stale false)
     (for (in (tuple _ record) draw-cache)
-      (if (and (== (. record scene-id) scene-id) (!= (. record last-frame) frame-tag))
+      (if (!= (. record last-frame) frame-tag)
         (= has-stale true)
         (break)
       )
@@ -769,7 +808,7 @@
     )
     (let stale (call (of List U32)))
     (for (in (tuple id record) draw-cache)
-      (if (and (== (. record scene-id) scene-id) (!= (. record last-frame) frame-tag))
+      (if (!= (. record last-frame) frame-tag)
         (+= stale id)
       )
     )
@@ -793,6 +832,7 @@
     (= (. binding backing-bytes) 0u64)
     (= (. binding active-bytes) 0u64)
     (= (. binding is-no-copy) false)
+    (= (. binding pinned-source) (. ColumnSource none))
   )
   (fn-do _ release-column-binding _
     (param binding ColumnBufferBinding)
