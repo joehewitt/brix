@@ -6167,3 +6167,259 @@ true
 ```output
 true
 ```
+
+### Gather trap bail-out applies read-modify-write table updates exactly once in each half
+
+```brix warn
+(import /core)
+(import /core/table)
+
+(type + RowRmw (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + k I64)
+)
+
+(fn-do _ rmw-gather-4 _
+  (param tbl (of Table RowRmw))
+  (param lut (of Array F32))
+  (for-all (in p tbl)
+    (+= (. p x) ([] lut (. p k)))
+  )
+)
+
+(fn-do _ rmw-gather-8 F32
+  (param tbl (of Table RowRmw))
+  (param lut (of Array F32))
+  (let acc 0.0f32)
+  (for-all (in p tbl)
+    (let v ([] lut (. p k)))
+    (+= (. p x) v)
+    (+= acc v)
+  )
+  (return acc)
+)
+
+(fn-do _ rmw-gather-scalar _
+  (param tbl (of Table RowRmw))
+  (param lut (of Array F32))
+  (for (in p tbl)
+    (+= (. p x) ([] lut (. p k)))
+  )
+)
+
+(fn-do _ make-rmw-table (of Table RowRmw)
+  (param n Size)
+  (param bad-row Size)
+  (let tbl (call (of Table RowRmw) n))
+  (for (in i (..< 0 n))
+    (= (. ([] tbl i) x) (+ (* (as (+ i 1) F32) 10.0f32) 0.25f32))
+    (= (. ([] tbl i) y) 1.0f32)
+    (= (. ([] tbl i) k) (if-expr (== i bad-row) 99 (% i 4)))
+  )
+  (return tbl)
+)
+
+(fn-do _ run-rmw-case Bool
+  (param bad-row Size)
+  (param use-8 Bool)
+  (let n 12)
+  (let lut (call (of Array F32) 4))
+  (= ([] lut 0) 1.5f32)
+  (= ([] lut 1) 2.5f32)
+  (= ([] lut 2) 3.5f32)
+  (= ([] lut 3) 4.5f32)
+  (let tw (call make-rmw-table n bad-row))
+  (let ts (call make-rmw-table n bad-row))
+  (let mw (call (of Array String) 1))
+  (let ms (call (of Array String) 1))
+  (= ([] mw 0) "")
+  (= ([] ms 0) "")
+  (let aw
+    (do-new
+      (if use-8
+        (let acc (call rmw-gather-8 tw lut))
+        (else
+          (call rmw-gather-4 tw lut)
+        )
+      )
+      (on-failure failure
+        (= ([] mw 0) (as failure String))
+      )
+    )
+  )
+  (call (. aw wait))
+  (let a-s
+    (do-new
+      (call rmw-gather-scalar ts lut)
+      (on-failure failure
+        (= ([] ms 0) (as failure String))
+      )
+    )
+  )
+  (call (. a-s wait))
+  (if (or (== ([] mw 0) "") (!= ([] mw 0) ([] ms 0)))
+    (return false)
+  )
+  (for (in i (..< 0 n))
+    (if (!= (. ([] tw i) x) (. ([] ts i) x))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let ok true)
+  (for (in bad-row (list 2 6))
+    (if (not (call run-rmw-case bad-row false))
+      (= ok false)
+    )
+    (if (not (call run-rmw-case bad-row true))
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
+
+### Predicated gather trap bail-out applies read-modify-write table updates exactly once on active lanes
+
+```brix warn
+(import /core)
+(import /core/table)
+
+(type + RowCondRmw (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + k I64)
+)
+
+(fn-do _ cond-rmw-gather-4 _
+  (param tbl (of Table RowCondRmw))
+  (param lut (of Array F32))
+  (for-all (in p tbl)
+    (if (> (. p y) 0.0f32)
+      (+= (. p x) ([] lut (. p k)))
+    )
+  )
+)
+
+(fn-do _ cond-rmw-gather-8 F32
+  (param tbl (of Table RowCondRmw))
+  (param lut (of Array F32))
+  (let acc 0.0f32)
+  (for-all (in p tbl)
+    (if (> (. p y) 0.0f32)
+      (let v ([] lut (. p k)))
+      (+= (. p x) v)
+      (+= acc v)
+    )
+  )
+  (return acc)
+)
+
+(fn-do _ cond-rmw-gather-scalar _
+  (param tbl (of Table RowCondRmw))
+  (param lut (of Array F32))
+  (for (in p tbl)
+    (if (> (. p y) 0.0f32)
+      (+= (. p x) ([] lut (. p k)))
+    )
+  )
+)
+
+(fn-do _ make-cond-rmw-table (of Table RowCondRmw)
+  (param n Size)
+  (param bad-row Size)
+  (let tbl (call (of Table RowCondRmw) n))
+  (for (in i (..< 0 n))
+    (= (. ([] tbl i) x) (+ (* (as (+ i 1) F32) 10.0f32) 0.25f32))
+    (if (or (== i 1) (== i 5))
+      (= (. ([] tbl i) y) -1.0f32)
+      (= (. ([] tbl i) k) 777)
+      (else
+        (= (. ([] tbl i) y) 1.0f32)
+        (= (. ([] tbl i) k) (if-expr (== i bad-row) 99 (% i 4)))
+      )
+    )
+  )
+  (return tbl)
+)
+
+(fn-do _ run-cond-rmw-case Bool
+  (param bad-row Size)
+  (param use-8 Bool)
+  (let n 12)
+  (let lut (call (of Array F32) 4))
+  (= ([] lut 0) 1.5f32)
+  (= ([] lut 1) 2.5f32)
+  (= ([] lut 2) 3.5f32)
+  (= ([] lut 3) 4.5f32)
+  (let tw (call make-cond-rmw-table n bad-row))
+  (let ts (call make-cond-rmw-table n bad-row))
+  (let mw (call (of Array String) 1))
+  (let ms (call (of Array String) 1))
+  (= ([] mw 0) "")
+  (= ([] ms 0) "")
+  (let aw
+    (do-new
+      (if use-8
+        (let acc (call cond-rmw-gather-8 tw lut))
+        (else
+          (call cond-rmw-gather-4 tw lut)
+        )
+      )
+      (on-failure failure
+        (= ([] mw 0) (as failure String))
+      )
+    )
+  )
+  (call (. aw wait))
+  (let a-s
+    (do-new
+      (call cond-rmw-gather-scalar ts lut)
+      (on-failure failure
+        (= ([] ms 0) (as failure String))
+      )
+    )
+  )
+  (call (. a-s wait))
+  (if (or (== ([] mw 0) "") (!= ([] mw 0) ([] ms 0)))
+    (return false)
+  )
+  (for (in i (..< 0 n))
+    (if (!= (. ([] tw i) x) (. ([] ts i) x))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let ok true)
+  (for (in bad-row (list 2 6))
+    (if (not (call run-cond-rmw-case bad-row false))
+      (= ok false)
+    )
+    (if (not (call run-cond-rmw-case bad-row true))
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
