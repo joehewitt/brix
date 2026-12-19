@@ -5937,3 +5937,87 @@ true
 ```output
 true
 ```
+
+### Widened array rows and array fields views match scalar including managed-field structs
+
+```brix warn
+(import /core)
+
+(type + Pair (is Struct)
+  (prop + x I64)
+  (prop + y I64)
+)
+
+(type + NamedVal (is Struct)
+  (prop + name String)
+  (prop + x F64)
+  (prop + y F64)
+)
+
+(fn-do _ update-pair-rows _
+  (param ps (of Array Pair))
+  (for-all (in r (. ps rows))
+    (= (. r x) (+ (. r x) (. r y)))
+  )
+)
+
+(fn-do _ update-named-rows _
+  (param ns (of Array NamedVal))
+  (for-all (in r (. ns rows))
+    (if (> (. r x) 2.0)
+      (= (. r y) (* (. r x) 3.0))
+    )
+  )
+)
+
+(fn-do _ sum-field-x I64
+  (param xs (of ArrayField I64 ArrayReadAccess))
+  (let acc 0)
+  (for-all (in v xs)
+    (+= acc v)
+  )
+  (return acc)
+)
+
+(main
+  (let ok true)
+  (for (in n (list 0 1 2 3 4 5 7 8 9 15 16 17 63 64 65))
+    (let ps (call (of Array Pair) n))
+    (let ns (call (of Array NamedVal) n))
+    (for (in i (..< 0 n))
+      (= (. ([] ps i) x) (+ i 1))
+      (= (. ([] ps i) y) (* (+ i 1) 10))
+      (= (. ([] ns i) name) (str "n" i))
+      (= (. ([] ns i) x) (as (+ i 1) F64))
+      (= (. ([] ns i) y) -1.0)
+    )
+    (call update-pair-rows ps)
+    (call update-named-rows ns)
+    (let fsum (call sum-field-x (. (. ps fields) x)))
+    (let want-sum 0)
+    (for (in i (..< 0 n))
+      (let want-px (+ (+ i 1) (* (+ i 1) 10)))
+      (+= want-sum want-px)
+      (if (or (!= (. ([] ps i) x) want-px) (!= (. ([] ps i) y) (* (+ i 1) 10)))
+        (= ok false)
+      )
+      (let nx (as (+ i 1) F64))
+      (let want-ny (if-expr (> nx 2.0) (* nx 3.0) -1.0))
+      (if (or (!= (. ([] ns i) name) (str "n" i)) (!= (. ([] ns i) y) want-ny))
+        (= ok false)
+      )
+    )
+    (if (!= fsum want-sum)
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
