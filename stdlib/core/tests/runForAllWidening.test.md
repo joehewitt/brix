@@ -7080,6 +7080,15 @@ true
   (return sum)
 )
 
+(fn-do _ scan-pinned-for-table F64
+  (param n Size)
+  (let sum 0.0)
+  (for (in r (call make-pinned-table n))
+    (+= sum (as (+ (. r x) (. r y)) F64))
+  )
+  (return sum)
+)
+
 (fn-do _ pinned-gc-churn _
   (param n Size)
   (param stop (of Array Int))
@@ -7114,7 +7123,8 @@ true
     (let c (call scan-pinned-forall-table-col n))
     (let d (call scan-pinned-forall-array-field n))
     (let e (call scan-pinned-for-range-table n))
-    (if (or (!= a expect3) (!= b expect3) (!= c expect1) (!= d expect2) (!= e expect-plain))
+    (let f (call scan-pinned-for-table n))
+    (if (or (!= a expect3) (!= b expect3) (!= c expect1) (!= d expect2) (!= e expect-plain) (!= f expect-plain))
       (= ok false)
       (break)
     )
