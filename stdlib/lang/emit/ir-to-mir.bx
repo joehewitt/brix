@@ -3937,7 +3937,16 @@
       (call (. builder asm) .vumov a lhs (call (. builder small-int) (as lane-idx I64)) arr)
       (call (. builder asm) .vumov b rhs (call (. builder small-int) (as lane-idx I64)) arr)
       (let r (call (. builder vreg) scalar-class))
-      (call (. builder asm) scalar-op r a b)
+      (if (== op .arithmetic-remainder)
+        (let q (call (. builder vreg) scalar-class))
+        (let p (call (. builder vreg) scalar-class))
+        (call (. builder asm) scalar-op q a b)
+        (call (. builder asm) .mul p q b)
+        (call (. builder asm) .sub r a p)
+        (else
+          (call (. builder asm) scalar-op r a b)
+        )
+      )
       (if (== lane-idx 0)
         (call (. builder asm) .vdup value r arr)
         (else
