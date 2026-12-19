@@ -3,7 +3,6 @@
 ; benchmark.meta profiles: timing,compile-timing
 (blank)
 (import /math)
-(import /math.h)
 (import /string.h)
 (blank)
 
@@ -23,7 +22,7 @@
   (for (in pass (..< 0 passes))
     (let slot (% (* pass 997) count))
     (= ([] inputs slot) (+ ([] inputs slot) 0.003125))
-    (call sin-cos inputs sin-out cos-out)
+    (call eval-sin-cos inputs sin-out cos-out)
     (+= sample (+ (as ([] sin-out slot) F64) (as ([] cos-out slot) F64)))
   )
   (blank)
@@ -50,13 +49,14 @@
   )
 )
 
-(fn-do _ sin-cos _
+(fn-do _ eval-sin-cos _
   (param inputs (of Array F32))
   (param sin-out (of Array F32))
   (param cos-out (of Array F32))
   (for (in index (..< 0 (. inputs length)))
     (let value ([] inputs index))
-    (= ([] sin-out index) (call C:sinf value))
-    (= ([] cos-out index) (call C:cosf value))
+    (let pair (call sin-cos value))
+    (= ([] sin-out index) ([] pair 0))
+    (= ([] cos-out index) ([] pair 1))
   )
 )

@@ -480,7 +480,7 @@ Exception: Name "each" not found, as nothing here gives an item; "each" reads th
                                    ^^^^
 ```
 
-### pow names the power operator
+### unimported math function names the modules that declare it
 
 ```brix crash
 (main
@@ -489,7 +489,7 @@ Exception: Name "each" not found, as nothing here gives an item; "each" reads th
 ```
 
 ```output
-Exception: Function "pow" not found; write "(%% a b)" to raise a to the power b
+Exception: Function "pow" not found; it is declared in /math/f32 and /math, which this module does not import. Import one of them
 <no file:3>
       (print (call pow 2.0 3.0))
              ^^^^^^^^^^^^^^^^^^
@@ -511,15 +511,15 @@ Exception: F64 has no method "pow"; write "(%% a b)" to raise a to the power b
              ^^^^^^^^^^^^^^^^^^^^
 ```
 
-### in Brix, pow names the power operator in Brix
+### in Brix, an unknown function reports not found
 
 ```brix crash
-(main (print (str (call pow 2.0 3.0))))
+(main (print (str (call nonexistent 2.0 3.0))))
 ```
 
 ```output
-Exception: Function "pow" not found; write "(%% a b)" to raise a to the power b
+Exception: Function "nonexistent" not found
 <no file:2>
-    (main (print (str (call pow 2.0 3.0))))
-                      ^^^^^^^^^^^^^^^^^^
+    (main (print (str (call nonexistent 2.0 3.0))))
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
