@@ -94,6 +94,7 @@
       (call (. paragraph close))
       (= paragraph null)
     )
+    (= paragraph-tight null)
     (call (. super close))
   )
   (fn-do + paint-overlay _
@@ -334,20 +335,22 @@
     (param maximum-height (? Length))
     (param repaint Bool)
     (let current paragraph)
-    (return-if current (if (and current (call painted-serves segments maximum-width maximum-height))))
+    (return-if current (if (and current (call painted-arranged-serves segments maximum-width maximum-height))))
     (blank)
     (let replacement measured)
-    (if (and replacement (call measured-serves segments maximum-width maximum-height))
+    (if (and replacement (call measured-arranged-serves segments maximum-width maximum-height))
       (= measured null)
       (call adopt-paragraph replacement measured-segments repaint measured-tight)
       (= measured-segments (call (of List TextSegment)))
       (= measured-tight null)
       (return replacement)
     )
+    (if (and replacement (not (and is-tight (!= measured-tight null) (call layout-inputs-match replacement measured-segments segments maximum-height))))
+      (call release-measured)
+    )
     (let owned (call List segments))
-    (let tight (only-if (call tight-paragraph owned maximum-width maximum-height) (if is-tight)))
-    (let created (?? (?. tight layout) (call create-layout owned maximum-width maximum-height)))
-    (call adopt-paragraph created owned repaint tight)
+    (let created (call create-layout owned maximum-width maximum-height))
+    (call adopt-paragraph created owned repaint null)
     (return created)
   )
   (fn-do _ adopt-paragraph _
@@ -441,6 +444,68 @@
       (lazy current measured)
     )
   )
+  (fn-expr _ painted-arranged-serves _
+    (param segments (list TextSegment))
+    (param maximum-width Length)
+    (param maximum-height (? Length))
+    (case? (not painted)
+      false
+    )
+    (default
+      (call arranged-layout-serves
+        (block
+          (arg painted)
+          (arg paragraph-segments)
+          (arg segments)
+          (arg paragraph-tight)
+          (arg maximum-width)
+          (arg maximum-height)
+        )
+      )
+    )
+    (where
+      (lazy painted paragraph)
+    )
+  )
+  (fn-expr _ measured-arranged-serves _
+    (param segments (list TextSegment))
+    (param maximum-width Length)
+    (param maximum-height (? Length))
+    (case? (not current)
+      false
+    )
+    (default
+      (call arranged-layout-serves
+        (block
+          (arg current)
+          (arg measured-segments)
+          (arg segments)
+          (arg measured-tight)
+          (arg maximum-width)
+          (arg maximum-height)
+        )
+      )
+    )
+    (where
+      (lazy current measured)
+    )
+  )
+  (fn-expr _ layout-inputs-match _
+    (param layout TextLayout)
+    (param layout-segments (list TextSegment))
+    (param segments (list TextSegment))
+    (param maximum-height (? Length))
+    (and same-request same-spacing height-serves same-segments)
+    (where
+      (lazy request (. layout request))
+      (lazy same-request (and (== (. request font) effective-font) (== (. request wrap) $text-wrap) same-overflow))
+      (lazy same-overflow (== (. request overflow) $text-overflow))
+      (lazy same-spacing (== (. layout line-spacing) (call gui-safe-span $line-spacing)))
+      (lazy height-serves (call text-height-serves layout maximum-height))
+      (lazy same-segments (and (== (. segments length) (. layout-segments length)) (not segment-changed)))
+      (lazy segment-changed (call some (..< 0 (. segments length)) (:where (!= ([] segments each) ([] layout-segments each)))))
+    )
+  )
   (fn-expr _ layout-serves _
     (param layout TextLayout)
     (param layout-segments (list TextSegment))
@@ -448,18 +513,16 @@
     (param tight (? TightTextLayout))
     (param maximum-width (? Length))
     (param maximum-height (? Length))
-    (and same-setup width-serves height-serves same-segments)
-    (where
-      (lazy request (. layout request))
-      (lazy same-setup (and same-request same-spacing (== is-tight (!= tight null))))
-      (lazy same-request (and (== (. request font) effective-font) (== (. request wrap) $text-wrap) same-overflow))
-      (lazy same-overflow (== (. request overflow) $text-overflow))
-      (lazy same-spacing (== (. layout line-spacing) (call gui-safe-span $line-spacing)))
-      (lazy width-serves (call paragraph-width-serves layout tight maximum-width))
-      (lazy height-serves (call text-height-serves layout maximum-height))
-      (lazy same-segments (and (== (. segments length) (. layout-segments length)) (not segment-changed)))
-      (lazy segment-changed (call some (..< 0 (. segments length)) (:where (!= ([] segments each) ([] layout-segments each)))))
-    )
+    (and (== is-tight (!= tight null)) (call layout-inputs-match layout layout-segments segments maximum-height) (call paragraph-width-serves layout tight maximum-width))
+  )
+  (fn-expr _ arranged-layout-serves _
+    (param layout TextLayout)
+    (param layout-segments (list TextSegment))
+    (param segments (list TextSegment))
+    (param tight (? TightTextLayout))
+    (param maximum-width Length)
+    (param maximum-height (? Length))
+    (and (or is-tight (== tight null)) (call layout-inputs-match layout layout-segments segments maximum-height) (call arranged-paragraph-width-serves layout tight maximum-width))
   )
   (fn-do _ release-measured _
     (if measured
@@ -935,6 +998,28 @@
   (param tight (? TightTextLayout))
   (param maximum-width (? Length))
   (?? (call (?. tight serves) maximum-width) (call text-width-serves layout maximum-width))
+)
+
+(fn-expr _ arranged-paragraph-width-serves _
+  (param layout TextLayout)
+  (param tight (? TightTextLayout))
+  (param maximum-width Length)
+  (case? (call text-width-serves layout maximum-width)
+    true
+  )
+  (case? (not tight)
+    false
+  )
+  (default
+    (call tight-arranged-width-serves layout tight maximum-width)
+  )
+)
+
+(fn-expr _ tight-arranged-width-serves _
+  (param layout TextLayout)
+  (param tight TightTextLayout)
+  (param width Length)
+  (and (<= (. layout width) (+ width 0.01)) (<= (. tight width) (+ width 0.01)) (<= width (+ (call gui-device-ceiled (. tight width)) 0.01)))
 )
 
 (fn-expr _ text-width-serves _

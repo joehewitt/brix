@@ -13,6 +13,7 @@
   (blank)
   (prop _ shorthand-layout (? TextLayout))
   (prop _ tight-selected-width Length (= -1))
+  (prop _ tight-measured-height Length (= -1))
   (prop _ tight-cap (? Length))
   (prop _ cached-style-bits U8)
   (blank)
@@ -68,12 +69,14 @@
     )
   )
   (fn-do _ cache-layout-style _
+    (param is-tight-layout Bool (= false))
     (let wrap (== $text-wrap (. TextWrap word)))
     (= cached-style-bits 0)
     (call set-cached-style-bit 1 (== $text-overflow (. TextOverflow truncate-tail)))
     (call set-cached-style-bit 8 (== $text-overflow (. TextOverflow truncate-head)))
     (call set-cached-style-bit 2 wrap)
     (call set-cached-style-bit 4 (and wrap (== $text-wrap-sizing (. TextWrapSizing tight))))
+    (call set-cached-style-bit 16 is-tight-layout)
   )
   (fn-do + measure _
     (param query MeasureQuery (= (call measure-fit-query)))
@@ -142,6 +145,9 @@
     (let wrap-word (== $text-wrap (. TextWrap word)))
     (let use-tight (and wrap-word (== $text-wrap-sizing (. TextWrapSizing tight))))
     (if use-tight
+      (if (call tight-measure-serves font maximum-width)
+        (return (call Dimensions (call gui-device-ceiled tight-selected-width) (call gui-device-ceiled tight-measured-height)))
+      )
       (let layout (call ensure-tight-text-layout font maximum-width (. TextOverflow clip)))
       (return (call Dimensions (call gui-device-ceiled selected-text-width) (call gui-device-ceiled (. layout height))))
     )
@@ -245,11 +251,27 @@
   )
   (fn-do + ensure-text-layout _
     (let font effective-font)
-    (let content-width (. content-bounds width))
+    (let content-width (call gui-safe-span (. content-bounds width)))
     (let wrap-word (== $text-wrap (. TextWrap word)))
     (let use-tight (and wrap-word (== $text-wrap-sizing (. TextWrapSizing tight))))
     (if use-tight
-      (return (call ensure-tight-text-layout font content-width $text-overflow))
+      (if (call arranged-tight-layout-serves font content-width)
+        (return (!! text-layout))
+      )
+      (let keep-tight (call tight-metrics-match-inputs font))
+      (let saved-width (if-expr keep-tight tight-selected-width -1))
+      (let saved-height (if-expr keep-tight tight-measured-height -1))
+      (let saved-cap (only-if tight-cap (if keep-tight)))
+      (call install-text-layout
+        (block
+          (arg (call TextLayout text font content-width $text-overflow (. TextWrap word) effective-line-spacing))
+          (arg saved-width)
+          (arg saved-cap)
+          (arg saved-height)
+          (arg false)
+        )
+      )
+      (return (!! text-layout))
     )
     (blank)
     (if (not (call paint-layout-serves font wrap-word content-width))
@@ -267,12 +289,6 @@
     (param font Font)
     (param maximum-width (? Length))
     (param overflow TextOverflow (= (. TextOverflow clip)))
-    (if (== maximum-width null)
-      (return-if (!! text-layout) (if (call unbounded-tight-layout-serves font)))
-      (else
-        (return-if (!! text-layout) (if (call tight-layout-serves font (call gui-safe-span maximum-width))))
-      )
-    )
     (let tight
       (call tight-text-layout
         (block
@@ -283,7 +299,7 @@
         )
       )
     )
-    (call replace-text-layout (. tight layout) (. tight width) (. tight cap))
+    (call replace-text-layout (. tight layout) (. tight width) (. tight cap) (. tight layout height) true)
     (return (!! text-layout))
   )
   (fn-expr _ measure-layout-serves _
@@ -360,22 +376,35 @@
       (lazy natural-width (. (!! text-layout) natural-width))
     )
   )
-  (fn-expr _ unbounded-tight-layout-serves _
+  (fn-expr _ tight-measure-serves _
+    (param font Font)
+    (param maximum-width (? Length))
+    (case? (== maximum-width null)
+      (call unbounded-tight-layout-serves font)
+    )
+    (default
+      (call tight-layout-serves font (call gui-safe-span maximum-width))
+    )
+  )
+  (fn-expr _ tight-metrics-match-inputs _
     (param font Font)
     (case? (or (not text-layout) (not (call has-cached-style-bit 4)) (not (call layout-style-matches)))
       false
     )
+    (case? (or (< tight-selected-width 0) (< tight-measured-height 0))
+      false
+    )
     (default
-      (and (== (. request text) text) (== (. request font) font) same-spacing (== (. request maximum-width) null))
+      (and (== (. request text) text) (== (. request font) font) (== (. request wrap) (. TextWrap word)) same-spacing)
     )
     (where
       (lazy request (. text-layout request))
       (lazy same-spacing (== (. request line-spacing) effective-line-spacing))
     )
   )
-  (fn-expr _ tight-layout-serves _
+  (fn-expr _ arranged-tight-layout-serves _
     (param font Font)
-    (param cap Length)
+    (param content-width Length)
     (case? (or (not text-layout) (not (call has-cached-style-bit 4)) (not (call layout-style-matches)))
       false
     )
@@ -385,35 +414,90 @@
     (case? (!= (. request line-spacing) effective-line-spacing)
       false
     )
+    (case? exact-width
+      true
+    )
+    (case? (and (call has-cached-style-bit 16) (call tight-arranged-width-fits content-width))
+      true
+    )
+    (case? (not (. (!! text-layout) is-shaped))
+      false
+    )
     (case? (. (!! text-layout) is-truncated)
+      false
+    )
+    (case? (> natural-width (+ content-width 0.01))
+      false
+    )
+    (case? (== (. request maximum-width) null)
+      true
+    )
+    (default
+      (<= natural-width (+ (. request maximum-width) 0.01))
+    )
+    (where
+      (lazy request (. text-layout request))
+      (lazy exact-width (and (!= (. request maximum-width) null) (== (. request maximum-width) content-width)))
+      (lazy natural-width (. (!! text-layout) natural-width))
+    )
+  )
+  (fn-expr _ tight-arranged-width-fits _
+    (param width Length)
+    (case? (or (not text-layout) (< tight-selected-width 0))
+      false
+    )
+    (case? (> (. text-layout width) (+ width 0.01))
+      false
+    )
+    (default
+      (and (<= tight-selected-width (+ width 0.01)) (<= width (+ (call gui-device-ceiled tight-selected-width) 0.01)))
+    )
+  )
+  (fn-expr _ unbounded-tight-layout-serves _
+    (param font Font)
+    (and (call tight-metrics-match-inputs font) (== tight-cap null))
+  )
+  (fn-expr _ tight-layout-serves _
+    (param font Font)
+    (param cap Length)
+    (case? (or (not layout) (not (call tight-metrics-match-inputs font)))
+      false
+    )
+    (case? (and (call has-cached-style-bit 16) (. layout is-truncated))
       (and (!= (. request maximum-width) null) (== (. request maximum-width) cap))
     )
-    (case? (and (!= (. request maximum-width) null) (> (. (!! text-layout) width) (. request maximum-width)))
+    (case? (and (call has-cached-style-bit 16) (!= (. request maximum-width) null) (> (. layout width) (. request maximum-width)))
       (== (. request maximum-width) cap)
     )
     (default
       (call tight-text-width-serves tight-selected-width cap tight-cap)
     )
     (where
-      (lazy request (. text-layout request))
+      (lazy layout text-layout)
+      (lazy request (. layout request))
     )
   )
   (fn-do _ replace-text-layout _
     (param replacement TextLayout)
     (param selected-width Length)
     (param cap (? Length) (= null))
-    (call install-text-layout replacement selected-width cap)
+    (param measured-height Length (= -1))
+    (param is-tight-layout Bool (= false))
+    (call install-text-layout replacement selected-width cap measured-height is-tight-layout)
     (call invalidate-paint)
   )
   (fn-do _ install-text-layout _
     (param replacement TextLayout)
     (param selected-width Length)
     (param cap (? Length) (= null))
+    (param measured-height Length (= -1))
+    (param is-tight-layout Bool (= false))
     (call release-text-layout)
     (= text-layout replacement)
     (= tight-selected-width selected-width)
+    (= tight-measured-height measured-height)
     (= tight-cap cap)
-    (call cache-layout-style)
+    (call cache-layout-style is-tight-layout)
   )
   (fn-expr _ measured-text-maximum-width _
     (param query MeasureQuery)
@@ -445,6 +529,7 @@
       (= text-layout null)
     )
     (= tight-selected-width -1)
+    (= tight-measured-height -1)
     (= tight-cap null)
   )
 )
