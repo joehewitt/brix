@@ -162,10 +162,13 @@
           (call neg a b)
         )
         (case= .add
-          (call add-sub false a b c d)
+          (call add-sub false false a b c d)
         )
         (case= .sub
-          (call add-sub true a b c d)
+          (call add-sub true false a b c d)
+        )
+        (case= .subs
+          (call add-sub true true a b c d)
         )
         (case= .mul
           (call three-reg 0x1b007c00 0x9b007c00 a b c)
@@ -925,6 +928,7 @@
   )
   (fn-do _ add-sub U32
     (param is-sub Bool)
+    (param sets-flags Bool)
     (param dest OperandId)
     (param lhs OperandId)
     (param rhs OperandId)
@@ -936,6 +940,7 @@
       (return (/or/ base (/lshift/ (call reg lhs) 5) (call reg dest)))
     )
     (let wide (call is-64 dest))
+    (let flag-bit U32 (if-expr sets-flags 0x20000000 0))
     (if (call is-int rhs)
       (let base U32 0x11000000)
       (if is-sub
@@ -944,7 +949,7 @@
           (= base 0x91000000)
         )
       )
-      (return (/or/ base (call add-sub-immediate (call int rhs)) (/lshift/ (call reg lhs) 5) (call reg dest)))
+      (return (/or/ base flag-bit (call add-sub-immediate (call int rhs)) (/lshift/ (call reg lhs) 5) (call reg dest)))
     )
     (let base U32 0x0b000000)
     (if is-sub
@@ -954,7 +959,7 @@
       )
     )
     (return
-      (scope (/or/ base shift-field (/lshift/ (call reg rhs) 16) (/lshift/ (call reg lhs) 5) (call reg dest))
+      (scope (/or/ base flag-bit shift-field (/lshift/ (call reg rhs) 16) (/lshift/ (call reg lhs) 5) (call reg dest))
         (lazy shift-field (call shift-bits shift-operand dest false))
       )
     )
