@@ -299,6 +299,104 @@
   )
 )
 
+(type + Quat (is Tuple)
+  (prop + x F32 (= 0.0f32))
+  (prop + y F32 (= 0.0f32))
+  (prop + z F32 (= 0.0f32))
+  (prop + w F32 (= 1.0f32))
+  (fn-expr + identity Quat :static @inline
+    (call Quat 0.0f32 0.0f32 0.0f32 1.0f32)
+  )
+  (fn-do + about Quat :static @inline
+    (param axis Vec3)
+    (param angle Radians)
+    (let unit (call (. axis normalized)))
+    (if (. unit is-zero)
+      (return (call (. Quat identity)))
+    )
+    (let half (* (as (as angle F64) F32) 0.5f32))
+    (let (tuple s c) (call sin-cos half))
+    (return (call Quat (* (. unit x) s) (* (. unit y) s) (* (. unit z) s) c))
+  )
+  (fn-expr + is-identity Bool :get @inline
+    (and (== x 0.0f32) (== y 0.0f32) (== z 0.0f32) (== w 1.0f32))
+  )
+  (fn-expr + (infix this * (param other Quat)) Quat @inline
+    (call Quat
+      (block
+        (arg (call fma (- z) (. other y) (call fma y (. other z) (call fma x (. other w) (* w (. other x))))))
+        (arg (call fma (- x) (. other z) (call fma z (. other x) (call fma y (. other w) (* w (. other y))))))
+        (arg (call fma (- y) (. other x) (call fma x (. other y) (call fma z (. other w) (* w (. other z))))))
+        (arg (call fma (- z) (. other z) (call fma (- y) (. other y) (call fma (- x) (. other x) (* w (. other w))))))
+      )
+    )
+  )
+  (fn-expr + conjugate Quat :get @inline
+    (call Quat (- x) (- y) (- z) w)
+  )
+  (fn-expr + length-squared F32 :get @inline
+    (call fma x x (call fma y y (call fma z z (* w w))))
+  )
+  (fn-expr + length F32 :get @inline
+    (call sqrt length-squared)
+  )
+  (fn-do + normalized Quat @inline
+    (let len length)
+    (if (<= len 0.0f32)
+      (return (call Quat 0.0f32 0.0f32 0.0f32 1.0f32))
+    )
+    (let inv (/ 1.0f32 len))
+    (return (call Quat (* x inv) (* y inv) (* z inv) (* w inv)))
+  )
+  (fn-do + inverse Quat :get @inline
+    (let len2 length-squared)
+    (if (<= len2 0.0f32)
+      (return (call Quat 0.0f32 0.0f32 0.0f32 1.0f32))
+    )
+    (let inv (/ 1.0f32 len2))
+    (return (call Quat (* (- x) inv) (* (- y) inv) (* (- z) inv) (* w inv)))
+  )
+  (fn-do + rotate Vec3 @inline
+    (param v Vec3)
+    (let qv (call Vec3 x y z))
+    (let t (* (call (. qv cross) v) 2.0f32))
+    (return (+ (+ v (* t w)) (call (. qv cross) t)))
+  )
+  (fn-expr + dot F32 @inline
+    (param other Quat)
+    (call fma x (. other x) (call fma y (. other y) (call fma z (. other z) (* w (. other w)))))
+  )
+  (fn-do + to-matrix4 Matrix4 :get @inline
+    (let q (call normalized))
+    (let qx (. q x))
+    (let qy (. q y))
+    (let qz (. q z))
+    (let qw (. q w))
+    (let xx (* qx qx))
+    (let yy (* qy qy))
+    (let zz (* qz qz))
+    (let xy (* qx qy))
+    (let xz (* qx qz))
+    (let yz (* qy qz))
+    (let wx (* qw qx))
+    (let wy (* qw qy))
+    (let wz (* qw qz))
+    (return
+      (call Matrix4
+        (call F32x4 (- 1.0f32 (* 2.0f32 (+ yy zz))) (* 2.0f32 (+ xy wz)) (* 2.0f32 (- xz wy)) 0.0f32)
+        (call F32x4 (* 2.0f32 (- xy wz)) (- 1.0f32 (* 2.0f32 (+ xx zz))) (* 2.0f32 (+ yz wx)) 0.0f32)
+        (call F32x4 (* 2.0f32 (+ xz wy)) (* 2.0f32 (- yz wx)) (- 1.0f32 (* 2.0f32 (+ xx yy))) 0.0f32)
+        (call F32x4 0.0f32 0.0f32 0.0f32 1.0f32)
+      )
+    )
+  )
+  (fn-expr + nearly-equals Bool @inline
+    (param other Quat)
+    (param tolerance F32 (= 1e-5f32))
+    (>= (call abs (call dot other)) (- 1.0f32 tolerance))
+  )
+)
+
 (fn-expr _ mul-col F32x4 @inline
   (param c0 F32x4)
   (param c1 F32x4)
