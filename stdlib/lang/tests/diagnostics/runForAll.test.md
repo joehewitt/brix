@@ -2345,3 +2345,272 @@ Exception: cannot iterate column of F32x4 inside for-all: row is already SIMD; u
       (for-all (in v (. t v))
                      ^^^^^^^
 ```
+
+## Non-widenable loops
+
+### unsplittable managed struct constructed in loop body
+
+```brix compile-error
+(type + Tagged (is Struct)
+  (prop + label String)
+  (prop + v F32)
+)
+
+(fn-do _ copy-tagged _
+  (param xs (of Array F32))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. out length)))
+    (let t (call Tagged "ok" ([] xs i)))
+    (= ([] out i) (. t v))
+  )
+)
+
+(main
+  (let xs (call (of Array F32) 4))
+  (let out (call (of Array F32) 4))
+  (call copy-tagged xs out)
+)
+```
+
+```output
+Exception: Cannot widen for-all: struct Tagged cannot be split (managed leaves)
+<no file:10>
+      (for-all (in i (..< 0 (. out length)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### leftover call exceeding inliner depth limit
+
+```brix compile-error
+(fn-expr _ s17 F32 @inline (param v F32) (+ v 1.0f32))
+(fn-expr _ s16 F32 @inline (param v F32) (+ (call s17 v) 1.0f32))
+(fn-expr _ s15 F32 @inline (param v F32) (+ (call s16 v) 1.0f32))
+(fn-expr _ s14 F32 @inline (param v F32) (+ (call s15 v) 1.0f32))
+(fn-expr _ s13 F32 @inline (param v F32) (+ (call s14 v) 1.0f32))
+(fn-expr _ s12 F32 @inline (param v F32) (+ (call s13 v) 1.0f32))
+(fn-expr _ s11 F32 @inline (param v F32) (+ (call s12 v) 1.0f32))
+(fn-expr _ s10 F32 @inline (param v F32) (+ (call s11 v) 1.0f32))
+(fn-expr _ s9 F32 @inline (param v F32) (+ (call s10 v) 1.0f32))
+(fn-expr _ s8 F32 @inline (param v F32) (+ (call s9 v) 1.0f32))
+(fn-expr _ s7 F32 @inline (param v F32) (+ (call s8 v) 1.0f32))
+(fn-expr _ s6 F32 @inline (param v F32) (+ (call s7 v) 1.0f32))
+(fn-expr _ s5 F32 @inline (param v F32) (+ (call s6 v) 1.0f32))
+(fn-expr _ s4 F32 @inline (param v F32) (+ (call s5 v) 1.0f32))
+(fn-expr _ s3 F32 @inline (param v F32) (+ (call s4 v) 1.0f32))
+(fn-expr _ s2 F32 @inline (param v F32) (+ (call s3 v) 1.0f32))
+(fn-expr _ s1 F32 @inline (param v F32) (+ (call s2 v) 1.0f32))
+
+(fn-do _ deep-apply _
+  (param xs (of Array F32))
+  (for-all (in i (..< 0 (. xs length)))
+    (= ([] xs i) (call s1 ([] xs i)))
+  )
+)
+
+(main
+  (let xs (call (of Array F32) 4))
+  (call deep-apply xs)
+)
+```
+
+```output
+Exception: Cannot widen for-all: leftover call to __source__:s17 (inliner depth limit)
+<no file:22>
+      (for-all (in i (..< 0 (. xs length)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### store before a potentially trapping gather bounds check
+
+```brix compile-error
+(fn-do _ store-before-gather _
+  (param idx (of Array I64))
+  (param lut (of Array F32))
+  (param out1 (of Array I64))
+  (param out2 (of Array F32))
+  (for-all (in i (..< 0 (. idx length)))
+    (let k ([] idx i))
+    (= ([] out1 i) (+ k 100))
+    (= ([] out2 i) ([] lut k))
+  )
+)
+
+(main
+  (let idx (call (of Array I64) 4))
+  (let lut (call (of Array F32) 4))
+  (let out1 (call (of Array I64) 4))
+  (let out2 (call (of Array F32) 4))
+  (call store-before-gather idx lut out1 out2)
+)
+```
+
+```output
+Exception: Cannot widen for-all: store before a potentially trapping bounds check
+<no file:7>
+      (for-all (in i (..< 0 (. idx length)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### scatter store over an unrelated runtime range bound
+
+```brix compile-error
+(fn-do _ write-range _
+  (param n Size)
+  (param out (of Array I64))
+  (for-all (in i (..< 0 n))
+    (= ([] out i) (* i 2))
+  )
+)
+
+(main
+  (let out (call (of Array I64) 4))
+  (call write-range 4 out)
+)
+```
+
+```output
+Exception: Cannot widen for-all: scatter store to indexed row
+<no file:5>
+      (for-all (in i (..< 0 n))
+      ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### unconvertible varying branch containing an inner loop
+
+```brix compile-error
+(fn-do _ branch-loop _
+  (param xs (of Array F32))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. xs length)))
+    (let x ([] xs i))
+    (let acc 0.0f32)
+    (if (> x 0.0f32)
+      (for (in k (..< 0 4))
+        (+= acc x)
+      )
+    )
+    (= ([] out i) acc)
+  )
+)
+
+(main
+  (let xs (call (of Array F32) 4))
+  (let out (call (of Array F32) 4))
+  (call branch-loop xs out)
+)
+```
+
+```output
+Exception: Cannot widen for-all: varying branch cannot be if-converted (contains loop); varying branch cannot be if-converted (varying loop condition; varying loop exit; contains loop)
+<no file:5>
+      (for-all (in i (..< 0 (. xs length)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### unmapped operation in loop body
+
+```brix compile-error
+(import /core/intrinsics)
+
+(fn-do _ clz-loop _
+  (param xs (of Array U64))
+  (param out (of Array U64))
+  (for-all (in i (..< 0 (. xs length)))
+    (= ([] out i) (as (call count-leading-zeros ([] xs i)) U64))
+  )
+)
+
+(main
+  (let xs (call (of Array U64) 4))
+  (let out (call (of Array U64) 4))
+  (call clz-loop xs out)
+)
+```
+
+```output
+Exception: Cannot widen for-all: op has no lane mapping yet: count-leading-zeros
+<no file:7>
+      (for-all (in i (..< 0 (. xs length)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### non-widenable struct containing multiple F32x4 fields gets normal widening error
+
+```brix compile-error
+(import /core/lanes)
+
+(type + Mat2x4 (is Struct)
+  (prop + c0 F32x4)
+  (prop + c1 F32x4)
+)
+
+(fn-do _ add-mats _
+  (param a (of Array Mat2x4))
+  (param b (of Array Mat2x4))
+  (param out (of Array Mat2x4))
+  (for-all (in i (..< 0 (. a length)))
+    (= ([] out i) (call Mat2x4 (+ (. ([] a i) c0) (. ([] b i) c0)) (+ (. ([] a i) c1) (. ([] b i) c1))))
+  )
+)
+
+(main
+  (let a (call (of Array Mat2x4) 4))
+  (let b (call (of Array Mat2x4) 4))
+  (let out (call (of Array Mat2x4) 4))
+  (call add-mats a b out)
+)
+```
+
+```output
+Exception: Cannot widen for-all: strided own-item access (stride 32 for 16-byte element); op has no lane mapping yet: unsupported element load (f32x4)
+<no file:13>
+      (for-all (in i (..< 0 (. a length)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### empty for-all loop body cannot be widened
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+  )
+)
+```
+
+```output
+Exception: Cannot widen for-all: loop body has no vectorizable operations
+<no file:3>
+      (for-all (in i (..< 0 4))
+      ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### non-widenable for-all in an imported module is reported
+
+```brix compile-error
+(import ./helper)
+
+(main
+  (let xs (call (of Array U64) 4))
+  (let out (call (of Array U64) 4))
+  (call bad-helper xs out)
+)
+```
+
+```brix file=helper.bx
+(import /core/intrinsics)
+
+(fn-do + bad-helper _
+  (param xs (of Array U64))
+  (param out (of Array U64))
+  (for-all (in i (..< 0 (. xs length)))
+    (= ([] out i) (as (call count-leading-zeros ([] xs i)) U64))
+  )
+)
+```
+
+```output
+Exception: Cannot widen for-all: op has no lane mapping yet: count-leading-zeros
+<helper.bx:6>
+      (for-all (in i (..< 0 (. xs length)))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```

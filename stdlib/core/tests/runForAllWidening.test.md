@@ -301,47 +301,6 @@
 3.5 6
 ```
 
-### Unsplittable managed struct still reports splitting blocker
-
-```brix warn
-(import /core)
-
-(type + Tagged (is Struct)
-  (prop + label String)
-  (prop + v F32)
-)
-
-(fn-do _ copy-tagged _
-  (param xs (of Array F32))
-  (param out (of Array F32))
-  (for-all (in i (..< 0 (. out length)))
-    (let t (call Tagged "ok" ([] xs i)))
-    (= ([] out i) (. t v))
-  )
-)
-
-(main
-  (let xs (call (of Array F32) 4))
-  (let out (call (of Array F32) 4))
-  (for (in i (..< 0 4))
-    (= ([] xs i) (as (+ i 1) F32))
-  )
-  (call copy-tagged xs out)
-  (print ([] out 3))
-)
-```
-
-```stderr
-Warning: Cannot widen for-all: struct Tagged cannot be split (managed leaves)
-<no file:12>
-      (for-all (in i (..< 0 (. out length)))
-      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-```
-
-```output
-4
-```
-
 ### Guarded integer divide branch widens cleanly
 
 ```brix warn
@@ -383,57 +342,6 @@ Warning: Cannot widen for-all: struct Tagged cannot be split (managed leaves)
 
 ```output
 5 0 4 0
-```
-
-### Leftover call reports callee and inliner reason
-
-```brix warn
-(import /core)
-
-(fn-expr _ s17 F32 @inline (param v F32) (+ v 1.0f32))
-(fn-expr _ s16 F32 @inline (param v F32) (+ (call s17 v) 1.0f32))
-(fn-expr _ s15 F32 @inline (param v F32) (+ (call s16 v) 1.0f32))
-(fn-expr _ s14 F32 @inline (param v F32) (+ (call s15 v) 1.0f32))
-(fn-expr _ s13 F32 @inline (param v F32) (+ (call s14 v) 1.0f32))
-(fn-expr _ s12 F32 @inline (param v F32) (+ (call s13 v) 1.0f32))
-(fn-expr _ s11 F32 @inline (param v F32) (+ (call s12 v) 1.0f32))
-(fn-expr _ s10 F32 @inline (param v F32) (+ (call s11 v) 1.0f32))
-(fn-expr _ s9 F32 @inline (param v F32) (+ (call s10 v) 1.0f32))
-(fn-expr _ s8 F32 @inline (param v F32) (+ (call s9 v) 1.0f32))
-(fn-expr _ s7 F32 @inline (param v F32) (+ (call s8 v) 1.0f32))
-(fn-expr _ s6 F32 @inline (param v F32) (+ (call s7 v) 1.0f32))
-(fn-expr _ s5 F32 @inline (param v F32) (+ (call s6 v) 1.0f32))
-(fn-expr _ s4 F32 @inline (param v F32) (+ (call s5 v) 1.0f32))
-(fn-expr _ s3 F32 @inline (param v F32) (+ (call s4 v) 1.0f32))
-(fn-expr _ s2 F32 @inline (param v F32) (+ (call s3 v) 1.0f32))
-(fn-expr _ s1 F32 @inline (param v F32) (+ (call s2 v) 1.0f32))
-
-(fn-do _ deep-apply _
-  (param xs (of Array F32))
-  (for-all (in i (..< 0 (. xs length)))
-    (= ([] xs i) (call s1 ([] xs i)))
-  )
-)
-
-(main
-  (let xs (call (of Array F32) 4))
-  (for (in i (..< 0 4))
-    (= ([] xs i) (as i F32))
-  )
-  (call deep-apply xs)
-  (print ([] xs 2))
-)
-```
-
-```stderr
-Warning: Cannot widen for-all: leftover call to __source__:s17 (inliner depth limit)
-<no file:24>
-      (for-all (in i (..< 0 (. xs length)))
-      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-```
-
-```output
-19
 ```
 
 ### Widened saxpy matches scalar across tails, sub-vector lengths, chunk boundaries, and unaligned slices
@@ -4919,85 +4827,6 @@ true true
 
 ```output
 true true true
-```
-
-### Store before gather stays scalar and preserves exact error and partial writes
-
-```brix
-(import /core)
-
-(type + CatchOrder
-  (prop + err String (= "ok"))
-)
-
-(fn-do _ run-catch String
-  (param action (fn-type Void))
-  (let res (call CatchOrder))
-  (let task
-    (do-new
-      (call action)
-      (on-failure failure
-        (= (. res err) (str failure))
-      )
-    )
-  )
-  (call (. task wait))
-  (return (. res err))
-)
-
-(fn-do _ store-before-gather-wide _
-  (param idx (of Array I64))
-  (param lut (of Array F32))
-  (param out1 (of Array I64))
-  (param out2 (of Array F32))
-  (for-all (in i (..< 0 (. idx length)))
-    (let k ([] idx i))
-    (= ([] out1 i) (+ k 100))
-    (= ([] out2 i) ([] lut k))
-  )
-)
-
-(fn-do _ store-before-gather-ref _
-  (param idx (of Array I64))
-  (param lut (of Array F32))
-  (param out1 (of Array I64))
-  (param out2 (of Array F32))
-  (for (in i (..< 0 (. idx length)))
-    (let k ([] idx i))
-    (= ([] out1 i) (+ k 100))
-    (= ([] out2 i) ([] lut k))
-  )
-)
-
-(main
-  (let backing (call (of Array F32) 12 (:with (+ (* (as each F32) 10.0f32) 1.0f32))))
-  (let lut ([] backing (..< 4 8)))
-  (let sp-idx (call (of Array I64) 16 (:with (% each 4))))
-  (= ([] sp-idx 6) -2)
-  (let sp-o1w (call (of Array I64) 16))
-  (let sp-o1r (call (of Array I64) 16))
-  (let sp-o2w (call (of Array F32) 16))
-  (let sp-o2r (call (of Array F32) 16))
-  (for (in i (..< 0 16))
-    (= ([] sp-o1w i) -777)
-    (= ([] sp-o1r i) -777)
-    (= ([] sp-o2w i) -999.0f32)
-    (= ([] sp-o2r i) -999.0f32)
-  )
-  (let sp-ew (call run-catch (=> () :do (call store-before-gather-wide sp-idx lut sp-o1w sp-o2w))))
-  (let sp-er (call run-catch (=> () :do (call store-before-gather-ref sp-idx lut sp-o1r sp-o2r))))
-  (let ok-order (and (!= sp-ew "ok") (== sp-ew sp-er) (== ([] sp-o1w 6) 98) (== ([] sp-o1w 7) -777) (== ([] sp-o2w 6) -999.0f32)))
-  (for (in i (..< 0 16))
-    (if (or (!= ([] sp-o1w i) ([] sp-o1r i)) (!= ([] sp-o2w i) ([] sp-o2r i)))
-      (= ok-order false)
-    )
-  )
-  (print ok-order)
-)
-```
-
-```output
-true
 ```
 
 ### Widened varying-condition other-row loads keep inactive lanes safe for out-of-bounds and negative indices
