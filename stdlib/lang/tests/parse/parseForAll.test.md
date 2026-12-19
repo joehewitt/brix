@@ -202,6 +202,62 @@
 </ForAll>
 ```
 
+### Reductions in for-all
+
+```brix
+(main
+  (let total 0.0)
+  (let furthest 0.0)
+  (for-all (in d (. points dist))
+    (+= total d)
+    (= furthest (call max furthest d))
+  )
+)
+```
+
+```output
+<Declaration>
+    <TypeCapture>
+        <Id name="total"/>
+    </TypeCapture>
+    <Float value="0.0"/>
+</Declaration>
+<Declaration>
+    <TypeCapture>
+        <Id name="furthest"/>
+    </TypeCapture>
+    <Float value="0.0"/>
+</Declaration>
+<ForAll>
+    <In>
+        <TypeCapture>
+            <Id name="d"/>
+        </TypeCapture>
+        <Get name="dist">
+            <Id name="points"/>
+        </Get>
+    </In>
+    <Block>
+        <AssignmentExpression op="+=">
+            <Id name="total"/>
+            <Id name="d"/>
+        </AssignmentExpression>
+        <AssignmentExpression op="=">
+            <Id name="furthest"/>
+            <CallExpression>
+                <Id name="max"/>
+                <Argument>
+                    <Id name="furthest"/>
+                </Argument>
+                <Argument>
+                    <Id name="d"/>
+                </Argument>
+            </CallExpression>
+        </AssignmentExpression>
+    </Block>
+</ForAll>
+```
+
 ### Rejected forms
 
 ```brix

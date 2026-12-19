@@ -243,6 +243,33 @@
     )
   )
   (call (. t expect) "with and without parts read back" scoped (=> () (call (. (call ubrix-to-brix (call brix-to-ubrix scoped)) trim))))
+  (let loop (call (. (call for-all-single-brix) trim)))
+  (call (. t expect)
+    (block
+      (arg "single-source for-all prints as rows alongside for")
+      (arg (call (. (call for-all-single-text) trim)))
+      (arg (=> () (call (. (call brix-to-ubrix loop) trim))))
+    )
+  )
+  (call (. t expect) "single-source for-all reads back" loop (=> () (call (. (call ubrix-to-brix (call brix-to-ubrix loop)) trim))))
+  (let zipped (call (. (call for-all-zipped-brix) trim)))
+  (call (. t expect)
+    (block
+      (arg "zipped for-all prints with and arms and indented body")
+      (arg (call (. (call for-all-zipped-text) trim)))
+      (arg (=> () (call (. (call brix-to-ubrix zipped) trim))))
+    )
+  )
+  (call (. t expect) "zipped for-all reads back" zipped (=> () (call (. (call ubrix-to-brix (call brix-to-ubrix zipped)) trim))))
+  (let reduced (call (. (call for-all-reduction-brix) trim)))
+  (call (. t expect)
+    (block
+      (arg "for-all reductions print as rows")
+      (arg (call (. (call for-all-reduction-text) trim)))
+      (arg (=> () (call (. (call brix-to-ubrix reduced) trim))))
+    )
+  )
+  (call (. t expect) "for-all reductions read back" reduced (=> () (call (. (call ubrix-to-brix (call brix-to-ubrix reduced)) trim))))
   (return t)
 )
 
@@ -838,5 +865,88 @@
     "    print(failed)"
     ". c = 3"
     "= a"
+  )
+)
+
+(fn-expr _ for-all-single-brix _
+  (paragraph
+    "(main"
+    "  (for (in p points)"
+    "    (= (. p dist) (call sqrt (. p x)))"
+    "  )"
+    "  (for-all (in p points)"
+    "    (= (. p dist) (call sqrt (. p x)))"
+    "  )"
+    ")"
+  )
+)
+
+(fn-expr _ for-all-single-text _
+  (paragraph
+    "for p in points"
+    "    p.dist = sqrt(p.x)"
+    "for-all p in points"
+    "    p.dist = sqrt(p.x)"
+    (blank)
+    (str thick)
+  )
+)
+
+(fn-expr _ for-all-zipped-brix _
+  (paragraph
+    "(main"
+    "  (for-all (in i (..< 0 (. points length)))"
+    "    (and-for (in p points)"
+    "      (= (. p x) (as (+ i 1) F64))"
+    "      (= (. p dist) (call sqrt (. p x)))"
+    "    )"
+    "  )"
+    "  (for-all (in i (..< 0 n))"
+    "    (and-for (in a xs))"
+    "    (and-for (in b ys)"
+    "      (= (. b x) (+ a i))"
+    "    )"
+    "  )"
+    ")"
+  )
+)
+
+(fn-expr _ for-all-zipped-text _
+  (paragraph
+    "for-all i in 0 .. < points.length"
+    "and p in points"
+    "    p.x = (i + 1) as F64"
+    "    p.dist = sqrt(p.x)"
+    "for-all i in 0 .. < n"
+    "and a in xs"
+    "and b in ys"
+    "    b.x = a + i"
+    (blank)
+    (str thick)
+  )
+)
+
+(fn-expr _ for-all-reduction-brix _
+  (paragraph
+    "(main"
+    "  (let total 0.0)"
+    "  (let furthest 0.0)"
+    "  (for-all (in d (. points dist))"
+    "    (+= total d)"
+    "    (= furthest (call max furthest d))"
+    "  )"
+    ")"
+  )
+)
+
+(fn-expr _ for-all-reduction-text _
+  (paragraph
+    ". total = 0.0"
+    ". furthest = 0.0"
+    "for-all d in points.dist"
+    "    total += d"
+    "    furthest = max(furthest, d)"
+    (blank)
+    (str thick)
   )
 )
