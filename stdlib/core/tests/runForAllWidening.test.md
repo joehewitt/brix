@@ -5371,3 +5371,66 @@ true true
 ```output
 true true true
 ```
+
+### Dead varying local stores from unused struct fields and locals still widen
+
+```brix warn
+(import /core)
+
+(type + Triple (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(fn-do _ only-x-wide _
+  (param src (of Array Triple))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. src length)))
+    (let t ([] src i))
+    (let unused (+ (. t x) 1.0f32))
+    (= ([] out i) (* (. t x) 2.0f32))
+  )
+)
+
+(fn-do _ only-x-inner-wide _
+  (param src (of Array Triple))
+  (param out (of Array F32))
+  (for-all (in i (..< 0 (. src length)))
+    (let t ([] src i))
+    (let sum 0.0f32)
+    (for (in k (..< 0 3))
+      (+= sum (+ (. t x) (as k F32)))
+    )
+    (= ([] out i) sum)
+  )
+)
+
+(main
+  (let n Size 11)
+  (let src (call (of Array Triple) n))
+  (let o1 (call (of Array F32) n))
+  (let o2 (call (of Array F32) n))
+  (for (in i (..< 0 n))
+    (let f (as (+ i 1) F32))
+    (= ([] src i) (call Triple f (* f 10.0f32) (* f 100.0f32)))
+  )
+  (call only-x-wide src o1)
+  (call only-x-inner-wide src o2)
+  (let ok true)
+  (for (in i (..< 0 n))
+    (let f (as (+ i 1) F32))
+    (if (or (!= ([] o1 i) (* f 2.0f32)) (!= ([] o2 i) (+ (* f 3.0f32) 3.0f32)))
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
