@@ -1472,3 +1472,778 @@ Exception: cannot use `iterate` inside for-all: main (for-all) → (iterate (in 
         (let it (iterate (in (..< 0 2)) (block each)))
                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
+
+## Cross-pass reads
+
+### reading another pass's element of a written array
+
+```brix compile-error
+(main
+  (let y (call (of Array F64) 4))
+  (for-all (in i (..< 1 4))
+    (= ([] y i) ([] y (- i 1)))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'y' inside for-all: main (for-all) → ([] y (- i 1))
+<no file:5>
+        (= ([] y i) ([] y (- i 1)))
+                    ^^^^^^^^^^^^^^
+```
+
+### reading a constant index of a written array
+
+```brix compile-error
+(main
+  (let y (call (of Array F64) 4))
+  (for-all (in i (..< 0 4))
+    (= ([] y i) ([] y 0))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'y' inside for-all: main (for-all) → ([] y 0)
+<no file:5>
+        (= ([] y i) ([] y 0))
+                    ^^^^^^^^
+```
+
+### reading a written array with a different range index
+
+```brix compile-error
+(main
+  (let y (call (of Array F64) 6))
+  (for-all (in i (..< 0 4))
+    (and-for (in j (..< 1 5))
+      (= ([] y i) ([] y j))
+    )
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'y' inside for-all: main (for-all) → ([] y j)
+<no file:6>
+          (= ([] y i) ([] y j))
+                      ^^^^^^^^
+```
+
+### reading another pass's row of a written table column
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in i (..< 1 4))
+    (= (. ([] t i) x) (. ([] t (- i 1)) x))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written column 't.x' inside for-all: main (for-all) → (. ([] t (- i 1)) x)
+<no file:11>
+        (= (. ([] t i) x) (. ([] t (- i 1)) x))
+                          ^^^^^^^^^^^^^^^^^^^^
+```
+
+### reading another pass's element through a table column view of a written table
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in i (..< 1 4))
+    (= (. ([] t i) x) ([] (. t x) (- i 1)))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written column 't.x' inside for-all: main (for-all) → ([] (. t x) (- i 1))
+<no file:11>
+        (= (. ([] t i) x) ([] (. t x) (- i 1)))
+                          ^^^^^^^^^^^^^^^^^^^^
+```
+
+### reading another pass's row of a table written through its loop row
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in i (..< 1 4))
+    (and-for (in r t)
+      (= (. r x) (. ([] t (- i 1)) x))
+    )
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written column 't.x' inside for-all: main (for-all) → (. ([] t (- i 1)) x)
+<no file:12>
+          (= (. r x) (. ([] t (- i 1)) x))
+                     ^^^^^^^^^^^^^^^^^^^^
+```
+
+### reading a detached row of a written table at another pass's index
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in i (..< 1 4))
+    (let prev ([] t (- i 1)))
+    (= (. ([] t i) x) (. prev x))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's row of written container 't' inside for-all: main (for-all) → ([] t (- i 1))
+<no file:11>
+        (let prev ([] t (- i 1)))
+                  ^^^^^^^^^^^^^^
+```
+
+### reading a written array via an inline helper at a non-own index
+
+```brix compile-error
+(fn-expr + read-prev F64 @inline
+  (param arr (of Array F64))
+  (param idx Size)
+  ([] arr (- idx 1))
+)
+
+(main
+  (let y (call (of Array F64) 4))
+  (for-all (in i (..< 1 4))
+    (= ([] y i) (call read-prev y i))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'y' inside for-all: main (for-all) → (call read-prev y i)
+<no file:11>
+        (= ([] y i) (call read-prev y i))
+                    ^^^^^^^^^^^^^^^^^^^^
+```
+
+### passing a non-own index to an inline helper that reads a written array
+
+```brix compile-error
+(fn-expr + read-at F64 @inline
+  (param arr (of Array F64))
+  (param idx Size)
+  ([] arr idx)
+)
+
+(main
+  (let y (call (of Array F64) 4))
+  (for-all (in i (..< 1 4))
+    (= ([] y i) (call read-at y (- i 1)))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'y' inside for-all: main (for-all) → (call read-at y (- i 1))
+<no file:11>
+        (= ([] y i) (call read-at y (- i 1)))
+                    ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### reading another pass's element of a written array inside an inline helper
+
+```brix compile-error
+(fn-do + shift-step _ @inline
+  (param arr (of Array F64))
+  (param idx Size)
+  (= ([] arr idx) ([] arr (- idx 1)))
+)
+
+(main
+  (let y (call (of Array F64) 4))
+  (for-all (in i (..< 1 4))
+    (call shift-step y i)
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'arr' inside for-all: main (for-all) → shift-step → ([] arr (- idx 1))
+<no file:5>
+      (= ([] arr idx) ([] arr (- idx 1)))
+                      ^^^^^^^^^^^^^^^^^^
+```
+
+### reading a written array through a zipped header with a non-zero-based range
+
+```brix compile-error
+(main
+  (let y (call (of Array F64) 4))
+  (for-all (in i (..< 1 4))
+    (and-for (in v y)
+      (= ([] y i) v)
+    )
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'y' inside for-all: main (for-all) → y
+<no file:5>
+        (and-for (in v y)
+                       ^
+```
+
+### reading another pass's element of a written global array through an inline helper
+
+```brix compile-error
+(prop + g-arr (of Array F64) (= (call (of Array F64) 8)))
+
+(fn-expr + read-g-prev F64 @inline
+  (param i Size)
+  ([] g-arr (- i 1))
+)
+
+(main
+  (for-all (in i (..< 1 8))
+    (= ([] g-arr i) (call read-g-prev i))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'g-arr' inside for-all: main (for-all) → (call read-g-prev i)
+<no file:11>
+        (= ([] g-arr i) (call read-g-prev i))
+                        ^^^^^^^^^^^^^^^^^^^^
+```
+
+## Managed fields and raw pointer reads
+
+### reading a managed field of a TableRow
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in r t)
+    (let s (. r name))
+  )
+)
+```
+
+```output
+Exception: cannot read managed field 'name' of a row inside for-all: main (for-all) → (. r name)
+<no file:12>
+        (let s (. r name))
+               ^^^^^^^^^^
+```
+
+### writing a managed field of a TableRow
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (let label "hi")
+  (for-all (in r t)
+    (= (. r name) label)
+  )
+)
+```
+
+```output
+Exception: cannot write managed field 'name' of a row inside for-all: main (for-all) → (= (. r name) label)
+<no file:13>
+        (= (. r name) label)
+        ^^^^^^^^^^^^^^^^^^^^
+```
+
+### reading a class-typed managed field of a TableRow
+
+```brix compile-error
+(import /core/table)
+
+(type + Box
+  (prop + v F64 (= 0.0))
+)
+
+(type + Row (is Struct)
+  (prop + box (? Box))
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in r t)
+    (let b (. r box))
+  )
+)
+```
+
+```output
+Exception: cannot read managed field 'box' of a row inside for-all: main (for-all) → (. r box)
+<no file:16>
+        (let b (. r box))
+               ^^^^^^^^^
+```
+
+### reading a nested struct field containing a managed pointer
+
+```brix compile-error
+(import /core/table)
+
+(type + Meta (is Struct)
+  (prop + label String)
+  (prop + code I64)
+)
+
+(type + Row (is Struct)
+  (prop + meta Meta)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in r t)
+    (let c (. (. r meta) code))
+  )
+)
+```
+
+```output
+Exception: cannot read managed field 'meta' of a row inside for-all: main (for-all) → (. r meta)
+<no file:17>
+        (let c (. (. r meta) code))
+                  ^^^^^^^^^^
+```
+
+### reading a managed field of an ImmutableTableRow
+
+```brix compile-error
+(import /core/arena)
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let arena (call Arena 4096))
+  (let t (call (of Table Row) arena 4))
+  (let imm (call (. t finish)))
+  (for-all (in r imm)
+    (let s (. r name))
+  )
+)
+```
+
+```output
+Exception: cannot read managed field 'name' of a row inside for-all: main (for-all) → (. r name)
+<no file:15>
+        (let s (. r name))
+               ^^^^^^^^^^
+```
+
+### reading a managed field of an ArrayRow
+
+```brix compile-error
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let a (call (of Array Row) 4))
+  (for-all (in r (. a rows))
+    (let s (. r name))
+  )
+)
+```
+
+```output
+Exception: cannot read managed field 'name' of a row inside for-all: main (for-all) → (. r name)
+<no file:10>
+        (let s (. r name))
+               ^^^^^^^^^^
+```
+
+### writing a managed field of an ArrayRow
+
+```brix compile-error
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let a (call (of Array Row) 4))
+  (let label "hi")
+  (for-all (in r (. a rows))
+    (= (. r name) label)
+  )
+)
+```
+
+```output
+Exception: cannot write managed field 'name' of a row inside for-all: main (for-all) → (= (. r name) label)
+<no file:11>
+        (= (. r name) label)
+        ^^^^^^^^^^^^^^^^^^^^
+```
+
+### reading a managed field of a row inside an inline helper
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(fn-expr + read-name String @inline
+  (param r (of TableRow Row))
+  (. r name)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in r t)
+    (let s (call read-name r))
+  )
+)
+```
+
+```output
+Exception: cannot read managed field 'name' of a row inside for-all: main (for-all) → read-name → (. r name)
+<no file:11>
+      (. r name)
+      ^^^^^^^^^^
+```
+
+### writing a managed field of a row inside an inline helper
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(fn-do + write-name _ @inline
+  (param r (of TableRow Row))
+  (param s String)
+  (= (. r name) s)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (let label "hi")
+  (for-all (in r t)
+    (call write-name r label)
+  )
+)
+```
+
+```output
+Exception: cannot write managed field 'name' of a row inside for-all: main (for-all) → write-name → (= (. r name) s)
+<no file:12>
+      (= (. r name) s)
+      ^^^^^^^^^^^^^^^^
+```
+
+### iterating a managed TableField column
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in s (. t name))
+    (let copy s)
+  )
+)
+```
+
+```output
+Exception: cannot iterate managed field column inside for-all: main (for-all) → (. t name)
+<no file:11>
+      (for-all (in s (. t name))
+                     ^^^^^^^^^^
+```
+
+### reading a managed TableField column by index
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (let col (. t name))
+  (for-all (in i (..< 0 4))
+    (let s ([] col i))
+  )
+)
+```
+
+```output
+Exception: cannot read managed field inside for-all: main (for-all) → ([] col i)
+<no file:13>
+        (let s ([] col i))
+               ^^^^^^^^^^
+```
+
+### writing a managed TableField column by index
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (let col (. t name))
+  (let label "hi")
+  (for-all (in i (..< 0 4))
+    (= ([] col i) label)
+  )
+)
+```
+
+```output
+Exception: cannot write managed field inside for-all: main (for-all) → (= ([] col i) label)
+<no file:14>
+        (= ([] col i) label)
+        ^^^^^^^^^^^^^^^^^^^^
+```
+
+### iterating an array of managed elements
+
+```brix compile-error
+(main
+  (let names (call (of Array String) 4))
+  (for-all (in s names)
+    (let copy s)
+  )
+)
+```
+
+```output
+Exception: cannot iterate array of managed elements inside for-all: main (for-all) → names
+<no file:4>
+      (for-all (in s names)
+                     ^^^^^
+```
+
+### reading a managed array element by index
+
+```brix compile-error
+(main
+  (let names (call (of Array String) 4))
+  (for-all (in i (..< 0 4))
+    (let s ([] names i))
+  )
+)
+```
+
+```output
+Exception: cannot read managed element inside for-all: main (for-all) → ([] names i)
+<no file:5>
+        (let s ([] names i))
+               ^^^^^^^^^^^^
+```
+
+### writing a managed array element by index
+
+```brix compile-error
+(main
+  (let names (call (of Array String) 4))
+  (let label "hi")
+  (for-all (in i (..< 0 4))
+    (= ([] names i) label)
+  )
+)
+```
+
+```output
+Exception: cannot write managed element inside for-all: main (for-all) → (= ([] names i) label)
+<no file:6>
+        (= ([] names i) label)
+        ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### gathering a whole row with a managed field
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in r t)
+    (let copy (as r Row))
+  )
+)
+```
+
+```output
+Exception: cannot read managed row of type 'Row' inside for-all: main (for-all) → (as r Row)
+<no file:12>
+        (let copy (as r Row))
+                  ^^^^^^^^^^
+```
+
+### writing a whole row with a managed field
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + name String)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (let item (call Row "hi" 1.0))
+  (for-all (in i (..< 0 4))
+    (= ([] t i) item)
+  )
+)
+```
+
+```output
+Exception: cannot write managed row of type 'Row' inside for-all: main (for-all) → (= ([] t i) item)
+<no file:13>
+        (= ([] t i) item)
+        ^^^^^^^^^^^^^^^^^
+```
+
+### reading through a raw pointer
+
+```brix compile-error
+(fn-do + read-ptr F64
+  (param p (of CPointer F64))
+  (let total 0.0)
+  (for-all (in i (..< 0 4))
+    (+= total ([] p i))
+  )
+  (return total)
+)
+
+(main
+  (let a (call (of Array F64) 4))
+  (print (call read-ptr (. a data)))
+)
+```
+
+```output
+Exception: cannot read through a pointer inside for-all: read-ptr (for-all) → ([] p i)
+<no file:6>
+        (+= total ([] p i))
+                  ^^^^^^^^
+```
+
+### reading through an array data pointer
+
+```brix compile-error
+(main
+  (let a (call (of Array F64) 4))
+  (let total 0.0)
+  (for-all (in i (..< 0 4))
+    (+= total ([] (. a data) i))
+  )
+)
+```
+
+```output
+Exception: cannot read through a pointer inside for-all: main (for-all) → ([] (. a data) i)
+<no file:6>
+        (+= total ([] (. a data) i))
+                  ^^^^^^^^^^^^^^^^^
+```
+
+### reading through a raw pointer inside an inline helper
+
+```brix compile-error
+(fn-expr + load-ptr F64 @inline
+  (param p (of CPointer F64))
+  (param i Size)
+  ([] p i)
+)
+
+(main
+  (let a (call (of Array F64) 4))
+  (let total 0.0)
+  (for-all (in i (..< 0 4))
+    (+= total (call load-ptr (. a data) i))
+  )
+)
+```
+
+```output
+Exception: cannot read through a pointer inside for-all: main (for-all) → load-ptr → ([] p i)
+<no file:5>
+      ([] p i)
+      ^^^^^^^^
+```

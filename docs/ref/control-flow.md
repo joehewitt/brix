@@ -565,19 +565,28 @@ offending construct; there is never a silent fallback.
   (`Array`, `ImmutableArray`, `ConstArray`, and struct array views `rows` and `fields`), integer
   ranges (`..<`, `..`, and integer `Range` values), and several of these zipped with `and-for`. It
   does not accept lists, maps, text, float ranges, `TableSelection`, `on`, `or-for`, loop clauses
-  (`when`, `while`, `until`, `keyed-by`), or failable or grammar patterns.
+  (`when`, `while`, `until`, `keyed-by`), failable or grammar patterns, or columns or arrays whose
+  elements hold managed (garbage-collected) pointers.
 - **Allowed in a pass.** A pass may read its own item and anything that does not change during the
-  loop, read other rows or elements by index, write its own row's fields (or its own index in a
-  range loop), declare and update locals, branch on numbers and `Bool` (`if`, `if-expr`, numeric
-  decision tables), run inner `for` loops over integer ranges whose bounds are constants or
-  loop-invariant expressions, and call pure compiler intrinsics (such as those in
-  `/core/intrinsics`) and `@inline` functions that themselves obey these rules, checked
-  transitively. Unit-typed numbers work unchanged.
+  loop, read other rows or elements of containers and columns the loop does not write, write its
+  own row's unmanaged fields (or its own index in a range loop), declare and update locals, branch
+  on numbers and `Bool` (`if`, `if-expr`, numeric decision tables), run inner `for` loops over
+  integer ranges whose bounds are constants or loop-invariant expressions, and call pure compiler
+  intrinsics (such as those in `/core/intrinsics`) and `@inline` functions that themselves obey
+  these rules, checked transitively. Unit-typed numbers work unchanged.
 - **Forbidden in a pass.** A pass may not allocate, call a function or conversion that is not
   `@inline`, make a virtual, C, recursive or fallible (`?!`) call, write another row or element,
-  write a global or class property, `break`, `return` directly from the loop, raise (`throw`,
-  `catch`, `!!`), suspend (`yield`, channels, tasks, lazy globals), `print`, or perform I/O
-  (effect doors).
+  read another pass's row or element of a container or column the loop also writes, read or write a
+  managed (garbage-collected) field of a row (or element of a column or array), read or write
+  through a raw `CPointer`, write a global or class property, `break`, `return` directly from the
+  loop, raise (`throw`, `catch`, `!!`), suspend (`yield`, channels, tasks, lazy globals), `print`,
+  or perform I/O (effect doors).
+- **Overlapping storage.** Containers or views that share storage cannot be both read and written
+  (or written through two names) in the same `for-all` — for example, overlapping array slices such
+  as `([] a (..< 0 8))`{.brix} and `([] a (..< 1 9))`{.brix}, or overlapping table spans. Disjoint
+  slices of the same array or table, distinct columns of the same table, and distinct fields of a
+  struct array do not overlap. Where sources or written containers might alias at runtime, `for-all`
+  checks for overlap before the loop runs and panics rather than silently diverging.
 - **Reductions.** Outer locals may change only through reductions: `+=`, `*=`,
   `(= acc (+ acc x))`{.brix}, `(= acc (* acc x))`{.brix}, `(= acc (call min acc x))`{.brix},
   `(= acc (call max acc x))`{.brix} (using `/core/intrinsics` `min` and `max`),
@@ -591,6 +600,10 @@ offending construct; there is never a silent fallback.
   `r[i mod 8]`. At the end of the loop, the eight results combine in the fixed adjacent-pairs tree
   `((r[0] ⊕ r[1]) ⊕ (r[2] ⊕ r[3])) ⊕ ((r[4] ⊕ r[5]) ⊕ (r[6] ⊕ r[7]))`. Float `min` and `max`
   follow IEEE 754-2019 semantics, propagating `NaN` and ordering `-0.0` before `+0.0`.
+- **Panics.** When a pass panics (such as on an out-of-bounds index or division by zero), which
+  other passes ran is unspecified.
+- **Table mutation generation.** A `for-all` loop that writes to a growable table bumps the table's
+  mutation generation once for the loop rather than once per write.
 - **Scheduler polling.** `for-all` polls the scheduler per chunk of rows rather than on every
   pass.
 
