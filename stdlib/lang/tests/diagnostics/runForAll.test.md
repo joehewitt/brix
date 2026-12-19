@@ -2247,3 +2247,101 @@ Exception: cannot read through a pointer inside for-all: main (for-all) → load
       ([] p i)
       ^^^^^^^^
 ```
+
+## SIMD lane element types
+
+### iterating an Array of F32x4
+
+```brix compile-error
+(import /core/lanes)
+
+(main
+  (let xs (call (of Array F32x4) 4))
+  (let total 0.0f32)
+  (for-all (in v xs)
+    (+= total (. v x))
+  )
+)
+```
+
+```output
+Exception: cannot iterate array of F32x4 inside for-all: row is already SIMD; use a plain `for` loop: main (for-all) → xs
+<no file:7>
+      (for-all (in v xs)
+                     ^^
+```
+
+### indexing an Array of F64x2
+
+```brix compile-error
+(import /core/lanes)
+
+(main
+  (let xs (call (of Array F64x2) 4))
+  (let out (call (of Array F64x2) 4))
+  (for-all (in i (..< 0 (. xs length)))
+    (= ([] out i) ([] xs i))
+  )
+)
+```
+
+```output
+Exception: cannot read F64x2 element inside for-all: row is already SIMD; use a plain `for` loop: main (for-all) → ([] xs i)
+<no file:8>
+        (= ([] out i) ([] xs i))
+                      ^^^^^^^^^
+
+Exception: cannot write F64x2 element inside for-all: row is already SIMD; use a plain `for` loop: main (for-all) → (= ([] out i) ([] xs i))
+<no file:8>
+        (= ([] out i) ([] xs i))
+        ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### iterating an Array of Mask32x4
+
+```brix compile-error
+(import /core/lanes)
+
+(main
+  (let ms (call (of Array Mask32x4) 4))
+  (let count 0i32)
+  (for-all (in m ms)
+    (if (. m x)
+      (+= count 1i32)
+    )
+  )
+)
+```
+
+```output
+Exception: cannot iterate array of Mask32x4 inside for-all: row is already SIMD; use a plain `for` loop: main (for-all) → ms
+<no file:7>
+      (for-all (in m ms)
+                     ^^
+```
+
+### iterating a TableField column of F32x4
+
+```brix compile-error
+(import /core/lanes)
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + v F32x4)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (let total 0.0f32)
+  (for-all (in v (. t v))
+    (+= total (. v x))
+  )
+)
+```
+
+```output
+Exception: cannot iterate column of F32x4 inside for-all: row is already SIMD; use a plain `for` loop: main (for-all) → (. t v)
+<no file:12>
+      (for-all (in v (. t v))
+                     ^^^^^^^
+```

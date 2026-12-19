@@ -1361,34 +1361,38 @@ true
 (import /core/intrinsics)
 (import /core/lanes)
 
+(type + Lane4 (is Struct)
+  (prop + v F32x4)
+)
+
 (fn-expr + combine F32x4 @inline
   (param a F32x4)
   (param b F32x4)
-  (call select (call (. a greater) b) (call fma a (call F32x4 (. b x)) b) (call (. b shuffle) 3 2 1 0))
+  (call fma a (call F32x4 (. b x)) (call (. b shuffle) 3 2 1 0))
 )
 
 (main
   (let count Size 4)
-  (let left (call (of Array F32x4) count))
-  (let right (call (of Array F32x4) count))
-  (let out (call (of Array F32x4) count))
+  (let left (call (of Array Lane4) count))
+  (let right (call (of Array Lane4) count))
+  (let out (call (of Array Lane4) count))
   (for (in i (..< 0 count))
     (let f (as (+ i 1) F32))
-    (= ([] left i) (call F32x4 f (+ f 1.0f32) (+ f 2.0f32) (+ f 3.0f32)))
-    (= ([] right i) (call F32x4 2.0f32 1.0f32 5.0f32 2.0f32))
+    (= ([] left i) (call Lane4 (call F32x4 f (+ f 1.0f32) (+ f 2.0f32) (+ f 3.0f32))))
+    (= ([] right i) (call Lane4 (call F32x4 2.0f32 1.0f32 5.0f32 2.0f32)))
   )
   (let total 0.0f32)
-  (for-all (in i (..< 0 count))
-    (let r (call combine ([] left i) ([] right i)))
-    (= ([] out i) r)
-    (+= total (. r sum))
+  (for-all (in i (..< 0 (. left length)))
+    (let r (call combine (. ([] left i) v) (. ([] right i) v)))
+    (= ([] out i) (call Lane4 r))
+    (+= total (+ (+ (. r x) (. r y)) (+ (. r z) (. r w))))
   )
-  (print (str ([] out 0) " " ([] out 3) " " total))
+  (print (str (. ([] out 0) v) " " (. ([] out 3) v) " " total))
 )
 ```
 
 ```output
-(2, 5, 1, 10) (10, 11, 17, 16) 126
+(4, 9, 7, 10) (10, 15, 13, 16) 168
 ```
 
 ### Own-item reads, distinct columns, disjoint slices, distinct array fields, ConstArray, and numeric fields of managed-row tables succeed
