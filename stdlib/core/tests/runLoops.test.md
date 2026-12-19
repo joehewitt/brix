@@ -5178,3 +5178,189 @@ true
 12 12 12 6
 12 4 | 3 4 5 6
 ```
+
+### Widened scalar strip boundaries preserve order-preserving branches, continues, and breaks
+
+```brix
+(import /core/table)
+(blank)
+
+(type + Item (is Struct)
+  (prop + v I64)
+)
+
+(fn-do + compact-buckets Size
+  (param tags (of Array U8))
+  (param b0 (of Array U32))
+  (param b1 (of Array U32))
+  (param b2 (of Array U32))
+  (param limit Size)
+  (let c0 Size 0)
+  (let c1 Size 0)
+  (let c2 Size 0)
+  (let tp (. tags data))
+  (let p0 (. b0 data))
+  (let p1 (. b1 data))
+  (let p2 (. b2 data))
+  (for (in i (..< 0 limit))
+    (let t ([] tp i))
+    (if (> t 2u8)
+      (continue)
+    )
+    (if (== t 0u8)
+      (= ([] p0 c0) (as i U32))
+      (+= c0 1)
+      (else-if (== t 1u8)
+        (= ([] p1 c1) (as i U32))
+        (+= c1 1)
+      )
+      (else
+        (= ([] p2 c2) (as i U32))
+        (+= c2 1)
+      )
+    )
+  )
+  (return (+ (* c0 10000) (* c1 100) c2))
+)
+
+(fn-do + sum-with-break I64
+  (param n I64)
+  (param stop I64)
+  (let total 0i64)
+  (for (in i (..< 0 n))
+    (if (== i stop)
+      (break)
+    )
+    (+= total i)
+  )
+  (return total)
+)
+
+(main
+  (let ok true)
+  (for (in n (list 0 1 63 64 65 127 128 129 255 256 257 511 512 513 1023 1024 1025 2048))
+    (let expected (/ (* n (- n 1)) 2))
+    (let s 0i64)
+    (for (in i (..< 0 n))
+      (+= s i)
+    )
+    (if (!= s expected)
+      (= ok false)
+    )
+    (let arr (call (of Array I64) n))
+    (for (in i (..< 0 n))
+      (= ([] arr i) i)
+    )
+    (let as-sum 0i64)
+    (for (in x arr)
+      (+= as-sum x)
+    )
+    (if (!= as-sum expected)
+      (= ok false)
+    )
+    (let tbl (call (of Table Item) n (:with (call Item each))))
+    (let ts 0i64)
+    (for (in r tbl)
+      (+= ts (. r v))
+    )
+    (if (!= ts expected)
+      (= ok false)
+    )
+    (let tags (call (of Array U8) n))
+    (let b0 (call (of Array U32) n))
+    (let b1 (call (of Array U32) n))
+    (let b2 (call (of Array U32) n))
+    (let e0 Size 0)
+    (let e1 Size 0)
+    (let e2 Size 0)
+    (for (in i (..< 0 n))
+      (let tag (as (% (+ (* i 3) 1) 4) U8))
+      (= ([] tags i) tag)
+      (if (== tag 0u8)
+        (+= e0 1)
+        (else-if (== tag 1u8)
+          (+= e1 1)
+        )
+        (else-if (== tag 2u8)
+          (+= e2 1)
+        )
+      )
+    )
+    (let packed (call compact-buckets tags b0 b1 b2 n))
+    (if (!= packed (+ (* e0 10000) (* e1 100) e2))
+      (= ok false)
+    )
+    (if (and (> e0 0) (!= ([] b0 (- e0 1)) (as (- n 1) U32)))
+      (let last-zero (as ([] b0 (- e0 1)) Size))
+      (if (!= ([] tags last-zero) 0u8)
+        (= ok false)
+      )
+    )
+    (if (> e1 1)
+      (if (>= ([] b1 0) ([] b1 (- e1 1)))
+        (= ok false)
+      )
+    )
+    (if (> e2 1)
+      (if (>= ([] b2 0) ([] b2 (- e2 1)))
+        (= ok false)
+      )
+    )
+  )
+  (if (!= (call sum-with-break 2050 1025) (/ (* 1025 1024) 2))
+    (= ok false)
+  )
+  (print ok)
+)
+```
+
+```output
+true
+```
+
+### A long pure scalar counted loop reaches a safepoint when termination is requested
+
+```brix crash
+(import /time/duration)
+(blank)
+
+(type + LoopState
+  (prop + sum I64)
+  (prop + finished Bool)
+)
+
+(fn-do + spin-scalar I64
+  (param limit I64)
+  (let acc 0i64)
+  (for (in i (..< 0 limit))
+    (+= acc (/xor/ i 13))
+  )
+  (return acc)
+)
+
+(main
+  (let pool (call Worker 1))
+  (let ready (call Semaphore))
+  (let state (call LoopState))
+  (blank)
+  (do-new (worker: pool)
+    (finally
+      (let failure (. (call Task) failure))
+      (print (str "terminated=" (and (!= failure null) (== (. failure message) "Task terminated"))))
+      (print (str "finished=" (. state finished)))
+    )
+    (call (. ready post))
+    (= (. state sum) (call spin-scalar 100000000000i64))
+    (= (. state finished) true)
+  )
+  (blank)
+  (call (. ready wait))
+  (call (. 2ms wait))
+  (call request-process-termination 130)
+)
+```
+
+```output
+terminated=true
+finished=false
+```
