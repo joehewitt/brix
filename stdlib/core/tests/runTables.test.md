@@ -7725,11 +7725,12 @@ Exception: ImmutableTableField is read-only
 2 0.25 0.75 0.5 0.5
 ```
 
-### Collector-backed table columns and unmanaged arrays at or above 16 KB align to 16 KB whole pages.
+### Collector-backed table columns and explicit page-aligned buffers at or above 16 KB align to 16 KB whole pages without aligning general arrays.
 
 ```brix
 (import /core/table)
 (import /BxCore/BxCore.h)
+(import /BxGC/BxGC.h)
 (blank)
 
 (main
@@ -7756,25 +7757,41 @@ Exception: ImmutableTableField is read-only
   (let ua (. uniform-big a data address))
   (let ub (. uniform-big b data address))
   (let uniform-ok (and (== (% ua page) 0u64) (== (% ub page) 0u64) (== (- ub ua) 32768u64)))
-  (let visible (call (of Array U32) 4096))
+  (let raw-vis1 (call C:brixAllocPageAlignedBuffer (. U32 size) 4096))
+  (let visible (call (of Array U32) (as raw-vis1 (of CPointer U32)) 4096))
   (= ([] visible 4095) 1234u32)
-  (let vis-big (call (of Array U32) 10000))
+  (let raw-vis2 (call C:brixAllocPageAlignedBuffer (. U32 size) 10000))
+  (let vis-big (call (of Array U32) (as raw-vis2 (of CPointer U32)) 10000))
   (= ([] vis-big 9999) 5678u32)
   (let arr-ok (and (== (% (. visible data address) page) 0u64) (== (% (. vis-big data address) page) 0u64)))
   (let tail-ptr (as (+ (as (. visible data) (of CPointer U8)) 16383) (of CPointer U8)))
   (let tail-ok (== ([] tail-ptr 0) 0u8))
+  (let before-plain (call C:brixGCAllocatedByteCount))
+  (let plain16 (call (of Array Byte) 16385))
+  (= ([] plain16 16384) 42u8)
+  (let after-plain (call C:brixGCAllocatedByteCount))
+  (let plain-delta (- after-plain before-plain))
+  (let plain-not-padded (and (>= plain-delta 16385) (< plain-delta 24576)))
+  (let before-small-uniform (call C:brixGCAllocatedByteCount))
+  (let uniform-small (call (of Table UniformVec3) 1000))
+  (= ([] uniform-small 999) (call UniformVec3 (call Vec3 2.0 3.0 4.0) (call Vec3 5.0 6.0 7.0)))
+  (let after-small-uniform (call C:brixGCAllocatedByteCount))
+  (let small-uniform-delta (- after-small-uniform before-small-uniform))
+  (let small-uniform-not-padded (< small-uniform-delta 32768))
   (call C:brixCollect)
   (let survived
     (and
       (== (. ([] mixed-one 1364) pos z) 6.5)
       (== (. ([] mixed-big 4999) scale) 4.0)
       (== (. ([] uniform-big 1999) b z) 6.0)
+      (== (. ([] uniform-small 999) b z) 7.0)
       (== ([] visible 4095) 1234u32)
       (== ([] vis-big 9999) 5678u32)
+      (== ([] plain16 16384) 42u8)
       (>= (. noise length) 0)
     )
   )
-  (print (str "gc-paged " one-aligned " " big-aligned " " uniform-ok " " arr-ok " " tail-ok " " survived))
+  (print (str "gc-paged " one-aligned " " big-aligned " " uniform-ok " " arr-ok " " tail-ok " " plain-not-padded " " small-uniform-not-padded " " survived))
 )
 
 (type + Vec3 (is Struct)
@@ -7804,5 +7821,5 @@ Exception: ImmutableTableField is read-only
 ```
 
 ```output
-gc-paged true true true true true true
+gc-paged true true true true true true true true
 ```

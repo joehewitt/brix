@@ -80,6 +80,7 @@ BRIX_WITHOUT_BLOCKING char* brixGCAllocBufferDescribed(
     size_t count,
     void* descriptor
 );
+BRIX_WITHOUT_BLOCKING char* brixGCAllocPageAlignedBuffer(size_t itemSize, size_t count);
 BRIX_WITHOUT_BLOCKING char* brixGCResizeBuffer(char* buffer, size_t oldSize, size_t newSize);
 BRIX_WITHOUT_BLOCKING char* brixGCResizeBufferDescribed(char* buffer, size_t oldSize, size_t newSize, void* descriptor);
 BRIX_WITHOUT_BLOCKING enum BrixGCBufferResize brixGCResizeBufferPrepare(
@@ -120,6 +121,7 @@ enum {
 BRIX_WITHOUT_BLOCKING BrixGCCollectResult brixCollect(void);
 BRIX_WITHOUT_BLOCKING void brixGCFrameBudget(uint64_t remainingNanos);
 BRIX_WITHOUT_GC bool brixGCVerifyObject(char* pointer);
+BRIX_WITHOUT_GC bool brixGCHasPageAlignedBacking(char* pointer, size_t byteLength);
 BRIX_WITHOUT_GC void* brixGCObjectDescriptor(char* pointer);
 BRIX_WITHOUT_GC void brixGCWriteBarrier(char* source, char* value);
 BRIX_WITHOUT_GC void brixGCBulkWriteBarrier(char* source, char* value, size_t byteSize, void* descriptor);

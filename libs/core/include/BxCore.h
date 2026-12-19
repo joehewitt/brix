@@ -61,6 +61,10 @@ extern "C" BRIX_WITHOUT_BLOCKING char* brixAllocBuffer(size_t itemSize, size_t c
 extern "C" BRIX_WITHOUT_GC char* brixTryAllocBufferWithoutSafepoint(size_t size);
 extern "C" BRIX_WITHOUT_BLOCKING char* brixAllocBufferDescribed(
     size_t itemSize, size_t count, void* descriptor);
+extern "C" BRIX_WITHOUT_BLOCKING char* brixAllocPageAlignedBuffer(
+    size_t itemSize, size_t count);
+extern "C" BRIX_WITHOUT_GC bool brixBufferHasPageAlignedBacking(
+    const void* pointer, size_t byteLength);
 extern "C" BRIX_WITHOUT_BLOCKING char* brixResizeBuffer(
     char* buf, size_t oldSize, size_t newSize);
 extern "C" BRIX_WITHOUT_BLOCKING char* brixResizeBufferDescribed(
