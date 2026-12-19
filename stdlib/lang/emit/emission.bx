@@ -667,7 +667,7 @@
     (param lane U32)
     (lazy pipeline (call FunctionPipeline (. tables bundle)))
     (lazy emitter (call Emitter tables program instances facts types bindings scopes (. pipeline function arena)))
-    (lazy widener (call ForAllWidener tables program types))
+    (lazy widener (call ForAllWidener tables program types (. pipeline function arena)))
     (lazy lowering (call IRToMIR tables (. pipeline builder) (. pipeline results)))
     (lazy inliner
       (call IRInliner
@@ -1251,6 +1251,7 @@
     (if optimizes
       (let wcounts (call WidenerCounts))
       (if (!= (. built for-alls length) 0)
+        (= built (call (. widener lower) built inliner))
         (= wcounts (call (. widener analyze) built inliner))
       )
       (if (!= (. inliner declined-for-alls length) 0)
