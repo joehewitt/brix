@@ -4282,3 +4282,466 @@ Exception: `break` outside a loop
               (break)
               ^^^^^^^
 ```
+
+### Counted loop length-guard fallback preserves exact prior writes and panic index
+
+```brix
+(type + Pair (is Struct)
+  (prop + a F32)
+  (prop + b F32)
+)
+
+(fn-do + saxpy-range _
+  (param x (of Array F32))
+  (param y (of Array F32))
+  (for (in i (..< 0 (. y length)))
+    (= ([] y i) (+ ([] y i) (* 2.0f32 ([] x i))))
+  )
+)
+
+(fn-do + saxpy-for-all _
+  (param x (of Array F32))
+  (param y (of Array F32))
+  (for-all (in i (..< 0 (. y length)))
+    (= ([] y i) (+ ([] y i) (* 2.0f32 ([] x i))))
+  )
+)
+
+(fn-do + saxpy-inclusive _
+  (param x (of Array F32))
+  (param y (of Array F32))
+  (if (== (. y length) 0)
+    (return)
+  )
+  (for (in i (.. 0 (- (. y length) 1)))
+    (= ([] y i) (+ ([] y i) (* 2.0f32 ([] x i))))
+  )
+)
+
+(fn-do + saxpy-split _
+  (param x (of Array F32))
+  (param y (of Array F32))
+  (param start I64)
+  (for (in i (..< start (. y length)))
+    (= ([] y i) (+ ([] y i) (* 2.0f32 ([] x i))))
+  )
+)
+
+(fn-do + copy-pairs _
+  (param src (of Array Pair))
+  (param dst (of Array Pair))
+  (for (in i (..< 0 (. dst length)))
+    (let p ([] src i))
+    (= ([] dst i) (call Pair (+ (. p a) 1.0f32) (+ (. p b) 2.0f32)))
+  )
+)
+
+(fn-do + check-fallback Bool
+  (param mode I64)
+  (param total I64)
+  (param short-len I64)
+  (let x (call (of Array F32) short-len))
+  (let y (call (of Array F32) total))
+  (let panicked (call (of Array Bool) 1))
+  (= ([] panicked 0) false)
+  (for (in i (..< 0 short-len))
+    (= ([] x i) (as (+ i 1) F32))
+  )
+  (for (in i (..< 0 total))
+    (= ([] y i) 10.0f32)
+  )
+  (let attempt
+    (do-new
+      (if (== mode 0)
+        (call saxpy-range x y)
+        (else-if (== mode 1)
+          (call saxpy-for-all x y)
+        )
+        (else-if (== mode 2)
+          (call saxpy-inclusive x y)
+        )
+        (else
+          (call saxpy-split x y 0)
+        )
+      )
+      (on-failure _
+        (= ([] panicked 0) true)
+      )
+    )
+  )
+  (call (. attempt wait))
+  (if (not ([] panicked 0))
+    (return false)
+  )
+  (for (in i (..< 0 short-len))
+    (let want (+ 10.0f32 (* 2.0f32 (as (+ i 1) F32))))
+    (if (!= ([] y i) want)
+      (return false)
+    )
+  )
+  (for (in i (..< short-len total))
+    (if (!= ([] y i) 10.0f32)
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(fn-do + check-pair-fallback Bool
+  (param total I64)
+  (param short-len I64)
+  (let src (call (of Array Pair) short-len))
+  (let dst (call (of Array Pair) total))
+  (let panicked (call (of Array Bool) 1))
+  (= ([] panicked 0) false)
+  (for (in i (..< 0 short-len))
+    (= ([] src i) (call Pair (as i F32) (as (* i 3) F32)))
+  )
+  (for (in i (..< 0 total))
+    (= ([] dst i) (call Pair -1.0f32 -2.0f32))
+  )
+  (let attempt
+    (do-new
+      (call copy-pairs src dst)
+      (on-failure _
+        (= ([] panicked 0) true)
+      )
+    )
+  )
+  (call (. attempt wait))
+  (if (not ([] panicked 0))
+    (return false)
+  )
+  (for (in i (..< 0 short-len))
+    (let p ([] dst i))
+    (if (or (!= (. p a) (+ (as i F32) 1.0f32)) (!= (. p b) (+ (as (* i 3) F32) 2.0f32)))
+      (return false)
+    )
+  )
+  (for (in i (..< short-len total))
+    (let p ([] dst i))
+    (if (or (!= (. p a) -1.0f32) (!= (. p b) -2.0f32))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let ok true)
+  (for (in short-len (list 0 1 3 63 64 65 127 128 129))
+    (let total (+ short-len 5))
+    (for (in mode (..< 0 4))
+      (if (not (call check-fallback mode total short-len))
+        (= ok false)
+      )
+    )
+    (if (not (call check-pair-fallback total short-len))
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```output
+true
+```
+
+### Speculative length guard does not panic on conditionally skipped stale, sealed, or shrunk TableField
+
+```brix
+(import /core/table)
+(blank)
+(import /core/arena)
+(blank)
+
+(type + Point (is Struct)
+  (prop + x I32)
+  (prop + y I32)
+)
+
+(fn-do + read-field-cond I64
+  (param field (of TableField I32))
+  (param n I64)
+  (param take Bool)
+  (let sum 0i64)
+  (for (in i (..< 0 n))
+    (if take
+      (+= sum (as ([] field i) I64))
+      (else
+        (+= sum 1)
+      )
+    )
+  )
+  (return sum)
+)
+
+(fn-do + read-field-for-all-cond I64
+  (param field (of TableField I32))
+  (param n I64)
+  (param take Bool)
+  (let sum 0i64)
+  (for-all (in i (..< 0 n))
+    (if take
+      (+= sum (as ([] field i) I64))
+      (else
+        (+= sum 1)
+      )
+    )
+  )
+  (return sum)
+)
+
+(fn-do + catch-read _
+  (param field (of TableField I32))
+  (param n I64)
+  (param take Bool)
+  (param use-all Bool)
+  (let attempt
+    (do-new
+      (let got (if-expr use-all (call read-field-for-all-cond field n take) (call read-field-cond field n take)))
+      (if (and (not take) (!= got n))
+        (print "wrong-sum")
+        (else
+          (print "ok")
+        )
+      )
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. attempt wait))
+)
+
+(main
+  (let arena (call Arena 8192))
+  (finally
+    (inline (call (. arena release)))
+  )
+  (let t1 (call (of Table Point) arena))
+  (for (in i (..< 0 8))
+    (call (. t1 append) (call Point (as i I32) 0))
+  )
+  (let stale (. t1 x))
+  (call (. arena reset))
+  (call catch-read stale 4 false false)
+  (call catch-read stale 4 false true)
+  (call catch-read stale 4 true false)
+
+  (let t2 (call (of Table Point) arena))
+  (for (in i (..< 0 8))
+    (call (. t2 append) (call Point (as i I32) 0))
+  )
+  (let sealed (. t2 x))
+  (let finished (call (. t2 finish)))
+  (call catch-read sealed 4 false false)
+  (call catch-read sealed 4 false true)
+  (call catch-read sealed 4 true false)
+
+  (let t3 (call (of Table Point) arena))
+  (for (in i (..< 0 8))
+    (call (. t3 append) (call Point (as i I32) 0))
+  )
+  (let shrunk (. t3 x))
+  (call (. t3 truncate) 0)
+  (call catch-read shrunk 4 false false)
+  (call catch-read shrunk 4 false true)
+  (call catch-read shrunk 4 true false)
+)
+```
+
+```output
+ok
+ok
+TableField is stale after Arena reset
+ok
+ok
+Table is sealed
+ok
+ok
+TableField was invalidated by table shrink
+```
+
+### Bounds-check elimination preserves signed vs unsigned minimum domain
+
+```brix
+(fn-do + hide-u64 U64
+  (param v U64)
+  (return v)
+)
+
+(fn-do + hide-i64 I64
+  (param v I64)
+  (return v)
+)
+
+(fn-do + check-unsigned-min-signed-cmp I64
+  (param a U64)
+  (param b U64)
+  (param n I64)
+  (let m (if-expr (< a b) a b))
+  (let hits 0i64)
+  (for (in _ (..< 0 n))
+    (if (> (as m I64) (as a I64))
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(fn-do + check-signed-min-unsigned-cmp I64
+  (param a I64)
+  (param b I64)
+  (param n I64)
+  (let m (if-expr (< a b) a b))
+  (let hits 0i64)
+  (for (in _ (..< 0 n))
+    (if (> (as m U64) (as b U64))
+      (+= hits 1)
+    )
+  )
+  (return hits)
+)
+
+(main
+  (let a-u (call hide-u64 (. U64 max)))
+  (let b-u (call hide-u64 1u64))
+  (print (call check-unsigned-min-signed-cmp a-u b-u 5))
+  (let a-s (call hide-i64 -5i64))
+  (let b-s (call hide-i64 1i64))
+  (print (call check-signed-min-unsigned-cmp a-s b-s 5))
+)
+```
+
+```output
+5
+5
+```
+
+### Counted loops cover strip and chunk boundaries across ranges, arrays, table columns, and GC safepoints
+
+```brix
+(import /core/table)
+(blank)
+
+(type + Row (is Struct)
+  (prop + v I64)
+)
+
+(type + Box
+  (prop + value I64)
+)
+
+(fn-do + sum-range I64
+  (param n I64)
+  (let s 0i64)
+  (for (in i (..< 0 n))
+    (+= s i)
+  )
+  (return s)
+)
+
+(fn-do + sum-inclusive I64
+  (param n I64)
+  (if (== n 0)
+    (return 0)
+  )
+  (let s 0i64)
+  (for (in i (.. 0 (- n 1)))
+    (+= s i)
+  )
+  (return s)
+)
+
+(fn-do + sum-from-one I64
+  (param n I64)
+  (let s 0i64)
+  (for (in i (..< 1 n))
+    (+= s i)
+  )
+  (return s)
+)
+
+(fn-do + sum-array I64
+  (param arr (of Array I64))
+  (let s 0i64)
+  (for (in x arr)
+    (+= s x)
+  )
+  (return s)
+)
+
+(fn-do + sum-table-and-column I64
+  (param tbl (of Table Row))
+  (let col (. tbl v))
+  (let s1 0i64)
+  (for (in r tbl)
+    (+= s1 (. r v))
+  )
+  (let s2 0i64)
+  (for (in x col)
+    (+= s2 x)
+  )
+  (return (+ s1 s2))
+)
+
+(fn-do + sum-with-allocs I64
+  (param arr (of Array I64))
+  (let s 0i64)
+  (for (in i (..< 0 (. arr length)))
+    (let b (call Box))
+    (= (. b value) ([] arr i))
+    (+= s (. b value))
+  )
+  (return s)
+)
+
+(main
+  (let ok true)
+  (if (!= (call sum-from-one 0) 1)
+    (= ok false)
+  )
+  (for (in n (list 0 1 2 3 63 64 65 127 128 129 192 200))
+    (let expected (/ (* n (- n 1)) 2))
+    (if (!= (call sum-range n) expected)
+      (= ok false)
+    )
+    (if (!= (call sum-inclusive n) expected)
+      (= ok false)
+    )
+    (if (>= n 1)
+      (if (!= (call sum-from-one n) expected)
+        (= ok false)
+      )
+    )
+    (let arr (call (of Array I64) n))
+    (for (in i (..< 0 n))
+      (= ([] arr i) i)
+    )
+    (if (!= (call sum-array arr) expected)
+      (= ok false)
+    )
+    (if (!= (call sum-with-allocs arr) expected)
+      (= ok false)
+    )
+    (let tbl (call (of Table Row) n (:with (call Row each))))
+    (if (!= (call sum-table-and-column tbl) (* expected 2))
+      (= ok false)
+    )
+    (let fa 0i64)
+    (for-all (in x arr)
+      (+= fa x)
+    )
+    (if (!= fa expected)
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```output
+true
+```
