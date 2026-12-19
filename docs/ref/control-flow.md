@@ -610,8 +610,9 @@ fallback to scalar execution.
   execution.
 - **Panics.** When a pass panics (such as on an out-of-bounds index or an overflow check), which
   other passes ran is unspecified.
-- **Table mutation generation.** A `for-all` loop that writes to a growable table bumps the table's
-  mutation generation once for the loop rather than once per write.
+- **Table revision and mutation generation.** A `for-all` loop that writes to a table advances its
+  `revision` (and, for a growable table, its mutation generation) once for the loop rather than
+  once per write.
 - **Scheduler polling.** `for-all` polls the scheduler per chunk of rows rather than on every
   pass.
 

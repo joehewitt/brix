@@ -7823,3 +7823,171 @@ Exception: ImmutableTableField is read-only
 ```output
 gc-paged true true true true true true true true
 ```
+
+### Fixed-size Table.revision tracks row, field, column, range, fill, and for-all writes across shared copies.
+
+```brix
+(import /BxGC/BxGC.h)
+(import /core/table)
+
+(main
+  (let points (call (of Table RevPoint) 4 (:with (call RevPoint (as each I32) (as (* each 10) I32)))))
+  (let alias points)
+  (print (. points revision))
+  (print (. alias revision))
+  (let sum 0)
+  (for-all (in p points)
+    (+= sum (. p x))
+  )
+  (print (str "read-only=" (. points revision) " sum=" sum))
+  (= ([] points 1) (call RevPoint 7 70))
+  (print (str "row-write=" (. points revision) " alias=" (. alias revision)))
+  (= (. ([] points 2) x) 9)
+  (print (str "field-write=" (. points revision)))
+  (let xs (. points x))
+  (= ([] xs 0) 5)
+  (print (str "col-write=" (. points revision)))
+  (call (. xs fill) 3)
+  (print (str "fill-bumps=" (> (. points revision) 3)))
+  (let before-for-all (. points revision))
+  (for-all (in p points)
+    (+= (. p x) 1)
+  )
+  (print (str "for-all-row-delta=" (- (. points revision) before-for-all)))
+  (let before-col-for-all (. points revision))
+  (let ys (. points y))
+  (for-all (in i (..< 0 (. ys length)))
+    (= ([] ys i) (+ ([] ys i) 2))
+  )
+  (print (str "for-all-col-delta=" (- (. points revision) before-col-for-all)))
+  (let clone (call (. points copy)))
+  (print (str "clone-rev=" (. clone revision)))
+  (= ([] clone 0) (call RevPoint 1 2))
+  (print (str "clone-isolated=" (and (== (. points revision) (. alias revision)) (!= (. clone revision) (. points revision)))))
+  (call C:brixCollect)
+  (let empty (call (of Table RevPoint) 0))
+  (for-all (in p empty)
+    (= (. p x) 1)
+  )
+  (print (str "empty-rev=" (. empty revision) " gc-kept=" (. alias revision)))
+)
+
+(type + RevPoint (is Struct)
+  (prop + x I32)
+  (prop + y I32)
+)
+```
+
+```output
+0
+0
+read-only=0 sum=6
+row-write=1 alias=1
+field-write=2
+col-write=3
+fill-bumps=true
+for-all-row-delta=1
+for-all-col-delta=1
+clone-rev=1
+clone-isolated=true
+empty-rev=0 gc-kept=9
+```
+
+### Growable Arena Table.revision tracks append, extend, in-place, for-all, truncate, rewind, copy-from, clear, and restore-storage.
+
+```brix
+(import /core/arena)
+(import /core/table)
+
+(main
+  (let arena (call Arena 32768))
+  (finally
+    (call (. arena release))
+  )
+  (let t (call (of Table RevPoint) arena 4))
+  (let alias t)
+  (print (str "init=" (. t revision)))
+  (call (. t append) (call RevPoint 1 2))
+  (call (. t append) (call RevPoint 3 4))
+  (print (str "after-append=" (. t revision) " alias=" (. alias revision)))
+  (let m (. t mark))
+  (call (. t append) (call RevPoint 5 6))
+  (let rev-after-3 (. t revision))
+  (call (. t rewind) m)
+  (print (str "rewind-bumped=" (> (. t revision) rev-after-3)))
+  (let before-fa (. t revision))
+  (for-all (in row t)
+    (+= (. row x) 10)
+  )
+  (print (str "for-all-delta=" (- (. t revision) before-fa)))
+  (let rev-before-same-trunc (. t revision))
+  (call (. t truncate) (. t length))
+  (print (str "noop-trunc=" (== (. t revision) rev-before-same-trunc)))
+  (call (. t truncate) 1)
+  (print (str "shrink-trunc-bumped=" (> (. t revision) rev-before-same-trunc)))
+  (let rev-before-clear (. t revision))
+  (call (. t clear))
+  (print (str "clear-bumped=" (> (. t revision) rev-before-clear)))
+  (let fixed-src (call (of Table RevPoint) 2 (:with (call RevPoint (as each I32) 0))))
+  (let rev-before-copy (. t revision))
+  (call (. t copy-from) fixed-src)
+  (print (str "copy-from-bumped=" (> (. t revision) rev-before-copy) " len=" (. t length)))
+  (let am (. arena mark))
+  (let cp (call (. t storage-checkpoint) arena am))
+  (call (. t append) (call RevPoint 9 9))
+  (let rev-before-restore (. t revision))
+  (call (. arena rewind) am)
+  (call (. t restore-storage) cp arena am)
+  (print (str "restore-bumped=" (> (. t revision) rev-before-restore)))
+)
+
+(type + RevPoint (is Struct)
+  (prop + x I32)
+  (prop + y I32)
+)
+```
+
+```output
+init=0
+after-append=2 alias=2
+rewind-bumped=true
+for-all-delta=1
+noop-trunc=true
+shrink-trunc-bumped=true
+clear-bumped=true
+copy-from-bumped=true len=2
+restore-bumped=true
+```
+
+### Reading Table.revision on a sealed table panics.
+
+```brix
+(import /core/arena)
+(import /core/table)
+
+(main
+  (let arena (call Arena 8192))
+  (finally
+    (call (. arena release))
+  )
+  (let t (call (of Table RevPoint) arena 2))
+  (let alias t)
+  (call (. t append) (call RevPoint 1 2))
+  (let done (call (. t finish)))
+  (print (. done length))
+  (print (. alias revision))
+)
+
+(type + RevPoint (is Struct)
+  (prop + x I32)
+  (prop + y I32)
+)
+```
+
+```output
+1
+```
+
+```error
+Table is sealed
+```

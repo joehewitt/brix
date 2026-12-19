@@ -620,6 +620,12 @@ choice of layout, not a way to make every operation faster.
   using it afterwards panics with `Table is sealed`. `view` reads the rows so far without
   sealing.
 - **Sharing.** Assigning a table shares it. `copy` makes one with storage of its own.
+- **Change counter.** `(. t revision)`{.brix} is a `Size` counter that starts at `0` and advances
+  whenever the table is written to — through row, field, column, range, `fill`, `for-all`, or
+  growable-table operations (`append`, `extend`, `truncate`, `clear`, `copy-from`, `rewind`,
+  `restore-storage`). A `for-all` loop that writes to the table advances `revision` once for the
+  whole loop, and a read-only or empty loop leaves it unchanged. Copies that share the same table
+  observe the same `revision`; reading it on a sealed table panics with `Table is sealed`.
 - **Independent passes.** Tables, spans, columns and arrays can be processed with `for-all`, which
   checks that passes do not depend on one another; see [Control flow: `for-all`](control-flow.md#for-all).
 
