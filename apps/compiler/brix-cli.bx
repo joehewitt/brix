@@ -290,10 +290,10 @@
           (= about "print the IR of each function to stderr as it builds")
         )
         (<> Option (id: inspection) (text: "--inspect")
-          (= choices (list "ir" "emitted"))
+          (= choices (list "ir" "emitted" "widener"))
           (= about
             (paragraph
-              "print the IR to stderr without building; ir adds each backend stage, emitted does not"
+              "print compiler inspection to stderr without building; ir adds each backend stage, emitted prints IR, widener prints for-all widening analysis"
             )
           )
         )
@@ -605,8 +605,10 @@
     (= (. emission batch-errors) (. manifest errors))
     (= (. emission batch-ids) (. manifest ids))
     (= (. emission batch-directories) (. manifest directories))
-    (= (. emission dumps-ir) (or (. dumps-ir value) inspects))
+    (let inspects-widener (== (. inspection value) "widener"))
+    (= (. emission dumps-ir) (or (. dumps-ir value) (and inspects (not inspects-widener))))
     (= (. emission dumps-stages) (or (. dumps-ir value) (== (. inspection value) "ir")))
+    (= (. emission dumps-widener) inspects-widener)
     (= (. emission warns) (. warns value))
     (= (. emission optimizes) (not (. unoptimized value)))
     (if (. workers value)
