@@ -4,6 +4,7 @@
 (import /core/arena)
 (import /core/array-builder)
 (import /core/intrinsics)
+(import /core/lanes)
 (import /core/table)
 (import /math)
 (import /math/f32)
@@ -35,6 +36,18 @@
   (prop + position Vec3)
   (prop + normal Vec3)
   (prop + uv Vec2)
+  (prop + color Vec4)
+)
+
+(fn-expr _ mix-checksum-u64 U64 @inline
+  (param hash U64)
+  (param value U64)
+  (* (/xor/ hash value) 1099511628211u64)
+)
+
+(fn-expr _ canonical-f32-bits U64 @inline
+  (param value F32)
+  (as (if-expr (== value 0.0f32) 0u32 (call (of bits U32) value)) U64)
 )
 
 (type + Mesh
@@ -65,14 +78,46 @@
   (fn-expr + is-empty Bool :get @inline
     (or (== (. vertices length) 0) (== (. indices length) 0))
   )
+  (fn-do + checksum U64 :get
+    (let h 14695981039346656037u64)
+    (= h (call mix-checksum-u64 h (as (. vertices length) U64)))
+    (= h (call mix-checksum-u64 h (as (. indices length) U64)))
+    (let pos-col (. vertices position))
+    (let nrm-col (. vertices normal))
+    (let uv-col (. vertices uv))
+    (let col-col (. vertices color))
+    (for (in i (..< 0 (. vertices length)))
+      (let p ([] pos-col i))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. p x))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. p y))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. p z))))
+      (let n ([] nrm-col i))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. n x))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. n y))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. n z))))
+      (let uv ([] uv-col i))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. uv x))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. uv y))))
+      (let c ([] col-col i))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. c x))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. c y))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. c z))))
+      (= h (call mix-checksum-u64 h (call canonical-f32-bits (. c w))))
+    )
+    (for (in i (..< 0 (. indices length)))
+      (= h (call mix-checksum-u64 h (as ([] indices i) U64)))
+    )
+    (return h)
+  )
   (fn-do + with-smooth-normals Mesh
     (param arena (? Arena) (= null))
     (let builder (call MeshBuilder arena (. vertices length)))
     (let pos-col (. vertices position))
     (let nrm-col (. vertices normal))
     (let uv-col (. vertices uv))
+    (let col-col (. vertices color))
     (for (in i (..< 0 (. vertices length)))
-      (call (. builder add-vertex) ([] pos-col i) ([] nrm-col i) ([] uv-col i))
+      (call (. builder add-vertex) ([] pos-col i) ([] nrm-col i) ([] uv-col i) ([] col-col i))
     )
     (for (in i (..< 0 (. indices length)))
       (call (. builder add-index) ([] indices i))
@@ -86,8 +131,9 @@
     (let pos-col (. vertices position))
     (let nrm-col (. vertices normal))
     (let uv-col (. vertices uv))
+    (let col-col (. vertices color))
     (for (in i (..< 0 (. vertices length)))
-      (call (. builder add-vertex) ([] pos-col i) ([] nrm-col i) ([] uv-col i))
+      (call (. builder add-vertex) ([] pos-col i) ([] nrm-col i) ([] uv-col i) ([] col-col i))
     )
     (for (in i (..< 0 (. indices length)))
       (call (. builder add-index) ([] indices i))
@@ -101,6 +147,37 @@
     (if a
       (call (. a release))
     )
+  )
+)
+
+(type + MeshLevels
+  (implements Closable)
+  (prop + lod0 Mesh)
+  (prop + lod1 Mesh)
+  (prop + lod2 Mesh)
+  (fn-do + This _
+    (param lod0 Mesh)
+    (param lod1 Mesh)
+    (param lod2 Mesh)
+  )
+  (fn-expr + level Mesh
+    (param index Index)
+    (match index
+      (case= 0
+        lod0
+      )
+      (case= 1
+        lod1
+      )
+      (default
+        lod2
+      )
+    )
+  )
+  (fn-do + close _
+    (call (. lod0 close))
+    (call (. lod1 close))
+    (call (. lod2 close))
   )
 )
 
@@ -146,7 +223,7 @@
       (= arena external-arena)
       (= owns-arena false)
       (else
-        (let init-bytes (call max 4096 (* cap 40)))
+        (let init-bytes (call max 4096 (* cap 64)))
         (= arena (call Arena init-bytes))
         (= owns-arena true)
       )
@@ -171,14 +248,22 @@
     (param position Vec3)
     (param normal Vec3 (= (call Vec3 0.0f32 0.0f32 1.0f32)))
     (param uv Vec2 (= (call Vec2 0.0f32 0.0f32)))
-    (let idx (call (. vertices append) (call MeshVertex position normal uv)))
+    (param color Vec4 (= (call (. Vec4 one))))
+    (let idx (call (. vertices append) (call MeshVertex position normal uv color)))
     (return (as idx U32))
+  )
+  (fn-do + extend-vertices U32
+    (param rows (of Array MeshVertex))
+    (let start (as (. vertices length) U32))
+    (call (. vertices extend) rows)
+    (return start)
   )
   (fn-do + add-point U32
     (param position Point3)
     (param normal Vector3 (= (call (. Vector3 up))))
     (param uv Vec2 (= (call Vec2 0.0 0.0)))
-    (return (call add-vertex (. position to-vec3) (. normal to-vec3) uv))
+    (param color Vec4 (= (call (. Vec4 one))))
+    (return (call add-vertex (. position to-vec3) (. normal to-vec3) uv color))
   )
   (fn-do + add-index _
     (param index U32)
@@ -233,6 +318,7 @@
     (let out-verts (* tri-count 3))
     (let pos-col (. vertices position))
     (let uv-col (. vertices uv))
+    (let col-col (. vertices color))
     (let next-verts (call (of Table MeshVertex) arena (call max out-verts 16)))
     (let next-idx (call (of ArrayBuilder U32)))
     (call (. next-idx reserve) out-verts)
@@ -247,9 +333,9 @@
       (let raw (call (. (- p1 p0) cross) (- p2 p0)))
       (let n (if-expr (> (. raw length-squared) 1e-12) (call (. raw normalized)) (call Vec3 0.0 0.0 1.0)))
       (let dst (as (. next-verts length) U32))
-      (call (. next-verts append) (call MeshVertex p0 n ([] uv-col i0)))
-      (call (. next-verts append) (call MeshVertex p1 n ([] uv-col i1)))
-      (call (. next-verts append) (call MeshVertex p2 n ([] uv-col i2)))
+      (call (. next-verts append) (call MeshVertex p0 n ([] uv-col i0) ([] col-col i0)))
+      (call (. next-verts append) (call MeshVertex p1 n ([] uv-col i1) ([] col-col i1)))
+      (call (. next-verts append) (call MeshVertex p2 n ([] uv-col i2) ([] col-col i2)))
       (call (. next-idx append) dst)
       (call (. next-idx append) (+ dst 1))
       (call (. next-idx append) (+ dst 2))
