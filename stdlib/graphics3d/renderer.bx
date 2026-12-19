@@ -16,6 +16,7 @@
 (import /graphics/color)
 (import /graphics/surface)
 (import /math)
+(import /time/timer)
 (import /units)
 
 (type + G3DHandle (is Tuple)
@@ -49,6 +50,17 @@
   (prop + clear3 F32)
 )
 
+(type + FrameTimings (is Tuple)
+  (prop + settle-ns I64 (= 0))
+  (prop + cull-ns I64 (= 0))
+  (prop + encode-ns I64 (= 0))
+  (prop + gpu-ns I64 (= 0))
+  (prop + frame-ns I64 (= 0))
+  (fn-expr + cpu-ns I64 :get @inline
+    (+ settle-ns cull-ns encode-ns)
+  )
+)
+
 (type + FrameUniforms (is Struct)
   (prop + view-projection Matrix4)
   (prop + camera-position Vec4)
@@ -57,6 +69,11 @@
   (prop + ambient-color-intensity Vec4)
   (prop + ground-ambient-wind Vec4)
   (prop + wind-direction-params Vec4)
+  (prop + sky-zenith Vec4)
+  (prop + sky-horizon Vec4)
+  (prop + view-right Vec4)
+  (prop + view-up Vec4)
+  (prop + view-forward Vec4)
 )
 
 (type _ DrawUniforms (is Struct)
@@ -349,6 +366,11 @@
   )
 )
 
+(fn-expr _ cmd-draw G3DCommand @inline
+  (param vertex-count U64)
+  (call G3DCommand (as C:kBxG3DCmdDraw U32) 0 0 0 0 0 0 1u64 vertex-count 0.0 0.0 0.0 0.0)
+)
+
 (fn-expr _ cmd-end-pass G3DCommand @inline
   (call G3DCommand (as C:kBxG3DCmdEndPass U32) 0 0 0 0 0 0 0 0 0.0 0.0 0.0 0.0)
 )
@@ -373,6 +395,7 @@
   (prop + last-cull-skips Size (= 0))
   (prop + last-visible-counts VisibleCounts (= (call VisibleCounts)))
   (prop + last-culled-count Size (= 0))
+  (prop + last-timings FrameTimings (= (call FrameTimings)))
   (prop _ device Pointer (= (call Pointer)))
   (prop _ page-size U64 (= 16384u64))
   (prop _ pipeline G3DHandle (= (call (. G3DHandle empty))))
@@ -396,6 +419,7 @@
   (prop _ frame-vis-lod1 Size (= 0))
   (prop _ frame-vis-lod2 Size (= 0))
   (prop _ frame-culled-count Size (= 0))
+  (prop _ frame-cull-ns I64 (= 0))
   (prop _ is-closed Bool)
   (fn-do + This _
     (= device (call C:brixG3DDeviceCreate))
@@ -568,7 +592,9 @@
       (return false)
     )
     (let upload-bytes-before total-upload-bytes)
+    (let started-ns (call monotonic-time-nanoseconds))
     (call (. scene settle))
+    (let settled-ns (call monotonic-time-nanoseconds))
     (+= frame-tag 1u64)
 
     (let aspect (/ (as pixel-width F32) (as pixel-height F32)))
@@ -600,7 +626,41 @@
     )
     (let gwind (call Vec4 grgb wind-strength))
     (let wparams (call Vec4 wind-dir wind-gust))
-    (= ([] frame-storage 0) (call FrameUniforms vp cam-pos ldir lcol acol gwind wparams))
+    (let sky (. scene sky))
+    (let tan-y (as (call tan (* (as (as (. camera fov) Radians) F64) 0.5)) F32))
+    (let view-right (call Vec4 (* (. (. camera right) to-vec3) (* tan-y aspect)) (if-expr sky (as (as (. sky haze-start) F64) F32) 0.0f32)))
+    (let view-up (call Vec4 (* (. (. camera up) to-vec3) tan-y) (if-expr sky 1.0f32 0.0f32)))
+    (let view-forward (call Vec4 (. (. camera forward) to-vec3) 0.0f32))
+    (let sky-zenith
+      (if-expr sky
+        (call Vec4 (. (call rgba-to-linear-vec4 (. sky zenith-color)) xyz) (as (call max (. sky sun-glow) 0.0) F32))
+        (call (. Vec4 zero))
+      )
+    )
+    (let sky-horizon
+      (if-expr sky
+        (call Vec4 (. (call rgba-to-linear-vec4 (. sky horizon-color)) xyz) (as (call max (. sky haze-density) 0.0) F32))
+        (call (. Vec4 zero))
+      )
+    )
+    (= ([] frame-storage 0)
+      (call FrameUniforms
+        (block
+          (arg vp)
+          (arg cam-pos)
+          (arg ldir)
+          (arg lcol)
+          (arg acol)
+          (arg gwind)
+          (arg wparams)
+          (arg sky-zenith)
+          (arg sky-horizon)
+          (arg view-right)
+          (arg view-up)
+          (arg view-forward)
+        )
+      )
+    )
 
     (= cmd-count 0)
     (= frame-classify-passes 0)
@@ -610,6 +670,7 @@
     (= frame-vis-lod1 0)
     (= frame-vis-lod2 0)
     (= frame-culled-count 0)
+    (= frame-cull-ns 0)
     (call (. prepared-draws clear))
     (call push-cmd (call cmd-upload-buffer frame-buffer 0 (. frame-storage data address) (as (. FrameUniforms size) U64) 0u32))
 
@@ -787,10 +848,31 @@
       (+= draws 1)
       (+= total-instances (as (. item instance-count) Size))
     )
+    (if sky
+      (let sky-pipe (call ensure-sky-pipeline target-samples))
+      (if (. sky-pipe is-valid)
+        (call push-cmd (call cmd-set-pipeline sky-pipe))
+        (call push-cmd (call cmd-draw 3u64))
+      )
+    )
     (call push-cmd (call cmd-end-pass))
 
+    (let built-ns (call monotonic-time-nanoseconds))
     (let ok (call C:brixG3DExecute device (as (. cmd-buffer data) Pointer) (as cmd-count U64) true))
+    (let finished-ns (call monotonic-time-nanoseconds))
     (if ok
+      (let build-ns (- (as (- built-ns settled-ns) I64) frame-cull-ns))
+      (= last-timings
+        (call FrameTimings
+          (block
+            (arg (as (- settled-ns started-ns) I64))
+            (arg frame-cull-ns)
+            (arg (+ build-ns (call C:brixG3DDeviceStat device C:kBxG3DStatLastEncodeNanos)))
+            (arg (call C:brixG3DDeviceStat device C:kBxG3DStatLastGPUNanos))
+            (arg (as (- finished-ns started-ns) I64))
+          )
+        )
+      )
       (+= frames-rendered 1)
       (= last-draw-calls draws)
       (= last-instance-count total-instances)
@@ -876,6 +958,37 @@
           (arg (as C:kBxG3DWindingCCW U8))
           (arg 1)
           (arg (as C:kBxG3DDepthLess U8))
+          (arg 0)
+          (arg samples)
+        )
+      )
+    )
+    (let handle (call (. G3DHandle from-packed) packed-pipe))
+    (if (. handle is-valid)
+      (= ([] pipeline-cache key) handle)
+    )
+    (return handle)
+  )
+  (fn-do _ ensure-sky-pipeline G3DHandle
+    (param samples U8)
+    (if (not device)
+      (return (call (. G3DHandle empty)))
+    )
+    (let key (+ (* (as samples U32) 2u32) 0x10000u32))
+    (if (call (. pipeline-cache has) key)
+      (return (!! ([] pipeline-cache key)))
+    )
+    (let packed-pipe
+      (call C:brixG3DPipelineCreate
+        (block
+          (arg device)
+          (arg forward-pbr-metal-source)
+          (arg "g3d_sky_vertex")
+          (arg "g3d_sky_fragment")
+          (arg (as C:kBxG3DCullNone U8))
+          (arg (as C:kBxG3DWindingCCW U8))
+          (arg 0)
+          (arg (as C:kBxG3DDepthLessEqual U8))
           (arg 0)
           (arg samples)
         )
@@ -1403,6 +1516,7 @@
         (let vis0 (call ensure-visible-array (. cull lod0-indices) row-length min-vis-cap))
         (= (. cull lod0-indices) vis0)
         (let counts (call VisibleCounts))
+        (let cull-started-ns (call monotonic-time-nanoseconds))
         (if is-multi-level
           (let vis1 (call ensure-visible-array (. cull lod1-indices) row-length min-vis-cap))
           (let vis2 (call ensure-visible-array (. cull lod2-indices) row-length min-vis-cap))
@@ -1423,6 +1537,7 @@
             (= counts (call gather-instances lvl-arr vis0 null null row-length))
           )
         )
+        (+= frame-cull-ns (as (- (call monotonic-time-nanoseconds) cull-started-ns) I64))
         (+= (. cull classify-runs) 1u64)
         (+= (. cull gather-runs) 1u64)
         (+= classify-passes 1u64)

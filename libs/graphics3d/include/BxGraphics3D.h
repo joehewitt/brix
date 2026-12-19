@@ -46,6 +46,8 @@ enum BxG3DStatField {
     kBxG3DStatLiveBuffers = 4,
     kBxG3DStatLivePipelines = 5,
     kBxG3DStatLiveTargets = 6,
+    kBxG3DStatLastEncodeNanos = 7,
+    kBxG3DStatLastGPUNanos = 8,
 };
 
 typedef struct BxG3DCommand {

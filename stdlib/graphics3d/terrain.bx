@@ -609,7 +609,8 @@
   (fn-do + to-mesh Mesh
     (param arena (? Arena) (= null))
     (param palette (? TerrainPalette) (= null))
-    (return (call build-terrain-mesh this arena palette))
+    (param colors (? (of Array Vec3)) (= null))
+    (return (call build-terrain-mesh this arena palette colors))
   )
 )
 
@@ -662,6 +663,7 @@
   (param terrain Terrain)
   (param external-arena (? Arena) (= null))
   (param palette (? TerrainPalette) (= null))
+  (param colors (? (of Array Vec3)) (= null))
   (let cols (. terrain columns))
   (let rws (. terrain rows))
   (let cs (. terrain cell-size))
@@ -739,11 +741,15 @@
       )
     )
   )
-  (if palette
-    (let pal-colors (call (. terrain vertex-colors) palette))
+  (if (and colors (< (. colors length) vcount))
+    (throw (call Panic "Terrain colors array is shorter than columns * rows"))
+  )
+  (let painted (?? colors (if-expr palette (call (. terrain vertex-colors) palette) null)))
+  (if painted
+    (let src ([] painted (..< 0 vcount)))
     (let col-col (. temp-verts color))
-    (for-all (in i (..< 0 (. pal-colors length)))
-      (let c ([] pal-colors i))
+    (for-all (in i (..< 0 (. src length)))
+      (let c ([] src i))
       (= ([] col-col i) (call Vec4 (. c x) (. c y) (. c z) 1.0f32))
     )
     (else

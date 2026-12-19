@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <time.h>
 #include <unistd.h>
 #include <vector>
 
@@ -74,6 +75,8 @@ struct BxG3DDevice {
     int64_t statLiveBuffers = 0;
     int64_t statLivePipelines = 0;
     int64_t statLiveTargets = 0;
+    int64_t statLastEncodeNanos = 0;
+    int64_t statLastGPUNanos = 0;
 
     BxG3DDevice() {
         buffers.emplace_back();
@@ -256,6 +259,10 @@ extern "C" int64_t brixG3DDeviceStat(void* pointer, int32_t field) {
             return dev->statLivePipelines;
         case kBxG3DStatLiveTargets:
             return dev->statLiveTargets;
+        case kBxG3DStatLastEncodeNanos:
+            return dev->statLastEncodeNanos;
+        case kBxG3DStatLastGPUNanos:
+            return dev->statLastGPUNanos;
         default:
             return 0;
     }
@@ -635,6 +642,7 @@ extern "C" bool brixG3DExecute(
         return true;
     }
     @autoreleasepool {
+        const uint64_t encodeStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         const BxG3DCommand* commands = static_cast<const BxG3DCommand*>(commandsPointer);
         id<MTLCommandBuffer> commandBuffer = nil;
         id<MTLRenderCommandEncoder> encoder = nil;
@@ -836,6 +844,7 @@ extern "C" bool brixG3DExecute(
         }
         if (commandBuffer) {
             [commandBuffer commit];
+            dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
             if (waitUntilCompleted) {
                 [commandBuffer waitUntilCompleted];
                 if (commandBuffer.status == MTLCommandBufferStatusError) {
@@ -843,6 +852,8 @@ extern "C" bool brixG3DExecute(
                     dev->lastError = err ? std::string(err.localizedDescription.UTF8String) : "Metal command buffer failed";
                     return false;
                 }
+                const double gpuSeconds = commandBuffer.GPUEndTime - commandBuffer.GPUStartTime;
+                dev->statLastGPUNanos = gpuSeconds > 0.0 ? static_cast<int64_t>(gpuSeconds * 1e9) : 0;
             }
             dev->statFrames += 1;
         }
