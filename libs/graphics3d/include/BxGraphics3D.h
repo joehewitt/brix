@@ -17,6 +17,10 @@ enum BxG3DCommandKind {
     kBxG3DCmdEndPass = 8,
 };
 
+enum BxG3DUploadFlags {
+    kBxG3DUploadIfChanged = 1,
+};
+
 enum BxG3DCullMode {
     kBxG3DCullNone = 0,
     kBxG3DCullFront = 1,
@@ -65,6 +69,7 @@ extern "C" void* brixG3DDeviceCreate(void);
 extern "C" void brixG3DDeviceRelease(void* device);
 extern "C" const char* brixG3DDeviceLastError(void* device);
 extern "C" BRIX_WITHOUT_GC int64_t brixG3DDeviceStat(void* device, int32_t field);
+extern "C" BRIX_WITHOUT_GC uint64_t brixG3DPageSize(void);
 
 extern "C" uint64_t brixG3DPipelineCreate(
     void* device,

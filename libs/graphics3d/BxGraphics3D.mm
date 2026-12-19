@@ -232,6 +232,11 @@ extern "C" int64_t brixG3DDeviceStat(void* pointer, int32_t field) {
     }
 }
 
+extern "C" uint64_t brixG3DPageSize(void) {
+    const long pageSize = getpagesize();
+    return pageSize > 0 ? static_cast<uint64_t>(pageSize) : 16384ull;
+}
+
 extern "C" uint64_t brixG3DPipelineCreate(
     void* pointer,
     const char* source,
@@ -575,6 +580,10 @@ extern "C" bool brixG3DExecute(
                             [encoder endEncoding];
                         }
                         return false;
+                    }
+                    if ((cmd.flags & kBxG3DUploadIfChanged) != 0 &&
+                        std::memcmp(dst + cmd.offset0, src, static_cast<size_t>(cmd.count)) == 0) {
+                        break;
                     }
                     std::memcpy(dst + cmd.offset0, src, static_cast<size_t>(cmd.count));
                     dev->statUploadBytes += static_cast<int64_t>(cmd.count);

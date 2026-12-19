@@ -1,15 +1,31 @@
+(import ./instance)
 (import ./material)
 (import ./mesh)
 (import ./space)
 (import ./vec)
+(import /core/table)
 (import /graphics/color)
 (import /units)
 
-(type + SceneInstanceRow (is Struct)
-  (prop + model Matrix4)
-  (prop + normal-matrix Matrix4)
-  (prop + base-color Vec4)
-  (prop + material-params Vec4)
+(prop _ next-draw-id U32 (= 1))
+(prop _ next-scene-id U32 (= 1))
+
+(fn-do _ allocate-draw-id U32
+  (let id next-draw-id)
+  (+= next-draw-id 1)
+  (if (== next-draw-id 0)
+    (= next-draw-id 1)
+  )
+  (return id)
+)
+
+(fn-do _ allocate-scene-id U32
+  (let id next-scene-id)
+  (+= next-scene-id 1)
+  (if (== next-scene-id 0)
+    (= next-scene-id 1)
+  )
+  (return id)
 )
 
 (type + SceneNode
@@ -18,6 +34,9 @@
   (prop + transform Transform (= (call (. Transform identity))))
   (prop + material Material (= (call Material)))
   (prop + visible Bool (= true))
+  (prop + draw-id U32 (= (call allocate-draw-id)))
+  (prop + instances (of Table Instance) (= (call (of Table Instance) 1)))
+  (prop + data-revision U64 (= 0u64))
   (prop _ owner (? Scene) (= null))
   (prop _ row-index Index (= -1))
   (prop _ dirty-transform Bool (= true))
@@ -72,7 +91,53 @@
   )
 )
 
+(type + InstanceBatch
+  (prop + name String (= ""))
+  (prop + mesh (? Mesh) (= null))
+  (prop + instances (of Table Instance) (= (call (of Table Instance) 0)))
+  (prop + material Material (= (call Material)))
+  (prop + visible-indices (? (of Array U32)) (= null))
+  (prop + visible-count Size (= -1))
+  (prop + visible Bool (= true))
+  (prop + draw-id U32 (= (call allocate-draw-id)))
+  (prop _ owner (? Scene) (= null))
+  (depends batch-changed mesh material visible visible-indices visible-count)
+  (fn-do + This _
+    (param mesh (? Mesh) (= null))
+    (param instances (of Table Instance) (= (call (of Table Instance) 0)))
+    (param material Material (= (call Material)))
+    (param visible-indices (? (of Array U32)) (= null))
+    (param visible-count Size (= -1))
+    (param name String (= ""))
+    (param visible Bool (= true))
+  )
+  (fn-do + mark-changed _
+    (call (?. owner mark-batch-changed))
+  )
+  (fn-do + set-visible _
+    (param indices (? (of Array U32)))
+    (param count Size (= -1))
+    (= visible-indices indices)
+    (= visible-count count)
+    (call mark-changed)
+  )
+  (fn-do + close _
+    (= owner null)
+  )
+  (fn-do _ attach _
+    (param scene Scene)
+    (= owner scene)
+  )
+  (fn-do _ detach _
+    (= owner null)
+  )
+  (fn-do _ batch-changed _
+    (call (?. owner mark-batch-changed))
+  )
+)
+
 (type + Scene
+  (prop + scene-id U32 (= (call allocate-scene-id)))
   (prop + light DirectionalLight (= (call DirectionalLight)))
   (prop + background RGBA (= (call RGBA 0.09 0.11 0.14 1.0)))
   (prop + revision U64 (= 1))
@@ -81,7 +146,7 @@
   (prop + world-origin Point3 (= (call (. Point3 origin))))
   (event + changed U64)
   (prop _ nodes (list SceneNode))
-  (prop _ rows (of Array SceneInstanceRow) (= (call (of Array SceneInstanceRow) 0)))
+  (prop _ batches (list InstanceBatch))
   (prop _ dirty-flags (list Bool))
   (prop _ dirty-indices (list Index))
   (prop _ full-rebuild Bool (= true))
@@ -89,11 +154,14 @@
   (fn-expr + node-count Size :get
     (. nodes length)
   )
+  (fn-expr + batch-count Size :get
+    (. batches length)
+  )
   (fn-expr + scene-nodes (list SceneNode) :get
     nodes
   )
-  (fn-expr + instance-rows (of Array SceneInstanceRow) :get
-    rows
+  (fn-expr + instance-batches (list InstanceBatch) :get
+    batches
   )
   (fn-expr + needs-full-upload Bool :get
     full-rebuild
@@ -135,6 +203,34 @@
     (call bump-revision)
     (return true)
   )
+  (fn-do + add-batch InstanceBatch
+    (param batch InstanceBatch)
+    (+= batches batch)
+    (call (. batch attach) this)
+    (call bump-revision)
+    (return batch)
+  )
+  (fn-do + add-instances InstanceBatch
+    (param mesh Mesh)
+    (param instances (of Table Instance))
+    (param material Material (= (call Material)))
+    (param visible-indices (? (of Array U32)) (= null))
+    (param visible-count Size (= -1))
+    (param name String (= ""))
+    (return (call add-batch (call InstanceBatch mesh instances material visible-indices visible-count name true)))
+  )
+  (fn-do + remove-batch Bool
+    (param batch InstanceBatch)
+    (for (in i (..< 0 (. batches length)))
+      (if (== (as ([] batches i) Pointer) (as batch Pointer))
+        (call (. batch detach))
+        (call (. batches remove) i)
+        (call bump-revision)
+        (return true)
+      )
+    )
+    (return false)
+  )
   (fn-do + set-world-origin _
     (param next-origin Point3)
     (if (== next-origin world-origin)
@@ -156,14 +252,16 @@
     )
     (call bump-revision)
   )
+  (fn-do + mark-batch-changed _
+    (call bump-revision)
+  )
   (fn-do + sync (list Index)
     (probe-count graphics3d.scene.sync)
     (let count (. nodes length))
     (let updated (call (of List Index)))
-    (if (or full-rebuild (!= (. rows length) count))
-      (= rows (call (of Array SceneInstanceRow) count))
+    (if full-rebuild
       (for (in i (..< 0 count))
-        (call write-row i ([] nodes i))
+        (call sync-node ([] nodes i) true)
         (= ([] dirty-flags i) false)
         (+= updated i)
       )
@@ -179,7 +277,7 @@
     )
     (for (in idx dirty-indices)
       (if (and (>= idx 0) (< idx count))
-        (call write-row idx ([] nodes idx))
+        (call sync-node ([] nodes idx) false)
         (= ([] dirty-flags idx) false)
         (+= updated idx)
       )
@@ -193,17 +291,23 @@
       (call (. node close))
     )
     (call (. nodes clear))
+    (for (in batch batches)
+      (call (. batch close))
+    )
+    (call (. batches clear))
     (call (. dirty-flags clear))
     (call (. dirty-indices clear))
   )
-  (fn-do _ write-row _
-    (param index Index)
+  (fn-do _ sync-node _
     (param node SceneNode)
-    (let model (call (. (. node transform) to-matrix4-relative) world-origin))
-    (let normal-mat (. model normal-matrix))
-    (let color (. (. node material) linear-base-color))
-    (let params (. (. node material) packed-params))
-    (= ([] rows index) (call SceneInstanceRow model normal-mat color params))
+    (param force-transform Bool)
+    (if (or force-transform (. node dirty-transform))
+      (let rel-pos (call (. (. (. node transform) position) relative-to) world-origin))
+      (let rot (. (. (. node transform) rotation) to-quat))
+      (let scl (as (. (. (. node transform) scale) x) F32))
+      (= ([] (. node instances) 0) (call Instance rel-pos rot scl (call (. Vec3 one))))
+      (+= (. node data-revision) 1u64)
+    )
     (call (. node clear-dirty))
     (+= row-rewrites 1)
     (probe-count graphics3d.scene.row-rewrites)

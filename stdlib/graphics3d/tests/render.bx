@@ -64,8 +64,8 @@
 
   (let ok1 (call (. renderer render) scene cam target 160 120))
   (call (. t expect) "first render succeeds" true ok1)
-  (call (. t expect) "first render uploads both rows" 2 (. renderer last-row-uploads))
   (call (. t expect) "first render issues 2 draw calls" 2 (. renderer last-draw-calls))
+  (call (. t expect) "first render draws 2 instances" 2 (. renderer last-instance-count))
   (call (. t check) "large Arena mesh uses zero-copy Metal buffers" (> (. renderer no-copy-buffers) 0))
   (if canvas
     (call (. canvas surface-changed))
@@ -78,7 +78,7 @@
   (= (. n-front material) (call Material (call RGBA 0.15 0.9 0.2 1.0) 0.3 0.0))
   (let ok2 (call (. renderer render) scene cam target 160 120))
   (call (. t expect) "second render succeeds" true ok2)
-  (call (. t expect) "editing one node uploads only 1 row" 1 (. renderer last-row-uploads))
+  (call (. t expect) "editing one material uploads only frame plus 32-byte draw uniforms" (+ (. renderer frame-uniform-bytes) 32) (. renderer last-upload-bytes))
   (if canvas
     (call (. canvas surface-changed))
     (let center-green (call (. canvas pixel-color) (call Point 80 60)))
@@ -88,7 +88,7 @@
   (let orbited (call (. cam orbited) (call Point3 0meters 0meters 0meters) 15° 0°))
   (let ok3 (call (. renderer render) scene orbited target 160 120))
   (call (. t expect) "camera-only render succeeds" true ok3)
-  (call (. t expect) "camera-only render uploads 0 instance rows" 0 (. renderer last-row-uploads))
+  (call (. t expect) "camera-only render uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
 
   (let rebuilt (call (. front-box with-flat-normals)))
   (finally
@@ -127,7 +127,7 @@
   (call (. view paint-self) out)
   (call (. t expect) "initial paint renders once" 1u (. view render-count))
   (call (. t expect) "initial paint rewrites 2 rows" 2 (. view last-row-rewrites))
-  (call (. t expect) "initial paint uploads 2 rows" 2 (. view last-row-uploads))
+  (call (. t check) "initial paint uploads frame and scene buffers" (> (. view last-upload-bytes) 128))
 
   (call (. view paint-self) out)
   (call (. view paint-self) out)
@@ -137,13 +137,13 @@
   (call (. view paint-self) out)
   (call (. t expect) "material edit triggers 1 render" 2u (. view render-count))
   (call (. t expect) "material edit rewrites only 1 row" 1 (. view last-row-rewrites))
-  (call (. t expect) "material edit uploads only 1 row" 1 (. view last-row-uploads))
+  (call (. t expect) "material edit uploads frame plus 32-byte draw uniforms" 160 (. view last-upload-bytes))
 
   (call (. view orbit-by) 20° 5°)
   (call (. view paint-self) out)
   (call (. t expect) "orbit triggers 1 render" 3u (. view render-count))
   (call (. t expect) "orbit rewrites 0 scene rows" 0 (. view last-row-rewrites))
-  (call (. t expect) "orbit uploads 0 scene rows" 0 (. view last-row-uploads))
+  (call (. t expect) "orbit uploads only 128-byte frame uniforms" 128 (. view last-upload-bytes))
 
   (call (. view paint-self) out)
   (call (. t expect) "idle paint after orbit does not re-render" 3u (. view render-count))

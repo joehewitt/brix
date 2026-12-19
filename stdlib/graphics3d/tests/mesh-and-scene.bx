@@ -177,7 +177,6 @@
 
 (fn-do + scene-reactivity-tests TestCase
   (param t TestCase)
-  (call (. t expect) "SceneInstanceRow size is 160 bytes" 160 (. SceneInstanceRow size))
   (let mesh-a (call box-mesh 1meters 1meters 1meters))
   (let mesh-b (call sphere-mesh 0.5meters 16 8))
   (finally
@@ -207,10 +206,10 @@
   (call (. t expect) "transform edit rewrites only 1 row" 1 (. after-tr length))
   (call (. t expect) "transform edit marks only node 1" 1 ([] after-tr 0))
   (call (. t expect) "total row-rewrites is 4" 4u (. scene row-rewrites))
-  (let row1 ([] (. scene instance-rows) 1))
-  (call (. t check) "row 1 translation updated" (. (call (. (. (. row1 model) c3) equal) (call F32x4 0.0 1.5 0.5 1.0)) all))
-  (let row0 ([] (. scene instance-rows) 0))
-  (call (. t check) "row 0 translation untouched" (. (call (. (. (. row0 model) c3) equal) (call F32x4 -2.0 0.0 0.0 1.0)) all))
+  (let pos1 (. ([] (. n1 instances) 0) position))
+  (call (. t check) "node 1 instance translation updated" (call (. pos1 nearly-equals) (call Vec3 0.0f32 1.5f32 0.5f32) 1e-4f32))
+  (let pos0 (. ([] (. n0 instances) 0) position))
+  (call (. t check) "node 0 instance translation untouched" (call (. pos0 nearly-equals) (call Vec3 -2.0f32 0.0f32 0.0f32) 1e-4f32))
 
   (= (. n2 material) (call Material (call RGBA 1.0 1.0 1.0 1.0) 0.12 0.95))
   (= (. n2 transform) (call (. Transform translated) (call Point3 3meters 0meters 0meters)))
@@ -218,15 +217,16 @@
   (call (. t expect) "multiple edits to same node deduplicate to 1 row rewrite" 1 (. after-multi length))
   (call (. t expect) "deduplicated edit targets node 2" 2 ([] after-multi 0))
   (call (. t expect) "total row-rewrites is 5" 5u (. scene row-rewrites))
-  (let row2 ([] (. scene instance-rows) 2))
-  (call (. t check) "row 2 roughness updated" (<= (call abs (- (. (. row2 material-params) x) 0.12)) 1e-5))
-  (call (. t check) "row 2 metalness updated" (<= (call abs (- (. (. row2 material-params) y) 0.95)) 1e-5))
+  (let pos2 (. ([] (. n2 instances) 0) position))
+  (call (. t check) "node 2 translation updated" (call (. pos2 nearly-equals) (call Vec3 3.0f32 0.0f32 0.0f32) 1e-4f32))
+  (call (. t check) "node 2 roughness updated" (<= (call abs (- (. (. n2 material) roughness) 0.12)) 1e-5))
+  (call (. t check) "node 2 metalness updated" (<= (call abs (- (. (. n2 material) metalness) 0.95)) 1e-5))
 
   (call (. scene set-world-origin) (call Point3 10meters 0meters 0meters))
   (let after-origin (call (. scene sync)))
   (call (. t expect) "world-origin shift rebuilds all 3 rows" 3 (. after-origin length))
-  (let shifted-row0 ([] (. scene instance-rows) 0))
-  (call (. t check) "row 0 re-centered relative to world-origin" (<= (call abs (- (. (. (. shifted-row0 model) c3) x) -12.0)) 1e-4))
+  (let shifted-pos0 (. ([] (. n0 instances) 0) position))
+  (call (. t check) "node 0 re-centered relative to world-origin" (<= (call abs (- (. shifted-pos0 x) -12.0f32)) 1e-4f32))
 
   (call (. t check) "remove node returns true" (call (. scene remove) n1))
   (call (. t expect) "node count drops to 2" 2 (. scene node-count))
