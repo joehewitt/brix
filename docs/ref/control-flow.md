@@ -512,6 +512,88 @@ yet: `Not supported by emission: this statement`.
   `until` on any header ends the whole loop.
 - **`each` and `it`** name the first header's item when the headers name no items.
 
+### `for-all`
+
+`(for-all (in item source) body)`{.brix} runs its body once for each item, as `for` does, with one
+promise: no pass depends on another. In rows, it is written `for-all item in source`{.rows}. Every
+rule below is checked as the program compiles, and every violation is a compile error naming the
+offending construct; there is never a silent fallback.
+
+```brix
+(import /core/intrinsics)
+(import /core/table)
+
+(type + Point (is Struct)
+  (prop + x F64)
+  (prop + y F64)
+  (prop + dist F64)
+)
+
+(fn-expr + hypot F64 @inline
+  (param x F64)
+  (param y F64)
+  (call sqrt (call fma x x (* y y)))
+)
+
+(main
+  (let points (call (of Table Point) 4))
+  (for-all (in i (..< 0 (. points length)))
+    (and-for (in p points)
+      (= (. p x) (as (+ i 1) F64))
+      (= (. p y) (as (* (+ i 1) 2) F64))
+      (= (. p dist) (call hypot (. p x) (. p y)))
+    )
+  )
+  (let total 0.0)
+  (let furthest 0.0)
+  (for-all (in d (. points dist))
+    (+= total d)
+    (= furthest (call max furthest d))
+  )
+  (print (call round total))
+  (print (call round furthest))
+)
+```
+
+```output
+22
+9
+```
+
+- **Sources.** `for-all` reads tables (`Table`, `ImmutableTable`), spans (`TableSpan`,
+  `ImmutableTableSpan`, `IndexSpan`), table columns (`TableField`, `ImmutableTableField`), arrays
+  (`Array`, `ImmutableArray`, `ConstArray`, and struct array views `rows` and `fields`), integer
+  ranges (`..<`, `..`, and integer `Range` values), and several of these zipped with `and-for`. It
+  does not accept lists, maps, text, float ranges, `TableSelection`, `on`, `or-for`, loop clauses
+  (`when`, `while`, `until`, `keyed-by`), or failable or grammar patterns.
+- **Allowed in a pass.** A pass may read its own item and anything that does not change during the
+  loop, read other rows or elements by index, write its own row's fields (or its own index in a
+  range loop), declare and update locals, branch on numbers and `Bool` (`if`, `if-expr`, numeric
+  decision tables), run inner `for` loops over integer ranges whose bounds are constants or
+  loop-invariant expressions, and call pure compiler intrinsics (such as those in
+  `/core/intrinsics`) and `@inline` functions that themselves obey these rules, checked
+  transitively. Unit-typed numbers work unchanged.
+- **Forbidden in a pass.** A pass may not allocate, call a function or conversion that is not
+  `@inline`, make a virtual, C, recursive or fallible (`?!`) call, write another row or element,
+  write a global or class property, `break`, `return` directly from the loop, raise (`throw`,
+  `catch`, `!!`), suspend (`yield`, channels, tasks, lazy globals), `print`, or perform I/O
+  (effect doors).
+- **Reductions.** Outer locals may change only through reductions: `+=`, `*=`,
+  `(= acc (+ acc x))`{.brix}, `(= acc (* acc x))`{.brix}, `(= acc (call min acc x))`{.brix},
+  `(= acc (call max acc x))`{.brix} (using `/core/intrinsics` `min` and `max`),
+  `(= acc (/and/ acc x))`{.brix}, and `(= acc (/or/ acc x))`{.brix}. A reduced variable cannot be
+  read elsewhere in the loop or combined with different operations in the same loop.
+- **Float reduction order.** A float reduction (`F32`, `F64`, or a unit-typed float) is unordered
+  with a fixed eight-way combination so scalar and lane execution produce bit-identical results.
+  An empty loop leaves `acc` unchanged. Otherwise, eight running results `r[0]` through `r[7]` are
+  seeded with `r[0] = acc` and `r[1..7]` set to the identity (`0.0` for `+`, `1.0` for `*`), or
+  all eight seeded with `acc` for `min` and `max`. Pass `i` (counting from 0) updates
+  `r[i mod 8]`. At the end of the loop, the eight results combine in the fixed adjacent-pairs tree
+  `((r[0] ⊕ r[1]) ⊕ (r[2] ⊕ r[3])) ⊕ ((r[4] ⊕ r[5]) ⊕ (r[6] ⊕ r[7]))`. Float `min` and `max`
+  follow IEEE 754-2019 semantics, propagating `NaN` and ordering `-0.0` before `+0.0`.
+- **Scheduler polling.** `for-all` polls the scheduler per chunk of rows rather than on every
+  pass.
+
 ### `while`
 
 `(while condition body)`{.brix} runs its body for as long as the condition holds, testing it before

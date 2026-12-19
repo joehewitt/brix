@@ -13,7 +13,7 @@
 (import /lang/ast/program)
 
 (fn-expr + restricting-effects EffectMask
-  (/or/ (. CompilationEffect gc-free) (. CompilationEffect no-heap) (. CompilationEffect no-safepoint) (. CompilationEffect no-suspend))
+  (/or/ (. CompilationEffect gc-free) (. CompilationEffect no-heap) (. CompilationEffect no-safepoint) (. CompilationEffect no-suspend) (. CompilationEffect for-all-pass))
 )
 
 (type + Restrictions
@@ -451,10 +451,19 @@
     (if (and (call is-region root) (!= (. row enclosing) no-instance))
       (return (str (call (. paths name-of) (. row enclosing)) " (do " (call without-text written names outside) ")"))
     )
+    (let block (call written-block root at))
+    (if (!= block 0)
+      (match? ([] (. ([] (. program modules) (. row module)) tree nodes) block)
+        (case (call .node-for-block node)
+          (if (. node is-all)
+            (return (str (call (. paths name-of) root) " (for-all)"))
+          )
+        )
+      )
+    )
     (if (!= written 0)
       (return (str (call (. paths name-of) root) " (" (call without-text written names outside) ")"))
     )
-    (let block (call written-block root at))
     (return-if (call (. paths name-of) root) (if (== block 0)))
     (blank)
     (match? ([] (. ([] (. program modules) (. row module)) tree nodes) block)
@@ -505,6 +514,11 @@
         (case (call .node-do-block block)
           (let effects (/and/ (call block-written block (. row module)) (call shown-effects)))
           (if (and (!= effects 0) (<= (call (. tree subtree-start) id) at) (<= at id) (or (== narrowest 0) (< id narrowest)))
+            (= narrowest id)
+          )
+        )
+        (case (call .node-for-block block)
+          (if (and (. block is-all) (<= (call (. tree subtree-start) id) at) (<= at id) (or (== narrowest 0) (< id narrowest)))
             (= narrowest id)
           )
         )
@@ -565,6 +579,9 @@
       true
     )
     (case .node-do-task-block
+      true
+    )
+    (case .node-for-block
       true
     )
     (default

@@ -1,0 +1,1474 @@
+# For-all
+
+Compile-time rules enforced on `for-all` loops and their transitive `@inline` helpers.
+
+## Unsupported sources
+
+### iterating a List
+
+```brix compile-error
+(main
+  (let xs (list 1 2 3))
+  (let total 0)
+  (for-all (in x xs)
+    (+= total x)
+  )
+)
+```
+
+```output
+Exception: for-all cannot iterate over List'I64'GCBacking; use a table, span, table column, array, or integer range: main (for-all) → xs
+<no file:5>
+      (for-all (in x xs)
+                     ^^
+```
+
+### iterating a Map
+
+```brix compile-error
+(main
+  (let m (call (of Map String I64)))
+  (let total 0)
+  (for-all (in (tuple k v) m)
+    (+= total v)
+  )
+)
+```
+
+```output
+Exception: for-all cannot iterate over Map'String'I64'GCBacking; use a table, span, table column, array, or integer range: main (for-all) → m
+<no file:5>
+      (for-all (in (tuple k v) m)
+                               ^
+```
+
+### iterating a String
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in c "abc")
+    (+= total 1)
+  )
+)
+```
+
+```output
+Exception: for-all cannot iterate over String; use a table, span, table column, array, or integer range: main (for-all) → "abc"
+<no file:4>
+      (for-all (in c "abc")
+                     ^^^^^
+```
+
+### iterating a float range
+
+```brix compile-error
+(main
+  (let total 0.0)
+  (for-all (in x (..< 0.0 5.0))
+    (+= total x)
+  )
+)
+```
+
+```output
+Exception: for-all range source must use an integer type, not F64: main (for-all) → (..< 0.0 5.0)
+<no file:4>
+      (for-all (in x (..< 0.0 5.0))
+                     ^^^^^^^^^^^^^
+```
+
+### iterating a TableSelection
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 2))
+  (let ids (call (of Array U32) (list 0u32 1u32)))
+  (let sel ([] t ids))
+  (let total 0.0)
+  (for-all (in r sel)
+    (+= total (. r x))
+  )
+)
+```
+
+```output
+Exception: for-all cannot iterate over TableSelection'Row'U32; use a table, span, table column, array, or integer range: main (for-all) → sel
+<no file:13>
+      (for-all (in r sel)
+                     ^^^
+```
+
+## Allocations
+
+### allocating a class instance
+
+```brix compile-error
+(type + Box
+  (prop + v I64 (= 0))
+)
+
+(main
+  (for-all (in i (..< 0 4))
+    (let b (call Box))
+  )
+)
+```
+
+```output
+Exception: cannot allocate inside for-all: main (for-all) → (call Box)
+<no file:8>
+        (let b (call Box))
+               ^^^^^^^^^^
+```
+
+### allocating a list literal
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (let xs (list i 1))
+  )
+)
+```
+
+```output
+Exception: cannot allocate inside for-all: main (for-all) → (list i 1)
+<no file:4>
+        (let xs (list i 1))
+                ^^^^^^^^^^
+```
+
+### allocating with string interpolation
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (let s (str "n=" i))
+  )
+)
+```
+
+```output
+Exception: cannot allocate inside for-all: main (for-all) → (str "n=" i)
+<no file:4>
+        (let s (str "n=" i))
+               ^^^^^^^^^^^^
+```
+
+### allocating transitively inside an inline helper
+
+```brix compile-error
+(type + Box
+  (prop + v I64 (= 0))
+)
+
+(fn-do + make-box I64 @inline
+  (param x I64)
+  (let b (call Box))
+  (return (+ (. b v) x))
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call make-box i))
+  )
+)
+```
+
+```output
+Exception: cannot allocate inside for-all: main (for-all) → make-box → (call Box)
+<no file:8>
+      (let b (call Box))
+             ^^^^^^^^^^
+```
+
+## Calls
+
+### calling a non-inline function
+
+```brix compile-error
+(fn-expr + work I64
+  (param x I64)
+  (+ x 1)
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call work i))
+  )
+)
+```
+
+```output
+Exception: cannot call non-@inline function 'work' inside for-all: main (for-all) → (call work i)
+<no file:10>
+        (+= total (call work i))
+                  ^^^^^^^^^^^^^
+```
+
+### calling a non-inline function through an inline helper
+
+```brix compile-error
+(fn-expr + leaf I64
+  (param x I64)
+  (+ x 1)
+)
+
+(fn-expr + wrap I64 @inline
+  (param x I64)
+  (call leaf x)
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call wrap i))
+  )
+)
+```
+
+```output
+Exception: cannot call non-@inline function 'leaf' inside for-all: main (for-all) → wrap → (call leaf x)
+<no file:9>
+      (call leaf x)
+      ^^^^^^^^^^^^^
+```
+
+### calling a non-inline conversion
+
+```brix compile-error
+(type + Meters (is Tuple)
+  (prop + v F64)
+  (fn-to-expr + F64
+    v
+  )
+)
+
+(main
+  (let total 0.0)
+  (for-all (in i (..< 0 4))
+    (let m (call Meters (as i F64)))
+    (+= total (as m F64))
+  )
+)
+```
+
+```output
+Exception: cannot call non-@inline conversion inside for-all: main (for-all) → (as m F64)
+<no file:13>
+        (+= total (as m F64))
+                  ^^^^^^^^^^
+```
+
+### calling a C function
+
+```brix compile-error
+(import /JaCore/tests.h)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call C:ctest4a))
+  )
+)
+```
+
+```output
+Exception: cannot call C function 'C:ctest4a' inside for-all: main (for-all) → (call C:ctest4a)
+<no file:7>
+        (+= total (call C:ctest4a))
+                  ^^^^^^^^^^^^^^^^
+```
+
+### calling a virtual interface method
+
+```brix compile-error
+(type + Calc (is Interface)
+  (fn-expr + step I64
+    (param x I64)
+  )
+)
+
+(type + AddOne
+  (implements Calc)
+  (fn-expr + step I64 @inline
+    (param x I64)
+    (+ x 1)
+  )
+)
+
+(fn-do + run I64
+  (param calc Calc)
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call (. calc step) i))
+  )
+  (return total)
+)
+
+(main
+  (print (call run (call AddOne)))
+)
+```
+
+```output
+Exception: cannot make a virtual call to 'step' inside for-all: run (for-all) → (call (. calc step) i)
+<no file:20>
+        (+= total (call (. calc step) i))
+                  ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### calling a function value
+
+```brix compile-error
+(fn-do + run I64
+  (param f (fn-type I64 (param x I64)))
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call f i))
+  )
+  (return total)
+)
+
+(main
+  (print (call run (=> (x) (+ x 1))))
+)
+```
+
+```output
+Exception: cannot call a function value inside for-all: run (for-all) → (call f i)
+<no file:6>
+        (+= total (call f i))
+                  ^^^^^^^^^^
+```
+
+### creating a closure
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (let f (=> ((: x I64)) (+ x i)))
+  )
+)
+```
+
+```output
+Exception: cannot create a closure inside for-all: main (for-all) → (=> ((: x I64)) (+ x i))
+<no file:4>
+        (let f (=> ((: x I64)) (+ x i)))
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### calling a recursive inline function
+
+```brix compile-error
+(fn-do + rec I64 @inline
+  (param n I64)
+  (if (<= n 0)
+    (return 0)
+  )
+  (return (+ n (call rec (- n 1))))
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call rec i))
+  )
+)
+```
+
+```output
+Exception: cannot call recursive function 'rec' inside for-all: main (for-all) → rec → (call rec (- n 1))
+<no file:7>
+      (return (+ n (call rec (- n 1))))
+                   ^^^^^^^^^^^^^^^^^^
+```
+
+### calling a fallible inline function
+
+```brix compile-error
+(fn-do + risky I64 (?! IOError) @inline
+  (param n I64)
+  (return n)
+)
+
+(fn-do + run I64 (?! IOError)
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call risky i))
+  )
+  (return total)
+)
+
+(main
+  (print (call run))
+)
+```
+
+```output
+Exception: cannot call fallible function 'risky' inside for-all: run (for-all) → (call risky i)
+<no file:10>
+        (+= total (call risky i))
+                  ^^^^^^^^^^^^^^
+```
+
+## Writes and aliasing
+
+### writing another table row by index
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in i (..< 0 3))
+    (= (. ([] t (+ i 1)) x) 1.0)
+  )
+)
+```
+
+```output
+Exception: cannot write another row inside for-all: main (for-all) → (= (. ([] t (+ i 1)) x) 1.0)
+<no file:11>
+        (= (. ([] t (+ i 1)) x) 1.0)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### writing another array element
+
+```brix compile-error
+(main
+  (let a (call (of Array F64) 4))
+  (for-all (in i (..< 0 3))
+    (= ([] a (+ i 1)) 1.0)
+  )
+)
+```
+
+```output
+Exception: cannot write another row or element inside for-all: main (for-all) → (= ([] a (+ i 1)) 1.0)
+<no file:5>
+        (= ([] a (+ i 1)) 1.0)
+        ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### writing an unowned TableRow local
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (let first ([] t 0))
+  (for-all (in r t)
+    (= (. first x) (. r x))
+  )
+)
+```
+
+```output
+Exception: cannot write another row inside for-all: main (for-all) → (= (. first x) (. r x))
+<no file:12>
+        (= (. first x) (. r x))
+        ^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### writing an unowned ArrayRow local
+
+```brix compile-error
+(type + Pt (is Tuple)
+  (prop + x F64)
+  (prop + y F64)
+)
+
+(main
+  (let a (call (of Array Pt) 4))
+  (let rows (. a rows))
+  (for-all (in r rows)
+    (let other ([] rows 0))
+    (= (. other x) (. r x))
+  )
+)
+```
+
+```output
+Exception: cannot write another row inside for-all: main (for-all) → (= (. other x) (. r x))
+<no file:12>
+        (= (. other x) (. r x))
+        ^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### passing another row to an inline helper that writes it
+
+```brix compile-error
+(import /core/table)
+
+(type + Row (is Struct)
+  (prop + x F64)
+)
+
+(fn-do + set-x _ @inline
+  (param row (of TableRow Row))
+  (param v F64)
+  (= (. row x) v)
+)
+
+(main
+  (let t (call (of Table Row) 4))
+  (for-all (in i (..< 0 3))
+    (call set-x ([] t (+ i 1)) 1.0)
+  )
+)
+```
+
+```output
+Exception: cannot write another row inside for-all: main (for-all) → ([] t (+ i 1))
+<no file:17>
+        (call set-x ([] t (+ i 1)) 1.0)
+                    ^^^^^^^^^^^^^^
+```
+
+### passing a non-own index to an inline helper that writes an array
+
+```brix compile-error
+(fn-do + set-at _ @inline
+  (param a (of Array F64))
+  (param idx Size)
+  (param v F64)
+  (= ([] a idx) v)
+)
+
+(main
+  (let a (call (of Array F64) 4))
+  (for-all (in i (..< 0 3))
+    (call set-at a (+ i 1) 1.0)
+  )
+)
+```
+
+```output
+Exception: cannot write another row or element inside for-all: main (for-all) → (+ i 1)
+<no file:12>
+        (call set-at a (+ i 1) 1.0)
+                       ^^^^^^^
+```
+
+### writing a global variable
+
+```brix compile-error
+(prop + counter I64 (= 0))
+
+(main
+  (for-all (in i (..< 0 4))
+    (= counter i)
+  )
+)
+```
+
+```output
+Exception: cannot write global 'counter' inside for-all: main (for-all) → (= counter i)
+<no file:6>
+        (= counter i)
+        ^^^^^^^^^^^^^
+```
+
+### writing a global variable through an inline helper
+
+```brix compile-error
+(prop + counter I64 (= 0))
+
+(fn-do + bump _ @inline
+  (param v I64)
+  (= counter v)
+)
+
+(main
+  (for-all (in i (..< 0 4))
+    (call bump i)
+  )
+)
+```
+
+```output
+Exception: cannot write global 'counter' inside for-all: main (for-all) → bump → (= counter v)
+<no file:6>
+      (= counter v)
+      ^^^^^^^^^^^^^
+```
+
+### writing a class property
+
+```brix compile-error
+(type + Box
+  (prop + v I64 (= 0))
+)
+
+(main
+  (let box (call Box))
+  (for-all (in i (..< 0 4))
+    (= (. box v) i)
+  )
+)
+```
+
+```output
+Exception: cannot write property 'v' inside for-all: main (for-all) → (= (. box v) i)
+<no file:9>
+        (= (. box v) i)
+        ^^^^^^^^^^^^^^^
+```
+
+### writing a class property through an inline helper
+
+```brix compile-error
+(type + Box
+  (prop + v I64 (= 0))
+  (fn-do + set-v _ @inline
+    (param x I64)
+    (= v x)
+  )
+)
+
+(main
+  (let box (call Box))
+  (for-all (in i (..< 0 4))
+    (call (. box set-v) i)
+  )
+)
+```
+
+```output
+Exception: cannot write property 'v' inside for-all: main (for-all) → Box.set-v → (= v x)
+<no file:6>
+        (= v x)
+        ^^^^^^^
+```
+
+### writing a range of array elements
+
+```brix compile-error
+(main
+  (let a (call (of Array F64) 4))
+  (let b (call (of Array F64) 2))
+  (for-all (in i (..< 0 2))
+    (= ([] a (..< 0 2)) b)
+  )
+)
+```
+
+```output
+Exception: cannot write a range of elements inside for-all: main (for-all) → (= ([] a (..< 0 2)) b)
+<no file:6>
+        (= ([] a (..< 0 2)) b)
+        ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### writing through a raw pointer
+
+```brix compile-error
+(fn-do + write-ptr _
+  (param p (of CPointer F64))
+  (for-all (in i (..< 0 4))
+    (= ([] p i) 1.0)
+  )
+)
+
+(main
+  (let a (call (of Array F64) 4))
+  (call write-ptr (. a data))
+)
+```
+
+```output
+Exception: cannot write through a pointer inside for-all: write-ptr (for-all) → (= ([] p i) 1.0)
+<no file:5>
+        (= ([] p i) 1.0)
+        ^^^^^^^^^^^^^^^^
+```
+
+### assigning to a for-all loop variable
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (= i (+ i 1))
+  )
+)
+```
+
+```output
+Exception: cannot assign to for-all loop variable 'i': main (for-all) → (= i (+ i 1))
+<no file:4>
+        (= i (+ i 1))
+        ^^^^^^^^^^^^^
+```
+
+## Outer locals and reductions
+
+### assigning an outer local without a reduction
+
+```brix compile-error
+(main
+  (let out 0)
+  (for-all (in i (..< 0 4))
+    (= out i)
+  )
+)
+```
+
+```output
+Exception: cannot assign outer variable 'out' inside for-all; outer locals may change only through reductions (+=, *=, min, max, /and/, /or/): main (for-all) → (= out i)
+<no file:5>
+        (= out i)
+        ^^^^^^^^^
+```
+
+### modifying an outer local with a non-reduction compound operator
+
+```brix compile-error
+(main
+  (let out 10)
+  (for-all (in i (..< 0 4))
+    (-= out i)
+  )
+)
+```
+
+```output
+Exception: cannot assign outer variable 'out' inside for-all; outer locals may change only through reductions (+=, *=, min, max, /and/, /or/): main (for-all) → (-= out i)
+<no file:5>
+        (-= out i)
+        ^^^^^^^^^^
+```
+
+### modifying an outer local with subtraction
+
+```brix compile-error
+(main
+  (let out 10)
+  (for-all (in i (..< 0 4))
+    (= out (- out i))
+  )
+)
+```
+
+```output
+Exception: cannot assign outer variable 'out' inside for-all; outer locals may change only through reductions (+=, *=, min, max, /and/, /or/): main (for-all) → (= out (- out i))
+<no file:5>
+        (= out (- out i))
+        ^^^^^^^^^^^^^^^^^
+```
+
+### reading a reduction variable inside for-all
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (let snapshot total)
+    (+= total (+ i snapshot))
+  )
+)
+```
+
+```output
+Exception: cannot read reduction variable 'total' inside for-all: main (for-all) → total
+<no file:5>
+        (let snapshot total)
+                      ^^^^^
+```
+
+### using different reduction operations on the same outer local
+
+```brix compile-error
+(main
+  (let acc 1)
+  (for-all (in i (..< 1 5))
+    (+= acc i)
+    (*= acc i)
+  )
+)
+```
+
+```output
+Exception: reduction variable 'acc' cannot use different operations in one for-all: main (for-all) → (*= acc i)
+<no file:6>
+        (*= acc i)
+        ^^^^^^^^^^
+```
+
+### using a local non-intrinsic min helper as a reduction
+
+```brix compile-error
+(fn-expr + min F64 @inline
+  (param a F64)
+  (param b F64)
+  (if-expr (< a b) a b)
+)
+
+(main
+  (let best 10.0)
+  (for-all (in i (..< 0 4))
+    (= best (call min best (as i F64)))
+  )
+)
+```
+
+```output
+Exception: cannot assign outer variable 'best' inside for-all; outer locals may change only through reductions (+=, *=, min, max, /and/, /or/): main (for-all) → (= best (call min best (as i F64)))
+<no file:11>
+        (= best (call min best (as i F64)))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+## Control flow
+
+### breaking directly out of for-all
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (if (== i 2)
+      (break)
+    )
+    (+= total i)
+  )
+)
+```
+
+```output
+Exception: cannot `break` inside for-all: main (for-all) → (break)
+<no file:6>
+          (break)
+          ^^^^^^^
+```
+
+### breaking out of an inner loop inside for-all
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (for (in j (..< 0 4))
+      (if (== j 2)
+        (break)
+      )
+      (+= total (+ i j))
+    )
+  )
+)
+```
+
+```output
+Exception: cannot `break` inside for-all: main (for-all) → (break)
+<no file:7>
+            (break)
+            ^^^^^^^
+```
+
+### returning directly from for-all
+
+```brix compile-error
+(fn-do + run I64
+  (for-all (in i (..< 0 4))
+    (return i)
+  )
+  (return 0)
+)
+
+(main
+  (print (call run))
+)
+```
+
+```output
+Exception: cannot `return` inside for-all: run (for-all) → (return i)
+<no file:4>
+        (return i)
+        ^^^^^^^^^^
+```
+
+### returning conditionally with return-if from for-all
+
+```brix compile-error
+(fn-do + run I64
+  (for-all (in i (..< 0 4))
+    (return-if i (if (== i 2)))
+  )
+  (return 0)
+)
+
+(main
+  (print (call run))
+)
+```
+
+```output
+Exception: cannot `return-if` inside for-all: run (for-all) → (return-if i (if (== i 2)))
+<no file:4>
+        (return-if i (if (== i 2)))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### using while inside for-all
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (let j 0)
+    (while (< j 3)
+      (+= total i)
+      (+= j 1)
+    )
+  )
+)
+```
+
+```output
+Exception: cannot use `while` inside for-all; inner loops must be `for` over a loop-invariant integer range: main (for-all)
+<no file:6>
+        (while (< j 3)
+        ^^^^^^^^^^^^^
+```
+
+### nesting for-all inside for-all
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (for-all (in j (..< 0 4))
+      (+= total (+ i j))
+    )
+  )
+)
+```
+
+```output
+Exception: cannot nest `for-all` inside another `for-all`: main (for-all) → (for-all (in j (..< 0 4)) …)
+<no file:5>
+        (for-all (in j (..< 0 4))
+        ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### inner for over a non-range source
+
+```brix compile-error
+(main
+  (let xs (call (of Array I64) 3))
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (for (in x xs)
+      (+= total (+ i x))
+    )
+  )
+)
+```
+
+```output
+Exception: inner loop inside for-all must be `for` over a loop-invariant integer range: main (for-all) → (for (in x xs) …)
+<no file:6>
+        (for (in x xs)
+        ^^^^^^^^^^^^^
+```
+
+### inner for with item-dependent bound
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (for (in j (..< 0 i))
+      (+= total j)
+    )
+  )
+)
+```
+
+```output
+Exception: inner loop bound inside for-all must be loop-invariant: main (for-all) → (..< 0 i)
+<no file:5>
+        (for (in j (..< 0 i))
+                   ^^^^^^^^^
+```
+
+### inner for with bound depending on a mutated local
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (let n 2)
+    (if (> i 1)
+      (= n 4)
+    )
+    (for (in j (..< 0 n))
+      (+= total j)
+    )
+  )
+)
+```
+
+```output
+Exception: inner loop bound inside for-all must be loop-invariant: main (for-all) → (..< 0 n)
+<no file:9>
+        (for (in j (..< 0 n))
+                   ^^^^^^^^^
+```
+
+### inner for with non-invariant bound via an inline helper
+
+```brix compile-error
+(fn-do + sum-to I64 @inline
+  (param n I64)
+  (let s 0)
+  (for (in j (..< 0 n))
+    (+= s j)
+  )
+  (return s)
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call sum-to i))
+  )
+)
+```
+
+```output
+Exception: inner loop bound inside for-all must be loop-invariant: main (for-all) → i
+<no file:14>
+        (+= total (call sum-to i))
+                               ^
+```
+
+## Raising, suspending, and I/O
+
+### throwing directly inside for-all
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (throw (call Panic "boom"))
+  )
+)
+```
+
+```output
+Exception: cannot raise (`throw`) inside for-all: main (for-all) → (throw (call Panic "boom"))
+<no file:4>
+        (throw (call Panic "boom"))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### throwing inside an inline helper
+
+```brix compile-error
+(fn-do + fail _ @inline
+  (throw (call Panic "boom"))
+)
+
+(main
+  (for-all (in i (..< 0 4))
+    (call fail)
+  )
+)
+```
+
+```output
+Exception: cannot raise (`throw`) inside for-all: main (for-all) → fail → (throw (call Panic "boom"))
+<no file:3>
+      (throw (call Panic "boom"))
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### catching errors inside for-all
+
+```brix compile-error
+(fn-do + risky I64 (?! IOError) @inline
+  (param n I64)
+  (return n)
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (let res (catch (call risky i)))
+    (+= total i)
+  )
+)
+```
+
+```output
+Exception: cannot catch errors inside for-all: main (for-all) → (catch (call risky i))
+<no file:10>
+        (let res (catch (call risky i)))
+                 ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### unwrapping an optional with !! inside for-all
+
+```brix compile-error
+(fn-do + run I64
+  (param maybe (? I64))
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (!! maybe))
+  )
+  (return total)
+)
+
+(main
+  (print (call run 1))
+)
+```
+
+```output
+Exception: cannot force-unwrap (`!!`) inside for-all: run (for-all) → (!! maybe)
+<no file:6>
+        (+= total (!! maybe))
+                  ^^^^^^^^^^
+```
+
+### yielding inside for-all
+
+```brix compile-error
+(fn-do + gen (of Stream I64)
+  (for-all (in i (..< 0 4))
+    (yield i)
+  )
+)
+
+(main
+  (for (in x (call gen))
+    (print x)
+  )
+)
+```
+
+```output
+Exception: cannot suspend inside for-all: gen (for-all) → (yield i)
+<no file:4>
+        (yield i)
+        ^^^^^^^^^
+```
+
+### reading a channel inside for-all
+
+```brix compile-error
+(main
+  (let ch (call (of SyncChannel I64)))
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (<- ch))
+  )
+)
+```
+
+```output
+Exception: cannot suspend inside for-all: main (for-all) → (<- ch)
+<no file:6>
+        (+= total (<- ch))
+                  ^^^^^^^
+```
+
+### spawning a task inside for-all
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (do-new
+      (let x i)
+    )
+  )
+)
+```
+
+```output
+Exception: cannot spawn a task (`do-new`) inside for-all: main (for-all) → (do-new …)
+<no file:4>
+        (do-new
+        ^^^^^^
+```
+
+### reading a lazy global inside for-all
+
+```brix compile-error
+(prop + lazy-val I64 (:= (call compute)))
+
+(fn-expr + compute I64
+  42
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total lazy-val)
+  )
+)
+```
+
+```output
+Exception: cannot read lazy global 'lazy-val' inside for-all: main (for-all) → lazy-val
+<no file:11>
+        (+= total lazy-val)
+                  ^^^^^^^^
+```
+
+### printing inside for-all
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (print i)
+  )
+)
+```
+
+```output
+Exception: cannot use `print` inside for-all: main (for-all) → (print i)
+<no file:4>
+        (print i)
+        ^^^^^^^^^
+```
+
+### calling an effect door inside for-all
+
+```brix compile-error
+(import /JaCore/tests.h)
+
+(effect + io-probe
+  (claim C:ctest4a)
+)
+
+(fn-do + probe I64 (door io-probe) @inline
+  (return (call C:ctest4a))
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (call probe))
+  )
+)
+```
+
+```output
+Exception: cannot perform I/O (door of 'io-probe') inside for-all: main (for-all) → (call probe)
+<no file:15>
+        (+= total (call probe))
+                  ^^^^^^^^^^^^
+```
+
+## Branching and patterns
+
+### branching on a non-numeric condition in if
+
+```brix compile-error
+(fn-do + run I64
+  (param maybe (? I64))
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (if maybe
+      (+= total i)
+    )
+  )
+  (return total)
+)
+
+(main
+  (print (call run 1))
+)
+```
+
+```output
+Exception: for-all condition must be a number or Bool, not Optional'I64: run (for-all) → maybe
+<no file:6>
+        (if maybe
+            ^^^^^
+```
+
+### branching on a non-numeric condition in if-expr
+
+```brix compile-error
+(fn-do + run I64
+  (param maybe (? I64))
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (+= total (if-expr maybe i 0))
+  )
+  (return total)
+)
+
+(main
+  (print (call run 1))
+)
+```
+
+```output
+Exception: for-all condition must be a number or Bool, not Optional'I64: run (for-all) → maybe
+<no file:6>
+        (+= total (if-expr maybe i 0))
+                           ^^^^^
+```
+
+### pattern matching in an if condition
+
+```brix compile-error
+(fn-do + run I64
+  (param maybe (? I64))
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (if (= (| (: v I64)) maybe)
+      (+= total v)
+    )
+  )
+  (return total)
+)
+
+(main
+  (print (call run 1))
+)
+```
+
+```output
+Exception: cannot use pattern matching in `if` condition inside for-all: run (for-all)
+<no file:6>
+        (if (= (| (: v I64)) maybe)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### using match inside for-all
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (match i
+      (case 0
+        (+= total 1)
+      )
+      (default
+        (+= total i)
+      )
+    )
+  )
+)
+```
+
+```output
+Exception: cannot use `match` inside for-all; branch on numbers with `if` or `if-expr`: main (for-all)
+<no file:5>
+        (match i
+        ^^^^^^^
+```
+
+## Other disallowed constructs
+
+### using finally inside for-all
+
+```brix compile-error
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (finally
+      (let x i)
+    )
+    (+= total i)
+  )
+)
+```
+
+```output
+Exception: cannot use `finally` inside for-all: main (for-all)
+<no file:5>
+        (finally
+        ^^^^^^^
+```
+
+### using use inside for-all
+
+```brix compile-error
+(type + Guard (is Tuple)
+  (fn-do + close _ @inline)
+)
+
+(main
+  (let total 0)
+  (for-all (in i (..< 0 4))
+    (use (call Guard))
+    (+= total i)
+  )
+)
+```
+
+```output
+Exception: cannot use `use` inside for-all: main (for-all) → (use (call Guard))
+<no file:9>
+        (use (call Guard))
+        ^^^^^^^^^^^^^^^^^^
+```
+
+### using do-with inside for-all
+
+```brix compile-error
+(effect + env-world)
+
+(type + Env
+  (prop + k I64 (= 1))
+)
+
+(main
+  (let e (call Env))
+  (for-all (in i (..< 0 4))
+    (do-with env-world e
+      (let x i)
+    )
+  )
+)
+```
+
+```output
+Exception: cannot use `do-with` inside for-all: main (for-all)
+<no file:11>
+        (do-with env-world e
+        ^^^^^^^^^^^^^^^^^^^
+```
+
+### using iterate inside for-all
+
+```brix compile-error
+(main
+  (for-all (in i (..< 0 4))
+    (let it (iterate (in (..< 0 2)) (block each)))
+  )
+)
+```
+
+```output
+Exception: cannot use `iterate` inside for-all: main (for-all) → (iterate (in (..< 0 2)) (block each))
+<no file:4>
+        (let it (iterate (in (..< 0 2)) (block each)))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```

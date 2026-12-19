@@ -620,6 +620,37 @@ choice of layout, not a way to make every operation faster.
   using it afterwards panics with `Table is sealed`. `view` reads the rows so far without
   sealing.
 - **Sharing.** Assigning a table shares it. `copy` makes one with storage of its own.
+- **Independent passes.** Tables, spans, columns and arrays can be processed with `for-all`, which
+  checks that passes do not depend on one another; see [Control flow: `for-all`](control-flow.md#for-all).
+
+```brix
+(import /core/table)
+
+(type + Particle (is Struct)
+  (prop + x F64)
+  (prop + vx F64)
+)
+
+(main
+  (let particles (call (of Table Particle) 3))
+  (for-all (in i (..< 0 (. particles length)))
+    (and-for (in p particles)
+      (= (. p x) (as i F64))
+      (= (. p vx) 2.5)
+    )
+  )
+  (let sum 0.0)
+  (for-all (in p particles)
+    (+= (. p x) (. p vx))
+    (+= sum (. p x))
+  )
+  (print sum)
+)
+```
+
+```output
+10.5
+```
 
 ## Bitmaps
 

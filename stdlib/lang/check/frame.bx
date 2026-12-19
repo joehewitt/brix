@@ -1169,6 +1169,14 @@
     (param mentioned (list TypeId))
     (call (. facts mention-types) mentioned)
   )
+  (fn-expr + in-for-all Bool :get
+    (!= (/and/ (call dispatch-effects (. surround effects)) (. CompilationEffect for-all-pass)) 0)
+  )
+  (fn-do + check-for-all-violation _
+    (param site SyntaxId)
+    (param message String)
+    (call diagnose site .restricted (call (. program store-atom) message))
+  )
   (fn-do + check-suspends _
     (param site SyntaxId)
     ; Code that may not suspend does not yield or call a runtime function that suspends the task,
@@ -1177,6 +1185,10 @@
     (let effects (call dispatch-effects (. surround effects)))
     (return-if (if (== (/and/ effects (. CompilationEffect no-suspend)) 0)))
     (blank)
+    (if (!= (/and/ effects (. CompilationEffect for-all-pass)) 0)
+      (call diagnose site .restricted (call (. program store-atom) "cannot suspend inside for-all"))
+      (return)
+    )
     (if (!= (/and/ effects (. CompilationEffect gc-free)) 0)
       (call diagnose
         (block
@@ -1203,6 +1215,10 @@
     (let effects (call dispatch-effects (. surround effects)))
     (return-if (if (== (/and/ effects (. CompilationEffect no-heap)) 0)))
     (blank)
+    (if (!= (/and/ effects (. CompilationEffect for-all-pass)) 0)
+      (call diagnose site .restricted (call (. program store-atom) "cannot allocate inside for-all"))
+      (return)
+    )
     (if (!= (/and/ effects (. CompilationEffect gc-free)) 0)
       (call diagnose
         (block
@@ -1229,6 +1245,10 @@
     (let effects (call dispatch-effects (. surround effects)))
     (return-if (if (== (/and/ effects (/or/ (. CompilationEffect no-heap) (. CompilationEffect no-suspend))) 0)))
     (blank)
+    (if (!= (/and/ effects (. CompilationEffect for-all-pass)) 0)
+      (call diagnose site .restricted (call (. program store-atom) (str "cannot read lazy global '" name "' inside for-all")))
+      (return)
+    )
     (let restriction
       (block
         (case? (!= (/and/ effects (. CompilationEffect no-heap)) 0)

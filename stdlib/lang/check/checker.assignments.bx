@@ -208,6 +208,9 @@
     (param target TypeId)
     (param value TypeId)
     (param rhs SyntaxId)
+    (if (. frame in-for-all)
+      (return false)
+    )
     ; Whether an assignment stores to the item of a loop that counts through its range itself,
     ; or to that loop's `it` or `each`. The loop gives them their value on each pass, and nothing
     ; else may. An assigning operator the type answers with a function of its own stores nothing.
@@ -1763,6 +1766,9 @@
       (call plan-view id)
       (call (. conversions convert) key-syntax key-syntax key (. types index-type) .reason-argument)
       (return (call assign-into id id op (call row-struct-of object) rhs value))
+    )
+    (if (and (. frame in-for-all) (call is-range-type key))
+      (return invalid-type)
     )
     (let is-array (and (call is-array-type object) (not (call is-range-type key))))
     (let diagnosed (. facts diagnostics length))

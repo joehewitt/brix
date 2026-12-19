@@ -397,7 +397,14 @@
     (param location MatchLocation)
     (param clauses (of ImmutableTableRow SourceNode))
     (param block (? (of ImmutableTableRow SourceNode)))
-    (return-if (call form location "for" clauses (call body block)) (if (not (call (. store is-form) clauses "and-for"))))
+    (return (call loop-named location "for" clauses block))
+  )
+  (fn-do + loop-named (of ImmutableTableRow SourceNode)
+    (param location MatchLocation)
+    (param head String)
+    (param clauses (of ImmutableTableRow SourceNode))
+    (param block (? (of ImmutableTableRow SourceNode)))
+    (return-if (call form location head clauses (call body block)) (if (not (call (. store is-form) clauses "and-for"))))
     (blank)
     (let made (list (of ImmutableTableRow SourceNode)))
     (let parts (call (. store listed) clauses))
@@ -407,7 +414,7 @@
       (let items
         (call (of List (of ImmutableTableRow SourceNode))
           (block
-            (arg (call (. store atom) (if-expr (== index 1) "for" "and-for")))
+            (arg (call (. store atom) (if-expr (== index 1) head "and-for")))
             (arg clause)
           )
         )
@@ -815,7 +822,7 @@
   (param node (of ImmutableTableRow SourceNode))
   (param arm (of ImmutableTableRow SourceNode))
   (case? (== head "and-for")
-    (or is-loop (call (. store is-form) node "subscribe-for"))
+    (or is-loop (call (. store is-form) node "for-all") (call (. store is-form) node "subscribe-for"))
   )
   (case? (== head "or-for")
     is-loop

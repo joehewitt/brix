@@ -141,6 +141,9 @@ kept for a meaning to come.
 | `for` | `(for source:Clause row:Step* arm:LoopArm*)` | Run the rows once for each item of the source. Rows may instead be in its last `and-for` or in its `or-for` arms, and a loop with none only walks the source. | [Control flow: for](control-flow.md#for) |
 | `for` | `(for source:Clause body:Inline arm:LoopArm*)` | The same, with a one-step body. | [Control flow: for](control-flow.md#for) |
 | `for` | `(for source:Clause row:Child* arm:LoopArm*)` | Inside markup: the rows are children added for each item. | [Markup: Control flow in markup](markup.md#control-flow-in-markup) |
+| `for-all` | `(for-all source:ForAllClause row:Step*)` | Run the rows once for each item with no dependency between passes, checked at compile time. | [Control flow: for-all](control-flow.md#for-all) |
+| `for-all` | `(for-all source:ForAllClause body:Inline)` | The same, with a one-step body. | [Control flow: for-all](control-flow.md#for-all) |
+| `for-all` | `(for-all source:ForAllClause arm:ForAllArm+)` | Walk several sources together with `and-for` and no dependency between passes. | [Control flow: for-all](control-flow.md#for-all) |
 | `and-for` | `(and-for source:Clause row:Step*)` | A second source walked together with the first. The rows of the loop go in the last one, and the loop ends when either source ends. | [Control flow: Several headers](control-flow.md#several-headers) |
 | `or-for` | `(or-for source:Clause row:Step*)` | A further loop over another source, joined to the first as an alternative. Its rows run for the items of its own source. Not built yet. | [Control flow: Several headers](control-flow.md#several-headers) |
 | `in` | `(in item:Binder/Expr source:Expr option:Option*)` | Each item of a collection. | [Control flow: for](control-flow.md#for) |
