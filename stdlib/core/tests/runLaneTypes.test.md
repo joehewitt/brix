@@ -667,3 +667,45 @@ true true true true true
 Cannot view an array of length 5 as F32x4: length must be a multiple of 4; slice to whole lanes first (remainders belong to for-all)
 true true true true true true true true
 ```
+
+### Multi-lane construction keeps prior lanes live while materializing later lane operands.
+
+```brix
+(import /core/lanes)
+
+(type + FourCols (is Tuple)
+  (prop + c0 F32x4)
+  (prop + c1 F32x4)
+  (prop + c2 F32x4)
+  (prop + c3 F32x4)
+)
+
+(fn-do + bump F32
+  (param x F32)
+  (return (+ x 1.0f32))
+)
+
+(fn-do + build-mixed FourCols
+  (param a F32)
+  (param b F32)
+  (let x (call bump a))
+  (let y (call bump b))
+  (return
+    (call FourCols
+      (call F32x4 x 0.0f32 0.0f32 0.0f32)
+      (call F32x4 0.0f32 y 0.0f32 0.0f32)
+      (call F32x4 0.0f32 0.0f32 (+ x y) -1.0f32)
+      (call F32x4 (call bump y) 2.0f32 (* x y) 4.0f32)
+    )
+  )
+)
+
+(main
+  (let m (call build-mixed 2.0f32 3.0f32))
+  (print (str (. m c0) " " (. m c1) " " (. m c2) " " (. m c3)))
+)
+```
+
+```output
+(3, 0, 0, 0) (0, 4, 0, 0) (0, 0, 7, -1) (5, 2, 12, 4)
+```
