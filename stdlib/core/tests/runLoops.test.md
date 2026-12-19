@@ -4374,7 +4374,7 @@ Exception: `break` outside a loop
     (return false)
   )
   (for (in i (..< 0 short-len))
-    (let want (+ 10.0f32 (* 2.0f32 (as (+ i 1) F32))))
+    (let want (if-expr (== mode 1) 10.0f32 (+ 10.0f32 (* 2.0f32 (as (+ i 1) F32)))))
     (if (!= ([] y i) want)
       (return false)
     )

@@ -2510,11 +2510,12 @@
       )
     )
     (let size-layout (if-expr proven u64-layout (call layout-of (. size type) site)))
-    (if (or (not (call is-pointer data-layout)) (not (call is-integer size-layout)) (not (call is-integer key-layout)) struct-item)
+    (let struct-item (call (. tables layouts is-struct) item-layout))
+    (if (or (not (call is-pointer data-layout)) (not (call is-integer size-layout)) (not (call is-integer key-layout)) (== item-layout void-layout))
       (call refuse .refused-type site)
       (return (call Assignment))
     )
-    (lazy struct-item (call (. tables layouts is-struct) item-layout))
+    (let traced (and struct-item (== (call class-arg types receiver-type 1) (. types gc-backing-type)) (. ([] (. tables layouts rows) item-layout) is-managed)))
     (let wide (call num-cast site (. key operand) key-layout u64-layout))
     (let stride (call integer .machine-u64 (. ([] (. tables layouts rows) item-layout) size)))
     (let assignment
@@ -2536,7 +2537,12 @@
           )
         )
       )
-      (call store moved 0 (. stored operand) false site)
+      (if struct-item
+        (call copy (call address moved 0 item-layout site) (. stored operand) item-layout traced site)
+        (else
+          (call store moved 0 (. stored operand) false site)
+        )
+      )
       (return assignment)
     )
     (let inside (call (. ir reserve-block)))
@@ -2550,21 +2556,19 @@
       )
     )
     (call (. ir start-block) inside)
-    (call store
-      (block
-        (arg
-          (call moved-bytes
-            (block
-              (arg site)
-              (arg (call num-cast site (. data operand) (call (. ir operand-layout) (. data operand)) pointer-layout))
-              (arg (call arithmetic site .arithmetic-multiply wide stride u64-layout))
-            )
-          )
+    (let moved
+      (call moved-bytes
+        (block
+          (arg site)
+          (arg (call num-cast site (. data operand) (call (. ir operand-layout) (. data operand)) pointer-layout))
+          (arg (call arithmetic site .arithmetic-multiply wide stride u64-layout))
         )
-        (arg 0)
-        (arg (. stored operand))
-        (arg false)
-        (arg site)
+      )
+    )
+    (if struct-item
+      (call copy (call address moved 0 item-layout site) (. stored operand) item-layout traced site)
+      (else
+        (call store moved 0 (. stored operand) false site)
       )
     )
     (call jump joined)

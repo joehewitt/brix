@@ -2867,3 +2867,302 @@ true
 3
 4
 ```
+
+### Whole-struct array reads and writes in for-all match scalar including inner loops
+
+```brix
+(type + Vec3 (is Tuple)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(type + Sphere (is Struct)
+  (prop + center Vec3)
+  (prop + radius F32)
+  (fn-expr + cx F32 :get @inline
+    (. center x)
+  )
+)
+
+(fn-do + transform-vecs _
+  (param src (of Array Vec3))
+  (param dst (of Array Vec3))
+  (param bias F32)
+  (for-all (in i (..< 0 (. src length)))
+    (let p ([] src i))
+    (= ([] dst i) (call Vec3 (+ (* (. p x) 2.0f32) bias) (- (. p y) bias) (* (. p z) 0.5f32)))
+  )
+)
+
+(fn-do + transform-spheres _
+  (param src (of ImmutableArray Sphere))
+  (param dst (of Array Sphere))
+  (for-all (in i (..< 0 (. src length)))
+    (let s ([] src i))
+    (let cx (. ([] src i) cx))
+    (let cy (. ([] src i) center y))
+    (let cz (. s center z))
+    (= ([] dst i) (call Sphere (call Vec3 (+ cx 1.0f32) (+ cy 2.0f32) (+ cz 3.0f32)) (* (. s radius) 1.5f32)))
+  )
+)
+
+(fn-do + inner-loop-vecs _
+  (param src (of Array Vec3))
+  (param dst (of Array F32))
+  (for-all (in i (..< 0 (. src length)))
+    (let p ([] src i))
+    (let acc 0.0f32)
+    (let scale 1.0f32)
+    (for (in k (..< 0 4))
+      (+= acc (* scale (+ (. p x) (. p y) (. p z))))
+      (*= scale 0.5f32)
+    )
+    (= ([] dst i) acc)
+  )
+)
+
+(fn-do + check-struct-arrays Bool
+  (param n Size)
+  (let src (call (of Array Vec3) n))
+  (let dst-all (call (of Array Vec3) n))
+  (let dst-for (call (of Array Vec3) n))
+  (let out-all (call (of Array F32) n))
+  (let out-for (call (of Array F32) n))
+  (let spheres-mut (call (of Array Sphere) n))
+  (let spheres-all (call (of Array Sphere) n))
+  (let spheres-for (call (of Array Sphere) n))
+  (for (in i (..< 0 n))
+    (let x (as (+ i 1) F32))
+    (let y (* (as i F32) -0.5f32))
+    (let z (* (as (+ i 3) F32) 0.25f32))
+    (= ([] src i) (call Vec3 x y z))
+    (= ([] spheres-mut i) (call Sphere (call Vec3 x y z) (+ 1.0f32 (* (as i F32) 0.125f32))))
+  )
+  (let spheres-imm (as spheres-mut (of ImmutableArray Sphere)))
+  (call transform-vecs src dst-all 1.25f32)
+  (for (in i (..< 0 n))
+    (let p ([] src i))
+    (= ([] dst-for i) (call Vec3 (+ (* (. p x) 2.0f32) 1.25f32) (- (. p y) 1.25f32) (* (. p z) 0.5f32)))
+  )
+  (call transform-spheres spheres-imm spheres-all)
+  (for (in i (..< 0 n))
+    (let s ([] spheres-imm i))
+    (= ([] spheres-for i) (call Sphere (call Vec3 (+ (. s cx) 1.0f32) (+ (. s center y) 2.0f32) (+ (. s center z) 3.0f32)) (* (. s radius) 1.5f32)))
+  )
+  (call inner-loop-vecs src out-all)
+  (for (in i (..< 0 n))
+    (let p ([] src i))
+    (let acc 0.0f32)
+    (let scale 1.0f32)
+    (for (in k (..< 0 4))
+      (+= acc (* scale (+ (. p x) (. p y) (. p z))))
+      (*= scale 0.5f32)
+    )
+    (= ([] out-for i) acc)
+  )
+  (for (in i (..< 0 n))
+    (let a ([] dst-all i))
+    (let b ([] dst-for i))
+    (if (or (!= (. a x) (. b x)) (!= (. a y) (. b y)) (!= (. a z) (. b z)))
+      (return false)
+    )
+    (let sa ([] spheres-all i))
+    (let sb ([] spheres-for i))
+    (if (or (!= (. sa center x) (. sb center x)) (!= (. sa center y) (. sb center y)) (!= (. sa center z) (. sb center z)) (!= (. sa radius) (. sb radius)))
+      (return false)
+    )
+    (if (!= ([] out-all i) ([] out-for i))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let ok true)
+  (for (in n (.. 0 17))
+    (if (not (call check-struct-arrays n))
+      (= ok false)
+    )
+  )
+  (for (in n (list 63 64 65 130))
+    (if (not (call check-struct-arrays n))
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```output
+true
+```
+
+### Mismatched-length written and read struct arrays panic before for-all runs
+
+```brix
+(type + Vec3 (is Tuple)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(fn-do + copy-vecs _
+  (param src (of Array Vec3))
+  (param dst (of Array Vec3))
+  (for-all (in i (..< 0 (. src length)))
+    (let p ([] src i))
+    (= ([] dst i) (call Vec3 (+ (. p x) 1.0f32) (+ (. p y) 2.0f32) (+ (. p z) 3.0f32)))
+  )
+)
+
+(fn-do + read-short-vecs _
+  (param src (of Array Vec3))
+  (param dst (of Array Vec3))
+  (for-all (in i (..< 0 (. dst length)))
+    (let p ([] src i))
+    (= ([] dst i) p)
+  )
+)
+
+(fn-do + inner-loop-write _
+  (param src (of Array Vec3))
+  (param dst (of Array F32))
+  (for-all (in i (..< 0 (. src length)))
+    (let p ([] src i))
+    (let sum 0.0f32)
+    (for (in k (..< 0 3))
+      (+= sum (+ (. p x) (as k F32)))
+    )
+    (= ([] dst i) sum)
+  )
+)
+
+(fn-do + cond-write-vecs _
+  (param src (of Array Vec3))
+  (param dst (of Array Vec3))
+  (param do-write Bool)
+  (for-all (in i (..< 0 (. src length)))
+    (let p ([] src i))
+    (if (not do-write)
+      (continue)
+    )
+    (= ([] dst i) p)
+  )
+)
+
+(fn-do + fill-sentinel _
+  (param arr (of Array Vec3))
+  (for (in i (..< 0 (. arr length)))
+    (= ([] arr i) (call Vec3 -9.0f32 -8.0f32 -7.0f32))
+  )
+)
+
+(fn-do + all-sentinel Bool
+  (param arr (of Array Vec3))
+  (for (in i (..< 0 (. arr length)))
+    (let p ([] arr i))
+    (if (or (!= (. p x) -9.0f32) (!= (. p y) -8.0f32) (!= (. p z) -7.0f32))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let src5 (call (of Array Vec3) 5))
+  (for (in i (..< 0 5))
+    (= ([] src5 i) (call Vec3 (as i F32) 1.0f32 2.0f32))
+  )
+
+  (let dst3 (call (of Array Vec3) 3))
+  (call fill-sentinel dst3)
+  (let a1
+    (do-new
+      (call copy-vecs src5 dst3)
+      (print "unexpected")
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. a1 wait))
+  (print (call all-sentinel dst3))
+
+  (let dst0 (call (of Array Vec3) 0))
+  (let a2
+    (do-new
+      (call copy-vecs src5 dst0)
+      (print "unexpected")
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. a2 wait))
+
+  (let src3 (call (of Array Vec3) 3))
+  (let dst5 (call (of Array Vec3) 5))
+  (call fill-sentinel dst5)
+  (let a3
+    (do-new
+      (call read-short-vecs src3 dst5)
+      (print "unexpected")
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. a3 wait))
+  (print (call all-sentinel dst5))
+
+  (let out3 (call (of Array F32) 3))
+  (for (in i (..< 0 3))
+    (= ([] out3 i) -5.0f32)
+  )
+  (let a4
+    (do-new
+      (call inner-loop-write src5 out3)
+      (print "unexpected")
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. a4 wait))
+  (let out3-untouched true)
+  (for (in i (..< 0 3))
+    (if (!= ([] out3 i) -5.0f32)
+      (= out3-untouched false)
+    )
+  )
+  (print out3-untouched)
+
+  (call cond-write-vecs src5 dst3 false)
+  (print (call all-sentinel dst3))
+
+  (let a5
+    (do-new
+      (call cond-write-vecs src5 dst3 true)
+      (print "unexpected")
+      (on-failure failure
+        (print failure)
+      )
+    )
+  )
+  (call (. a5 wait))
+)
+```
+
+```output
+Set out of bounds (3 / 3)
+true
+Set out of bounds (0 / 0)
+Index out of bounds (3 / 3)
+true
+Set out of bounds (3 / 3)
+true
+true
+Set out of bounds (3 / 3)
+```
