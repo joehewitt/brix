@@ -1,0 +1,52 @@
+; benchmark.meta description: GPU break-even placeholder (scalar only for now): saxpy over 1M F32 values.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: timing,compile-timing
+(blank)
+(import /string.h)
+(blank)
+
+(main
+  (let count Size 1000000)
+  (let tile Size 4096)
+  (let x (call (of Array F32) count))
+  (let y (call (of Array F32) count))
+  (for (in index (..< 0 tile))
+    (= ([] x index) (* (as (- (/and/ index 255) 128) F32) 0.125))
+    (= ([] y index) (* (as (- (/and/ (+ (* index 7) 13) 255) 128) F32) 0.0625))
+  )
+  (call tile-fill x tile)
+  (call tile-fill y tile)
+  (blank)
+  (call saxpy x y 0.375)
+  (blank)
+  (let checksum U64 0)
+  (for (in index (..< 0 count (by: 61)))
+    (let scaled (+ (as (* ([] y index) 64.0) I64) 8192))
+    (+= checksum (* (as scaled U64) (as (+ (/and/ index 15) 1) U64)))
+  )
+  (print (str "bench-result lanes/gpu-breakeven-1m checksum=" checksum))
+)
+
+(fn-do _ (of tile-fill T) _
+  (param array (of Array T))
+  (param tile Size)
+  (let base (as (. array data) (of CPointer Byte)))
+  (let stride (. T size))
+  (let total (. array length))
+  (let filled tile)
+  (while (< filled total)
+    (let remaining (- total filled))
+    (let chunk (if-expr (< filled remaining) filled remaining))
+    (call C:memcpy (+ base (* filled stride)) base (* chunk stride))
+    (+= filled chunk)
+  )
+)
+
+(fn-do _ saxpy _
+  (param x (of Array F32))
+  (param y (of Array F32))
+  (param scale F32)
+  (for (in index (..< 0 (. y length)))
+    (= ([] y index) (+ ([] y index) (* scale ([] x index))))
+  )
+)

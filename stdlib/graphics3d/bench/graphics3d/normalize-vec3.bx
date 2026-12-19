@@ -1,0 +1,92 @@
+; benchmark.meta description: Normalizes 1M packed Vec3 values for 320 passes.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: timing,compile-timing
+(blank)
+(import /math)
+(import /math.h)
+(import /string.h)
+(blank)
+
+(main
+  (let count Size 1000000)
+  (let tile Size 4096)
+  (let passes Size 320)
+  (let points (call (of Array Vec3) count))
+  (let out (call (of Array Vec3) count))
+  (for (in index (..< 0 tile))
+    (= ([] points index) (call vec3-for-index index))
+  )
+  (call tile-fill points tile)
+  (blank)
+  (let sample F64 0.0)
+  (for (in pass (..< 0 passes))
+    (let slot (% (* pass 997) count))
+    (let p ([] points slot))
+    (= ([] points slot) (call Vec3 (+ (. p x) 0.25) (. p y) (. p z)))
+    (call normalize-vec3 points out)
+    (let q ([] out slot))
+    (+= sample (+ (as (call abs (. q x)) F64) (as (call abs (. q y)) F64) (as (call abs (. q z)) F64)))
+  )
+  (blank)
+  (let total sample)
+  (for (in index (..< 0 count (by: 61)))
+    (let q ([] out index))
+    (let mag (+ (as (call abs (. q x)) F64) (as (call abs (. q y)) F64) (as (call abs (. q z)) F64)))
+    (+= total (* mag (as (+ (/and/ index 7) 1) F64)))
+  )
+  (let checksum (as (call floor (+ (* total 1000.0) 0.5)) U64))
+  (print (str "bench-result graphics3d/normalize-vec3 checksum=" checksum))
+)
+
+(type _ Vec3 (is Tuple)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(fn-do _ (of tile-fill T) _
+  (param array (of Array T))
+  (param tile Size)
+  (let base (as (. array data) (of CPointer Byte)))
+  (let stride (. T size))
+  (let total (. array length))
+  (let filled tile)
+  (while (< filled total)
+    (let remaining (- total filled))
+    (let chunk (if-expr (< filled remaining) filled remaining))
+    (call C:memcpy (+ base (* filled stride)) base (* chunk stride))
+    (+= filled chunk)
+  )
+)
+
+(fn-expr _ nonzero-component F32
+  (param raw Index)
+  (* (as (if-expr (>= shifted 0) (+ shifted 1) shifted) F32) 0.25)
+  (where
+    (lazy shifted (- (/and/ raw 63) 32))
+  )
+)
+
+(fn-expr _ vec3-for-index Vec3
+  (param index Index)
+  (call Vec3
+    (block
+      (arg (call nonzero-component index))
+      (arg (call nonzero-component (+ (* index 5) 11)))
+      (arg (call nonzero-component (+ (* index 11) 23)))
+    )
+  )
+)
+
+(fn-do _ normalize-vec3 _
+  (param points (of Array Vec3))
+  (param out (of Array Vec3))
+  (for (in index (..< 0 (. points length)))
+    (let p ([] points index))
+    (let x (. p x))
+    (let y (. p y))
+    (let z (. p z))
+    (let inv (/ 1.0 (call C:sqrtf (+ (* x x) (* y y) (* z z)))))
+    (= ([] out index) (call Vec3 (* x inv) (* y inv) (* z inv)))
+  )
+)

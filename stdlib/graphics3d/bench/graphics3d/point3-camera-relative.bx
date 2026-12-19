@@ -1,0 +1,100 @@
+; benchmark.meta description: Converts 1M F64 Point3 world positions to camera-relative F32 Vec3 values for 128 passes.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: timing,compile-timing
+(blank)
+(import /string.h)
+(blank)
+
+(main
+  (let count Size 1000000)
+  (let tile Size 4096)
+  (let passes Size 128)
+  (let points (call (of Array Point3) count))
+  (let out (call (of Array Vec3) count))
+  (for (in index (..< 0 tile))
+    (= ([] points index) (call point3-for-index index))
+  )
+  (call tile-fill points tile)
+  (blank)
+  (let checksum U64 0)
+  (for (in pass (..< 0 passes))
+    (let camera
+      (call Point3
+        (block
+          (arg (+ 1000000.0 (* (as pass F64) 0.25)))
+          (arg (- -500000.0 (* (as pass F64) 0.125)))
+          (arg (+ 250000.0 (* (as pass F64) 0.0625)))
+        )
+      )
+    )
+    (call point3-camera-relative points out camera)
+    (let v ([] out (% (* pass 997) count)))
+    (+= checksum (as (+ (as (* (+ (. v x) (. v y) (. v z)) 16.0) I64) 4096) U64))
+  )
+  (blank)
+  (for (in index (..< 0 count (by: 61)))
+    (let v ([] out index))
+    (let q (+ (as (* (. v x) 16.0) I64) (as (* (. v y) 16.0) I64) (as (* (. v z) 16.0) I64) 4096))
+    (+= checksum (* (as q U64) (as (+ (/and/ index 7) 1) U64)))
+  )
+  (print (str "bench-result graphics3d/point3-camera-relative checksum=" checksum))
+)
+
+(type _ Point3 (is Tuple)
+  (prop + x F64)
+  (prop + y F64)
+  (prop + z F64)
+)
+
+(type _ Vec3 (is Tuple)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(fn-do _ (of tile-fill T) _
+  (param array (of Array T))
+  (param tile Size)
+  (let base (as (. array data) (of CPointer Byte)))
+  (let stride (. T size))
+  (let total (. array length))
+  (let filled tile)
+  (while (< filled total)
+    (let remaining (- total filled))
+    (let chunk (if-expr (< filled remaining) filled remaining))
+    (call C:memcpy (+ base (* filled stride)) base (* chunk stride))
+    (+= filled chunk)
+  )
+)
+
+(fn-expr _ point3-for-index Point3
+  (param index Index)
+  (call Point3
+    (block
+      (arg (+ 1000000.0 (* (as (- (/and/ index 511) 256) F64) 0.0625)))
+      (arg (+ -500000.0 (* (as (- (/and/ (+ (* index 3) 11) 511) 256) F64) 0.0625)))
+      (arg (+ 250000.0 (* (as (- (/and/ (+ (* index 7) 29) 511) 256) F64) 0.0625)))
+    )
+  )
+)
+
+(fn-do _ point3-camera-relative _
+  (param points (of Array Point3))
+  (param out (of Array Vec3))
+  (param camera Point3)
+  (let cx (. camera x))
+  (let cy (. camera y))
+  (let cz (. camera z))
+  (for (in index (..< 0 (. points length)))
+    (let p ([] points index))
+    (= ([] out index)
+      (call Vec3
+        (block
+          (arg (as (- (. p x) cx) F32))
+          (arg (as (- (. p y) cy) F32))
+          (arg (as (- (. p z) cz) F32))
+        )
+      )
+    )
+  )
+)
