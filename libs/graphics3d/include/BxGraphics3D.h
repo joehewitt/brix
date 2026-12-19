@@ -15,6 +15,9 @@ enum BxG3DCommandKind {
     kBxG3DCmdDrawIndexed = 6,
     kBxG3DCmdDraw = 7,
     kBxG3DCmdEndPass = 8,
+    kBxG3DCmdBeginShadowPass = 9,
+    kBxG3DCmdSetFragmentShadowMap = 10,
+    kBxG3DCmdSplit = 11,
 };
 
 enum BxG3DUploadFlags {
@@ -48,6 +51,8 @@ enum BxG3DStatField {
     kBxG3DStatLiveTargets = 6,
     kBxG3DStatLastEncodeNanos = 7,
     kBxG3DStatLastGPUNanos = 8,
+    kBxG3DStatLastSplitGPUNanos = 9,
+    kBxG3DStatLiveShadowMaps = 10,
 };
 
 typedef struct BxG3DCommand {
@@ -86,6 +91,13 @@ extern "C" uint64_t brixG3DPipelineCreate(
     uint8_t blendEnabled,
     uint8_t sampleCount
 );
+extern "C" uint64_t brixG3DShadowPipelineCreate(
+    void* device,
+    const char* source,
+    const char* vertexFunction,
+    uint8_t cullMode,
+    uint8_t frontWinding
+);
 extern "C" void brixG3DPipelineRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" uint64_t brixG3DBufferCreate(void* device, uint64_t byteLength);
@@ -101,6 +113,9 @@ extern "C" void brixG3DBufferRelease(void* device, uint32_t index, uint32_t gene
 extern "C" uint64_t brixG3DTargetCreateWithSurface(void* device, void* ioSurface, uint8_t sampleCount);
 extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTargetSampleCount(void* device, uint32_t index, uint32_t generation);
 extern "C" void brixG3DTargetRelease(void* device, uint32_t index, uint32_t generation);
+
+extern "C" uint64_t brixG3DShadowMapCreate(void* device, uint32_t size, uint32_t layers);
+extern "C" void brixG3DShadowMapRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" bool brixG3DExecute(
     void* device,

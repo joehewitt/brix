@@ -82,7 +82,31 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
   `sun-glow`). With a sky the renderer draws a gradient behind the scene, with a glow around the
   sun, and fades geometry beyond `haze-start` into the horizon color.
 - `ForwardRenderer.last-timings` and `Graphics3DView.last-timings` are `FrameTimings`: `settle-ns`,
-  `cull-ns` (classify and gather), `encode-ns`, `gpu-ns` (the command buffer's GPU time),
-  `frame-ns`, and `cpu-ns` for settle, cull and encode together.
+  `cull-ns` (classify and gather), `shadow-cull-ns` (the same for every shadow cascade),
+  `encode-ns`, `gpu-ns` (GPU time of the whole frame), `shadow-gpu-ns` (the shadow passes' share
+  of it), `scene-gpu-ns` (the rest), `frame-ns`, and `cpu-ns` for settle, both culls and encode.
 - The `graphics3d/garden-frame` benchmark renders 64 orbiting 4x MSAA frames of a 200K-plant scene,
   and `brix/stdlib/graphics3d/tests/sky-and-timings.bx` checks vertex colors, the sky and timings.
+
+## Sun Shadows
+
+`Scene.shadows` takes a `SunShadows`, on by default; set it to `null` to turn shadows off. The
+directional light casts cascaded shadow maps: each cascade renders the scene's depth from the sun
+through the same instanced draw path, wind and culling as the main pass, and the lit shader blends
+between cascades and fades the last one out toward `distance`.
+
+- `SunShadows` holds `cascades` (1 to 4, default 3), `resolution` (texels per side, default 2048),
+  `distance` (how far from the camera shadows reach, default 60 m), `split-blend` (0 spaces the
+  cascades evenly, 1 geometrically), `softness` (filter width; penumbras also widen with distance
+  from the caster), `strength`, `bias` and `fade` (the fraction of `distance` over which shadows
+  fade out). The garden uses 4 cascades over 100 m.
+- Each cascade is a sphere around its slice of the view frustum, so its size does not change as
+  the camera turns, and its center snaps to whole shadow texels, so edges do not shimmer as the
+  camera moves. `shadow-cascade-splits` and `fit-shadow-cascades` expose the math.
+- The `casts-shadows` style prop (default `true`) keeps a node or `SceneGroup` out of the shadow
+  passes while it still receives shadows.
+- Far cascades skip instance batches smaller than a few shadow texels and draw lower LODs, since
+  their texels are coarse. `ForwardRenderer` reports `last-shadow-cascades`,
+  `last-shadow-draw-calls` and `last-shadow-instance-count`.
+- `brix/stdlib/graphics3d/tests/sun-shadows.bx` checks the split math, texel snapping and a shadowed
+  pixel against a lit one.

@@ -56,6 +56,14 @@ struct TargetSlot {
     bool live = false;
 };
 
+struct ShadowMapSlot {
+    id<MTLTexture> texture = nil;
+    uint32_t size = 0;
+    uint32_t layers = 0;
+    uint32_t generation = 1;
+    bool live = false;
+};
+
 struct BxG3DDevice {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
@@ -67,6 +75,8 @@ struct BxG3DDevice {
     std::vector<uint32_t> freePipelines;
     std::vector<TargetSlot> targets;
     std::vector<uint32_t> freeTargets;
+    std::vector<ShadowMapSlot> shadowMaps;
+    std::vector<uint32_t> freeShadowMaps;
     std::string lastError;
     int64_t statFrames = 0;
     int64_t statDrawCalls = 0;
@@ -77,11 +87,14 @@ struct BxG3DDevice {
     int64_t statLiveTargets = 0;
     int64_t statLastEncodeNanos = 0;
     int64_t statLastGPUNanos = 0;
+    int64_t statLastSplitGPUNanos = 0;
+    int64_t statLiveShadowMaps = 0;
 
     BxG3DDevice() {
         buffers.emplace_back();
         pipelines.emplace_back();
         targets.emplace_back();
+        shadowMaps.emplace_back();
     }
 };
 
@@ -126,6 +139,17 @@ static TargetSlot* lookupTarget(BxG3DDevice* dev, uint32_t index, uint32_t gener
     return &slot;
 }
 
+static ShadowMapSlot* lookupShadowMap(BxG3DDevice* dev, uint32_t index, uint32_t generation) {
+    if (!dev || index == 0 || index >= dev->shadowMaps.size()) {
+        return nullptr;
+    }
+    ShadowMapSlot& slot = dev->shadowMaps[index];
+    if (!slot.live || slot.generation != generation || slot.texture == nil) {
+        return nullptr;
+    }
+    return &slot;
+}
+
 static MTLCullMode mapCullMode(uint8_t mode) {
     switch (mode) {
         case kBxG3DCullFront:
@@ -150,6 +174,54 @@ static MTLCompareFunction mapDepthCompare(uint8_t compare) {
         default:
             return MTLCompareFunctionAlways;
     }
+}
+
+static id<MTLLibrary> libraryForSource(BxG3DDevice* dev, const char* source) {
+    if (dev->cachedShaderLibrary != nil && dev->cachedShaderSource == source) {
+        return dev->cachedShaderLibrary;
+    }
+    NSString* metalSource = [NSString stringWithUTF8String:source];
+    if (!metalSource) {
+        dev->lastError = "Invalid UTF-8 shader source";
+        return nil;
+    }
+    NSError* error = nil;
+    id<MTLLibrary> library = [dev->device newLibraryWithSource:metalSource options:nil error:&error];
+    if (!library) {
+        dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal shader compilation failed";
+        return nil;
+    }
+    dev->cachedShaderSource = source;
+    dev->cachedShaderLibrary = library;
+    return library;
+}
+
+static uint64_t storePipeline(
+    BxG3DDevice* dev,
+    id<MTLRenderPipelineState> pipeline,
+    id<MTLDepthStencilState> depthStencil,
+    uint8_t cullMode,
+    uint8_t frontWinding,
+    uint8_t sampleCount
+) {
+    uint32_t index = 0;
+    if (!dev->freePipelines.empty()) {
+        index = dev->freePipelines.back();
+        dev->freePipelines.pop_back();
+    } else {
+        index = static_cast<uint32_t>(dev->pipelines.size());
+        dev->pipelines.emplace_back();
+    }
+    PipelineSlot& slot = dev->pipelines[index];
+    slot.pipeline = pipeline;
+    slot.depthStencil = depthStencil;
+    slot.cullMode = mapCullMode(cullMode);
+    slot.frontWinding = mapWinding(frontWinding);
+    slot.sampleCount = sampleCount;
+    slot.live = true;
+    dev->statLivePipelines += 1;
+    dev->lastError.clear();
+    return packHandle(index, slot.generation);
 }
 
 static uint8_t resolveSampleCount(id<MTLDevice> device, uint8_t requested) {
@@ -218,6 +290,10 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
             slot.buffer = nil;
             slot.live = false;
         }
+        for (ShadowMapSlot& slot : dev->shadowMaps) {
+            slot.texture = nil;
+            slot.live = false;
+        }
         for (PipelineSlot& slot : dev->pipelines) {
             slot.pipeline = nil;
             slot.depthStencil = nil;
@@ -263,6 +339,10 @@ extern "C" int64_t brixG3DDeviceStat(void* pointer, int32_t field) {
             return dev->statLastEncodeNanos;
         case kBxG3DStatLastGPUNanos:
             return dev->statLastGPUNanos;
+        case kBxG3DStatLastSplitGPUNanos:
+            return dev->statLastSplitGPUNanos;
+        case kBxG3DStatLiveShadowMaps:
+            return dev->statLiveShadowMaps;
         default:
             return 0;
     }
@@ -302,22 +382,9 @@ extern "C" uint64_t brixG3DPipelineCreate(
     }
     @autoreleasepool {
         NSError* error = nil;
-        id<MTLLibrary> library = nil;
-        if (dev->cachedShaderLibrary != nil && dev->cachedShaderSource == source) {
-            library = dev->cachedShaderLibrary;
-        } else {
-            NSString* metalSource = [NSString stringWithUTF8String:source];
-            if (!metalSource) {
-                dev->lastError = "Invalid UTF-8 shader source";
-                return 0;
-            }
-            library = [dev->device newLibraryWithSource:metalSource options:nil error:&error];
-            if (!library) {
-                dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal shader compilation failed";
-                return 0;
-            }
-            dev->cachedShaderSource = source;
-            dev->cachedShaderLibrary = library;
+        id<MTLLibrary> library = libraryForSource(dev, source);
+        if (!library) {
+            return 0;
         }
         id<MTLFunction> vertFn = [library newFunctionWithName:[NSString stringWithUTF8String:vertexFunction]];
         id<MTLFunction> fragFn = [library newFunctionWithName:[NSString stringWithUTF8String:fragmentFunction]];
@@ -359,25 +426,51 @@ extern "C" uint64_t brixG3DPipelineCreate(
             return 0;
         }
 
-        uint32_t index = 0;
-        if (!dev->freePipelines.empty()) {
-            index = dev->freePipelines.back();
-            dev->freePipelines.pop_back();
-        } else {
-            index = static_cast<uint32_t>(dev->pipelines.size());
-            dev->pipelines.emplace_back();
-        }
+        return storePipeline(dev, pipeline, depthStencil, cullMode, frontWinding, resolvedSamples);
+    }
+}
 
-        PipelineSlot& slot = dev->pipelines[index];
-        slot.pipeline = pipeline;
-        slot.depthStencil = depthStencil;
-        slot.cullMode = mapCullMode(cullMode);
-        slot.frontWinding = mapWinding(frontWinding);
-        slot.sampleCount = resolvedSamples;
-        slot.live = true;
-        dev->statLivePipelines += 1;
-        dev->lastError.clear();
-        return packHandle(index, slot.generation);
+extern "C" uint64_t brixG3DShadowPipelineCreate(
+    void* pointer,
+    const char* source,
+    const char* vertexFunction,
+    uint8_t cullMode,
+    uint8_t frontWinding
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device || !source || !vertexFunction) {
+        return 0;
+    }
+    @autoreleasepool {
+        NSError* error = nil;
+        id<MTLLibrary> library = libraryForSource(dev, source);
+        if (!library) {
+            return 0;
+        }
+        id<MTLFunction> vertFn = [library newFunctionWithName:[NSString stringWithUTF8String:vertexFunction]];
+        if (!vertFn) {
+            dev->lastError = "Missing shadow vertex shader function";
+            return 0;
+        }
+        MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+        desc.vertexFunction = vertFn;
+        desc.fragmentFunction = nil;
+        desc.rasterSampleCount = 1;
+        desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+        id<MTLRenderPipelineState> pipeline = [dev->device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!pipeline) {
+            dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal shadow pipeline creation failed";
+            return 0;
+        }
+        MTLDepthStencilDescriptor* depthDesc = [[MTLDepthStencilDescriptor alloc] init];
+        depthDesc.depthWriteEnabled = YES;
+        depthDesc.depthCompareFunction = MTLCompareFunctionLess;
+        id<MTLDepthStencilState> depthStencil = [dev->device newDepthStencilStateWithDescriptor:depthDesc];
+        if (!depthStencil) {
+            dev->lastError = "Metal depth stencil state creation failed";
+            return 0;
+        }
+        return storePipeline(dev, pipeline, depthStencil, cullMode, frontWinding, 1);
     }
 }
 
@@ -628,6 +721,61 @@ extern "C" void brixG3DTargetRelease(void* pointer, uint32_t index, uint32_t gen
     }
 }
 
+extern "C" uint64_t brixG3DShadowMapCreate(void* pointer, uint32_t size, uint32_t layers) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device || size == 0 || layers == 0) {
+        return 0;
+    }
+    @autoreleasepool {
+        MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
+        desc.textureType = MTLTextureType2DArray;
+        desc.pixelFormat = MTLPixelFormatDepth32Float;
+        desc.width = size;
+        desc.height = size;
+        desc.arrayLength = layers;
+        desc.mipmapLevelCount = 1;
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> texture = [dev->device newTextureWithDescriptor:desc];
+        if (!texture) {
+            dev->lastError = "Unable to allocate Metal shadow map";
+            return 0;
+        }
+        uint32_t index = 0;
+        if (!dev->freeShadowMaps.empty()) {
+            index = dev->freeShadowMaps.back();
+            dev->freeShadowMaps.pop_back();
+        } else {
+            index = static_cast<uint32_t>(dev->shadowMaps.size());
+            dev->shadowMaps.emplace_back();
+        }
+        ShadowMapSlot& slot = dev->shadowMaps[index];
+        slot.texture = texture;
+        slot.size = size;
+        slot.layers = layers;
+        slot.live = true;
+        dev->statLiveShadowMaps += 1;
+        return packHandle(index, slot.generation);
+    }
+}
+
+extern "C" void brixG3DShadowMapRelease(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    ShadowMapSlot* slot = lookupShadowMap(dev, index, generation);
+    if (!slot) {
+        return;
+    }
+    @autoreleasepool {
+        slot->texture = nil;
+        slot->size = 0;
+        slot->layers = 0;
+        slot->live = false;
+        slot->generation = nextGeneration(slot->generation);
+        dev->freeShadowMaps.push_back(index);
+        dev->statLiveShadowMaps -= 1;
+    }
+}
+
 extern "C" bool brixG3DExecute(
     void* pointer,
     const void* commandsPointer,
@@ -645,6 +793,7 @@ extern "C" bool brixG3DExecute(
         const uint64_t encodeStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         const BxG3DCommand* commands = static_cast<const BxG3DCommand*>(commandsPointer);
         id<MTLCommandBuffer> commandBuffer = nil;
+        id<MTLCommandBuffer> splitBuffer = nil;
         id<MTLRenderCommandEncoder> encoder = nil;
 
         for (uint64_t i = 0; i < commandCount; ++i) {
@@ -833,6 +982,73 @@ extern "C" bool brixG3DExecute(
                     }
                     break;
                 }
+                case kBxG3DCmdBeginShadowPass: {
+                    if (encoder) {
+                        [encoder endEncoding];
+                        encoder = nil;
+                    }
+                    ShadowMapSlot* map = lookupShadowMap(dev, cmd.index0, cmd.gen0);
+                    if (!map || cmd.flags >= map->layers) {
+                        dev->lastError = "Invalid shadow map handle or layer";
+                        return false;
+                    }
+                    if (!commandBuffer) {
+                        commandBuffer = [dev->queue commandBuffer];
+                        if (!commandBuffer) {
+                            dev->lastError = "Unable to allocate Metal command buffer";
+                            return false;
+                        }
+                    }
+                    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    pass.depthAttachment.texture = map->texture;
+                    pass.depthAttachment.slice = cmd.flags;
+                    pass.depthAttachment.loadAction = MTLLoadActionClear;
+                    pass.depthAttachment.storeAction = MTLStoreActionStore;
+                    pass.depthAttachment.clearDepth = 1.0;
+                    encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+                    if (!encoder) {
+                        dev->lastError = "Unable to create Metal shadow command encoder";
+                        return false;
+                    }
+                    MTLViewport viewport;
+                    viewport.originX = 0.0;
+                    viewport.originY = 0.0;
+                    viewport.width = static_cast<double>(map->size);
+                    viewport.height = static_cast<double>(map->size);
+                    viewport.znear = 0.0;
+                    viewport.zfar = 1.0;
+                    [encoder setViewport:viewport];
+                    [encoder setDepthClipMode:MTLDepthClipModeClamp];
+                    [encoder setDepthBias:cmd.clear0 slopeScale:cmd.clear1 clamp:cmd.clear2];
+                    uint32_t layer = cmd.flags;
+                    [encoder setVertexBytes:&layer length:sizeof(layer) atIndex:cmd.index1];
+                    break;
+                }
+                case kBxG3DCmdSetFragmentShadowMap: {
+                    if (!encoder) {
+                        break;
+                    }
+                    ShadowMapSlot* map = lookupShadowMap(dev, cmd.index0, cmd.gen0);
+                    if (!map) {
+                        dev->lastError = "Invalid shadow map handle";
+                        [encoder endEncoding];
+                        return false;
+                    }
+                    [encoder setFragmentTexture:map->texture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    break;
+                }
+                case kBxG3DCmdSplit: {
+                    if (encoder) {
+                        [encoder endEncoding];
+                        encoder = nil;
+                    }
+                    if (commandBuffer) {
+                        [commandBuffer commit];
+                        splitBuffer = commandBuffer;
+                        commandBuffer = nil;
+                    }
+                    break;
+                }
                 default:
                     break;
             }
@@ -844,16 +1060,33 @@ extern "C" bool brixG3DExecute(
         }
         if (commandBuffer) {
             [commandBuffer commit];
+        } else {
+            commandBuffer = splitBuffer;
+            splitBuffer = nil;
+        }
+        if (commandBuffer) {
             dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
             if (waitUntilCompleted) {
+                if (splitBuffer) {
+                    [splitBuffer waitUntilCompleted];
+                }
                 [commandBuffer waitUntilCompleted];
-                if (commandBuffer.status == MTLCommandBufferStatusError) {
-                    NSError* err = commandBuffer.error;
+                id<MTLCommandBuffer> failed = nil;
+                if (splitBuffer && splitBuffer.status == MTLCommandBufferStatusError) {
+                    failed = splitBuffer;
+                } else if (commandBuffer.status == MTLCommandBufferStatusError) {
+                    failed = commandBuffer;
+                }
+                if (failed) {
+                    NSError* err = failed.error;
                     dev->lastError = err ? std::string(err.localizedDescription.UTF8String) : "Metal command buffer failed";
                     return false;
                 }
-                const double gpuSeconds = commandBuffer.GPUEndTime - commandBuffer.GPUStartTime;
+                const double startTime = splitBuffer ? splitBuffer.GPUStartTime : commandBuffer.GPUStartTime;
+                const double gpuSeconds = commandBuffer.GPUEndTime - startTime;
                 dev->statLastGPUNanos = gpuSeconds > 0.0 ? static_cast<int64_t>(gpuSeconds * 1e9) : 0;
+                const double splitSeconds = splitBuffer ? splitBuffer.GPUEndTime - splitBuffer.GPUStartTime : 0.0;
+                dev->statLastSplitGPUNanos = splitSeconds > 0.0 ? static_cast<int64_t>(splitSeconds * 1e9) : 0;
             }
             dev->statFrames += 1;
         }
