@@ -1342,13 +1342,15 @@
       )
     )
   )
-  (fn-expr _ fcmp U32
+  (fn-do _ fcmp U32
     (param lhs OperandId)
     (param rhs OperandId)
-    (/or/ base (/lshift/ (call reg rhs) 16) (/lshift/ (call reg lhs) 5))
-    (where
-      (lazy base U32 (if-expr (call is-64 lhs) 0x1e602000 0x1e202000))
+    (let base U32 (if-expr (call is-64 lhs) 0x1e602000 0x1e202000))
+    (if (call is-int rhs)
+      (throw (call Panic "FCMP immediate must be zero") (if (!= (call int rhs) 0)))
+      (return (/or/ base 0x8 (/lshift/ (call reg lhs) 5)))
     )
+    (return (/or/ base (/lshift/ (call reg rhs) 16) (/lshift/ (call reg lhs) 5)))
   )
   (fn-expr _ int-float-convert U32
     (param base32-source U32)

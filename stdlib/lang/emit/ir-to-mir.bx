@@ -1635,14 +1635,20 @@
       (= second ([] (. ir operands) (. row operands start)))
       (= predicate (call mirrored predicate))
     )
+    (if (and is-real (call is-zero-float ir first) (not (call is-zero-float ir second)))
+      (= first second)
+      (= second ([] (. ir operands) (. row operands start)))
+      (= predicate (call mirrored predicate))
+    )
     (let left (call materialize ir first))
     (let value (call new-value (. row layout) false))
     (if is-real
+      (let right (if-expr (call is-zero-float ir second) (call (. builder small-int) 0) (call materialize ir second)))
       (call (. builder asm)
         (block
           (arg (if-expr (== layout f32-layout) (. Opcode fcmps) (. Opcode fcmpd)))
           (arg left)
-          (arg (call materialize ir second))
+          (arg right)
         )
       )
       (else-if (call is-small-number ir second layout)
@@ -1683,6 +1689,11 @@
       )
     )
     (call (. builder asm) .cset value (call (. builder add-operand) (call CondOperand code)))
+  )
+  (fn-expr _ is-zero-float Bool
+    (param ir IRFunction)
+    (param operand Operand)
+    (and (== (call operand-kind operand) .operand-number) (== (. ([] (. ir numbers) (call operand-payload operand)) bits) 0u64))
   )
   (fn-expr _ is-small-number Bool
     (param ir IRFunction)
