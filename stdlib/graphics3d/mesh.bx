@@ -141,6 +141,16 @@
     (call (. builder compute-flat-normals))
     (return (call (. builder finish-replacing) handle))
   )
+  (fn-do + origin-bounding-radius F32 :get
+    (if (or is-empty (. bounds is-empty))
+      (return 0.0f32)
+    )
+    (let ax (call max (call abs (as (. bounds min x) F64)) (call abs (as (. bounds max x) F64))))
+    (let ay (call max (call abs (as (. bounds min y) F64)) (call abs (as (. bounds max y) F64))))
+    (let az (call max (call abs (as (. bounds min z) F64)) (call abs (as (. bounds max z) F64))))
+    (let r (call sqrt (call fma ax ax (call fma ay ay (* az az)))))
+    (return (as (* r 1.001) F32))
+  )
   (fn-do + close _
     (let a owned-arena)
     (= owned-arena null)
@@ -160,6 +170,12 @@
     (param lod1 Mesh)
     (param lod2 Mesh)
   )
+  (fn-expr + is-empty Bool :get @inline
+    (and (. lod0 is-empty) (. lod1 is-empty) (. lod2 is-empty))
+  )
+  (fn-expr + origin-bounding-radius F32 :get
+    (call max (. lod0 origin-bounding-radius) (call max (. lod1 origin-bounding-radius) (. lod2 origin-bounding-radius)))
+  )
   (fn-expr + level Mesh
     (param index Index)
     (match index
@@ -178,6 +194,38 @@
     (call (. lod0 close))
     (call (. lod1 close))
     (call (. lod2 close))
+  )
+)
+
+(type + InstanceMesh (is Union)
+  (variant Null)
+  (variant Mesh)
+  (variant MeshLevels)
+  (fn-expr + is-empty Bool :get
+    (match this
+      (case Null
+        true
+      )
+      (case (: single Mesh)
+        (. single is-empty)
+      )
+      (case (: levels MeshLevels)
+        (. levels is-empty)
+      )
+    )
+  )
+  (fn-expr + origin-bounding-radius F32 :get
+    (match this
+      (case Null
+        0.0f32
+      )
+      (case (: single Mesh)
+        (. single origin-bounding-radius)
+      )
+      (case (: levels MeshLevels)
+        (. levels origin-bounding-radius)
+      )
+    )
   )
 )
 
