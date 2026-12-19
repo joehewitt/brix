@@ -1683,23 +1683,45 @@
     (param ir IRFunction)
     (param id ValueId)
     (param row IRInstruction)
-    ; A square root, an absolute value, or the lesser or greater of two floats. The lesser or
-    ; greater compares the second with the first and takes the second when the comparison gives
-    ; it, so the first is taken when either is not a number.
     (let first (call materialize ir ([] (. ir operands) (. row operands start))))
     (let op (as (. row aux) FloatMath))
-    (if (or (== op .float-sqrt) (== op .float-abs))
-      (let value (call new-value (. row layout) false))
-      (= ([] values id) value)
-      (call (. builder asm) (if-expr (== op .float-sqrt) (. Opcode fsqrt) (. Opcode fabs)) value first)
-      (return)
-    )
-    (let second (call materialize ir ([] (. ir operands) (+ (. row operands start) 1))))
-    (call (. builder asm) .fcmpd second first)
     (let value (call new-value (. row layout) false))
     (= ([] values id) value)
-    (let code (if-expr (== op .float-max) (. ArmCondition greater) (. ArmCondition minus)))
-    (call (. builder asm) .fcsel value second first (call (. builder add-operand) (call CondOperand code)))
+    (if (== op .float-fma)
+      (let second (call materialize ir ([] (. ir operands) (+ (. row operands start) 1))))
+      (let third (call materialize ir ([] (. ir operands) (+ (. row operands start) 2))))
+      (call (. builder asm) .fmadd value first second third)
+      (return)
+    )
+    (if (or (== op .float-min) (== op .float-max))
+      (let second (call materialize ir ([] (. ir operands) (+ (. row operands start) 1))))
+      (call (. builder asm) (if-expr (== op .float-min) (. Opcode fmin) (. Opcode fmax)) value first second)
+      (return)
+    )
+    (call (. builder asm) (call float-unary-opcode op) value first)
+  )
+  (fn-expr _ float-unary-opcode Opcode
+    (param op FloatMath)
+    (match op
+      (case= .float-sqrt
+        .fsqrt
+      )
+      (case= .float-abs
+        .fabs
+      )
+      (case= .float-floor
+        .frintm
+      )
+      (case= .float-ceil
+        .frintp
+      )
+      (case= .float-round
+        .frinta
+      )
+      (default
+        .frintz
+      )
+    )
   )
   (fn-do _ whole OperandId
     (param value OperandId)

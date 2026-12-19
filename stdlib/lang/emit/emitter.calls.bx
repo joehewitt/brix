@@ -598,9 +598,6 @@
     (param operands (of RowRange SyntaxId))
     (param piped SyntaxId)
     (param plan OperatorPlan)
-    ; A call the compiler answers itself: the square root or absolute value of a float, or the
-    ; lesser or greater of two. Each argument is written in its parameter's place and takes the
-    ; conversion recorded for it.
     (let nothing (call make-operand .operand-void 0))
     (let callee (. call callee))
     (let given (+ (. operands count) (if-expr (!= piped 0) 1 0)))
@@ -621,7 +618,7 @@
     )
     (let type (. ([] (. instances signatures) callee) returns))
     (let layout (call layout-of type id))
-    (if (!= layout f64-layout)
+    (if (not (call is-float layout))
       (call refuse .refused-type id)
     )
     (let start U32 (. ir operands length))
@@ -630,22 +627,45 @@
     )
     (call drop-pending mark)
     (let count U32 (- (. ir operands length) start))
-    (let op (. FloatMath float-sqrt))
-    (if (== plan .plan-f64-abs)
-      (= op .float-abs)
-      (else-if (== plan .plan-f64-min)
-        (= op .float-min)
-      )
-      (else-if (== plan .plan-f64-max)
-        (= op .float-max)
-      )
-    )
+    (let op (call float-math-op plan))
     (let answer (call Typed (call make-operand .operand-value (call append .op-float-math id (call Span start count) op layout)) type))
     (let result (call convert id .reason-result answer))
     (if (!= (. result type) (call (. facts node-type) (. unit reading) id))
       (call refuse .refused-conversion id)
     )
     (return result)
+  )
+  (fn-expr _ float-math-op FloatMath
+    (param plan OperatorPlan)
+    (match plan
+      (case= .plan-float-sqrt
+        .float-sqrt
+      )
+      (case= .plan-float-abs
+        .float-abs
+      )
+      (case= .plan-float-min
+        .float-min
+      )
+      (case= .plan-float-max
+        .float-max
+      )
+      (case= .plan-float-floor
+        .float-floor
+      )
+      (case= .plan-float-ceil
+        .float-ceil
+      )
+      (case= .plan-float-round
+        .float-round
+      )
+      (case= .plan-float-trunc
+        .float-trunc
+      )
+      (default
+        .float-fma
+      )
+    )
   )
   (fn-do + emit-index-call Typed
     (param id SyntaxId)

@@ -3074,7 +3074,7 @@
           (:using
             (=> (current offset)
               (block
-                (case? (and (call relation-legal relation) (or (== ([] current 0) no-type) (< (. relation rank) ([] current 1))))
+                (case? (and (call relation-legal relation) better)
                   (tuple alternative (. relation rank))
                 )
                 (default
@@ -3082,6 +3082,8 @@
                 )
                 (lazy alternative (call (. types child-type) alternatives offset))
                 (lazy relation (call compare from alternative false false scope))
+                (lazy lifts-better (and (== (. relation rank) ([] current 1)) (== (. relation kind) .relation-side-cast) (call in-base-chain types from alternative) (not (call in-base-chain types from ([] current 0)))))
+                (lazy better (or (== ([] current 0) no-type) (< (. relation rank) ([] current 1)) lifts-better))
               )
             )
           )
@@ -3429,6 +3431,15 @@
     (if found
       (= (. ([] params found) syntax-module) module)
       (= (. ([] params found) default-syntax) syntax)
+    )
+  )
+  (fn-do + scope-rebind _
+    (param scope MatchScope)
+    (param name Atom)
+    (param type TypeId)
+    (let found (call scope-find scope name))
+    (if (and found (not (. ([] params found) is-pinned)))
+      (= (. ([] params found) type) type)
     )
   )
   (fn-do + scope-set-constraint _

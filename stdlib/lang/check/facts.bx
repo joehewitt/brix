@@ -535,8 +535,6 @@
   ;   an interface to. The node's detail holds where the places of the properties read from the
   ;   object to reach the one that stores it are kept, in the order they are read.
   ; - `plan-pointer-add`: the node adds a count of items to a pointer.
-  ; - `plan-count-leading-zeros`, `plan-f64-sqrt`, `plan-f64-abs`, `plan-f64-min`,
-  ;   `plan-f64-max`: the node calls a function the compiler answers itself, which has no body.
   ; - `plan-constant`: the node is a constant the type pass worked out, which the node's
   ;   detail holds.
   ; - `plan-field`: the node names a field of a tuple or struct by a constant index. The node's
@@ -816,10 +814,10 @@
   (variant plan-range-loop (= 9))
   (variant plan-pointer-add (= 10))
   (variant plan-count-leading-zeros (= 11))
-  (variant plan-f64-sqrt (= 12))
-  (variant plan-f64-abs (= 13))
-  (variant plan-f64-min (= 14))
-  (variant plan-f64-max (= 15))
+  (variant plan-float-sqrt (= 12))
+  (variant plan-float-abs (= 13))
+  (variant plan-float-min (= 14))
+  (variant plan-float-max (= 15))
   (variant plan-constant (= 16))
   (variant plan-field (= 17))
   (variant plan-extend (= 18))
@@ -922,6 +920,11 @@
   (variant plan-list-member (= 117))
   (variant plan-module-dir (= 118))
   (variant plan-type-cases (= 119))
+  (variant plan-float-floor (= 120))
+  (variant plan-float-ceil (= 121))
+  (variant plan-float-round (= 122))
+  (variant plan-float-trunc (= 123))
+  (variant plan-float-fma (= 124))
 )
 
 (type + TableOp (is U32)
@@ -994,8 +997,6 @@
 
 (fn-expr + is-intrinsic-plan Bool
   (param plan OperatorPlan)
-  ; Whether a plan is that of a call the compiler answers itself: a table's or a view's access
-  ; answers itself too, whatever method of the library the type pass found for it.
   (or (== plan .plan-store-untraced) (== plan .plan-table) relates sides objects numeric)
   (where
     (lazy relates (or (== plan .plan-relation) (== plan .plan-relation-cast)))
@@ -1003,24 +1004,15 @@
     (lazy objects (or built (== plan .plan-builder-reserve) (== plan .plan-invoke-lowered) witnesses))
     (lazy built (or (== plan .plan-object-from-pointer) (== plan .plan-builder-append) (== plan .plan-module-dir)))
     (lazy witnesses (or (== plan .plan-witness-pointer) (== plan .plan-interface-from-pointer)))
-    (lazy code (as plan U8))
-    (lazy first (as (. OperatorPlan plan-count-leading-zeros) U8))
-    (lazy last (as (. OperatorPlan plan-f64-max) U8))
-    (lazy numeric (and (>= code first) (<= code last)))
+    (lazy numeric (or (== plan .plan-count-leading-zeros) (call is-float-math plan)))
   )
 )
 
 (fn-expr + is-in-place-plan Bool
   (param plan OperatorPlan)
-  ; Whether a plan is that of a call the compiler answers with no call of its own: a count of
-  ; leading zeros, a float operation of the math module, or a pointer read as an object or an
-  ; interface, or the witnesses of an interface read.
-  (or (and (>= code first) (<= code last)) (== plan .plan-object-from-pointer) (== plan .plan-module-dir) witnesses)
+  (or (== plan .plan-count-leading-zeros) (call is-float-math plan) (== plan .plan-object-from-pointer) (== plan .plan-module-dir) witnesses)
   (where
     (lazy witnesses (or (== plan .plan-witness-pointer) (== plan .plan-interface-from-pointer)))
-    (lazy code (as plan U8))
-    (lazy first (as (. OperatorPlan plan-count-leading-zeros) U8))
-    (lazy last (as (. OperatorPlan plan-f64-max) U8))
   )
 )
 
@@ -11076,7 +11068,12 @@
 
 (fn-expr + is-float-math Bool
   (param plan OperatorPlan)
-  (or (== plan .plan-f64-sqrt) (== plan .plan-f64-abs) (== plan .plan-f64-min) (== plan .plan-f64-max))
+  (or unary binary (== plan .plan-float-fma))
+  (where
+    (lazy unary (or (== plan .plan-float-sqrt) (== plan .plan-float-abs) rounding))
+    (lazy rounding (or (== plan .plan-float-floor) (== plan .plan-float-ceil) (== plan .plan-float-round) (== plan .plan-float-trunc)))
+    (lazy binary (or (== plan .plan-float-min) (== plan .plan-float-max)))
+  )
 )
 
 (fn-expr + is-applied Bool

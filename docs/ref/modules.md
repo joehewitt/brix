@@ -99,15 +99,15 @@ folder that holds it wins.
 
 ```brix compile-error
 (main
-  (print (call sqrt 16.0))
+  (print (call cos 0.0))
 )
 ```
 
 ```output
-Exception: Function "sqrt" not found; it is declared in /math, which this module does not import. Add the import /math
+Exception: Function "cos" not found; it is declared in /math, which this module does not import. Add the import /math
 <no file:3>
-      (print (call sqrt 16.0))
-             ^^^^^^^^^^^^^^^^
+      (print (call cos 0.0))
+             ^^^^^^^^^^^^^^
 ```
 
 - **The suggestion.** When a name is not found, the compiler looks for it in the modules the
