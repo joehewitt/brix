@@ -5434,3 +5434,73 @@ true true true
 ```output
 true
 ```
+
+### Widened 64-bit range index in compute, non-zero, falling, and stepped ranges matches scalar
+
+```brix warn
+(import /core)
+(import /core/table)
+
+(type + RangeRow (is Struct)
+  (prop + x I64)
+  (prop + u U64)
+  (prop + f F64)
+)
+
+(fn-do _ range-dual-wide _
+  (param out (of Array I64))
+  (for-all (in i (..< 0 (. out length)))
+    (= ([] out i) (+ (* i i) (+ i 1)))
+  )
+)
+
+(fn-do _ range-variants-wide _
+  (param t (of Table RangeRow))
+  (for-all (in i (.. 3 (+ 3 (. t length))))
+    (and-for (in r t)
+      (= (. r x) (* i 3))
+    )
+  )
+  (for-all (in i (.. (. U64 max) 0u64))
+    (and-for (in r t)
+      (= (. r u) (- (. U64 max) i))
+    )
+  )
+  (for-all (in i (.. 0 200 (by: 2)))
+    (and-for (in r t)
+      (= (. r f) (as (+ i 1) F64))
+    )
+  )
+)
+
+(main
+  (let ok true)
+  (for (in n (list 0 1 2 3 4 5 7 8 15 16 17 63 64 65))
+    (let out (call (of Array I64) n))
+    (call range-dual-wide out)
+    (for (in i (..< 0 n))
+      (if (!= ([] out i) (+ (* i i) (+ i 1)))
+        (= ok false)
+      )
+    )
+    (let t (call (of Table RangeRow) n))
+    (call range-variants-wide t)
+    (for (in i (..< 0 n))
+      (let want-x (* (+ 3 i) 3))
+      (let want-u (as i U64))
+      (let want-f (as (+ (* i 2) 1) F64))
+      (if (or (!= (. ([] t i) x) want-x) (!= (. ([] t i) u) want-u) (!= (. ([] t i) f) want-f))
+        (= ok false)
+      )
+    )
+  )
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
