@@ -6021,3 +6021,149 @@ true
 ```output
 true
 ```
+
+### Widened inline helpers taking Array by value match scalar and preserve exact panic row
+
+```brix warn
+(import /core)
+(import /core/arena)
+(import /core/table)
+
+(fn-expr _ read-at F64 @inline
+  (param arr (of Array F64))
+  (param idx Size)
+  ([] arr idx)
+)
+
+(fn-do _ copy-at _ @inline
+  (param dst (of Array F64))
+  (param src (of Array F64))
+  (param idx Size)
+  (= ([] dst idx) ([] src idx))
+)
+
+(fn-do _ self-double-wide _
+  (param y (of Array F64))
+  (for-all (in i (..< 0 (. y length)))
+    (= ([] y i) (+ ([] y i) (call read-at y i)))
+  )
+)
+
+(fn-do _ copy-helper-wide _
+  (param src (of Array F64))
+  (param dst (of Array F64))
+  (for-all (in i (..< 0 (. src length)))
+    (call copy-at dst src i)
+  )
+)
+
+(fn-do _ sum-continue-f32 F32
+  (param a (of Array F32))
+  (param b (of Array F32))
+  (param use-b Bool)
+  (let acc 0.0f32)
+  (for-all (in i (..< 0 (. a length)))
+    (+= acc ([] a i))
+    (if (or (not use-b) (== (% i 2) 0))
+      (continue)
+    )
+    (+= acc ([] b i))
+  )
+  (return acc)
+)
+
+(main
+  (let ok true)
+  (for (in n (list 0 1 2 3 4 5 7 8 9 15 16 17))
+    (let y (call (of Array F64) n))
+    (for (in i (..< 0 n))
+      (= ([] y i) (as (+ i 1) F64))
+    )
+    (call self-double-wide y)
+    (for (in i (..< 0 n))
+      (if (!= ([] y i) (as (* (+ i 1) 2) F64))
+        (= ok false)
+      )
+    )
+    (let local-y (call (of Array F64) n))
+    (for (in i (..< 0 n))
+      (= ([] local-y i) (as (+ i 3) F64))
+    )
+    (for-all (in i (..< 0 (. local-y length)))
+      (= ([] local-y i) (+ ([] local-y i) (call read-at local-y i)))
+    )
+    (for (in i (..< 0 n))
+      (if (!= ([] local-y i) (as (* (+ i 3) 2) F64))
+        (= ok false)
+      )
+    )
+    (let dst (call (of Array F64) n))
+    (call copy-helper-wide y dst)
+    (for (in i (..< 0 n))
+      (if (!= ([] dst i) ([] y i))
+        (= ok false)
+      )
+    )
+    (let af (call (of Array F32) n))
+    (let bf (call (of Array F32) n))
+    (for (in i (..< 0 n))
+      (= ([] af i) (as (+ i 1) F32))
+      (= ([] bf i) (as (* (+ i 1) 10) F32))
+    )
+    (let r-true (call sum-continue-f32 af bf true))
+    (let r-false (call sum-continue-f32 af bf false))
+    (let s-true 0.0f32)
+    (let s-false 0.0f32)
+    (for (in i (..< 0 n))
+      (+= s-true ([] af i))
+      (+= s-false ([] af i))
+      (if (!= (% i 2) 0)
+        (+= s-true ([] bf i))
+      )
+    )
+    (if (or (!= r-true s-true) (!= r-false s-false))
+      (= ok false)
+    )
+  )
+  (let weights (call (of ConstArray I64) 1 2 3 4))
+  (let scaled (call (of Array I64) 4))
+  (for-all (in i (..< 0 4))
+    (= ([] scaled i) (* ([] weights i) 10))
+  )
+  (if (or (!= ([] scaled 0) 10) (!= ([] scaled 3) 40))
+    (= ok false)
+  )
+  (let src10 (call (of Array F64) 10))
+  (let short6 (call (of Array F64) 6))
+  (for (in i (..< 0 10))
+    (= ([] src10 i) (as (+ i 100) F64))
+  )
+  (let msg (call (of Array String) 1))
+  (= ([] msg 0) "")
+  (let attempt
+    (do-new
+      (call copy-helper-wide src10 short6)
+      (on-failure failure
+        (= ([] msg 0) (as failure String))
+      )
+    )
+  )
+  (call (. attempt wait))
+  (if (!= ([] msg 0) "Set out of bounds (6 / 6)")
+    (= ok false)
+  )
+  (for (in i (..< 0 6))
+    (if (!= ([] short6 i) (as (+ i 100) F64))
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
