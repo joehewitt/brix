@@ -67,8 +67,7 @@ struct ShadowMapSlot {
 struct BxG3DDevice {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
-    std::string cachedShaderSource;
-    id<MTLLibrary> cachedShaderLibrary = nil;
+    std::vector<std::pair<std::string, id<MTLLibrary>>> shaderLibraries;
     std::vector<BufferSlot> buffers;
     std::vector<uint32_t> freeBuffers;
     std::vector<PipelineSlot> pipelines;
@@ -177,8 +176,10 @@ static MTLCompareFunction mapDepthCompare(uint8_t compare) {
 }
 
 static id<MTLLibrary> libraryForSource(BxG3DDevice* dev, const char* source) {
-    if (dev->cachedShaderLibrary != nil && dev->cachedShaderSource == source) {
-        return dev->cachedShaderLibrary;
+    for (const auto& entry : dev->shaderLibraries) {
+        if (entry.first == source) {
+            return entry.second;
+        }
     }
     NSString* metalSource = [NSString stringWithUTF8String:source];
     if (!metalSource) {
@@ -191,8 +192,7 @@ static id<MTLLibrary> libraryForSource(BxG3DDevice* dev, const char* source) {
         dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal shader compilation failed";
         return nil;
     }
-    dev->cachedShaderSource = source;
-    dev->cachedShaderLibrary = library;
+    dev->shaderLibraries.emplace_back(source, library);
     return library;
 }
 
@@ -299,8 +299,7 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
             slot.depthStencil = nil;
             slot.live = false;
         }
-        dev->cachedShaderLibrary = nil;
-        dev->cachedShaderSource.clear();
+        dev->shaderLibraries.clear();
         dev->queue = nil;
         dev->device = nil;
         delete dev;

@@ -105,8 +105,15 @@ between cascades and fades the last one out toward `distance`.
   camera moves. `shadow-cascade-splits` and `fit-shadow-cascades` expose the math.
 - The `casts-shadows` style prop (default `true`) keeps a node or `SceneGroup` out of the shadow
   passes while it still receives shadows.
-- Far cascades skip instance batches smaller than a few shadow texels and draw lower LODs, since
-  their texels are coarse. `ForwardRenderer` reports `last-shadow-cascades`,
+- Shadow culling classifies every cascade in one pass over the instance rows: it projects each
+  row into light space once (cached while the instances and the sun stay put),
+  `classify-cascade-instances` packs a 2-bit LOD or culled code per cascade into one byte per row,
+  and `gather-cascade-instances` fills every cascade's LOD lists in one sweep. A cascade's
+  `CascadeCullBounds` drops instances whose bounding radius is under 1.5 of its texels and raises
+  their LOD as texels coarsen. `ForwardRenderer` reports `last-shadow-cascades`,
   `last-shadow-draw-calls` and `last-shadow-instance-count`.
-- `brix/stdlib/graphics3d/tests/sun-shadows.bx` checks the split math, texel snapping and a shadowed
-  pixel against a lit one.
+- Shaders build in two variants, with and without shadows, so the shadows-off output matches a
+  build without shadow code bit for bit. The shadowed variant computes positions and wind in
+  safe math, so the main and shadow passes place vertices identically.
+- `brix/stdlib/graphics3d/tests/sun-shadows.bx` checks the split math, texel snapping, a shadowed
+  pixel against a lit one, and the one-pass cascade classify against per-cascade frustum culling.
