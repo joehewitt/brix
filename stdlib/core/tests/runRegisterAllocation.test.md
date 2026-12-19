@@ -1014,3 +1014,51 @@ holder
 (34, 44)
 (13, 23)
 ```
+
+### regalloc: spilled move resets per-instruction reload tracking
+
+```brix
+(import /core/intrinsics)
+
+(type + Point3F (is Tuple)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(fn-do + compute-bounds (tuple F32 F32 F32 F32 F32 F32)
+  (param pts (of Array Point3F))
+  (let first ([] pts 0))
+  (let min-x (. first x))
+  (let min-y (. first y))
+  (let min-z (. first z))
+  (let max-x min-x)
+  (let max-y min-y)
+  (let max-z min-z)
+  (for-all (in p pts)
+    (= min-x (call min min-x (. p x)))
+    (= min-y (call min min-y (. p y)))
+    (= min-z (call min min-z (. p z)))
+    (= max-x (call max max-x (. p x)))
+    (= max-y (call max max-y (. p y)))
+    (= max-z (call max max-z (. p z)))
+  )
+  (return (tuple min-x min-y min-z max-x max-y max-z))
+)
+
+(main
+  (let pts (call (of Array Point3F) 12))
+  (for (in i (..< 0 12))
+    (let px (+ 100.0f32 (as i F32)))
+    (let py (- -50.0f32 (as i F32)))
+    (let pz (+ 10.0f32 (as (% i 3) F32)))
+    (= ([] pts i) (call Point3F px py pz))
+  )
+  (let (tuple min-x min-y min-z max-x max-y max-z) (call compute-bounds pts))
+  (print (str min-x " " min-y " " min-z " " max-x " " max-y " " max-z))
+)
+```
+
+```output
+100 -61 10 111 -50 12
+```
