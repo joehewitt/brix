@@ -480,7 +480,7 @@ Exception: Name "each" not found, as nothing here gives an item; "each" reads th
                                    ^^^^
 ```
 
-### unimported math function names the modules that declare it
+### unimported math function names the re-exporting module
 
 ```brix crash
 (main
@@ -489,10 +489,52 @@ Exception: Name "each" not found, as nothing here gives an item; "each" reads th
 ```
 
 ```output
-Exception: Function "pow" not found; it is declared in /math/f32 and /math, which this module does not import. Import one of them
+Exception: Function "pow" not found; it is declared in /math, which this module does not import. Add the import /math
 <no file:3>
       (print (call pow 2.0 3.0))
              ^^^^^^^^^^^^^^^^^^
+```
+
+### unimported function in loaded re-exporting module omits exported submodule
+
+```brix crash
+(import ./lib/holder)
+(blank)
+
+(main
+  (print (call calc 1.0))
+)
+```
+
+```brix file=lib/holder.bx
+(import ./all)
+
+(fn-expr + hold I32
+  1
+)
+```
+
+```brix file=lib/all.bx
+(export ./part)
+
+(fn-expr + calc F64
+  (param x F64)
+  x
+)
+```
+
+```brix file=lib/part.bx
+(fn-expr + calc F32
+  (param x F32)
+  x
+)
+```
+
+```output
+Exception: Function "calc" not found; it is declared in ./lib/all, which this module does not import. Add the import ./lib/all
+<no file:6>
+      (print (call calc 1.0))
+             ^^^^^^^^^^^^^^^
 ```
 
 ### pow as a method of a number names the power operator
