@@ -39,6 +39,7 @@
   (variant pointer)
   (variant struct)
   (variant array)
+  (variant vector)
 )
 
 (type + JobDecoder
@@ -169,6 +170,12 @@
         (let size (as (call next) U32))
         (let alignment (as (call next) U32))
         (call (. function types append) (call PointerType size alignment (as (call next) RegClass)))
+      )
+      (else-if (== tag (. MIRTypeKind vector))
+        (let size (as (call next) U32))
+        (let alignment (as (call next) U32))
+        (let bit-size (as (call next) U32))
+        (call (. function types append) (call VectorType size alignment bit-size (as (call next) RegClass)))
       )
       (else
         (throw (call Panic (str "Unexpected MIR type tag " tag)))

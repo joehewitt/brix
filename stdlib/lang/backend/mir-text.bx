@@ -573,6 +573,10 @@
       (case .pointer-type
         (call (. out text) "ptr")
       )
+      (case (call .vector-type type)
+        (call (. out byte) 118)
+        (call (. out unsigned) (. type bit-size))
+      )
       (case (call .array-type type)
         (call (. out byte) 91)
         (call type-text (. type item))
@@ -626,8 +630,12 @@
       (else-if (== id 128)
         (call (. out text) "sp")
       )
-      (else
+      (else-if (== id 129)
         (call (. out text) "pc")
+      )
+      (else
+        (call (. out byte) 113)
+        (call (. out unsigned) (- id vec128-register-base))
       )
     )
   )
@@ -645,6 +653,9 @@
       )
       (case= .fpr64
         (call (. out byte) 100)
+      )
+      (case= .vec128
+        (call (. out byte) 113)
       )
     )
   )
@@ -782,6 +793,35 @@
           )
         )
         (call (. out unsigned) (. operand amount))
+      )
+      (case (call .lane-operand operand)
+        (call lane-text (. operand arrangement))
+      )
+    )
+  )
+  (fn-do _ lane-text _
+    (param arrangement VecArrangement)
+    (match arrangement
+      (case= .b8
+        (call (. out text) ".8b")
+      )
+      (case= .b16
+        (call (. out text) ".16b")
+      )
+      (case= .h4
+        (call (. out text) ".4h")
+      )
+      (case= .h8
+        (call (. out text) ".8h")
+      )
+      (case= .s2
+        (call (. out text) ".2s")
+      )
+      (case= .s4
+        (call (. out text) ".4s")
+      )
+      (case= .d2
+        (call (. out text) ".2d")
       )
     )
   )
