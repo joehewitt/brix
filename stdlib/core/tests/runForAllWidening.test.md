@@ -1602,3 +1602,105 @@ true
 ```output
 true
 ```
+
+### Widened partial struct RMW after intervening read preserves updated fields
+
+```brix warn
+(import /core)
+(import /core/lanes)
+
+(type + Vec3R (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(fn-do _ rmw-intervening-contig-wide _
+  (param pts (of Array Vec3R))
+  (param weights (of Array F32))
+  (for-all (in i (..< 0 (. pts length)))
+    (= (. ([] pts i) x) (+ (. ([] pts i) x) 1.0f32))
+    (= (. ([] pts i) y) ([] weights i))
+  )
+)
+
+(fn-do _ rmw-intervening-contig-ref _
+  (param pts (of Array Vec3R))
+  (param weights (of Array F32))
+  (for (in i (..< 0 (. pts length)))
+    (= (. ([] pts i) x) (+ (. ([] pts i) x) 1.0f32))
+    (= (. ([] pts i) y) ([] weights i))
+  )
+)
+
+(fn-do _ rmw-intervening-strided-wide _
+  (param pts (of Array Vec3R))
+  (param other (of Array Vec3R))
+  (for-all (in i (..< 0 (. pts length)))
+    (= (. ([] pts i) x) (+ (. ([] pts i) x) 1.0f32))
+    (= (. ([] pts i) y) (. ([] other i) x))
+  )
+)
+
+(fn-do _ rmw-intervening-strided-ref _
+  (param pts (of Array Vec3R))
+  (param other (of Array Vec3R))
+  (for (in i (..< 0 (. pts length)))
+    (= (. ([] pts i) x) (+ (. ([] pts i) x) 1.0f32))
+    (= (. ([] pts i) y) (. ([] other i) x))
+  )
+)
+
+(fn-expr _ same-bits Bool
+  (param a F32)
+  (param b F32)
+  (== (call (of bits U32) a) (call (of bits U32) b))
+)
+
+(fn-expr _ same-vec3 Bool
+  (param a Vec3R)
+  (param b Vec3R)
+  (and (call same-bits (. a x) (. b x)) (and (call same-bits (. a y) (. b y)) (call same-bits (. a z) (. b z))))
+)
+
+(main
+  (let n Size 5)
+  (let pts-cw (call (of Array Vec3R) n))
+  (let pts-cr (call (of Array Vec3R) n))
+  (let weights (call (of Array F32) n))
+  (let pts-sw (call (of Array Vec3R) n))
+  (let pts-sr (call (of Array Vec3R) n))
+  (let other (call (of Array Vec3R) n))
+  (for (in i (..< 0 n))
+    (let p (call Vec3R (+ (as i F32) 1.0f32) (+ (as i F32) 2.0f32) (+ (as i F32) 3.0f32)))
+    (= ([] pts-cw i) p)
+    (= ([] pts-cr i) p)
+    (= ([] weights i) (+ (as i F32) 7.0f32))
+    (= ([] pts-sw i) p)
+    (= ([] pts-sr i) p)
+    (= ([] other i) (call Vec3R (+ (* (as i F32) 10.0f32) 7.0f32) -1.0f32 -2.0f32))
+  )
+  (call rmw-intervening-contig-wide pts-cw weights)
+  (call rmw-intervening-contig-ref pts-cr weights)
+  (call rmw-intervening-strided-wide pts-sw other)
+  (call rmw-intervening-strided-ref pts-sr other)
+  (let ok-contig (call same-vec3 ([] pts-cw 0) (call Vec3R 2.0f32 7.0f32 3.0f32)))
+  (let ok-strided (call same-vec3 ([] pts-sw 0) (call Vec3R 2.0f32 7.0f32 3.0f32)))
+  (for (in i (..< 0 n))
+    (if (not (call same-vec3 ([] pts-cw i) ([] pts-cr i)))
+      (= ok-contig false)
+    )
+    (if (not (call same-vec3 ([] pts-sw i) ([] pts-sr i)))
+      (= ok-strided false)
+    )
+  )
+  (print (str ok-contig " " ok-strided))
+)
+```
+
+```stderr
+```
+
+```output
+true true
+```
