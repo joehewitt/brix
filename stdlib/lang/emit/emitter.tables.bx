@@ -2271,7 +2271,7 @@
           (block
             (arg (. (call part-address id table layout 0) operand))
             (arg zero)
-            (arg (call word-at id table layout 1))
+            (arg (call length-word-at id table layout 1))
             (arg (call TableMeta zero zero zero zero zero))
           )
         )
@@ -2283,7 +2283,7 @@
           (block
             (arg (. (call part-address id table layout 0) operand))
             (arg (call word-at id table layout 1))
-            (arg (call word-at id table layout 2))
+            (arg (call length-word-at id table layout 2))
             (arg (call TableMeta zero zero zero zero zero))
           )
         )
@@ -2311,7 +2311,7 @@
     (call jump joined)
     (call (. ir start-block) fixed)
     (let own (call num-cast site (. (call part table layout 0 site) operand) managed-layout pointer-layout))
-    (let own-length (call word-at site table layout 1))
+    (let own-length (call length-word-at site table layout 1))
     (let from-fixed (. ir current))
     (call jump joined)
     (call (. ir start-block) joined)
@@ -3885,6 +3885,18 @@
     ; A word a tuple holds at a place, as a number.
     (let field (call (. tables layouts field) layout position))
     (return (call num-cast site (. (call part value layout position site) operand) (. field layout) u64-layout))
+  )
+  (fn-do _ length-word-at Operand
+    (param site SyntaxId)
+    (param value Operand)
+    (param layout LayoutId)
+    (param position U32)
+    (let field (call (. tables layouts field) layout position))
+    (let offset (. field offset))
+    (if (== (. field layout) i64-layout)
+      (= offset (/or/ offset non-negative-load-flag))
+    )
+    (return (call num-cast site (call load value offset (. field layout) site) (. field layout) u64-layout))
   )
   (fn-do _ require-growable TableMeta
     (param site SyntaxId)

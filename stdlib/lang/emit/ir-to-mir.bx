@@ -1913,8 +1913,9 @@
     (param id ValueId)
     (param row IRInstruction)
     (let operand ([] (. ir operands) (. row operands start)))
+    (let offset (/and/ (. row aux) aux-payload-mask))
     (if (call is-split operand)
-      (= ([] values id) (call read-split-scalar operand (. row aux) (. row layout)))
+      (= ([] values id) (call read-split-scalar operand offset (. row layout)))
       (if (== (. row layout) managed-layout)
         (= ([] heaps id) 1)
       )
@@ -1926,7 +1927,7 @@
       (= ([] heaps id) 1)
     )
     (let base (call materialize ir operand))
-    (call (. builder load) value (call (. builder load-address-offset) base (. row aux)) (call mir-type (. row layout)))
+    (call (. builder load) value (call (. builder load-address-offset) base offset) (call mir-type (. row layout)))
   )
   (fn-do _ lower-store _
     (param ir IRFunction)
@@ -2541,7 +2542,7 @@
         (+= ([] root-loads root) 1)
         (return
           (scope (and (== index 0) (not (call (. tables layouts is-struct) (. row layout))) has-leaf)
-            (lazy has-leaf (!= (call find-leaf root (+ offset (. row aux)) (. row layout)) (. U32 max)))
+            (lazy has-leaf (!= (call find-leaf root (+ offset (/and/ (. row aux) aux-payload-mask)) (. row layout)) (. U32 max)))
           )
         )
       )
