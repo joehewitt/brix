@@ -66,3 +66,23 @@ Budget constants are exported from `/graphics3d/plants`:
   parameter variants per growth form plus a side-by-side LOD0/LOD1/LOD2 row) using `ForwardRenderer`
   and writes a PNG to the path passed on the command line (default
   `.tmp/plant-specimen-sheet/specimen-sheet.png`).
+
+## Gardens, Sky And Frame Timings
+
+`brix/examples/graphics3d/garden.bx` plants about 200,000 instances as a composed garden: a striped
+lawn, tiered borders, a planted island, a hedge, a wildflower meadow, specimen trees and a woodland
+ring. Species are rows of a `PlantSpecies` preset table (`garden-scene.bx`) naming a growth form, a
+site, a spacing, a scale range and a tint variation, so the plants stay data and the scene markup
+only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shading per layer.
+
+- `Terrain.to-mesh(arena, palette, colors)` takes an optional `Array'Vec3` of linear vertex colors,
+  one per heightfield sample, which overrides the palette. The garden paints lawn stripes, paths
+  and mulch this way.
+- `Scene.sky` takes a `Sky` (`zenith-color`, `horizon-color`, `haze-density`, `haze-start`,
+  `sun-glow`). With a sky the renderer draws a gradient behind the scene, with a glow around the
+  sun, and fades geometry beyond `haze-start` into the horizon color.
+- `ForwardRenderer.last-timings` and `Graphics3DView.last-timings` are `FrameTimings`: `settle-ns`,
+  `cull-ns` (classify and gather), `encode-ns`, `gpu-ns` (the command buffer's GPU time),
+  `frame-ns`, and `cpu-ns` for settle, cull and encode together.
+- The `graphics3d/garden-frame` benchmark renders 64 orbiting 4x MSAA frames of a 200K-plant scene,
+  and `brix/stdlib/graphics3d/tests/sky-and-timings.bx` checks vertex colors, the sky and timings.
