@@ -2614,3 +2614,141 @@ true
 ```output
 true
 ```
+
+### Six float min/max reductions keep exact eight-way order
+
+```brix
+(import /core/intrinsics)
+
+(fn-expr + same-f32 Bool
+  (param a F32)
+  (param b F32)
+  (if-expr (and (!= a a) (!= b b)) true (and (== a b) (or (!= a 0.0f32) (== (/ 1.0f32 a) (/ 1.0f32 b)))))
+)
+
+(fn-expr + same-f64 Bool
+  (param a F64)
+  (param b F64)
+  (if-expr (and (!= a a) (!= b b)) true (and (== a b) (or (!= a 0.0) (== (/ 1.0 a) (/ 1.0 b)))))
+)
+
+(fn-expr + combine8-min F32
+  (param lanes (of Array F32))
+  (call min
+    (call min (call min ([] lanes 0) ([] lanes 1)) (call min ([] lanes 2) ([] lanes 3)))
+    (call min (call min ([] lanes 4) ([] lanes 5)) (call min ([] lanes 6) ([] lanes 7)))
+  )
+)
+
+(fn-expr + combine8-max F32
+  (param lanes (of Array F32))
+  (call max
+    (call max (call max ([] lanes 0) ([] lanes 1)) (call max ([] lanes 2) ([] lanes 3)))
+    (call max (call max ([] lanes 4) ([] lanes 5)) (call max ([] lanes 6) ([] lanes 7)))
+  )
+)
+
+(fn-expr + combine8-add F64
+  (param lanes (of Array F64))
+  (+ (+ (+ ([] lanes 0) ([] lanes 1)) (+ ([] lanes 2) ([] lanes 3))) (+ (+ ([] lanes 4) ([] lanes 5)) (+ ([] lanes 6) ([] lanes 7))))
+)
+
+(fn-do + check-six-float-reductions Bool
+  (param n Size)
+  (let xs (call (of Array F32) n))
+  (let ys (call (of Array F32) n))
+  (let zs (call (of Array F32) n))
+  (for (in i (..< 0 n))
+    (let f (as (- (% (* i 17) 31) 15) F32))
+    (= ([] xs i) (if-expr (== (% i 11) 0) -0.0f32 (* f 0.25f32)))
+    (= ([] ys i) (if-expr (== (% i 13) 0) 0.0f32 (* (- f 3.0f32) 0.5f32)))
+    (= ([] zs i) (* (+ f 1.5f32) -0.125f32))
+  )
+  (let min-x 0.0f32)
+  (let min-y -0.0f32)
+  (let min-z 100.0f32)
+  (let max-x -0.0f32)
+  (let max-y 0.0f32)
+  (let max-z -100.0f32)
+  (let sum64 1.25)
+  (for-all (in i (..< 0 n))
+    (if (== (% i 7) 3)
+      (continue)
+    )
+    (let x ([] xs i))
+    (let y ([] ys i))
+    (let z ([] zs i))
+    (= min-x (call min min-x x))
+    (= min-y (call min min-y y))
+    (= min-z (call min min-z z))
+    (= max-x (call max max-x x))
+    (= max-y (call max max-y y))
+    (= max-z (call max max-z z))
+    (+= sum64 (+ (as x F64) (* (as y F64) 0.1) (* (as z F64) 0.01)))
+  )
+  (let l-min-x (call (of Array F32) 8))
+  (let l-min-y (call (of Array F32) 8))
+  (let l-min-z (call (of Array F32) 8))
+  (let l-max-x (call (of Array F32) 8))
+  (let l-max-y (call (of Array F32) 8))
+  (let l-max-z (call (of Array F32) 8))
+  (let l-sum64 (call (of Array F64) 8))
+  (for (in k (..< 0 8))
+    (= ([] l-min-x k) 0.0f32)
+    (= ([] l-min-y k) -0.0f32)
+    (= ([] l-min-z k) 100.0f32)
+    (= ([] l-max-x k) -0.0f32)
+    (= ([] l-max-y k) 0.0f32)
+    (= ([] l-max-z k) -100.0f32)
+    (= ([] l-sum64 k) (if-expr (== k 0) 1.25 0.0))
+  )
+  (for (in i (..< 0 n))
+    (if (== (% i 7) 3)
+      (continue)
+    )
+    (let lane (% i 8))
+    (let x ([] xs i))
+    (let y ([] ys i))
+    (let z ([] zs i))
+    (= ([] l-min-x lane) (call min ([] l-min-x lane) x))
+    (= ([] l-min-y lane) (call min ([] l-min-y lane) y))
+    (= ([] l-min-z lane) (call min ([] l-min-z lane) z))
+    (= ([] l-max-x lane) (call max ([] l-max-x lane) x))
+    (= ([] l-max-y lane) (call max ([] l-max-y lane) y))
+    (= ([] l-max-z lane) (call max ([] l-max-z lane) z))
+    (+= ([] l-sum64 lane) (+ (as x F64) (* (as y F64) 0.1) (* (as z F64) 0.01)))
+  )
+  (let exp-min-x (if-expr (== n 0) 0.0f32 (call combine8-min l-min-x)))
+  (let exp-min-y (if-expr (== n 0) -0.0f32 (call combine8-min l-min-y)))
+  (let exp-min-z (if-expr (== n 0) 100.0f32 (call combine8-min l-min-z)))
+  (let exp-max-x (if-expr (== n 0) -0.0f32 (call combine8-max l-max-x)))
+  (let exp-max-y (if-expr (== n 0) 0.0f32 (call combine8-max l-max-y)))
+  (let exp-max-z (if-expr (== n 0) -100.0f32 (call combine8-max l-max-z)))
+  (let exp-sum64 (if-expr (== n 0) 1.25 (call combine8-add l-sum64)))
+  (return
+    (and
+      (call same-f32 min-x exp-min-x)
+      (call same-f32 min-y exp-min-y)
+      (call same-f32 min-z exp-min-z)
+      (call same-f32 max-x exp-max-x)
+      (call same-f32 max-y exp-max-y)
+      (call same-f32 max-z exp-max-z)
+      (call same-f64 sum64 exp-sum64)
+    )
+  )
+)
+
+(main
+  (let ok true)
+  (for (in n (list 0 1 2 7 8 9 15 16 17 63 64 65 130))
+    (if (not (call check-six-float-reductions n))
+      (= ok false)
+    )
+  )
+  (print ok)
+)
+```
+
+```output
+true
+```
