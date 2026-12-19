@@ -46,6 +46,7 @@ static const uint32_t kHandshakeReasonMarkTermination = 2;
 static const uint32_t kHandshakeReasonSweep = 3;
 
 static const size_t kObjectAlignment = 8;
+static const size_t kLargeObjectAlignment = 16;
 static const size_t kPageSize = 8192;
 static const size_t kArenaSize = 64ull * 1024ull * 1024ull;
 static const size_t kHeapArenaShift = 26;

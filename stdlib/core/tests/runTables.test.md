@@ -7426,3 +7426,265 @@ turns 2 length 4
 1, 2, 3
 20
 ```
+
+### Collector-backed table columns are 16-byte aligned and padded for a 16-byte read at the last row.
+
+```brix
+(import /BxCore/BxCore.h)
+(import /core/table)
+(blank)
+
+(main
+  (let strides (list U64))
+  (let aligned true)
+  (let tail-zero true)
+  (for (in n (list 1 2 3 4 5))
+    (let pair (call (of Table Vec3Pair) n (:with (call Vec3Pair (call Vec3 (as each F32) 1.0 2.0) (call Vec3 3.0 4.0 (as each F32))))))
+    (let a-addr (. pair a data address))
+    (let b-addr (. pair b data address))
+    (= aligned (and aligned (== (% a-addr 16u64) 0u64) (== (% b-addr 16u64) 0u64)))
+    (+= strides (- b-addr a-addr))
+    (let last-offset (* (as (- n 1) U64) 12u64))
+    (let a-bytes (as (. pair a data) (of CPointer U8)))
+    (let b-bytes (as (. pair b data) (of CPointer U8)))
+    (let a-tail (as (+ a-bytes (as (+ last-offset 12u64) Index)) (of CPointer U32)))
+    (let b-tail (as (+ b-bytes (as (+ last-offset 12u64) Index)) (of CPointer U32)))
+    (= tail-zero (and tail-zero (== ([] a-tail 0) 0u32) (== ([] b-tail 0) 0u32)))
+  )
+  (print (str "uniform " aligned " " tail-zero " " (call (. "," join) strides)))
+  (blank)
+  (let mixed-aligned true)
+  (let kept-managed true)
+  (for (in n (list 1 2 3 4 16 17))
+    (let rows (call (of Table MixedRow) n (:with (call MixedRow (as each U8) (as each I32) (call Vec3 (as each F32) 2.0 3.0) (str "row-" each) (call ManagedTriple (str "m-" each) (as each U64) 99u64)))))
+    (= mixed-aligned (and mixed-aligned (== (% (. rows tag data address) 16u64) 0u64) (== (% (. rows id data address) 16u64) 0u64) (== (% (. rows pos data address) 16u64) 0u64) (== (% (. rows label data address) 16u64) 0u64) (== (% (. rows triple data address) 16u64) 0u64)))
+    (let tag-bytes (as (. rows tag data) (of CPointer U8)))
+    (let tag-last (as (+ tag-bytes (- n 1)) (of CPointer U64)))
+    (let pad-hi ([] tag-last 1))
+    (= kept-managed (and kept-managed (== pad-hi 0u64)))
+    (call C:brixCollect)
+    (let last (- n 1))
+    (= kept-managed (and kept-managed (== (. ([] rows last) label) (str "row-" last)) (== (. ([] rows last) triple text) (str "m-" last)) (== (. ([] rows last) triple second) 99u64)))
+  )
+  (print (str "mixed " mixed-aligned " " kept-managed))
+  (blank)
+  (let scratch (list ([] Byte)))
+  (for (in i (..< 0 4))
+    (+= scratch (call (of Array Byte) 33000))
+  )
+  (let large-aligned true)
+  (for (in i (..< 0 4))
+    (let large (call (of Table LargeCols) 4125))
+    (= large-aligned (and large-aligned (== (% (. large big data address) 16u64) 0u64) (== (% (. large vec data address) 16u64) 0u64) (== (% (. large label data address) 16u64) 0u64)))
+    (let big-bytes (as (. large big data) (of CPointer U8)))
+    (let big-tail (as (+ big-bytes (* 4124 8)) (of CPointer U64)))
+    (= large-aligned (and large-aligned (== ([] big-tail 1) 0u64)))
+  )
+  (print (str "large " large-aligned " " (. scratch length)))
+  (blank)
+  (let empty-uniform (call (of Table Vec3Pair) 0))
+  (let empty-mixed (call (of Table MixedRow) 0))
+  (let unions (call (of Table Choice) 3))
+  (print (str "empty-union " (== (. empty-uniform a data address) 0u64) " " (== (. empty-mixed label data address) 0u64) " " (== (% (. unions source data address) 16u64) 0u64)))
+)
+
+(type + Vec3 (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(type + Vec3Pair (is Struct)
+  (prop + a Vec3)
+  (prop + b Vec3)
+)
+
+(type + ManagedTriple (is Struct)
+  (prop + text String)
+  (prop + first U64)
+  (prop + second U64)
+)
+
+(type + MixedRow (is Struct)
+  (prop + tag U8)
+  (prop + id I32)
+  (prop + pos Vec3)
+  (prop + label String)
+  (prop + triple ManagedTriple)
+)
+
+(type + LargeCols (is Struct)
+  (prop + big U64)
+  (prop + vec Vec3)
+  (prop + label String)
+)
+
+(type + ChoiceBase (is Tuple)
+  (prop + source U32)
+)
+
+(type + ChoiceA (is ChoiceBase)
+  (prop + a U8)
+)
+
+(type + ChoiceB (is ChoiceBase)
+  (prop + b U64)
+)
+
+(type + Choice (is Union)
+  (variant a ChoiceA)
+  (variant b ChoiceB)
+)
+```
+
+```output
+uniform true true 16,32,48,64,64
+mixed true true
+large true 4
+empty-union true true true
+```
+
+### Arena-backed table columns align to 16 bytes below a page and to 16 KB whole pages at or above a page, surviving growth and finish.
+
+```brix
+(import /core/arena)
+(import /core/table)
+(blank)
+
+(main
+  (let page 16384u64)
+  (let small-arena (call Arena 4096))
+  (finally
+    (inline (call (. small-arena release)))
+  )
+  (let small (call (of Table SmallCols) small-arena 4))
+  (let a-addr (. small a data address))
+  (let b-addr (. small b data address))
+  (let c-addr (. small c data address))
+  (let d-addr (. small d data address))
+  (let small-aligned (and (== (% a-addr 16u64) 0u64) (== (% b-addr 16u64) 0u64) (== (% c-addr 16u64) 0u64) (== (% d-addr 16u64) 0u64)))
+  (let d-bytes (as (. small d data) (of CPointer U8)))
+  (print (str "small " small-aligned " " (- b-addr a-addr) "," (- c-addr b-addr) "," (- d-addr c-addr) " " (call (. small-arena owns) (as (+ d-bytes 47) Pointer))))
+  (blank)
+  (let arena (call Arena 8192))
+  (finally
+    (inline (call (. arena release)))
+  )
+  (let mesh (call (of Table MeshRow) arena 8))
+  (call (. mesh append) (call MeshRow (call Vec3 1.5 2.5 3.5) 10u32 7u8))
+  (call (. mesh append) (call MeshRow (call Vec3 4.5 5.5 6.5) 20u32 8u8))
+  (call (. mesh append) (call MeshRow (call Vec3 7.5 8.5 9.5) 30u32 9u8))
+  (let sub-aligned (and (== (% (. mesh pos data address) 16u64) 0u64) (== (% (. mesh color data address) 16u64) 0u64) (== (% (. mesh tag data address) 16u64) 0u64)))
+  (print (str "subpage " sub-aligned " cap=" (. mesh capacity)))
+  (blank)
+  (call (. mesh reserve) 1365)
+  (let pos-one-addr (. mesh pos data address))
+  (let pos-one-bytes (as (. mesh pos data) (of CPointer U8)))
+  (let one-page-ok (and (== (% pos-one-addr page) 0u64) (call (. arena owns) (as (+ pos-one-bytes 16383) Pointer)) (not (call (. arena owns) (as (+ pos-one-bytes 16384) Pointer))) (== (% (. mesh color data address) 16u64) 0u64) (== (% (. mesh tag data address) 16u64) 0u64)))
+  (print (str "one-page " one-page-ok " cap=" (. mesh capacity) " row1=" (. ([] mesh 1) pos x) "," (. ([] mesh 1) color) "," (. ([] mesh 1) tag)))
+  (blank)
+  (call (. mesh reserve) 1366)
+  (let pos-two-addr (. mesh pos data address))
+  (let pos-two-bytes (as (. mesh pos data) (of CPointer U8)))
+  (let two-page-ok (and (== (% pos-two-addr page) 0u64) (call (. arena owns) (as (+ pos-two-bytes 32767) Pointer)) (not (call (. arena owns) (as (+ pos-two-bytes 32768) Pointer)))))
+  (print (str "two-page " two-page-ok " cap=" (. mesh capacity) " row2=" (. ([] mesh 2) pos z) "," (. ([] mesh 2) color)))
+  (blank)
+  (let exact-over (call (of Table MeshRow) arena 1366))
+  (let over-addr (. exact-over pos data address))
+  (let over-bytes (as (. exact-over pos data) (of CPointer U8)))
+  (let over-ok (and (== (% over-addr page) 0u64) (call (. arena owns) (as (+ over-bytes 32767) Pointer)) (not (call (. arena owns) (as (+ over-bytes 32768) Pointer)))))
+  (let scalars (call (of Table ScalarRow) arena 4096))
+  (let scalar-addr (. scalars value data address))
+  (let scalar-bytes (as (. scalars value data) (of CPointer U8)))
+  (let scalar-ok (and (== (% scalar-addr page) 0u64) (call (. arena owns) (as (+ scalar-bytes 16395) Pointer)) (call (. arena owns) (as (+ scalar-bytes 32767) Pointer)) (not (call (. arena owns) (as (+ scalar-bytes 32768) Pointer)))))
+  (let quads (call (of Table Vec4Row) arena 1024))
+  (let quad-addr (. quads v data address))
+  (let quad-bytes (as (. quads v data) (of CPointer U8)))
+  (let quad-ok (and (== (% quad-addr page) 0u64) (call (. arena owns) (as (+ quad-bytes 16383) Pointer)) (not (call (. arena owns) (as (+ quad-bytes 16384) Pointer)))))
+  (print (str "boundaries " over-ok " " scalar-ok " " quad-ok))
+  (blank)
+  (let fixed (call (. mesh finish)))
+  (let fixed-pos (. fixed pos data))
+  (let cast-pos (as (. fixed pos) (of CPointer Vec3)))
+  (let sliced-pos (. ([] fixed (..< 1 3)) pos data))
+  (let last-word (as (+ (as fixed-pos (of CPointer U8)) 24) (of CPointer F32)))
+  (let simd-hi (as (+ (as fixed-pos (of CPointer U8)) 32) (of CPointer U64)))
+  (let ignored-hi ([] simd-hi 0))
+  (let fixed-ok (and (== (. fixed-pos address) pos-two-addr) (== (. cast-pos address) pos-two-addr) (== (% (. fixed-pos address) page) 0u64) (== (- (. sliced-pos address) (. fixed-pos address)) 12u64) (== ([] last-word 0) 7.5) (== ([] last-word 2) 9.5) (or (== ignored-hi 0u64) (!= ignored-hi 0u64))))
+  (print (str "finished " fixed-ok " len=" (. fixed length)))
+)
+
+(type + Vec3 (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(type + Vec4 (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+  (prop + w F32)
+)
+
+(type + SmallCols (is Struct)
+  (prop + a U8)
+  (prop + b I32)
+  (prop + c Vec3)
+  (prop + d U64)
+)
+
+(type + MeshRow (is Struct)
+  (prop + pos Vec3)
+  (prop + color U32)
+  (prop + tag U8)
+)
+
+(type + ScalarRow (is Struct)
+  (prop + value F32)
+)
+
+(type + Vec4Row (is Struct)
+  (prop + v Vec4)
+)
+```
+
+```output
+small true 32,32,64 true
+subpage true cap=8
+one-page true cap=1365 row1=4.5,20,8
+two-page true cap=2047 row2=9.5,30
+boundaries true true true
+finished true len=3
+```
+
+### ImmutableTableField.data is read-only.
+
+```brix compile-error
+(import /core/arena)
+(import /core/table)
+(blank)
+
+(main
+  (let arena (call Arena 4096))
+  (finally
+    (inline (call (. arena release)))
+  )
+  (let rows (call (of Table Point) arena 1))
+  (call (. rows append) (call Point 1 2))
+  (let fixed (call (. rows finish)))
+  (= (. (. fixed x) data) (call (of CPointer I32)))
+)
+
+(type + Point (is Struct)
+  (prop + x I32)
+  (prop + y I32)
+)
+```
+
+```output
+Exception: ImmutableTableField is read-only
+<no file:14>
+      (= (. (. fixed x) data) (call (of CPointer I32)))
+         ^^^^^^^^^^^^^^^^^^^^
+```

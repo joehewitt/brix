@@ -129,6 +129,10 @@ sizeClassForSize(size_t size) {
         size_t alignedSizeIndex = size / kObjectAlignment;
         return sizeClassForIndex(kSizeClassLookup[alignedSizeIndex]);
     }
+    if (size > std::numeric_limits<size_t>::max() - (kLargeObjectAlignment - 1)) {
+        abortGC("GC allocation size overflow");
+    }
+    size = alignUp(size, kLargeObjectAlignment);
     return SizeClass {
         static_cast<uint8_t>(kLargeSizeClass),
         size,
