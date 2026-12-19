@@ -1,0 +1,26 @@
+; benchmark.meta description: Fills a fixed-size TableField with TableField.fill across 2048 passes.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: compile-timing
+(blank)
+(import /core/table)
+(blank)
+
+(main
+  (let row-count (as 65536 Size))
+  (let pass-count (as 2048 Size))
+  (let points (call (of Table Point) row-count))
+  (let xs (. points x))
+  (blank)
+  (let checksum (as 0 Size))
+  (for (in pass (..< 0 pass-count))
+    (call (. xs fill) (+ pass 1))
+    (+= checksum ([] xs (% pass row-count)))
+  )
+  (blank)
+  (print (str "bench-result table/field-fill checksum=" checksum))
+)
+
+(type + Point (is Struct)
+  (prop + x Size)
+  (prop + y Size)
+)

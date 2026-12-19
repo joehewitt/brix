@@ -1,0 +1,28 @@
+; benchmark.meta description: Writes every element of a fixed-size TableField in a plain for loop across 512 passes.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: compile-timing
+(blank)
+(import /core/table)
+(blank)
+
+(main
+  (let row-count (as 65536 Size))
+  (let pass-count (as 512 Size))
+  (let points (call (of Table Point) row-count))
+  (let xs (. points x))
+  (blank)
+  (let checksum (as 0 Size))
+  (for (in pass (..< 0 pass-count))
+    (for (in i (..< 0 (. xs length)))
+      (= ([] xs i) (+ (as i Size) pass))
+    )
+    (+= checksum ([] xs (% pass row-count)))
+  )
+  (blank)
+  (print (str "bench-result table/fixed-column-write checksum=" checksum))
+)
+
+(type + Point (is Struct)
+  (prop + x Size)
+  (prop + y Size)
+)

@@ -7847,8 +7847,9 @@ gc-paged true true true true true true true true
   (let xs (. points x))
   (= ([] xs 0) 5)
   (print (str "col-write=" (. points revision)))
+  (let before-fill (. points revision))
   (call (. xs fill) 3)
-  (print (str "fill-bumps=" (> (. points revision) 3)))
+  (print (str "fill-delta=" (- (. points revision) before-fill)))
   (let before-for-all (. points revision))
   (for-all (in p points)
     (+= (. p x) 1)
@@ -7885,12 +7886,12 @@ read-only=0 sum=6
 row-write=1 alias=1
 field-write=2
 col-write=3
-fill-bumps=true
+fill-delta=1
 for-all-row-delta=1
 for-all-col-delta=1
 clone-rev=1
 clone-isolated=true
-empty-rev=0 gc-kept=9
+empty-rev=0 gc-kept=6
 ```
 
 ### Growable Arena Table.revision tracks append, extend, in-place, for-all, truncate, rewind, copy-from, clear, and restore-storage.

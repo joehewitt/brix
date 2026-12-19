@@ -1,0 +1,27 @@
+; benchmark.meta description: Writes every row of a fixed-size Table in a plain for loop across 512 passes.
+; benchmark.meta timing: recommended
+; benchmark.meta profiles: compile-timing
+(blank)
+(import /core/table)
+(blank)
+
+(main
+  (let row-count (as 65536 Size))
+  (let pass-count (as 512 Size))
+  (let points (call (of Table Point) row-count))
+  (blank)
+  (let checksum (as 0 Size))
+  (for (in pass (..< 0 pass-count))
+    (for (in i (..< 0 (. points length)))
+      (= ([] points i) (call Point (+ (as i Size) pass) (- (* (as i Size) 3) pass)))
+    )
+    (+= checksum (+ (. ([] points (% pass row-count)) x) (. ([] points (% (+ pass 17) row-count)) y)))
+  )
+  (blank)
+  (print (str "bench-result table/fixed-write checksum=" checksum))
+)
+
+(type + Point (is Struct)
+  (prop + x Size)
+  (prop + y Size)
+)
