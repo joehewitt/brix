@@ -6986,3 +6986,169 @@ true
 ```output
 true
 ```
+
+### Pinned table, column, and array-field loops stay rooted across poll safepoints under concurrent GC
+
+```brix warn
+(import /BxGC/BxGC.h)
+(import /core/table)
+
+(type + PinnedRow (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+)
+
+(fn-do _ make-pinned-table (of Table PinnedRow)
+  (param n Size)
+  (let t (call (of Table PinnedRow) n))
+  (for (in i (..< 0 n))
+    (= (. ([] t i) x) 1.0f32)
+    (= (. ([] t i) y) 2.0f32)
+  )
+  (return t)
+)
+
+(fn-do _ make-pinned-row-array (of Array PinnedRow)
+  (param n Size)
+  (let a (call (of Array PinnedRow) n))
+  (for (in i (..< 0 n))
+    (= ([] a i) (call PinnedRow 1.0f32 2.0f32))
+  )
+  (return a)
+)
+
+(fn-do _ scan-pinned-forall-table F64
+  (param n Size)
+  (let sum 0.0)
+  (for-all (in r (call make-pinned-table n))
+    (let acc 0.0f32)
+    (for (in k (..< 0 32))
+      (+= acc (+ (. r x) (. r y)))
+    )
+    (+= sum (as acc F64))
+  )
+  (return sum)
+)
+
+(fn-do _ scan-pinned-forall-range-table F64
+  (param n Size)
+  (let t (call make-pinned-table n))
+  (let sum 0.0)
+  (for-all (in i (..< 0 (. t length)))
+    (let acc 0.0f32)
+    (for (in k (..< 0 32))
+      (+= acc (+ (. ([] t i) x) (. ([] t i) y)))
+    )
+    (+= sum (as acc F64))
+  )
+  (return sum)
+)
+
+(fn-do _ scan-pinned-forall-table-col F64
+  (param n Size)
+  (let sum 0.0)
+  (for-all (in v (. (call make-pinned-table n) x))
+    (let acc 0.0f32)
+    (for (in k (..< 0 32))
+      (+= acc v)
+    )
+    (+= sum (as acc F64))
+  )
+  (return sum)
+)
+
+(fn-do _ scan-pinned-forall-array-field F64
+  (param n Size)
+  (let sum 0.0)
+  (for-all (in v (. (call make-pinned-row-array n) fields y))
+    (let acc 0.0f32)
+    (for (in k (..< 0 32))
+      (+= acc v)
+    )
+    (+= sum (as acc F64))
+  )
+  (return sum)
+)
+
+(fn-do _ scan-pinned-for-range-table F64
+  (param n Size)
+  (let t (call make-pinned-table n))
+  (let sum 0.0)
+  (for (in i (..< 0 (. t length)))
+    (+= sum (as (+ (. ([] t i) x) (. ([] t i) y)) F64))
+  )
+  (return sum)
+)
+
+(fn-do _ pinned-gc-churn _
+  (param n Size)
+  (param stop (of Array Int))
+  (param ready (of SyncChannel Bool))
+  (param done (of SyncChannel Bool))
+  (<- ready true)
+  (while (== ([] stop 0) 0)
+    (call C:brixCollect)
+    (call C:brixGCScavenge)
+    (let junk1 (call (of Array F32) n))
+    (let junk2 (call (of Array F32) (* n 2)))
+    (= ([] junk1 0) 777.0f32)
+    (= ([] junk2 0) 888.0f32)
+  )
+  (<- done true)
+)
+
+(fn-do _ pinned-gc-reader _
+  (param n Size)
+  (param stop (of Array Int))
+  (param ready (of SyncChannel Bool))
+  (param done (of SyncChannel Bool))
+  (<- ready true)
+  (let ok true)
+  (let expect3 (* (as n F64) 96.0))
+  (let expect1 (* (as n F64) 32.0))
+  (let expect2 (* (as n F64) 64.0))
+  (let expect-plain (* (as n F64) 3.0))
+  (for (in round (..< 0 12))
+    (let a (call scan-pinned-forall-table n))
+    (let b (call scan-pinned-forall-range-table n))
+    (let c (call scan-pinned-forall-table-col n))
+    (let d (call scan-pinned-forall-array-field n))
+    (let e (call scan-pinned-for-range-table n))
+    (if (or (!= a expect3) (!= b expect3) (!= c expect1) (!= d expect2) (!= e expect-plain))
+      (= ok false)
+      (break)
+    )
+  )
+  (= ([] stop 0) 1)
+  (<- done ok)
+)
+
+(main
+  (let n Size 32768)
+  (let stop (call (of Array Int) 1))
+  (= ([] stop 0) 0)
+  (let worker (call Worker 2))
+  (let ready (of SyncChannel Bool))
+  (let rdone (of SyncChannel Bool))
+  (let cdone (of SyncChannel Bool))
+  (do-new (worker: worker)
+    (inline (call pinned-gc-reader n stop ready rdone))
+  )
+  (do-new (worker: worker)
+    (inline (call pinned-gc-churn n stop ready cdone))
+  )
+  (<- ready)
+  (<- ready)
+  (let ok (<- rdone))
+  (<- cdone)
+  (call (. worker stop))
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
