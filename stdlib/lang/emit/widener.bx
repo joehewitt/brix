@@ -620,7 +620,7 @@
       (for (in result regions)
         (let region ([] (. ir for-alls) (. result index)))
         (let site (str (call module-path (. result module)) ":" (. result line)))
-        (let widened-s (if-expr (== (. result widened-width) 0) "" (if-expr (and (== (. result widened-width) 4) (not (. result mixed-widths)) (. result has-32)) " widened=4x32" (if-expr (== (. result widened-width) 4) " widened=4-lane" " widened=2x64"))))
+        (let widened-s (if-expr (== (. result widened-width) 0) "" (if-expr (and (not (. result mixed-widths)) (. result has-32)) " widened=4x32" " widened=4-lane")))
         (+= out (str "  region " (. result index) " loc=" site " blocks=" (. result blocks length) " status=" (call status-text (. result status)) " width=" (call width-text result) widened-s))
         (let src-parts (list String))
         (for (in pos (..< (. region sources start) (. region sources end)))
@@ -6401,37 +6401,21 @@
   (fn-do _ widen-layout LayoutId
     (param layout LayoutId)
     (param lane-width U32)
-    (if (== lane-width 4)
-      (match layout
-        (case= f32-layout
-          (return f32x4-layout)
-        )
-        (case= i32-layout
-          (return i32x4-layout)
-        )
-        (case= u32-layout
-          (return u32x4-layout)
-        )
-        (case= u8-layout
-          (return mask32x4-layout)
-        )
-        (default
-          (return no-layout)
-        )
-      )
+    (if (!= lane-width 4)
+      (return no-layout)
     )
     (match layout
-      (case= f64-layout
-        (return f64x2-layout)
+      (case= f32-layout
+        (return f32x4-layout)
       )
-      (case= i64-layout
-        (return i64x2-layout)
+      (case= i32-layout
+        (return i32x4-layout)
       )
-      (case= u64-layout
-        (return u64x2-layout)
+      (case= u32-layout
+        (return u32x4-layout)
       )
       (case= u8-layout
-        (return mask64x2-layout)
+        (return mask32x4-layout)
       )
       (default
         (return no-layout)
