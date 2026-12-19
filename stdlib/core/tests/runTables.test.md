@@ -7688,3 +7688,39 @@ Exception: ImmutableTableField is read-only
       (= (. (. fixed x) data) (call (of CPointer I32)))
          ^^^^^^^^^^^^^^^^^^^^
 ```
+
+### Arena tables hold structs with SIMD lane fields.
+
+```brix
+(import /core/arena)
+(import /core/lanes)
+(import /core/table)
+(blank)
+
+(main
+  (let arena (call Arena 4096))
+  (finally
+    (inline (call (. arena release)))
+  )
+  (let rows (call (of Table Vertex) arena 4))
+  (call (. rows append) (call Vertex 1.0f32 (call Color4 (call F32x4 0.25f32 0.5f32 0.75f32 1.0f32))))
+  (call (. rows append) (call Vertex 2.0f32 (call Color4 (call F32x4 1.0f32 0.5f32 0.25f32 0.5f32))))
+  (let fixed (call (. rows finish)))
+  (let c0 ([] (. fixed color) 0))
+  (let c1 ([] (. fixed color) 1))
+  (print (str (. fixed length) " " (. c0 lanes x) " " (. c0 lanes z) " " (. c1 lanes y) " " (. c1 lanes w)))
+)
+
+(type + Color4 (is Tuple)
+  (prop + lanes F32x4)
+)
+
+(type + Vertex (is Struct)
+  (prop + weight F32)
+  (prop + color Color4)
+)
+```
+
+```output
+2 0.25 0.75 0.5 0.5
+```
