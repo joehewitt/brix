@@ -1749,13 +1749,13 @@ asm(
 
 #if defined(__aarch64__)
 #if defined(__APPLE__)
-#define BX_SAFEPOINT_FRAME_BYTES "336"
+#define BX_SAFEPOINT_FRAME_BYTES "656"
 #define BX_SAFEPOINT_SAVE_X18 ""
 #define BX_SAFEPOINT_RESTORE_X18 ""
 #else
-#define BX_SAFEPOINT_FRAME_BYTES "352"
-#define BX_SAFEPOINT_SAVE_X18 "str x18, [sp, #336]\n"
-#define BX_SAFEPOINT_RESTORE_X18 "ldr x18, [sp, #336]\n"
+#define BX_SAFEPOINT_FRAME_BYTES "672"
+#define BX_SAFEPOINT_SAVE_X18 "str x18, [sp, #656]\n"
+#define BX_SAFEPOINT_RESTORE_X18 "ldr x18, [sp, #656]\n"
 #endif
 
 #define BX_DEFINE_SAFEPOINT_PRESERVE_STUB(name, target) \
@@ -1775,34 +1775,42 @@ asm(
     "stp x12, x13, [sp, #96]\n" \
     "stp x14, x15, [sp, #112]\n" \
     "stp x16, x17, [sp, #128]\n" \
-    "stp d0, d1, [sp, #144]\n" \
-    "stp d2, d3, [sp, #160]\n" \
-    "stp d4, d5, [sp, #176]\n" \
-    "stp d6, d7, [sp, #192]\n" \
-    "stp d16, d17, [sp, #208]\n" \
-    "stp d18, d19, [sp, #224]\n" \
-    "stp d20, d21, [sp, #240]\n" \
-    "stp d22, d23, [sp, #256]\n" \
-    "stp d24, d25, [sp, #272]\n" \
-    "stp d26, d27, [sp, #288]\n" \
-    "stp d28, d29, [sp, #304]\n" \
-    "stp d30, d31, [sp, #320]\n" \
+    "stp q0, q1, [sp, #144]\n" \
+    "stp q2, q3, [sp, #176]\n" \
+    "stp q4, q5, [sp, #208]\n" \
+    "stp q6, q7, [sp, #240]\n" \
+    "stp q8, q9, [sp, #272]\n" \
+    "stp q10, q11, [sp, #304]\n" \
+    "stp q12, q13, [sp, #336]\n" \
+    "stp q14, q15, [sp, #368]\n" \
+    "stp q16, q17, [sp, #400]\n" \
+    "stp q18, q19, [sp, #432]\n" \
+    "stp q20, q21, [sp, #464]\n" \
+    "stp q22, q23, [sp, #496]\n" \
+    "stp q24, q25, [sp, #528]\n" \
+    "stp q26, q27, [sp, #560]\n" \
+    "stp q28, q29, [sp, #592]\n" \
+    "stp q30, q31, [sp, #624]\n" \
     BX_SAFEPOINT_SAVE_X18 \
     "ldp x0, x1, [x29]\n" \
     "bl " BX_CALLBACK_SYMBOL(target) "\n" \
     BX_SAFEPOINT_RESTORE_X18 \
-    "ldp d30, d31, [sp, #320]\n" \
-    "ldp d28, d29, [sp, #304]\n" \
-    "ldp d26, d27, [sp, #288]\n" \
-    "ldp d24, d25, [sp, #272]\n" \
-    "ldp d22, d23, [sp, #256]\n" \
-    "ldp d20, d21, [sp, #240]\n" \
-    "ldp d18, d19, [sp, #224]\n" \
-    "ldp d16, d17, [sp, #208]\n" \
-    "ldp d6, d7, [sp, #192]\n" \
-    "ldp d4, d5, [sp, #176]\n" \
-    "ldp d2, d3, [sp, #160]\n" \
-    "ldp d0, d1, [sp, #144]\n" \
+    "ldp q30, q31, [sp, #624]\n" \
+    "ldp q28, q29, [sp, #592]\n" \
+    "ldp q26, q27, [sp, #560]\n" \
+    "ldp q24, q25, [sp, #528]\n" \
+    "ldp q22, q23, [sp, #496]\n" \
+    "ldp q20, q21, [sp, #464]\n" \
+    "ldp q18, q19, [sp, #432]\n" \
+    "ldp q16, q17, [sp, #400]\n" \
+    "ldp q14, q15, [sp, #368]\n" \
+    "ldp q12, q13, [sp, #336]\n" \
+    "ldp q10, q11, [sp, #304]\n" \
+    "ldp q8, q9, [sp, #272]\n" \
+    "ldp q6, q7, [sp, #240]\n" \
+    "ldp q4, q5, [sp, #208]\n" \
+    "ldp q2, q3, [sp, #176]\n" \
+    "ldp q0, q1, [sp, #144]\n" \
     "ldp x16, x17, [sp, #128]\n" \
     "ldp x14, x15, [sp, #112]\n" \
     "ldp x12, x13, [sp, #96]\n" \

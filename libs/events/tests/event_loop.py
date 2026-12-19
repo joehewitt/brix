@@ -26,6 +26,15 @@ def include_root(directory):
     return root
 
 
+def handshake_include_root(directory):
+    root = os.path.join(directory, 'handshake-include')
+    os.makedirs(root)
+    os.symlink(os.path.join(EVENTS, 'include'), os.path.join(root, 'BxEvents'))
+    os.symlink(os.path.join(ROOT, 'libs', 'core', 'include'), os.path.join(root, 'BxCore'))
+    os.symlink(os.path.join(ROOT, 'libs', 'gc', 'include'), os.path.join(root, 'BxGC'))
+    return root
+
+
 class EventLoop(unittest.TestCase):
     def test_wakeups_stay_nonblocking_through_boundaries_races_saturation_and_shutdown(self):
         directory = support.scratch(self)
@@ -37,6 +46,18 @@ class EventLoop(unittest.TestCase):
             os.path.join(EVENTS, 'BxPoll.cpp'),
             os.path.join(EVENTS, 'BxSelectLoop.cpp'),
             os.path.join(EVENTS, 'BxKQueueLoop.cpp'),
+            '-o', executable,
+        ], 120)
+        support.run([executable], 20)
+
+    def test_safepoint_preserve_stubs_keep_full_q_registers(self):
+        directory = support.scratch(self)
+        executable = os.path.join(directory, 'safepoint_preserve')
+        support.run([
+            cxx_compiler(), '-std=c++17', '-O2', '-pthread', '-fno-omit-frame-pointer',
+            '-I', handshake_include_root(directory),
+            os.path.join(FIXTURES, 'safepoint_preserve.cpp'),
+            os.path.join(EVENTS, 'BxGCHandshake.cpp'),
             '-o', executable,
         ], 120)
         support.run([executable], 20)
