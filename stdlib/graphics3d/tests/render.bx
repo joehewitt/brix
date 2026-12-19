@@ -1,0 +1,151 @@
+(import /graphics/canvas)
+(import /graphics/color)
+(import /graphics/point)
+(import /graphics/primitives)
+(import /graphics/surface)
+(import /graphics3d/camera)
+(import /graphics3d/material)
+(import /graphics3d/mesh)
+(import /graphics3d/renderer)
+(import /graphics3d/scene)
+(import /graphics3d/space)
+(import /graphics3d/view)
+(import /math)
+(import /test)
+(import /units)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "ForwardRenderer Depth Zero-Copy And Partial Upload"))
+  (call (. cases run) renderer-tests)
+  (= cases (call (. cases then) "Graphics3DView On-Demand Rendering" view-on-demand-tests))
+  (return cases)
+)
+
+(fn-do + renderer-tests TestCase
+  (param t TestCase)
+  (let renderer (call ForwardRenderer))
+  (finally
+    (call (. renderer close))
+  )
+  (call (. t check) "Metal ForwardRenderer is available" (. renderer is-available))
+  (if (not (. renderer is-available))
+    (return t)
+  )
+  (let surface (call SharedSurface 160 120))
+  (let canvas (call (. surface canvas) 1.0))
+  (let target (call (. renderer create-target) surface))
+  (finally
+    (call (. renderer release-target) target)
+    (if canvas
+      (call (. canvas close))
+    )
+    (call (. surface close))
+  )
+  (call (. t check) "SharedSurface target handle is valid" (. target is-valid))
+  (let big-sphere (call sphere-mesh 0.9meters 64 32))
+  (let front-box (call box-mesh 0.9meters 0.4meters 0.9meters))
+  (finally
+    (call (. big-sphere close))
+    (call (. front-box close))
+  )
+  (let scene (call Scene))
+  (finally
+    (call (. scene close))
+  )
+  (= (. scene background) (call RGBA 0.05 0.06 0.09 1.0))
+  (= (. scene light) (call (. DirectionalLight from-sun) 135° 45°))
+  (let n-back (call (. scene add-mesh) big-sphere (call (. Transform translated) (call Point3 0meters 0.5meters 0meters)) (call Material (call RGBA 0.1 0.25 0.9 1.0) 0.4 0.0) "back"))
+  (let n-front (call (. scene add-mesh) front-box (call (. Transform translated) (call Point3 0meters -1.2meters 0meters)) (call Material (call RGBA 0.95 0.2 0.15 1.0) 0.35 0.0) "front"))
+  (let cam (call (. Camera orbit) (call Point3 0meters 0meters 0meters) 4.2meters 0° 12° 45°))
+
+  (let ok1 (call (. renderer render) scene cam target 160 120))
+  (call (. t expect) "first render succeeds" true ok1)
+  (call (. t expect) "first render uploads both rows" 2 (. renderer last-row-uploads))
+  (call (. t expect) "first render issues 2 draw calls" 2 (. renderer last-draw-calls))
+  (call (. t check) "large Arena mesh uses zero-copy Metal buffers" (> (. renderer no-copy-buffers) 0))
+  (if canvas
+    (call (. canvas surface-changed))
+    (let center (call (. canvas pixel-color) (call Point 80 60)))
+    (let corner (call (. canvas pixel-color) (call Point 4 4)))
+    (call (. t check) "depth buffer keeps closer red box in front of blue sphere" (and (> (. center red) 0.4) (> (. center red) (* (. center blue) 1.5))))
+    (call (. t check) "corner shows dark background" (and (< (. corner red) 0.15) (< (. corner green) 0.15) (< (. corner blue) 0.2)))
+  )
+
+  (= (. n-front material) (call Material (call RGBA 0.15 0.9 0.2 1.0) 0.3 0.0))
+  (let ok2 (call (. renderer render) scene cam target 160 120))
+  (call (. t expect) "second render succeeds" true ok2)
+  (call (. t expect) "editing one node uploads only 1 row" 1 (. renderer last-row-uploads))
+  (if canvas
+    (call (. canvas surface-changed))
+    (let center-green (call (. canvas pixel-color) (call Point 80 60)))
+    (call (. t check) "updated material visibly turns front box green" (and (> (. center-green green) 0.4) (> (. center-green green) (* (. center-green red) 1.5))))
+  )
+
+  (let orbited (call (. cam orbited) (call Point3 0meters 0meters 0meters) 15° 0°))
+  (let ok3 (call (. renderer render) scene orbited target 160 120))
+  (call (. t expect) "camera-only render succeeds" true ok3)
+  (call (. t expect) "camera-only render uploads 0 instance rows" 0 (. renderer last-row-uploads))
+
+  (let rebuilt (call (. front-box with-flat-normals)))
+  (finally
+    (call (. rebuilt close))
+  )
+  (= (. n-front mesh) rebuilt)
+  (let ok4 (call (. renderer render) scene orbited target 160 120))
+  (call (. t expect) "mesh replacement with bumped generation renders cleanly" true ok4)
+  (return t)
+)
+
+(fn-do + view-on-demand-tests TestCase
+  (param t TestCase)
+  (let sphere (call sphere-mesh 0.7meters 24 12))
+  (let cube (call box-mesh 0.7meters 0.7meters 0.7meters))
+  (finally
+    (call (. sphere close))
+    (call (. cube close))
+  )
+  (let scene (call Scene))
+  (finally
+    (call (. scene close))
+  )
+  (let n0 (call (. scene add-mesh) sphere (call (. Transform translated) (call Point3 -0.6meters 0meters 0meters)) (call Material (call RGBA 0.85 0.65 0.3 1.0) 0.25 0.85) "sphere"))
+  (let n1 (call (. scene add-mesh) cube (call (. Transform translated) (call Point3 0.7meters 0meters 0meters)) (call Material (call RGBA 0.3 0.6 0.85 1.0) 0.4 0.1) "cube"))
+
+  (let view (call Graphics3DView))
+  (finally
+    (call (. view close))
+  )
+  (= (. view scene) scene)
+  (= (. view camera) (call (. Camera orbit) (call Point3 0meters 0meters 0meters) 4meters 25° 20° 45°))
+  (call (. view arrange-bounds) (call Rect 0 0 180 120))
+
+  (let out (use (call RasterCanvas (call Dimensions 180 120) 1.0 black)))
+  (call (. view paint-self) out)
+  (call (. t expect) "initial paint renders once" 1u (. view render-count))
+  (call (. t expect) "initial paint rewrites 2 rows" 2 (. view last-row-rewrites))
+  (call (. t expect) "initial paint uploads 2 rows" 2 (. view last-row-uploads))
+
+  (call (. view paint-self) out)
+  (call (. view paint-self) out)
+  (call (. t expect) "repeated idle paints reuse cached surface without re-rendering" 1u (. view render-count))
+
+  (= (. n1 material) (call Material (call RGBA 0.9 0.3 0.3 1.0) 0.35 0.2))
+  (call (. view paint-self) out)
+  (call (. t expect) "material edit triggers 1 render" 2u (. view render-count))
+  (call (. t expect) "material edit rewrites only 1 row" 1 (. view last-row-rewrites))
+  (call (. t expect) "material edit uploads only 1 row" 1 (. view last-row-uploads))
+
+  (call (. view orbit-by) 20° 5°)
+  (call (. view paint-self) out)
+  (call (. t expect) "orbit triggers 1 render" 3u (. view render-count))
+  (call (. t expect) "orbit rewrites 0 scene rows" 0 (. view last-row-rewrites))
+  (call (. t expect) "orbit uploads 0 scene rows" 0 (. view last-row-uploads))
+
+  (call (. view paint-self) out)
+  (call (. t expect) "idle paint after orbit does not re-render" 3u (. view render-count))
+  (return t)
+)

@@ -1,0 +1,712 @@
+(import /core/intrinsics)
+(import /core/lanes)
+(import /math)
+(import /math/f32)
+
+(type + Vec2 (is Tuple)
+  (prop + x F32 (= 0.0f32))
+  (prop + y F32 (= 0.0f32))
+  (fn-expr + zero Vec2 :static @inline
+    (call Vec2 0.0f32 0.0f32)
+  )
+  (fn-expr + one Vec2 :static @inline
+    (call Vec2 1.0f32 1.0f32)
+  )
+  (fn-expr + unit-x Vec2 :static @inline
+    (call Vec2 1.0f32 0.0f32)
+  )
+  (fn-expr + unit-y Vec2 :static @inline
+    (call Vec2 0.0f32 1.0f32)
+  )
+  (fn-expr + (infix this + (param other Vec2)) Vec2 @inline
+    (call Vec2 (+ x (. other x)) (+ y (. other y)))
+  )
+  (fn-expr + (infix this - (param other Vec2)) Vec2 @inline
+    (call Vec2 (- x (. other x)) (- y (. other y)))
+  )
+  (fn-expr + (infix this * (param scalar F32)) Vec2 @inline
+    (call Vec2 (* x scalar) (* y scalar))
+  )
+  (fn-expr + (infix this * (param other Vec2)) Vec2 @inline
+    (call Vec2 (* x (. other x)) (* y (. other y)))
+  )
+  (fn-expr + (infix this / (param scalar F32)) Vec2 @inline
+    (call Vec2 (/ x scalar) (/ y scalar))
+  )
+  (fn-expr + (infix this / (param other Vec2)) Vec2 @inline
+    (call Vec2 (/ x (. other x)) (/ y (. other y)))
+  )
+  (fn-expr + (prefix - this) Vec2 @inline
+    (call Vec2 (- x) (- y))
+  )
+  (fn-expr + is-zero Bool :get @inline
+    (and (== x 0.0f32) (== y 0.0f32))
+  )
+  (fn-expr + length-squared F32 :get @inline
+    (call fma x x (* y y))
+  )
+  (fn-expr + length F32 :get @inline
+    (call sqrt length-squared)
+  )
+  (fn-do + normalized Vec2 @inline
+    (let len length)
+    (if (<= len 0.0f32)
+      (return (call Vec2 0.0f32 0.0f32))
+    )
+    (let inv (/ 1.0f32 len))
+    (return (call Vec2 (* x inv) (* y inv)))
+  )
+  (fn-expr + dot F32 @inline
+    (param other Vec2)
+    (call fma x (. other x) (* y (. other y)))
+  )
+  (fn-expr + distance F32 @inline
+    (param other Vec2)
+    (. (- this other) length)
+  )
+  (fn-expr + min Vec2 @inline
+    (param other Vec2)
+    (call Vec2 (call min x (. other x)) (call min y (. other y)))
+  )
+  (fn-expr + max Vec2 @inline
+    (param other Vec2)
+    (call Vec2 (call max x (. other x)) (call max y (. other y)))
+  )
+  (fn-expr + lerp Vec2 @inline
+    (param other Vec2)
+    (param t F32)
+    (call Vec2 (call fma (- (. other x) x) t x) (call fma (- (. other y) y) t y))
+  )
+  (fn-expr + nearly-equals Bool @inline
+    (param other Vec2)
+    (param tolerance F32 (= 1e-5f32))
+    (and (<= (call abs (- x (. other x))) tolerance) (<= (call abs (- y (. other y))) tolerance))
+  )
+)
+
+(type + Vec3 (is Tuple)
+  (prop + x F32 (= 0.0f32))
+  (prop + y F32 (= 0.0f32))
+  (prop + z F32 (= 0.0f32))
+  (fn-expr + zero Vec3 :static @inline
+    (call Vec3 0.0 0.0 0.0)
+  )
+  (fn-expr + one Vec3 :static @inline
+    (call Vec3 1.0f32 1.0f32 1.0f32)
+  )
+  (fn-expr + unit-x Vec3 :static @inline
+    (call Vec3 1.0f32 0.0f32 0.0f32)
+  )
+  (fn-expr + unit-y Vec3 :static @inline
+    (call Vec3 0.0f32 1.0f32 0.0f32)
+  )
+  (fn-expr + unit-z Vec3 :static @inline
+    (call Vec3 0.0f32 0.0f32 1.0f32)
+  )
+  (fn-expr + east Vec3 :static @inline
+    (call Vec3 1.0 0.0 0.0)
+  )
+  (fn-expr + north Vec3 :static @inline
+    (call Vec3 0.0 1.0 0.0)
+  )
+  (fn-expr + up Vec3 :static @inline
+    (call Vec3 0.0 0.0 1.0)
+  )
+  (fn-expr + (infix this + (param other Vec3)) Vec3 @inline
+    (call Vec3 (+ x (. other x)) (+ y (. other y)) (+ z (. other z)))
+  )
+  (fn-expr + (infix this - (param other Vec3)) Vec3 @inline
+    (call Vec3 (- x (. other x)) (- y (. other y)) (- z (. other z)))
+  )
+  (fn-expr + (infix this * (param scalar F32)) Vec3 @inline
+    (call Vec3 (* x scalar) (* y scalar) (* z scalar))
+  )
+  (fn-expr + (infix this * (param other Vec3)) Vec3 @inline
+    (call Vec3 (* x (. other x)) (* y (. other y)) (* z (. other z)))
+  )
+  (fn-expr + (infix this / (param scalar F32)) Vec3 @inline
+    (call Vec3 (/ x scalar) (/ y scalar) (/ z scalar))
+  )
+  (fn-expr + (infix this / (param other Vec3)) Vec3 @inline
+    (call Vec3 (/ x (. other x)) (/ y (. other y)) (/ z (. other z)))
+  )
+  (fn-expr + (prefix - this) Vec3 @inline
+    (call Vec3 (- x) (- y) (- z))
+  )
+  (fn-expr + is-zero Bool :get @inline
+    (and (== x 0.0) (== y 0.0) (== z 0.0))
+  )
+  (fn-expr + length-squared F32 :get @inline
+    (call fma x x (call fma y y (* z z)))
+  )
+  (fn-expr + length F32 :get @inline
+    (call sqrt length-squared)
+  )
+  (fn-do + normalized Vec3 @inline
+    (let len length)
+    (if (<= len 0.0)
+      (return (call Vec3 0.0 0.0 0.0))
+    )
+    (let inv (/ 1.0 len))
+    (return (call Vec3 (* x inv) (* y inv) (* z inv)))
+  )
+  (fn-do + normalized-unchecked Vec3 @inline
+    (let inv (/ 1.0 (call sqrt (+ (* x x) (* y y) (* z z)))))
+    (return (call Vec3 (* x inv) (* y inv) (* z inv)))
+  )
+  (fn-expr + dot F32 @inline
+    (param other Vec3)
+    (call fma x (. other x) (call fma y (. other y) (* z (. other z))))
+  )
+  (fn-expr + cross Vec3 @inline
+    (param other Vec3)
+    (call Vec3
+      (block
+        (arg (call fma y (. other z) (- (* z (. other y)))))
+        (arg (call fma z (. other x) (- (* x (. other z)))))
+        (arg (call fma x (. other y) (- (* y (. other x)))))
+      )
+    )
+  )
+  (fn-expr + distance F32 @inline
+    (param other Vec3)
+    (. (- this other) length)
+  )
+  (fn-expr + min Vec3 @inline
+    (param other Vec3)
+    (call Vec3 (call min x (. other x)) (call min y (. other y)) (call min z (. other z)))
+  )
+  (fn-expr + max Vec3 @inline
+    (param other Vec3)
+    (call Vec3 (call max x (. other x)) (call max y (. other y)) (call max z (. other z)))
+  )
+  (fn-expr + lerp Vec3 @inline
+    (param other Vec3)
+    (param t F32)
+    (call Vec3
+      (block
+        (arg (call fma (- (. other x) x) t x))
+        (arg (call fma (- (. other y) y) t y))
+        (arg (call fma (- (. other z) z) t z))
+      )
+    )
+  )
+  (fn-expr + with-w Vec4 @inline
+    (param w F32)
+    (call Vec4 (call F32x4 x y z w))
+  )
+  (fn-expr + nearly-equals Bool @inline
+    (param other Vec3)
+    (param tolerance F32 (= 1e-5f32))
+    (and (<= (call abs (- x (. other x))) tolerance) (<= (call abs (- y (. other y))) tolerance) (<= (call abs (- z (. other z))) tolerance))
+  )
+)
+
+(type + Vec4 (is Tuple)
+  (prop + lanes F32x4 (= (call F32x4)))
+  (fn-do + This _ @inline
+    (param x F32)
+    (param y F32)
+    (param z F32)
+    (param w F32)
+    (return (call This (call F32x4 x y z w)))
+  )
+  (fn-do + This _ @inline
+    (param v Vec3)
+    (param w F32)
+    (return (call This (call F32x4 (. v x) (. v y) (. v z) w)))
+  )
+  (fn-do + This _ @inline
+    (param scalar F32)
+    (return (call This (call F32x4 scalar)))
+  )
+  (fn-expr + zero Vec4 :static @inline
+    (call Vec4 (call F32x4))
+  )
+  (fn-expr + one Vec4 :static @inline
+    (call Vec4 (call F32x4 1.0f32))
+  )
+  (fn-expr + x F32 :get @inline
+    (. lanes x)
+  )
+  (fn-expr + y F32 :get @inline
+    (. lanes y)
+  )
+  (fn-expr + z F32 :get @inline
+    (. lanes z)
+  )
+  (fn-expr + w F32 :get @inline
+    (. lanes w)
+  )
+  (fn-expr + xyz Vec3 :get @inline
+    (call Vec3 (. lanes x) (. lanes y) (. lanes z))
+  )
+  (fn-expr + (infix this + (param other Vec4)) Vec4 @inline
+    (call Vec4 (+ lanes (. other lanes)))
+  )
+  (fn-expr + (infix this - (param other Vec4)) Vec4 @inline
+    (call Vec4 (- lanes (. other lanes)))
+  )
+  (fn-expr + (infix this * (param scalar F32)) Vec4 @inline
+    (call Vec4 (* lanes scalar))
+  )
+  (fn-expr + (infix this * (param other Vec4)) Vec4 @inline
+    (call Vec4 (* lanes (. other lanes)))
+  )
+  (fn-expr + (infix this / (param scalar F32)) Vec4 @inline
+    (call Vec4 (/ lanes scalar))
+  )
+  (fn-expr + (infix this / (param other Vec4)) Vec4 @inline
+    (call Vec4 (/ lanes (. other lanes)))
+  )
+  (fn-expr + (prefix - this) Vec4 @inline
+    (call Vec4 (- lanes))
+  )
+  (fn-expr + dot F32 @inline
+    (param other Vec4)
+    (. (* lanes (. other lanes)) sum)
+  )
+  (fn-expr + length-squared F32 :get @inline
+    (. (* lanes lanes) sum)
+  )
+  (fn-expr + length F32 :get @inline
+    (call sqrt length-squared)
+  )
+  (fn-do + normalized Vec4 @inline
+    (let len length)
+    (if (<= len 0.0f32)
+      (return (call Vec4 (call F32x4)))
+    )
+    (return (call Vec4 (* lanes (/ 1.0f32 len))))
+  )
+  (fn-expr + min Vec4 @inline
+    (param other Vec4)
+    (call Vec4 (call min lanes (. other lanes)))
+  )
+  (fn-expr + max Vec4 @inline
+    (param other Vec4)
+    (call Vec4 (call max lanes (. other lanes)))
+  )
+  (fn-expr + lerp Vec4 @inline
+    (param other Vec4)
+    (param t F32)
+    (call Vec4 (call fma (- (. other lanes) lanes) (call F32x4 t) lanes))
+  )
+  (fn-expr + nearly-equals Bool @inline
+    (param other Vec4)
+    (param tolerance F32 (= 1e-5f32))
+    (<= (. (call abs (- lanes (. other lanes))) max) tolerance)
+  )
+)
+
+(fn-expr _ mul-col F32x4 @inline
+  (param c0 F32x4)
+  (param c1 F32x4)
+  (param c2 F32x4)
+  (param c3 F32x4)
+  (param b F32x4)
+  (call fma c3 (call F32x4 (. b w))
+    (call fma c2 (call F32x4 (. b z))
+      (call fma c1 (call F32x4 (. b y))
+        (* c0 (. b x))
+      )
+    )
+  )
+)
+
+(type + Matrix4 (is Tuple)
+  (prop + c0 F32x4 (= (call F32x4 1.0f32 0.0f32 0.0f32 0.0f32)))
+  (prop + c1 F32x4 (= (call F32x4 0.0f32 1.0f32 0.0f32 0.0f32)))
+  (prop + c2 F32x4 (= (call F32x4 0.0f32 0.0f32 1.0f32 0.0f32)))
+  (prop + c3 F32x4 (= (call F32x4 0.0f32 0.0f32 0.0f32 1.0f32)))
+  (fn-expr + identity Matrix4 :static @inline
+    (call Matrix4
+      (call F32x4 1.0 0.0 0.0 0.0)
+      (call F32x4 0.0 1.0 0.0 0.0)
+      (call F32x4 0.0 0.0 1.0 0.0)
+      (call F32x4 0.0 0.0 0.0 1.0)
+    )
+  )
+  (fn-expr + translation Matrix4 :static @inline
+    (param dx F32)
+    (param dy F32)
+    (param dz F32)
+    (call Matrix4
+      (call F32x4 1.0 0.0 0.0 0.0)
+      (call F32x4 0.0 1.0 0.0 0.0)
+      (call F32x4 0.0 0.0 1.0 0.0)
+      (call F32x4 dx dy dz 1.0)
+    )
+  )
+  (fn-expr + translation Matrix4 :static @inline
+    (param delta Vec3)
+    (call (. Matrix4 translation) (. delta x) (. delta y) (. delta z))
+  )
+  (fn-expr + scale Matrix4 :static @inline
+    (param sx F32)
+    (param sy F32)
+    (param sz F32)
+    (call Matrix4
+      (call F32x4 sx 0.0 0.0 0.0)
+      (call F32x4 0.0 sy 0.0 0.0)
+      (call F32x4 0.0 0.0 sz 0.0)
+      (call F32x4 0.0 0.0 0.0 1.0)
+    )
+  )
+  (fn-expr + scale Matrix4 :static @inline
+    (param factors Vec3)
+    (call (. Matrix4 scale) (. factors x) (. factors y) (. factors z))
+  )
+  (fn-do + rotation-x Matrix4 :static
+    (param angle Radians)
+    (let (tuple s c) (call sin-cos (as (as angle F64) F32)))
+    (return
+      (call Matrix4
+        (call F32x4 1.0f32 0.0f32 0.0f32 0.0f32)
+        (call F32x4 0.0f32 c s 0.0f32)
+        (call F32x4 0.0f32 (- s) c 0.0f32)
+        (call F32x4 0.0f32 0.0f32 0.0f32 1.0f32)
+      )
+    )
+  )
+  (fn-do + rotation-y Matrix4 :static
+    (param angle Radians)
+    (let (tuple s c) (call sin-cos (as (as angle F64) F32)))
+    (return
+      (call Matrix4
+        (call F32x4 c 0.0f32 (- s) 0.0f32)
+        (call F32x4 0.0f32 1.0f32 0.0f32 0.0f32)
+        (call F32x4 s 0.0f32 c 0.0f32)
+        (call F32x4 0.0f32 0.0f32 0.0f32 1.0f32)
+      )
+    )
+  )
+  (fn-do + rotation-z Matrix4 :static
+    (param angle Radians)
+    (let (tuple s c) (call sin-cos (as (as angle F64) F32)))
+    (return
+      (call Matrix4
+        (call F32x4 c s 0.0 0.0)
+        (call F32x4 (- s) c 0.0 0.0)
+        (call F32x4 0.0 0.0 1.0 0.0)
+        (call F32x4 0.0 0.0 0.0 1.0)
+      )
+    )
+  )
+  (fn-do + perspective Matrix4 :static
+    (param fov-y Radians)
+    (param aspect F32)
+    (param near F32)
+    (param far F32)
+    (let half-fov (* (as (as fov-y F64) F32) 0.5))
+    (let ys (/ 1.0 (call tan half-fov)))
+    (let safe-aspect (if-expr (> aspect 0.0) aspect 1.0f32))
+    (let xs (/ ys safe-aspect))
+    (let zs (/ far (- near far)))
+    (return
+      (call Matrix4
+        (call F32x4 xs 0.0 0.0 0.0)
+        (call F32x4 0.0 ys 0.0 0.0)
+        (call F32x4 0.0 0.0 zs -1.0)
+        (call F32x4 0.0 0.0 (* zs near) 0.0)
+      )
+    )
+  )
+  (fn-do + orthographic Matrix4 :static
+    (param left F32)
+    (param right F32)
+    (param bottom F32)
+    (param top F32)
+    (param near F32)
+    (param far F32)
+    (let inv-rl (/ 1.0 (- right left)))
+    (let inv-tb (/ 1.0 (- top bottom)))
+    (let inv-nf (/ 1.0 (- near far)))
+    (return
+      (call Matrix4
+        (call F32x4 (* 2.0 inv-rl) 0.0 0.0 0.0)
+        (call F32x4 0.0 (* 2.0 inv-tb) 0.0 0.0)
+        (call F32x4 0.0 0.0 inv-nf 0.0)
+        (call F32x4 (* (- (+ right left)) inv-rl) (* (- (+ top bottom)) inv-tb) (* near inv-nf) 1.0)
+      )
+    )
+  )
+  (fn-do + look-at Matrix4 :static
+    (param eye Vec3)
+    (param target Vec3)
+    (param world-up Vec3 (= (call Vec3 0.0f32 0.0f32 1.0f32)))
+    (let forward (call (. (- target eye) normalized)))
+    (let side (call (. forward cross) world-up))
+    (let right (if-expr (<= (. side length-squared) 1e-10f32) (call Vec3 1.0f32 0.0f32 0.0f32) (call (. side normalized))))
+    (let up (call (. right cross) forward))
+    (let back (- forward))
+    (return
+      (call Matrix4
+        (call F32x4 (. right x) (. up x) (. back x) 0.0f32)
+        (call F32x4 (. right y) (. up y) (. back y) 0.0f32)
+        (call F32x4 (. right z) (. up z) (. back z) 0.0f32)
+        (call F32x4 (- (call (. right dot) eye)) (- (call (. up dot) eye)) (- (call (. back dot) eye)) 1.0f32)
+      )
+    )
+  )
+  (fn-expr + (infix this * (param other Matrix4)) Matrix4 @inline
+    (call Matrix4
+      (call mul-col c0 c1 c2 c3 (. other c0))
+      (call mul-col c0 c1 c2 c3 (. other c1))
+      (call mul-col c0 c1 c2 c3 (. other c2))
+      (call mul-col c0 c1 c2 c3 (. other c3))
+    )
+  )
+  (fn-expr + (infix this * (param v Vec4)) Vec4 @inline
+    (call Vec4 (call mul-col c0 c1 c2 c3 (. v lanes)))
+  )
+  (fn-do + transform-point Vec3 @inline
+    (param p Vec3)
+    (let res
+      (call fma c2 (call F32x4 (. p z))
+        (call fma c1 (call F32x4 (. p y))
+          (call fma c0 (call F32x4 (. p x)) c3)
+        )
+      )
+    )
+    (return (call Vec3 (. res x) (. res y) (. res z)))
+  )
+  (fn-do + transform-direction Vec3 @inline
+    (param d Vec3)
+    (let res
+      (call fma c2 (call F32x4 (. d z))
+        (call fma c1 (call F32x4 (. d y))
+          (* c0 (. d x))
+        )
+      )
+    )
+    (return (call Vec3 (. res x) (. res y) (. res z)))
+  )
+  (fn-do + project-point Vec3 @inline
+    (param p Vec3)
+    (let res
+      (call fma c2 (call F32x4 (. p z))
+        (call fma c1 (call F32x4 (. p y))
+          (call fma c0 (call F32x4 (. p x)) c3)
+        )
+      )
+    )
+    (let w (. res w))
+    (if (== w 0.0)
+      (return (call Vec3 (. res x) (. res y) (. res z)))
+    )
+    (let inv-w (/ 1.0 w))
+    (return (call Vec3 (* (. res x) inv-w) (* (. res y) inv-w) (* (. res z) inv-w)))
+  )
+  (fn-expr + transposed Matrix4 :get @inline
+    (call Matrix4
+      (call F32x4 (. c0 x) (. c1 x) (. c2 x) (. c3 x))
+      (call F32x4 (. c0 y) (. c1 y) (. c2 y) (. c3 y))
+      (call F32x4 (. c0 z) (. c1 z) (. c2 z) (. c3 z))
+      (call F32x4 (. c0 w) (. c1 w) (. c2 w) (. c3 w))
+    )
+  )
+  (fn-do + determinant F32 :get
+    (let s0 (- (* (. c0 x) (. c1 y)) (* (. c1 x) (. c0 y))))
+    (let s1 (- (* (. c0 x) (. c2 y)) (* (. c2 x) (. c0 y))))
+    (let s2 (- (* (. c0 x) (. c3 y)) (* (. c3 x) (. c0 y))))
+    (let s3 (- (* (. c1 x) (. c2 y)) (* (. c2 x) (. c1 y))))
+    (let s4 (- (* (. c1 x) (. c3 y)) (* (. c3 x) (. c1 y))))
+    (let s5 (- (* (. c2 x) (. c3 y)) (* (. c3 x) (. c2 y))))
+    (let k5 (- (* (. c2 z) (. c3 w)) (* (. c3 z) (. c2 w))))
+    (let k4 (- (* (. c1 z) (. c3 w)) (* (. c3 z) (. c1 w))))
+    (let k3 (- (* (. c1 z) (. c2 w)) (* (. c2 z) (. c1 w))))
+    (let k2 (- (* (. c0 z) (. c3 w)) (* (. c3 z) (. c0 w))))
+    (let k1 (- (* (. c0 z) (. c2 w)) (* (. c2 z) (. c0 w))))
+    (let k0 (- (* (. c0 z) (. c1 w)) (* (. c1 z) (. c0 w))))
+    (return (+ (- (* s0 k5) (* s1 k4)) (+ (* s2 k3) (* s3 k2)) (- (* s5 k0) (* s4 k1))))
+  )
+  (fn-do + inverse (? Matrix4) :get
+    (let s0 (- (* (. c0 x) (. c1 y)) (* (. c1 x) (. c0 y))))
+    (let s1 (- (* (. c0 x) (. c2 y)) (* (. c2 x) (. c0 y))))
+    (let s2 (- (* (. c0 x) (. c3 y)) (* (. c3 x) (. c0 y))))
+    (let s3 (- (* (. c1 x) (. c2 y)) (* (. c2 x) (. c1 y))))
+    (let s4 (- (* (. c1 x) (. c3 y)) (* (. c3 x) (. c1 y))))
+    (let s5 (- (* (. c2 x) (. c3 y)) (* (. c3 x) (. c2 y))))
+    (let k5 (- (* (. c2 z) (. c3 w)) (* (. c3 z) (. c2 w))))
+    (let k4 (- (* (. c1 z) (. c3 w)) (* (. c3 z) (. c1 w))))
+    (let k3 (- (* (. c1 z) (. c2 w)) (* (. c2 z) (. c1 w))))
+    (let k2 (- (* (. c0 z) (. c3 w)) (* (. c3 z) (. c0 w))))
+    (let k1 (- (* (. c0 z) (. c2 w)) (* (. c2 z) (. c0 w))))
+    (let k0 (- (* (. c0 z) (. c1 w)) (* (. c1 z) (. c0 w))))
+    (let det (+ (- (* s0 k5) (* s1 k4)) (+ (* s2 k3) (* s3 k2)) (- (* s5 k0) (* s4 k1))))
+    (if (<= (call abs det) 1e-12)
+      (return null)
+    )
+    (let inv-det (/ 1.0 det))
+    (let r0
+      (call F32x4
+        (* (+ (- (* (. c1 y) k5) (* (. c2 y) k4)) (* (. c3 y) k3)) inv-det)
+        (* (- (+ (- (* (. c0 y) k5)) (* (. c2 y) k2)) (* (. c3 y) k1)) inv-det)
+        (* (+ (- (* (. c0 y) k4) (* (. c1 y) k2)) (* (. c3 y) k0)) inv-det)
+        (* (- (+ (- (* (. c0 y) k3)) (* (. c1 y) k1)) (* (. c2 y) k0)) inv-det)
+      )
+    )
+    (let r1
+      (call F32x4
+        (* (- (+ (- (* (. c1 x) k5)) (* (. c2 x) k4)) (* (. c3 x) k3)) inv-det)
+        (* (+ (- (* (. c0 x) k5) (* (. c2 x) k2)) (* (. c3 x) k1)) inv-det)
+        (* (- (+ (- (* (. c0 x) k4)) (* (. c1 x) k2)) (* (. c3 x) k0)) inv-det)
+        (* (+ (- (* (. c0 x) k3) (* (. c1 x) k1)) (* (. c2 x) k0)) inv-det)
+      )
+    )
+    (let r2
+      (call F32x4
+        (* (+ (- (* (. c1 w) s5) (* (. c2 w) s4)) (* (. c3 w) s3)) inv-det)
+        (* (- (+ (- (* (. c0 w) s5)) (* (. c2 w) s2)) (* (. c3 w) s1)) inv-det)
+        (* (+ (- (* (. c0 w) s4) (* (. c1 w) s2)) (* (. c3 w) s0)) inv-det)
+        (* (- (+ (- (* (. c0 w) s3)) (* (. c1 w) s1)) (* (. c2 w) s0)) inv-det)
+      )
+    )
+    (let r3
+      (call F32x4
+        (* (- (+ (- (* (. c1 z) s5)) (* (. c2 z) s4)) (* (. c3 z) s3)) inv-det)
+        (* (+ (- (* (. c0 z) s5) (* (. c2 z) s2)) (* (. c3 z) s1)) inv-det)
+        (* (- (+ (- (* (. c0 z) s4)) (* (. c1 z) s2)) (* (. c3 z) s0)) inv-det)
+        (* (+ (- (* (. c0 z) s3) (* (. c1 z) s1)) (* (. c2 z) s0)) inv-det)
+      )
+    )
+    (return (call Matrix4 r0 r1 r2 r3))
+  )
+  (fn-do + normal-matrix Matrix4 :get
+    (let a (call Vec3 (. c0 x) (. c0 y) (. c0 z)))
+    (let b (call Vec3 (. c1 x) (. c1 y) (. c1 z)))
+    (let c (call Vec3 (. c2 x) (. c2 y) (. c2 z)))
+    (let cof0 (call (. b cross) c))
+    (let cof1 (call (. c cross) a))
+    (let cof2 (call (. a cross) b))
+    (let det (call (. a dot) cof0))
+    (if (<= (call abs det) 1e-12)
+      (return (call (. Matrix4 identity)))
+    )
+    (let inv-det (/ 1.0 det))
+    (return
+      (call Matrix4
+        (call F32x4 (* (. cof0 x) inv-det) (* (. cof0 y) inv-det) (* (. cof0 z) inv-det) 0.0)
+        (call F32x4 (* (. cof1 x) inv-det) (* (. cof1 y) inv-det) (* (. cof1 z) inv-det) 0.0)
+        (call F32x4 (* (. cof2 x) inv-det) (* (. cof2 y) inv-det) (* (. cof2 z) inv-det) 0.0)
+        (call F32x4 0.0 0.0 0.0 1.0)
+      )
+    )
+  )
+  (fn-expr + nearly-equals Bool @inline
+    (param other Matrix4)
+    (param tolerance F32 (= 1e-5f32))
+    (and
+      (<= (. (call abs (- c0 (. other c0))) max) tolerance)
+      (<= (. (call abs (- c1 (. other c1))) max) tolerance)
+      (<= (. (call abs (- c2 (. other c2))) max) tolerance)
+      (<= (. (call abs (- c3 (. other c3))) max) tolerance)
+    )
+  )
+)
+
+(fn-do + matrix4-mul-array _
+  (param left (of Array Matrix4))
+  (param right (of Array Matrix4))
+  (param out (of Array Matrix4))
+  (for-all (in index (..< 0 (. left length)))
+    (= ([] out index) (* ([] left index) ([] right index)))
+  )
+)
+
+(fn-do + transform-vec3-array _
+  (param points (of Array Vec3))
+  (param out (of Array Vec3))
+  (param m Matrix4)
+  (let m00 (. m c0 x))
+  (let m01 (. m c0 y))
+  (let m02 (. m c0 z))
+  (let m10 (. m c1 x))
+  (let m11 (. m c1 y))
+  (let m12 (. m c1 z))
+  (let m20 (. m c2 x))
+  (let m21 (. m c2 y))
+  (let m22 (. m c2 z))
+  (let m30 (. m c3 x))
+  (let m31 (. m c3 y))
+  (let m32 (. m c3 z))
+  (for-all (in index (..< 0 (. points length)))
+    (let p ([] points index))
+    (let x (. p x))
+    (let y (. p y))
+    (let z (. p z))
+    (= ([] out index)
+      (call Vec3
+        (block
+          (arg (+ (* m00 x) (* m10 y) (* m20 z) m30))
+          (arg (+ (* m01 x) (* m11 y) (* m21 z) m31))
+          (arg (+ (* m02 x) (* m12 y) (* m22 z) m32))
+        )
+      )
+    )
+  )
+)
+
+(fn-do + normalize-vec3-array _
+  (param points (of Array Vec3))
+  (param out (of Array Vec3))
+  (for-all (in index (..< 0 (. points length)))
+    (= ([] out index) (call (. ([] points index) normalized-unchecked)))
+  )
+)
+
+(fn-do + bounds-vec3-array (tuple Vec3 Vec3)
+  (param points (of Array Vec3))
+  (let count (. points length))
+  (if (== count 0)
+    (let pos-inf (/ 1.0f32 0.0f32))
+    (let neg-inf (- pos-inf))
+    (return (tuple (call Vec3 pos-inf pos-inf pos-inf) (call Vec3 neg-inf neg-inf neg-inf)))
+  )
+  (let first ([] points 0))
+  (let min-x (. first x))
+  (let min-y (. first y))
+  (let min-z (. first z))
+  (let max-x min-x)
+  (let max-y min-y)
+  (let max-z min-z)
+  (let chunks (/ count 4))
+  (if (> chunks 0)
+    (let lanes (as (. points data) (of CPointer F32x4)))
+    (let min0 ([] lanes 0))
+    (let min1 ([] lanes 1))
+    (let min2 ([] lanes 2))
+    (let max0 min0)
+    (let max1 min1)
+    (let max2 min2)
+    (for (in chunk (..< 1 chunks))
+      (let base (* chunk 3))
+      (let a ([] lanes base))
+      (let b ([] lanes (+ base 1)))
+      (let d ([] lanes (+ base 2)))
+      (= min0 (call min min0 a))
+      (= max0 (call max max0 a))
+      (= min1 (call min min1 b))
+      (= max1 (call max max1 b))
+      (= min2 (call min min2 d))
+      (= max2 (call max max2 d))
+    )
+    (= min-x (call min (call min (. min0 x) (. min0 w)) (call min (. min1 z) (. min2 y))))
+    (= min-y (call min (call min (. min0 y) (. min1 x)) (call min (. min1 w) (. min2 z))))
+    (= min-z (call min (call min (. min0 z) (. min1 y)) (call min (. min2 x) (. min2 w))))
+    (= max-x (call max (call max (. max0 x) (. max0 w)) (call max (. max1 z) (. max2 y))))
+    (= max-y (call max (call max (. max0 y) (. max1 x)) (call max (. max1 w) (. max2 z))))
+    (= max-z (call max (call max (. max0 z) (. max1 y)) (call max (. max2 x) (. max2 w))))
+  )
+  (for (in index (..< (* chunks 4) count))
+    (let p ([] points index))
+    (= min-x (call min min-x (. p x)))
+    (= min-y (call min min-y (. p y)))
+    (= min-z (call min min-z (. p z)))
+    (= max-x (call max max-x (. p x)))
+    (= max-y (call max max-y (. p y)))
+    (= max-z (call max max-z (. p z)))
+  )
+  (return (tuple (call Vec3 min-x min-y min-z) (call Vec3 max-x max-y max-z)))
+)

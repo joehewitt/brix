@@ -1,0 +1,61 @@
+(import ./space)
+(import ./vec)
+(import /core/intrinsics)
+(import /graphics/color)
+(import /math)
+
+(fn-expr + srgb-to-linear-f32 F32 @inline
+  (param channel F64)
+  (as (if-expr (<= c 0.04045) (/ c 12.92) (call pow (/ (+ c 0.055) 1.055) 2.4)) F32)
+  (where
+    (lazy c (call clamp channel 0.0 1.0))
+  )
+)
+
+(fn-expr + rgba-to-linear-vec4 Vec4 @inline
+  (param color RGBA)
+  (call Vec4
+    (call srgb-to-linear-f32 (as (. color red) F64))
+    (call srgb-to-linear-f32 (as (. color green) F64))
+    (call srgb-to-linear-f32 (as (. color blue) F64))
+    (as (call clamp (as (. color alpha) F64) 0.0 1.0) F32)
+  )
+)
+
+(type + Material (is Tuple)
+  (prop + base-color RGBA (= (call RGBA 0.8 0.8 0.8 1.0)))
+  (prop + roughness F64 (= 0.45))
+  (prop + metalness F64)
+  (fn-expr + linear-base-color Vec4 :get @inline
+    (call rgba-to-linear-vec4 base-color)
+  )
+  (fn-expr + packed-params Vec4 :get @inline
+    (call Vec4
+      (as (call clamp roughness 0.04 1.0) F32)
+      (as (call clamp metalness 0.0 1.0) F32)
+      0.0
+      0.0
+    )
+  )
+)
+
+(type + DirectionalLight (is Tuple)
+  (prop + direction Vector3 (= (call (. (call Vector3 -0.55 -0.45 -0.78) normalized))))
+  (prop + color RGBA (= (call RGBA 1.0 0.98 0.94 1.0)))
+  (prop + intensity F64 (= 3.2))
+  (prop + ambient-color RGBA (= (call RGBA 0.58 0.68 0.86 1.0)))
+  (prop + ambient-intensity F64 (= 0.35))
+  (fn-do + from-sun DirectionalLight :static
+    (param azimuth Radians)
+    (param elevation Radians)
+    (param color RGBA (= (call RGBA 1.0 0.98 0.94 1.0)))
+    (param intensity F64 (= 3.2))
+    (param ambient-color RGBA (= (call RGBA 0.58 0.68 0.86 1.0)))
+    (param ambient-intensity F64 (= 0.35))
+    (let az (as azimuth F64))
+    (let el (as elevation F64))
+    (let cos-e (call cos el))
+    (let toward-sun (call Vector3 (* (call sin az) cos-e) (* (call cos az) cos-e) (call sin el)))
+    (return (call DirectionalLight (- (call (. toward-sun normalized))) color intensity ambient-color ambient-intensity))
+  )
+)
