@@ -5047,3 +5047,134 @@ true
 3
 4
 ```
+
+### Plain for zips with oversized exclusive, full-domain inclusive, and short unsigned ranges follow the shortest-source rule
+
+```brix
+(import /core/table)
+
+(type + Metric (is Struct)
+  (prop + x F32)
+)
+
+(fn-do + make-metrics (of Table Metric)
+  (param n Size)
+  (let t (call (of Table Metric) n))
+  (for (in i (..< 0 n))
+    (= (. ([] t i) x) (as (+ i 1) F32))
+  )
+  (return t)
+)
+
+(fn-do + format-metrics String
+  (param t (of Table Metric))
+  (let out "")
+  (for (in i (..< 0 (. t length)))
+    (if (> i 0)
+      (+= out " ")
+    )
+    (+= out (str (. ([] t i) x)))
+  )
+  (return out)
+)
+
+(main
+  (let t1 (call make-metrics 4))
+  (for (in _ (..< 0u64 (. U64 max)))
+    (and-for (in r t1)
+      (+= (. r x) 1.0f32)
+    )
+  )
+  (print (call format-metrics t1))
+
+  (let t2 (call make-metrics 4))
+  (let sum-incl 0u64)
+  (for (in i (.. 0u64 (. U64 max)))
+    (and-for (in r t2)
+      (+= sum-incl i)
+      (+= (. r x) 1.0f32)
+    )
+  )
+  (print (str sum-incl " | " (call format-metrics t2)))
+
+  (let t3 (call make-metrics 4))
+  (let sum-fall 0u64)
+  (for (in i (.. (. U64 max) 0u64))
+    (and-for (in r t3)
+      (+= sum-fall (- (. U64 max) i))
+      (+= (. r x) 1.0f32)
+    )
+  )
+  (print (str sum-fall " | " (call format-metrics t3)))
+
+  (let t4 (call make-metrics 4))
+  (for (in _ (..< 0u64 2u64))
+    (and-for (in r t4)
+      (+= (. r x) 10.0f32)
+    )
+  )
+  (for (in _ (..< 5u64 5u64))
+    (and-for (in r t4)
+      (+= (. r x) 100.0f32)
+    )
+  )
+  (print (call format-metrics t4))
+
+  (let r-excl 0u64)
+  (for (in a (..< 0u64 (. U64 max)))
+    (and-for (in b (..< 0u64 4u64))
+      (+= r-excl (+ a b))
+    )
+  )
+  (let r-incl 0u64)
+  (for (in a (.. 0u64 (. U64 max)))
+    (and-for (in b (.. 0u64 3u64))
+      (+= r-incl (+ a b))
+    )
+  )
+  (let r-both 0u64)
+  (for (in a (.. 0u64 (. U64 max)))
+    (and-for (in b (.. 0u64 (. U64 max)))
+      (if (== a 4u64)
+        (break)
+      )
+      (+= r-both (+ a b))
+    )
+  )
+  (let r-var (.. 0u64 (. U64 max)))
+  (let var-sum 0u64)
+  (for (in i r-var)
+    (if (== i 4u64)
+      (break)
+    )
+    (+= var-sum i)
+  )
+  (print (str r-excl " " r-incl " " r-both " " var-sum))
+
+  (let t5 (call make-metrics 4))
+  (let step-sum 0u64)
+  (for (in i (.. 0u64 (. U64 max) (by: 2u64)))
+    (and-for (in r t5)
+      (+= step-sum i)
+      (+= (. r x) 1.0f32)
+    )
+  )
+  (let signed-hits 0)
+  (for (in _ (.. (. I64 min) (. I64 max)))
+    (and-for (in r t5)
+      (+= signed-hits 1)
+      (+= (. r x) 1.0f32)
+    )
+  )
+  (print (str step-sum " " signed-hits " | " (call format-metrics t5)))
+)
+```
+
+```output
+2 3 4 5
+6 | 2 3 4 5
+6 | 2 3 4 5
+11 12 3 4
+12 12 12 6
+12 4 | 3 4 5 6
+```

@@ -3166,3 +3166,254 @@ true
 true
 Set out of bounds (3 / 3)
 ```
+
+### Oversized unsigned and full-domain ranges zipped with short sources follow the shortest-source rule
+
+```brix
+(import /core/table)
+
+(type + Metric (is Struct)
+  (prop + x F32)
+)
+
+(fn-do + make-metrics (of Table Metric)
+  (param n Size)
+  (let t (call (of Table Metric) n))
+  (for (in i (..< 0 n))
+    (= (. ([] t i) x) (as (+ i 1) F32))
+  )
+  (return t)
+)
+
+(fn-do + format-metrics String
+  (param t (of Table Metric))
+  (let out "")
+  (for (in i (..< 0 (. t length)))
+    (if (> i 0)
+      (+= out " ")
+    )
+    (+= out (str (. ([] t i) x)))
+  )
+  (return out)
+)
+
+(fn-do + bump-excl-max _
+  (param t (of Table Metric))
+  (for-all (in _ (..< 0u64 (. U64 max)))
+    (and-for (in r t)
+      (+= (. r x) 1.0f32)
+    )
+  )
+)
+
+(fn-do + bump-incl-max _
+  (param t (of Table Metric))
+  (for-all (in _ (.. 0u64 (. U64 max)))
+    (and-for (in r t)
+      (+= (. r x) 1.0f32)
+    )
+  )
+)
+
+(fn-do + bump-incl-max-reversed _
+  (param t (of Table Metric))
+  (for-all (in r t)
+    (and-for (in _ (.. 0u64 (. U64 max)))
+      (+= (. r x) 1.0f32)
+    )
+  )
+)
+
+(fn-do + bump-runtime-incl _
+  (param t (of Table Metric))
+  (param lo U64)
+  (param hi U64)
+  (for-all (in _ (.. lo hi))
+    (and-for (in r t)
+      (+= (. r x) 1.0f32)
+    )
+  )
+)
+
+(fn-do + bump-short _
+  (param t (of Table Metric))
+  (for-all (in _ (..< 0u64 2u64))
+    (and-for (in r t)
+      (+= (. r x) 10.0f32)
+    )
+  )
+)
+
+(fn-do + bump-empty _
+  (param t (of Table Metric))
+  (for-all (in _ (..< 5u64 5u64))
+    (and-for (in r t)
+      (+= (. r x) 100.0f32)
+    )
+  )
+)
+
+(fn-do + sum-falling-full U64
+  (param t (of Table Metric))
+  (let sum 0u64)
+  (for-all (in i (.. (. U64 max) 0u64))
+    (and-for (in r t)
+      (+= sum (- (. U64 max) i))
+      (+= (. r x) 1.0f32)
+    )
+  )
+  (return sum)
+)
+
+(fn-do + zip-runtime-ranges U64
+  (param lo1 U64)
+  (param hi1 U64)
+  (param lo2 U64)
+  (param hi2 U64)
+  (let sum 0u64)
+  (for-all (in a (.. lo1 hi1))
+    (and-for (in b (.. lo2 hi2))
+      (+= sum (+ a b))
+    )
+  )
+  (return sum)
+)
+
+(fn-do + sum-stepped-full U64
+  (param t (of Table Metric))
+  (let sum 0u64)
+  (let r (.. 0u64 (. U64 max) (by: 2u64)))
+  (for-all (in i r)
+    (and-for (in row t)
+      (+= sum i)
+      (+= (. row x) 1.0f32)
+    )
+  )
+  (return sum)
+)
+
+(fn-do + bump-cursor-full _
+  (param t (of Table Metric))
+  (let r1 (..< 0u64 (. U64 max)))
+  (for-all (in _ r1)
+    (and-for (in row t)
+      (+= (. row x) 1.0f32)
+    )
+  )
+  (let r2 (.. 0u64 (. U64 max)))
+  (for-all (in _ r2)
+    (and-for (in row t)
+      (+= (. row x) 1.0f32)
+    )
+  )
+)
+
+(fn-do + bump-signed-oversized _
+  (param t (of Table Metric))
+  (for-all (in _ (..< (. I64 min) (. I64 max)))
+    (and-for (in row t)
+      (+= (. row x) 1.0f32)
+    )
+  )
+  (for-all (in _ (.. (. I64 min) (. I64 max)))
+    (and-for (in row t)
+      (+= (. row x) 1.0f32)
+    )
+  )
+  (for-all (in _ (.. 0i64 (. I64 max)))
+    (and-for (in row t)
+      (+= (. row x) 1.0f32)
+    )
+  )
+)
+
+(main
+  (let t1 (call make-metrics 4))
+  (call bump-excl-max t1)
+  (print (call format-metrics t1))
+
+  (let t2 (call make-metrics 4))
+  (call bump-incl-max t2)
+  (call bump-incl-max-reversed t2)
+  (print (call format-metrics t2))
+
+  (let t3 (call make-metrics 4))
+  (call bump-runtime-incl t3 0u64 (. U64 max))
+  (call bump-runtime-incl t3 10u64 11u64)
+  (print (call format-metrics t3))
+
+  (let t4 (call make-metrics 4))
+  (call bump-short t4)
+  (call bump-empty t4)
+  (print (call format-metrics t4))
+
+  (let t5 (call make-metrics 4))
+  (let fall-sum (call sum-falling-full t5))
+  (print (str fall-sum " | " (call format-metrics t5)))
+
+  (let r-excl-sum 0u64)
+  (for-all (in a (..< 0u64 (. U64 max)))
+    (and-for (in b (..< 0u64 4u64))
+      (+= r-excl-sum (+ a b))
+    )
+  )
+  (let r-incl-sum 0u64)
+  (for-all (in a (.. 0u64 (. U64 max)))
+    (and-for (in b (.. 0u64 3u64))
+      (+= r-incl-sum (+ a b))
+    )
+  )
+  (let r-chunk-sum 0u64)
+  (for-all (in a (.. 0u64 (. U64 max)))
+    (and-for (in b (..< 0u64 130u64))
+      (+= r-chunk-sum b)
+    )
+  )
+  (let r-flt-sum 0.0f32)
+  (for-all (in a (.. 0u64 (. U64 max)))
+    (and-for (in b (..< 0u64 10u64))
+      (+= r-flt-sum (as (+ a b) F32))
+    )
+  )
+  (let r-rt1 (call zip-runtime-ranges 0u64 (. U64 max) 10u64 13u64))
+  (let r-rt2 (call zip-runtime-ranges 0u64 (. U64 max) 5u64 5u64))
+  (print (str r-excl-sum " " r-incl-sum " " r-chunk-sum " " r-flt-sum " " r-rt1 " " r-rt2))
+
+  (let t6 (call make-metrics 4))
+  (let step-sum (call sum-stepped-full t6))
+  (call bump-cursor-full t6)
+  (print (str step-sum " | " (call format-metrics t6)))
+
+  (let t0 (call make-metrics 0))
+  (call bump-excl-max t0)
+  (call bump-incl-max t0)
+  (let r-cur1 (.. 0u64 (. U64 max)))
+  (let r-cur2 (..< 5u64 5u64))
+  (let cur-empty-hits 0u64)
+  (for-all (in _ r-cur1)
+    (and-for (in _ r-cur2)
+      (+= cur-empty-hits 1u64)
+    )
+  )
+  (let t65 (call make-metrics 65))
+  (call bump-excl-max t65)
+  (call bump-incl-max t65)
+  (print (str (. t0 length) " " cur-empty-hits " " (. ([] t65 64) x)))
+
+  (let t7 (call make-metrics 4))
+  (call bump-signed-oversized t7)
+  (print (call format-metrics t7))
+)
+```
+
+```output
+2 3 4 5
+3 4 5 6
+3 4 4 5
+11 12 3 4
+6 | 2 3 4 5
+12 12 8385 90 52 5
+12 | 4 5 6 7
+0 0 67
+4 5 6 7
+```

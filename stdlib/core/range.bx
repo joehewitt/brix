@@ -9,27 +9,54 @@
 (type-line + Increment (is I64))
 
 (type + (of Range Item) (is Tuple)
-  (implements (of CursorIterable Item (tuple Item Item Size Size)))
+  (implements (of CursorIterable Item (tuple Item Item U64 U64)))
   (implements (of Indexable Item))
   (prop + start Item)
   (prop + end Item)
   (prop + increment Item (= (+ (call Item) 1)))
   (prop + is-through _ (= false))
-  (fn-expr + initial-iterator-state (tuple Item Item Size Size) :get @inline
-    (scope (tuple start step 0 length)
-      (lazy step (if-expr (<= start end) step-size (- (call Item) step-size)))
+  (fn-expr + initial-iterator-state (tuple Item Item U64 U64) :get @inline
+    (before
+      (throw (call Panic "A range cannot step by 0") (if (== increment (call Item))))
+    )
+    (case? (. Item is-integer)
+      (case? (and is-through (== distance (. U64 max)) (== step 1u64))
+        (tuple start step-delta 1u64 (. U64 max))
+      )
+      (case? is-through
+        (tuple start step-delta 0u64 (+ (/ distance step) 1u64))
+      )
+      (case? (== distance 0u64)
+        (tuple start step-delta 0u64 0u64)
+      )
+      (default
+        (tuple start step-delta 0u64 (+ (/ (- distance 1u64) step) 1u64))
+      )
+      (lazy distance (- (as new-end I64 U64) (as new-start I64 U64)))
+      (lazy step (as step-size U64))
+    )
+    (default
+      (tuple start step-delta 0u64 (as length U64))
+    )
+    (where
+      (lazy new-start (if-expr (> start end) end start))
+      (lazy new-end (if-expr (> start end) start end))
+      (lazy step-delta (if-expr (<= start end) step-size (- (call Item) step-size)))
     )
   )
-  (fn-do + next-iterator (tuple (tuple Item Item Size Size) (? Item)) @inline
-    (param state (tuple Item Item Size Size))
-    (if (== ([] state 3) 0)
+  (fn-do + next-iterator (tuple (tuple Item Item U64 U64) (? Item)) @inline
+    (param state (tuple Item Item U64 U64))
+    (if (== ([] state 3) 0u64)
+      (if (and (. Item is-integer) (!= ([] state 2) 0u64))
+        (return (tuple (tuple (+ ([] state 0) ([] state 1)) ([] state 1) (- ([] state 2) 1u64) 0u64) ([] state 0)))
+      )
       (let none (? Item))
       (return (tuple state none))
     )
     (if (. Item is-integer)
-      (return (tuple (tuple (+ ([] state 0) ([] state 1)) ([] state 1) ([] state 2) (- ([] state 3) 1)) ([] state 0)))
+      (return (tuple (tuple (+ ([] state 0) ([] state 1)) ([] state 1) ([] state 2) (- ([] state 3) 1u64)) ([] state 0)))
       (else
-        (return (tuple (tuple ([] state 0) ([] state 1) (+ ([] state 2) 1) (- ([] state 3) 1)) (call item-at ([] state 2))))
+        (return (tuple (tuple ([] state 0) ([] state 1) (+ ([] state 2) 1u64) (- ([] state 3) 1u64)) (call item-at (as ([] state 2) Index))))
       )
     )
   )
