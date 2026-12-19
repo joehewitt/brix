@@ -2,7 +2,10 @@
 ; benchmark.meta timing: recommended
 ; benchmark.meta profiles: timing,compile-timing
 (blank)
+(import /graphics3d/space)
+(import /graphics3d/vec)
 (import /string.h)
+(import /units)
 (blank)
 
 (main
@@ -16,18 +19,18 @@
   )
   (call tile-fill points tile)
   (blank)
-  (let checksum U64 0)
+  (let checksum U64)
   (for (in pass (..< 0 passes))
     (let camera
       (call Point3
         (block
-          (arg (+ 1000000.0 (* (as pass F64) 0.25)))
-          (arg (- -500000.0 (* (as pass F64) 0.125)))
-          (arg (+ 250000.0 (* (as pass F64) 0.0625)))
+          (arg (as (+ 1000000.0 (* (as pass F64) 0.25)) Meters))
+          (arg (as (- -500000.0 (* (as pass F64) 0.125)) Meters))
+          (arg (as (+ 250000.0 (* (as pass F64) 0.0625)) Meters))
         )
       )
     )
-    (call point3-camera-relative points out camera)
+    (call point3-camera-relative-array points out camera)
     (let v ([] out (% (* pass 997) count)))
     (+= checksum (as (+ (as (* (+ (. v x) (. v y) (. v z)) 16.0) I64) 4096) U64))
   )
@@ -38,18 +41,6 @@
     (+= checksum (* (as q U64) (as (+ (/and/ index 7) 1) U64)))
   )
   (print (str "bench-result graphics3d/point3-camera-relative checksum=" checksum))
-)
-
-(type _ Point3 (is Tuple)
-  (prop + x F64)
-  (prop + y F64)
-  (prop + z F64)
-)
-
-(type _ Vec3 (is Tuple)
-  (prop + x F32)
-  (prop + y F32)
-  (prop + z F32)
 )
 
 (fn-do _ (of tile-fill T) _
@@ -71,30 +62,9 @@
   (param index Index)
   (call Point3
     (block
-      (arg (+ 1000000.0 (* (as (- (/and/ index 511) 256) F64) 0.0625)))
-      (arg (+ -500000.0 (* (as (- (/and/ (+ (* index 3) 11) 511) 256) F64) 0.0625)))
-      (arg (+ 250000.0 (* (as (- (/and/ (+ (* index 7) 29) 511) 256) F64) 0.0625)))
-    )
-  )
-)
-
-(fn-do _ point3-camera-relative _
-  (param points (of Array Point3))
-  (param out (of Array Vec3))
-  (param camera Point3)
-  (let cx (. camera x))
-  (let cy (. camera y))
-  (let cz (. camera z))
-  (for (in index (..< 0 (. points length)))
-    (let p ([] points index))
-    (= ([] out index)
-      (call Vec3
-        (block
-          (arg (as (- (. p x) cx) F32))
-          (arg (as (- (. p y) cy) F32))
-          (arg (as (- (. p z) cz) F32))
-        )
-      )
+      (arg (as (+ 1000000.0 (* (as (- (/and/ index 511) 256) F64) 0.0625)) Meters))
+      (arg (as (+ -500000.0 (* (as (- (/and/ (+ (* index 3) 11) 511) 256) F64) 0.0625)) Meters))
+      (arg (as (+ 250000.0 (* (as (- (/and/ (+ (* index 7) 29) 511) 256) F64) 0.0625)) Meters))
     )
   )
 )
