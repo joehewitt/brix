@@ -608,7 +608,8 @@
   )
   (fn-do + to-mesh Mesh
     (param arena (? Arena) (= null))
-    (return (call build-terrain-mesh this arena))
+    (param palette (? TerrainPalette) (= null))
+    (return (call build-terrain-mesh this arena palette))
   )
 )
 
@@ -660,6 +661,7 @@
 (fn-do _ build-terrain-mesh Mesh
   (param terrain Terrain)
   (param external-arena (? Arena) (= null))
+  (param palette (? TerrainPalette) (= null))
   (let cols (. terrain columns))
   (let rws (. terrain rows))
   (let cs (. terrain cell-size))
@@ -737,6 +739,21 @@
       )
     )
   )
+  (if palette
+    (let pal-colors (call (. terrain vertex-colors) palette))
+    (let col-col (. temp-verts color))
+    (for-all (in i (..< 0 (. pal-colors length)))
+      (let c ([] pal-colors i))
+      (= ([] col-col i) (call Vec4 (. c x) (. c y) (. c z) 1.0f32))
+    )
+    (else
+      (let white-v4 (call (. Vec4 one)))
+      (let col-col (. temp-verts color))
+      (for-all (in i (..< 0 (. col-col length)))
+        (= ([] col-col i) white-v4)
+      )
+    )
+  )
   (let min-z ([] heights 0))
   (let max-z min-z)
   (let h-span ([] heights (..< 0 vcount)))
@@ -748,7 +765,7 @@
   (let p-min (call Point3 (as (as ox F64) Meters) (as (as oy F64) Meters) (as (as min-z F64) Meters)))
   (let p-max (call Point3 (as (as max-x F64) Meters) (as (as max-y F64) Meters) (as (as max-z F64) Meters)))
   (let bounds (call Bounds3 p-min p-max))
-  (let min-arena-size (if-expr (> (* vcount 40) 4096) (* vcount 40) 4096))
+  (let min-arena-size (if-expr (> (* vcount 64) 4096) (* vcount 64) 4096))
   (let arena (if-expr external-arena external-arena (call Arena min-arena-size)))
   (let owns-arena (== external-arena null))
   (let arena-verts (call (of Table MeshVertex) arena vcount))

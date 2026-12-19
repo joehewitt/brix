@@ -70,6 +70,7 @@ extern "C" void brixG3DDeviceRelease(void* device);
 extern "C" const char* brixG3DDeviceLastError(void* device);
 extern "C" BRIX_WITHOUT_GC int64_t brixG3DDeviceStat(void* device, int32_t field);
 extern "C" BRIX_WITHOUT_GC uint64_t brixG3DPageSize(void);
+extern "C" BRIX_WITHOUT_GC bool brixG3DDeviceSupportsSampleCount(void* device, uint8_t sampleCount);
 
 extern "C" uint64_t brixG3DPipelineCreate(
     void* device,
@@ -80,7 +81,8 @@ extern "C" uint64_t brixG3DPipelineCreate(
     uint8_t frontWinding,
     uint8_t depthWrite,
     uint8_t depthCompare,
-    uint8_t blendEnabled
+    uint8_t blendEnabled,
+    uint8_t sampleCount
 );
 extern "C" void brixG3DPipelineRelease(void* device, uint32_t index, uint32_t generation);
 
@@ -94,7 +96,8 @@ extern "C" uint64_t brixG3DBufferCreateWithData(
 extern "C" BRIX_WITHOUT_GC bool brixG3DBufferIsNoCopy(void* device, uint32_t index, uint32_t generation);
 extern "C" void brixG3DBufferRelease(void* device, uint32_t index, uint32_t generation);
 
-extern "C" uint64_t brixG3DTargetCreateWithSurface(void* device, void* ioSurface);
+extern "C" uint64_t brixG3DTargetCreateWithSurface(void* device, void* ioSurface, uint8_t sampleCount);
+extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTargetSampleCount(void* device, uint32_t index, uint32_t generation);
 extern "C" void brixG3DTargetRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" bool brixG3DExecute(
