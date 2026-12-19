@@ -6855,3 +6855,134 @@ true
 ```output
 true
 ```
+
+### Widened loops keep managed objects rooted across poll safepoints under concurrent GC
+
+```brix warn
+(import /BxGC/BxGC.h)
+
+(type _ S5 (is Struct)
+  (prop + a F32)
+  (prop + b F32)
+  (prop + c F32)
+  (prop + d F32)
+  (prop + e F32)
+)
+
+(type _ ScaleBox
+  (prop + scale F32)
+  (fn-do + This _
+    (param s F32)
+    (= scale s)
+  )
+)
+
+(fn-do _ make-s5 (of Array S5)
+  (param n Size)
+  (param tag F32)
+  (let a (call (of Array S5) n))
+  (for (in i (..< 0 n))
+    (= ([] a i) (call S5 tag tag tag tag tag))
+  )
+  (return a)
+)
+
+(fn-do _ sum-split-s5 F32
+  (let arr (call make-s5 32768 1.0f32))
+  (let box (call ScaleBox 2.0f32))
+  (let acc 0.0f32)
+  (for-all (in i (..< 0 32768))
+    (let v (* (. ([] arr i) e) (. box scale)))
+    (let x (+ v 1.0f32))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (+= acc (+ v (* x 0.0f32)))
+  )
+  (return acc)
+)
+
+(fn-do _ sum-gather-s5 F32
+  (let arr (call make-s5 32768 1.0f32))
+  (let box (call ScaleBox 3.0f32))
+  (let acc 0.0f32)
+  (for-all (in i (..< 0 32768))
+    (let j (/and/ (+ i 3) 32767))
+    (let v (* (. ([] arr j) e) (. box scale)))
+    (let x (+ v 1.0f32))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (= x (/ (+ (* x x) 1.0f32) (+ x 2.0f32)))
+    (+= acc (+ v (* x 0.0f32)))
+  )
+  (return acc)
+)
+
+(fn-do _ gc-churn _
+  (param ready (of SyncChannel Bool))
+  (param done (of SyncChannel Bool))
+  (<- ready true)
+  (for (in r (..< 0 120))
+    (call C:brixCollect)
+    (let junk (call make-s5 16384 999.0f32))
+    (let jbox (call ScaleBox 777.0f32))
+    (if (== (* (. ([] junk 0) a) (. jbox scale)) 0.0f32)
+      (print "unexpected")
+    )
+    (call C:brixCollect)
+  )
+  (<- done true)
+)
+
+(fn-do _ gc-reader _
+  (param ready (of SyncChannel Bool))
+  (param done (of SyncChannel Bool))
+  (<- ready true)
+  (let ok true)
+  (for (in iter (..< 0 30))
+    (let s1 (call sum-split-s5))
+    (let s2 (call sum-gather-s5))
+    (if (or (!= s1 65536.0f32) (!= s2 98304.0f32))
+      (= ok false)
+      (break)
+    )
+  )
+  (<- done ok)
+)
+
+(main
+  (let worker (call Worker 2))
+  (let ready (of SyncChannel Bool))
+  (let rdone (of SyncChannel Bool))
+  (let cdone (of SyncChannel Bool))
+  (do-new (worker: worker)
+    (inline (call gc-reader ready rdone))
+  )
+  (do-new (worker: worker)
+    (inline (call gc-churn ready cdone))
+  )
+  (<- ready)
+  (<- ready)
+  (let ok (<- rdone))
+  (<- cdone)
+  (call (. worker stop))
+  (print ok)
+)
+```
+
+```stderr
+```
+
+```output
+true
+```
