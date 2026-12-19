@@ -1403,6 +1403,7 @@
   (prop _ foreign-callback Bool)
   (prop _ budget LocalId (= no-local))
   (prop _ probe-countdown LocalId (= no-local))
+  (prop _ in-for-all-body Bool (= false))
   (prop _ loops (list EmittedLoop))
   (prop _ open-cleanups (list OpenCleanup))
   (prop _ stack-bindings (list StackBinding))
@@ -1542,7 +1543,7 @@
     (call bind-slots)
     (= (. ir signals) (or (. function may-panic) (. function carries) (. function polls)))
     (call (. ir start-block) (call (. ir reserve-block)))
-    (if (. function polls)
+    (if (and (. function polls) (not (call is-unpolled)))
       (call open-polls)
     )
     (call clear-lazies)
@@ -6063,7 +6064,17 @@
     (call jump resume)
     (blank)
     (call (. ir start-block) polling)
-    (call store-local budget (call arithmetic syntax .arithmetic-subtract (call integer .machine-u64 (+ poll-period 1)) count u64-layout) syntax)
+    (let capped (call (. ir reserve-block)))
+    (let normal (call (. ir reserve-block)))
+    (let refilled (call (. ir reserve-block)))
+    (call branch (call compare syntax .compare-greater count (call integer .machine-u64 poll-period)) capped normal)
+    (call (. ir start-block) capped)
+    (call jump refilled)
+    (call (. ir start-block) normal)
+    (let rem (call arithmetic syntax .arithmetic-subtract (call integer .machine-u64 (+ poll-period 1)) count u64-layout))
+    (call jump refilled)
+    (call (. ir start-block) refilled)
+    (call store-local budget (call phi u64-layout (call integer .machine-u64 1) capped rem normal) syntax)
     (call look-in-on-probes syntax)
     (let flags-address (call make-operand .operand-symbol (call (. tables runtime-symbol) .runtime-interrupt-flags)))
     (let control-address (call make-operand .operand-symbol (. tables bundle gc-public-control-word-symbol)))
@@ -22553,10 +22564,7 @@
     )
   )
   (fn-expr _ is-unpolled Bool
-    ; Whether the code emitted runs where no safepoint is allowed, by what its function declares or a
-    ; `do` block around it is kept from, or because the collector never sees it: its loops poll
-    ; nothing.
-    (!= (/and/ (call effects-here) (. CompilationEffect no-safepoint)) 0)
+    (or in-for-all-body (!= (/and/ (call effects-here) (/or/ (. CompilationEffect no-safepoint) (. CompilationEffect for-all-pass))) 0))
   )
   (fn-do _ read-instance _
     (param read InstanceId)
