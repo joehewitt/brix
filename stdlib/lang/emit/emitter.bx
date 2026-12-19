@@ -17641,20 +17641,24 @@
     ; Where the item at an index of a view lies, once the view is known not to be stale and the
     ; index to lie within it.
     (call validate-view id view layout)
+    (let wide (call num-cast id index (call (. ir operand-layout) index) u64-layout))
     (let size (call part view layout 2 id))
+    (let limit (call num-cast id (. size operand) (call (. ir operand-layout) (. size operand)) u64-layout))
     (call fail-view
       (block
         (arg id)
-        (arg (call compare id .compare-greater-equal index (. size operand)))
+        (arg (call compare id .compare-greater-equal wide limit))
         (arg "Array view index out of bounds")
       )
     )
+    (let stride (call part view layout 1 id))
+    (let step (call num-cast id (. stride operand) (call (. ir operand-layout) (. stride operand)) u64-layout))
     (let moved
       (call moved-bytes
         (block
           (arg id)
           (arg (. (call part view layout 0 id) operand))
-          (arg (call arithmetic id .arithmetic-multiply index (. (call part view layout 1 id) operand) u64-layout))
+          (arg (call arithmetic id .arithmetic-multiply wide step u64-layout))
         )
       )
     )
@@ -17784,14 +17788,15 @@
     (let end (call range-index id (. forward operand) forward-type forward-layout "end"))
     (let length (call arithmetic id .arithmetic-subtract (. end operand) (. start operand) u64-layout))
     (let size (call part view layout 2 id))
+    (let limit (call num-cast id (. size operand) (call (. ir operand-layout) (. size operand)) u64-layout))
     (call fail-view
       (block
         (arg id)
-        (arg (call compare id .compare-greater (. start operand) (. size operand)))
+        (arg (call compare id .compare-greater (. start operand) limit))
         (arg "Array view range out of bounds")
       )
     )
-    (let left (call arithmetic id .arithmetic-subtract (. size operand) (. start operand) u64-layout))
+    (let left (call arithmetic id .arithmetic-subtract limit (. start operand) u64-layout))
     (call fail-view id (call compare id .compare-greater length left) "Array view range out of bounds")
     (let step (call range-part id (. forward operand) forward-type forward-layout "increment"))
     (let step-layout (call layout-of (. step type) id))

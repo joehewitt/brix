@@ -890,7 +890,8 @@
     ; The indices from `start` up to `end` of a view `name` names, of `length` items, which must
     ; end inside the length, and not before they start.
     (let outside (str name " range is out of bounds"))
-    (call fail-if site (call compare site .compare-greater end length) outside)
+    (let limit (call num-cast site length (call (. ir operand-layout) length) u64-layout))
+    (call fail-if site (call compare site .compare-greater end limit) outside)
     (call fail-if site (call compare site .compare-less end start) outside)
     (return (call TableBounds start (call arithmetic site .arithmetic-subtract end start u64-layout)))
   )
@@ -2183,21 +2184,24 @@
     ; and moved on by the span's offset.
     (let kind (call intrinsic type))
     (let source (call table-source id table type layout))
+    (let wide (call num-cast id index (call (. ir operand-layout) index) u64-layout))
+    (let length (call num-cast id (. source length) (call (. ir operand-layout) (. source length)) u64-layout))
     (call fail-if
       (block
         (arg id)
-        (arg (call compare id .compare-greater-equal index (. source length)))
+        (arg (call compare id .compare-greater-equal wide length))
         (arg (str (call source-name kind) " index is out of bounds"))
       )
     )
     (if (or (== kind .table) (== kind .immutable-table))
-      (return (call TableCursor (. source columns) index (. source meta)))
+      (return (call TableCursor (. source columns) wide (. source meta)))
     )
+    (let offset (call num-cast id (. source offset) (call (. ir operand-layout) (. source offset)) u64-layout))
     (return
       (call TableCursor
         (block
           (arg (. source columns))
-          (arg (call arithmetic id .arithmetic-add (. source offset) index u64-layout))
+          (arg (call arithmetic id .arithmetic-add offset wide u64-layout))
           (arg (. source meta))
         )
       )
@@ -2219,7 +2223,7 @@
           (block
             (arg (. (call part-address id table layout 0) operand))
             (arg zero)
-            (arg (. (call part table layout 1 id) operand))
+            (arg (call word-at id table layout 1))
             (arg (call TableMeta zero zero zero zero zero))
           )
         )
@@ -2230,8 +2234,8 @@
         (call TableSource
           (block
             (arg (. (call part-address id table layout 0) operand))
-            (arg (. (call part table layout 1 id) operand))
-            (arg (. (call part table layout 2 id) operand))
+            (arg (call word-at id table layout 1))
+            (arg (call word-at id table layout 2))
             (arg (call TableMeta zero zero zero zero zero))
           )
         )
@@ -2261,12 +2265,12 @@
     (call jump joined)
     (call (. ir start-block) fixed)
     (let own (call num-cast site (. (call part table layout 0 site) operand) managed-layout pointer-layout))
-    (let own-length (call part table layout 1 site))
+    (let own-length (call word-at site table layout 1))
     (let from-fixed (. ir current))
     (call jump joined)
     (call (. ir start-block) joined)
     (let columns (call phi pointer-layout held from-growing own from-fixed))
-    (let length (call phi u64-layout held-length from-growing (. own-length operand) from-fixed))
+    (let length (call phi u64-layout held-length from-growing own-length from-fixed))
     (return (call TableSource columns (call integer .machine-u64 0) length meta))
   )
   (fn-do _ span-rows TableSource
@@ -2282,8 +2286,8 @@
       (call TableSource
         (block
           (arg columns)
-          (arg (. (call part span layout 1 site) operand))
-          (arg (. (call part span layout 2 site) operand))
+          (arg (call word-at site span layout 1))
+          (arg (call word-at site span layout 2))
           (arg meta)
         )
       )
@@ -2435,6 +2439,7 @@
       (call refuse .refused-conversion key)
       (return (call Typed none no-type))
     )
+    (let wide (call num-cast id (. position operand) (call (. ir operand-layout) (. position operand)) u64-layout))
     (let layout (call layout-of type id))
     (if (== (call intrinsic type) .index-span)
       (let item (call viewed-item type))
@@ -2447,7 +2452,7 @@
               (block
                 (arg id)
                 (arg .compare-greater-equal)
-                (arg (. position operand))
+                (arg wide)
                 (arg (call word-at id (. held operand) layout 3))
               )
             )
@@ -2455,14 +2460,14 @@
           (arg "IndexSpan index is out of bounds")
         )
       )
-      (let value (call span-item id (call resolve-span id (. held operand) layout) (. position operand) item-layout))
+      (let value (call span-item id (call resolve-span id (. held operand) layout) wide item-layout))
       (return (call Typed value item))
     )
     (return
       (call row-value
         (block
           (arg id)
-          (arg (call selected-row id (. held operand) type layout (. position operand)))
+          (arg (call selected-row id (. held operand) type layout wide))
           (arg (call (. facts node-type) (. unit reading) id))
         )
       )
@@ -2505,11 +2510,12 @@
     (let table-layout (call layout-of table-type id))
     (let span-layout (call layout-of span-type id))
     (let item-layout (call layout-of item id))
+    (let wide (call num-cast id position (call (. ir operand-layout) position) u64-layout))
     (let span (call part selection layout 1 id))
     (call fail-if
       (block
         (arg id)
-        (arg (call compare id .compare-greater-equal position (call word-at id (. span operand) span-layout 3)))
+        (arg (call compare id .compare-greater-equal wide (call word-at id (. span operand) span-layout 3)))
         (arg "TableSelection position is out of bounds")
       )
     )
@@ -2519,7 +2525,7 @@
         (block
           (arg id)
           (arg (call resolve-span id (. span operand) span-layout))
-          (arg position)
+          (arg wide)
           (arg item)
           (arg item-layout)
         )
@@ -3041,12 +3047,13 @@
         )
       )
     )
+    (let wide (call num-cast id index (call (. ir operand-layout) index) u64-layout))
     (if (not proven)
       (let named (if-expr immutable "ImmutableTableField" "TableField"))
       (call fail-if
         (block
           (arg id)
-          (arg (call compare id .compare-greater-equal index (. (call part column layout 1 id) operand)))
+          (arg (call compare id .compare-greater-equal wide (call word-at id column layout 1)))
           (arg (str named " index is out of bounds"))
         )
       )
@@ -3054,7 +3061,7 @@
     (return
       (call Typed
         (block
-          (arg (call take (call item-cell id (. data operand) index item-layout) (call LayoutField 0 item-layout item) id))
+          (arg (call take (call item-cell id (. data operand) wide item-layout) (call LayoutField 0 item-layout item) id))
           (arg item)
         )
       )
@@ -3113,6 +3120,7 @@
     (let item-layout (call layout-of item id))
     (let meta (call column-meta id (. column operand) layout))
     (let data (call column-data id (. column operand) layout meta item-layout))
+    (let wide (call num-cast id (. index operand) (call (. ir operand-layout) (. index operand)) u64-layout))
     (if (not proven)
       (call fail-if
         (block
@@ -3122,8 +3130,8 @@
               (block
                 (arg id)
                 (arg .compare-greater-equal)
-                (arg (. index operand))
-                (arg (. (call part (. column operand) layout 1 id) operand))
+                (arg wide)
+                (arg (call word-at id (. column operand) layout 1))
               )
             )
           )
@@ -3135,7 +3143,7 @@
     (if (!= (. value type) item)
       (call refuse .refused-conversion rhs)
     )
-    (call store-cell id (call item-cell id (. data operand) (. index operand) item-layout) item-layout (. value operand))
+    (call store-cell id (call item-cell id (. data operand) wide item-layout) item-layout (. value operand))
     (call invalidate-marks id meta)
   )
   (fn-do + emit-table-zip Typed
@@ -3454,7 +3462,7 @@
           (arg column)
           (arg type)
           (arg object)
-          (arg (. (call part column layout 1 id) operand))
+          (arg (call word-at id column layout 1))
           (arg "TableField")
         )
       )
@@ -3464,7 +3472,7 @@
     (call fail-if
       (block
         (arg id)
-        (arg (call compare id .compare-less (. (call part source source-layout 1 id) operand) (. bounds length)))
+        (arg (call compare id .compare-less (call word-at id source source-layout 1) (. bounds length)))
         (arg "TableField range source is too short")
       )
     )
@@ -4432,20 +4440,21 @@
     ; holds more, its views and marks are made stale and the length set.
     (let meta (call require-growable site table layout "truncate"))
     (let length (call header-word site (. meta header) 1))
+    (let target (call num-cast site requested (call (. ir operand-layout) requested) u64-layout))
     (call fail-if
       (block
         (arg site)
-        (arg (call compare site .compare-greater requested length))
+        (arg (call compare site .compare-greater target length))
         (arg "Table truncate length exceeds current length")
       )
     )
     (let shrinking (call (. ir reserve-block)))
     (let joined (call (. ir reserve-block)))
-    (call branch (call compare site .compare-less requested length) shrinking joined)
+    (call branch (call compare site .compare-less target length) shrinking joined)
     (call (. ir start-block) shrinking)
     (call count-on site (. meta header) 3)
     (call count-on site (. meta header) 4)
-    (call put-header site (. meta header) 1 requested)
+    (call put-header site (. meta header) 1 target)
     (call jump joined)
     (call (. ir start-block) joined)
   )
