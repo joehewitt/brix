@@ -4745,3 +4745,85 @@ TableField was invalidated by table shrink
 ```output
 true
 ```
+
+### Cursor loop with conditional retry path preserves pointer before commit
+
+```brix
+(type + CursorPair (is Struct)
+  (prop + lo I64)
+  (prop + hi I64)
+)
+
+(fn-do + sum-with-retry I64
+  (param arr (of Array I64))
+  (let pos 0i64)
+  (let retries 0i64)
+  (let sum 0i64)
+  (while (< pos (. arr length))
+    (let v ([] arr pos))
+    (let next (+ pos 1))
+    (+= sum v)
+    (if (and (== (% v 3) 0) (== retries 0))
+      (= retries 1)
+      (continue)
+    )
+    (= retries 0)
+    (= pos next)
+  )
+  (return sum)
+)
+
+(fn-do + sum-pairs-with-retry I64
+  (param arr (of Array CursorPair))
+  (let pos 0i64)
+  (let retries 0i64)
+  (let sum 0i64)
+  (while (< pos (. arr length))
+    (let p ([] arr pos))
+    (let next (+ pos 1))
+    (+= sum (+ (. p lo) (. p hi)))
+    (if (and (== (% (. p lo) 2) 0) (< retries 2))
+      (+= retries 1)
+      (continue)
+    )
+    (= retries 0)
+    (= pos next)
+  )
+  (return sum)
+)
+
+(main
+  (let n 75)
+  (let arr (call (of Array I64) n))
+  (let want 0i64)
+  (for (in i (..< 0 n))
+    (let v (+ i 1))
+    (= ([] arr i) v)
+    (+= want v)
+    (if (== (% v 3) 0)
+      (+= want v)
+    )
+  )
+  (let pairs (call (of Array CursorPair) n))
+  (let want-pairs 0i64)
+  (for (in i (..< 0 n))
+    (let lo (+ i 1))
+    (let hi (* (+ i 1) 10))
+    (= ([] pairs i) (call CursorPair lo hi))
+    (let s (+ lo hi))
+    (if (== (% lo 2) 0)
+      (+= want-pairs (* s 3))
+      (else
+        (+= want-pairs s)
+      )
+    )
+  )
+  (print (== (call sum-with-retry arr) want))
+  (print (== (call sum-pairs-with-retry pairs) want-pairs))
+)
+```
+
+```output
+true
+true
+```
