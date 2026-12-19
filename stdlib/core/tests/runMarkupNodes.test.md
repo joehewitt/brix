@@ -184,3 +184,72 @@ tea 10 0
 first a b c three
 first a b c d
 ```
+
+### A `MarkupRoot` created inside another `MarkupRoot`'s content receives live tracked attribute updates.
+
+```brix
+(main
+  (let outer (call OuterRoot))
+  (print (. outer inner value))
+  (= (. outer count) 9)
+  (call (. outer inner settle))
+  (print (. outer inner value))
+)
+
+(type + InnerRoot (is MarkupRoot)
+  (prop + value Size (= 0))
+)
+
+(type + OuterRoot (is MarkupRoot)
+  (prop + count Size (= 3))
+  (prop + inner InnerRoot)
+  (content
+    (<> This
+      (do
+        (= inner
+          (<> InnerRoot
+            (= value #count)
+          )
+        )
+      )
+    )
+  )
+)
+```
+
+```output
+3
+9
+```
+
+### A subclass of an unconstructed `MarkupRoot` base class with a `depends` rule constructs and fires its dependency.
+
+```brix
+(main
+  (let sub (call DerivedRoot))
+  (print (. sub seen))
+  (= (. sub x) 7)
+  (call (. sub settle))
+  (print (. sub seen))
+)
+
+(type + BaseRoot (is MarkupRoot)
+  (prop + x Size (= 1))
+  (prop + seen Size (= 0))
+  (depends on-x x)
+  (fn-do _ on-x _
+    (= seen x)
+  )
+)
+
+(type + DerivedRoot (is BaseRoot)
+  (content
+    (<> This)
+  )
+)
+```
+
+```output
+0
+7
+```
