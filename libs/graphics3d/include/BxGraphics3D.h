@@ -1,0 +1,102 @@
+#ifndef BX_GRAPHICS3D_H
+#define BX_GRAPHICS3D_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <BxGC/BxGCAnnotations.h>
+
+enum BxG3DCommandKind {
+    kBxG3DCmdUploadBuffer = 1,
+    kBxG3DCmdBeginPass = 2,
+    kBxG3DCmdSetPipeline = 3,
+    kBxG3DCmdSetVertexBuffer = 4,
+    kBxG3DCmdSetFragmentBuffer = 5,
+    kBxG3DCmdDrawIndexed = 6,
+    kBxG3DCmdDraw = 7,
+    kBxG3DCmdEndPass = 8,
+};
+
+enum BxG3DCullMode {
+    kBxG3DCullNone = 0,
+    kBxG3DCullFront = 1,
+    kBxG3DCullBack = 2,
+};
+
+enum BxG3DWinding {
+    kBxG3DWindingCCW = 0,
+    kBxG3DWindingCW = 1,
+};
+
+enum BxG3DDepthCompare {
+    kBxG3DDepthAlways = 0,
+    kBxG3DDepthLess = 1,
+    kBxG3DDepthLessEqual = 2,
+};
+
+enum BxG3DStatField {
+    kBxG3DStatFrames = 0,
+    kBxG3DStatDrawCalls = 1,
+    kBxG3DStatUploadBytes = 2,
+    kBxG3DStatNoCopyBuffers = 3,
+    kBxG3DStatLiveBuffers = 4,
+    kBxG3DStatLivePipelines = 5,
+    kBxG3DStatLiveTargets = 6,
+};
+
+typedef struct BxG3DCommand {
+    uint32_t kind;
+    uint32_t flags;
+    uint32_t index0;
+    uint32_t gen0;
+    uint32_t index1;
+    uint32_t gen1;
+    uint64_t offset0;
+    uint64_t offset1;
+    uint64_t count;
+    float clear0;
+    float clear1;
+    float clear2;
+    float clear3;
+} BxG3DCommand;
+
+extern "C" bool brixG3DDeviceIsAvailable(void);
+extern "C" void* brixG3DDeviceCreate(void);
+extern "C" void brixG3DDeviceRelease(void* device);
+extern "C" const char* brixG3DDeviceLastError(void* device);
+extern "C" BRIX_WITHOUT_GC int64_t brixG3DDeviceStat(void* device, int32_t field);
+
+extern "C" uint64_t brixG3DPipelineCreate(
+    void* device,
+    const char* source,
+    const char* vertexFunction,
+    const char* fragmentFunction,
+    uint8_t cullMode,
+    uint8_t frontWinding,
+    uint8_t depthWrite,
+    uint8_t depthCompare,
+    uint8_t blendEnabled
+);
+extern "C" void brixG3DPipelineRelease(void* device, uint32_t index, uint32_t generation);
+
+extern "C" uint64_t brixG3DBufferCreate(void* device, uint64_t byteLength);
+extern "C" uint64_t brixG3DBufferCreateWithData(
+    void* device,
+    const void* data,
+    uint64_t byteLength,
+    bool allowNoCopy
+);
+extern "C" BRIX_WITHOUT_GC bool brixG3DBufferIsNoCopy(void* device, uint32_t index, uint32_t generation);
+extern "C" void brixG3DBufferRelease(void* device, uint32_t index, uint32_t generation);
+
+extern "C" uint64_t brixG3DTargetCreateWithSurface(void* device, void* ioSurface);
+extern "C" void brixG3DTargetRelease(void* device, uint32_t index, uint32_t generation);
+
+extern "C" bool brixG3DExecute(
+    void* device,
+    const void* commands,
+    uint64_t commandCount,
+    bool waitUntilCompleted
+);
+
+#endif

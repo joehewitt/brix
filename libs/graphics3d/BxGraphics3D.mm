@@ -1,0 +1,752 @@
+#include "BxGraphics3D/BxGraphics3D.h"
+#include "BxGraphics/BxGraphics.h"
+
+#import <Foundation/Foundation.h>
+#import <IOSurface/IOSurfaceRef.h>
+#import <Metal/Metal.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+static_assert(sizeof(BxG3DCommand) == 64, "BxG3DCommand must stay 64 bytes");
+
+namespace {
+
+inline uint64_t packHandle(uint32_t index, uint32_t generation) {
+    return (static_cast<uint64_t>(generation) << 32) | static_cast<uint64_t>(index);
+}
+
+inline uint32_t nextGeneration(uint32_t generation) {
+    uint32_t next = generation + 1u;
+    return next == 0u ? 1u : next;
+}
+
+struct BufferSlot {
+    id<MTLBuffer> buffer = nil;
+    uint64_t byteLength = 0;
+    uint32_t generation = 1;
+    bool live = false;
+    bool isNoCopy = false;
+};
+
+struct PipelineSlot {
+    id<MTLRenderPipelineState> pipeline = nil;
+    id<MTLDepthStencilState> depthStencil = nil;
+    MTLCullMode cullMode = MTLCullModeBack;
+    MTLWinding frontWinding = MTLWindingCounterClockwise;
+    uint32_t generation = 1;
+    bool live = false;
+};
+
+struct TargetSlot {
+    IOSurfaceRef surface = nullptr;
+    id<MTLTexture> colorTexture = nil;
+    id<MTLTexture> depthTexture = nil;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t generation = 1;
+    bool live = false;
+};
+
+struct BxG3DDevice {
+    id<MTLDevice> device = nil;
+    id<MTLCommandQueue> queue = nil;
+    std::vector<BufferSlot> buffers;
+    std::vector<uint32_t> freeBuffers;
+    std::vector<PipelineSlot> pipelines;
+    std::vector<uint32_t> freePipelines;
+    std::vector<TargetSlot> targets;
+    std::vector<uint32_t> freeTargets;
+    std::string lastError;
+    int64_t statFrames = 0;
+    int64_t statDrawCalls = 0;
+    int64_t statUploadBytes = 0;
+    int64_t statNoCopyBuffers = 0;
+    int64_t statLiveBuffers = 0;
+    int64_t statLivePipelines = 0;
+    int64_t statLiveTargets = 0;
+
+    BxG3DDevice() {
+        buffers.emplace_back();
+        pipelines.emplace_back();
+        targets.emplace_back();
+    }
+};
+
+static id<MTLDevice> resolveMetalDevice() {
+    void* shared = brixGraphicsMetalDevice();
+    if (shared) {
+        return (__bridge id<MTLDevice>)shared;
+    }
+    return MTLCreateSystemDefaultDevice();
+}
+
+static BufferSlot* lookupBuffer(BxG3DDevice* dev, uint32_t index, uint32_t generation) {
+    if (!dev || index == 0 || index >= dev->buffers.size()) {
+        return nullptr;
+    }
+    BufferSlot& slot = dev->buffers[index];
+    if (!slot.live || slot.generation != generation || slot.buffer == nil) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+static PipelineSlot* lookupPipeline(BxG3DDevice* dev, uint32_t index, uint32_t generation) {
+    if (!dev || index == 0 || index >= dev->pipelines.size()) {
+        return nullptr;
+    }
+    PipelineSlot& slot = dev->pipelines[index];
+    if (!slot.live || slot.generation != generation || slot.pipeline == nil) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+static TargetSlot* lookupTarget(BxG3DDevice* dev, uint32_t index, uint32_t generation) {
+    if (!dev || index == 0 || index >= dev->targets.size()) {
+        return nullptr;
+    }
+    TargetSlot& slot = dev->targets[index];
+    if (!slot.live || slot.generation != generation || slot.colorTexture == nil) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+static MTLCullMode mapCullMode(uint8_t mode) {
+    switch (mode) {
+        case kBxG3DCullFront:
+            return MTLCullModeFront;
+        case kBxG3DCullBack:
+            return MTLCullModeBack;
+        default:
+            return MTLCullModeNone;
+    }
+}
+
+static MTLWinding mapWinding(uint8_t winding) {
+    return winding == kBxG3DWindingCW ? MTLWindingClockwise : MTLWindingCounterClockwise;
+}
+
+static MTLCompareFunction mapDepthCompare(uint8_t compare) {
+    switch (compare) {
+        case kBxG3DDepthLess:
+            return MTLCompareFunctionLess;
+        case kBxG3DDepthLessEqual:
+            return MTLCompareFunctionLessEqual;
+        default:
+            return MTLCompareFunctionAlways;
+    }
+}
+
+}
+
+extern "C" bool brixG3DDeviceIsAvailable(void) {
+    @autoreleasepool {
+        return resolveMetalDevice() != nil;
+    }
+}
+
+extern "C" void* brixG3DDeviceCreate(void) {
+    @autoreleasepool {
+        id<MTLDevice> mtlDevice = resolveMetalDevice();
+        if (!mtlDevice) {
+            return nullptr;
+        }
+        id<MTLCommandQueue> queue = [mtlDevice newCommandQueue];
+        if (!queue) {
+            return nullptr;
+        }
+        BxG3DDevice* dev = new BxG3DDevice();
+        dev->device = mtlDevice;
+        dev->queue = queue;
+        return dev;
+    }
+}
+
+extern "C" void brixG3DDeviceRelease(void* pointer) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev) {
+        return;
+    }
+    @autoreleasepool {
+        for (TargetSlot& slot : dev->targets) {
+            if (slot.surface) {
+                CFRelease(slot.surface);
+                slot.surface = nullptr;
+            }
+            slot.colorTexture = nil;
+            slot.depthTexture = nil;
+            slot.live = false;
+        }
+        for (BufferSlot& slot : dev->buffers) {
+            slot.buffer = nil;
+            slot.live = false;
+        }
+        for (PipelineSlot& slot : dev->pipelines) {
+            slot.pipeline = nil;
+            slot.depthStencil = nil;
+            slot.live = false;
+        }
+        dev->queue = nil;
+        dev->device = nil;
+        delete dev;
+    }
+}
+
+extern "C" const char* brixG3DDeviceLastError(void* pointer) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev) {
+        return "";
+    }
+    return dev->lastError.c_str();
+}
+
+extern "C" int64_t brixG3DDeviceStat(void* pointer, int32_t field) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev) {
+        return 0;
+    }
+    switch (field) {
+        case kBxG3DStatFrames:
+            return dev->statFrames;
+        case kBxG3DStatDrawCalls:
+            return dev->statDrawCalls;
+        case kBxG3DStatUploadBytes:
+            return dev->statUploadBytes;
+        case kBxG3DStatNoCopyBuffers:
+            return dev->statNoCopyBuffers;
+        case kBxG3DStatLiveBuffers:
+            return dev->statLiveBuffers;
+        case kBxG3DStatLivePipelines:
+            return dev->statLivePipelines;
+        case kBxG3DStatLiveTargets:
+            return dev->statLiveTargets;
+        default:
+            return 0;
+    }
+}
+
+extern "C" uint64_t brixG3DPipelineCreate(
+    void* pointer,
+    const char* source,
+    const char* vertexFunction,
+    const char* fragmentFunction,
+    uint8_t cullMode,
+    uint8_t frontWinding,
+    uint8_t depthWrite,
+    uint8_t depthCompare,
+    uint8_t blendEnabled
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device || !source || !vertexFunction || !fragmentFunction) {
+        return 0;
+    }
+    @autoreleasepool {
+        NSError* error = nil;
+        NSString* metalSource = [NSString stringWithUTF8String:source];
+        if (!metalSource) {
+            dev->lastError = "Invalid UTF-8 shader source";
+            return 0;
+        }
+        id<MTLLibrary> library = [dev->device newLibraryWithSource:metalSource options:nil error:&error];
+        if (!library) {
+            dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal shader compilation failed";
+            return 0;
+        }
+        id<MTLFunction> vertFn = [library newFunctionWithName:[NSString stringWithUTF8String:vertexFunction]];
+        id<MTLFunction> fragFn = [library newFunctionWithName:[NSString stringWithUTF8String:fragmentFunction]];
+        if (!vertFn || !fragFn) {
+            dev->lastError = "Missing vertex or fragment shader function";
+            return 0;
+        }
+
+        MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+        desc.vertexFunction = vertFn;
+        desc.fragmentFunction = fragFn;
+        desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+        desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+        if (blendEnabled) {
+            desc.colorAttachments[0].blendingEnabled = YES;
+            desc.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
+            desc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
+            desc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            desc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            desc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+            desc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+        }
+
+        id<MTLRenderPipelineState> pipeline = [dev->device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (!pipeline) {
+            dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal pipeline creation failed";
+            return 0;
+        }
+
+        MTLDepthStencilDescriptor* depthDesc = [[MTLDepthStencilDescriptor alloc] init];
+        depthDesc.depthWriteEnabled = depthWrite != 0;
+        depthDesc.depthCompareFunction = mapDepthCompare(depthCompare);
+        id<MTLDepthStencilState> depthStencil = [dev->device newDepthStencilStateWithDescriptor:depthDesc];
+        if (!depthStencil) {
+            dev->lastError = "Metal depth stencil state creation failed";
+            return 0;
+        }
+
+        uint32_t index = 0;
+        if (!dev->freePipelines.empty()) {
+            index = dev->freePipelines.back();
+            dev->freePipelines.pop_back();
+        } else {
+            index = static_cast<uint32_t>(dev->pipelines.size());
+            dev->pipelines.emplace_back();
+        }
+
+        PipelineSlot& slot = dev->pipelines[index];
+        slot.pipeline = pipeline;
+        slot.depthStencil = depthStencil;
+        slot.cullMode = mapCullMode(cullMode);
+        slot.frontWinding = mapWinding(frontWinding);
+        slot.live = true;
+        dev->statLivePipelines += 1;
+        dev->lastError.clear();
+        return packHandle(index, slot.generation);
+    }
+}
+
+extern "C" void brixG3DPipelineRelease(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    PipelineSlot* slot = lookupPipeline(dev, index, generation);
+    if (!slot) {
+        return;
+    }
+    @autoreleasepool {
+        slot->pipeline = nil;
+        slot->depthStencil = nil;
+        slot->live = false;
+        slot->generation = nextGeneration(slot->generation);
+        dev->freePipelines.push_back(index);
+        dev->statLivePipelines -= 1;
+    }
+}
+
+extern "C" uint64_t brixG3DBufferCreate(void* pointer, uint64_t byteLength) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device) {
+        return 0;
+    }
+    @autoreleasepool {
+        uint64_t allocLength = std::max<uint64_t>(byteLength, 16);
+        id<MTLBuffer> buffer = [dev->device newBufferWithLength:static_cast<NSUInteger>(allocLength)
+                                                        options:MTLResourceStorageModeShared];
+        if (!buffer) {
+            dev->lastError = "Metal buffer allocation failed";
+            return 0;
+        }
+        uint32_t index = 0;
+        if (!dev->freeBuffers.empty()) {
+            index = dev->freeBuffers.back();
+            dev->freeBuffers.pop_back();
+        } else {
+            index = static_cast<uint32_t>(dev->buffers.size());
+            dev->buffers.emplace_back();
+        }
+        BufferSlot& slot = dev->buffers[index];
+        slot.buffer = buffer;
+        slot.byteLength = allocLength;
+        slot.isNoCopy = false;
+        slot.live = true;
+        dev->statLiveBuffers += 1;
+        return packHandle(index, slot.generation);
+    }
+}
+
+extern "C" uint64_t brixG3DBufferCreateWithData(
+    void* pointer,
+    const void* data,
+    uint64_t byteLength,
+    bool allowNoCopy
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device) {
+        return 0;
+    }
+    if (!data || byteLength == 0) {
+        return brixG3DBufferCreate(pointer, byteLength);
+    }
+    @autoreleasepool {
+        id<MTLBuffer> buffer = nil;
+        bool isNoCopy = false;
+        uint64_t allocLength = byteLength;
+        const size_t pageSize = static_cast<size_t>(getpagesize());
+        if (allowNoCopy && pageSize > 0 && byteLength >= pageSize &&
+            (reinterpret_cast<uintptr_t>(data) % pageSize) == 0) {
+            const size_t alignedLength = ((static_cast<size_t>(byteLength) + pageSize - 1) / pageSize) * pageSize;
+            buffer = [dev->device newBufferWithBytesNoCopy:const_cast<void*>(data)
+                                                   length:static_cast<NSUInteger>(alignedLength)
+                                                  options:MTLResourceStorageModeShared
+                                              deallocator:nil];
+            if (buffer) {
+                isNoCopy = true;
+                allocLength = alignedLength;
+            }
+        }
+        if (!buffer) {
+            buffer = [dev->device newBufferWithBytes:data
+                                              length:static_cast<NSUInteger>(byteLength)
+                                             options:MTLResourceStorageModeShared];
+            if (!buffer) {
+                dev->lastError = "Metal buffer upload failed";
+                return 0;
+            }
+            dev->statUploadBytes += static_cast<int64_t>(byteLength);
+        } else {
+            dev->statNoCopyBuffers += 1;
+        }
+        uint32_t index = 0;
+        if (!dev->freeBuffers.empty()) {
+            index = dev->freeBuffers.back();
+            dev->freeBuffers.pop_back();
+        } else {
+            index = static_cast<uint32_t>(dev->buffers.size());
+            dev->buffers.emplace_back();
+        }
+        BufferSlot& slot = dev->buffers[index];
+        slot.buffer = buffer;
+        slot.byteLength = allocLength;
+        slot.isNoCopy = isNoCopy;
+        slot.live = true;
+        dev->statLiveBuffers += 1;
+        return packHandle(index, slot.generation);
+    }
+}
+
+extern "C" bool brixG3DBufferIsNoCopy(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    BufferSlot* slot = lookupBuffer(dev, index, generation);
+    return slot ? slot->isNoCopy : false;
+}
+
+extern "C" void brixG3DBufferRelease(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    BufferSlot* slot = lookupBuffer(dev, index, generation);
+    if (!slot) {
+        return;
+    }
+    @autoreleasepool {
+        if (slot->isNoCopy) {
+            dev->statNoCopyBuffers -= 1;
+        }
+        slot->buffer = nil;
+        slot->byteLength = 0;
+        slot->isNoCopy = false;
+        slot->live = false;
+        slot->generation = nextGeneration(slot->generation);
+        dev->freeBuffers.push_back(index);
+        dev->statLiveBuffers -= 1;
+    }
+}
+
+extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurface) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    IOSurfaceRef surface = static_cast<IOSurfaceRef>(ioSurface);
+    if (!dev || !dev->device || !surface) {
+        return 0;
+    }
+    @autoreleasepool {
+        if (IOSurfaceGetPixelFormat(surface) != 'BGRA') {
+            dev->lastError = "Target IOSurface must use BGRA pixel format";
+            return 0;
+        }
+        const NSUInteger width = IOSurfaceGetWidth(surface);
+        const NSUInteger height = IOSurfaceGetHeight(surface);
+        if (width == 0 || height == 0) {
+            dev->lastError = "Target IOSurface has zero extent";
+            return 0;
+        }
+        MTLTextureDescriptor* colorDesc = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                         width:width
+                                        height:height
+                                     mipmapped:NO];
+        colorDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        colorDesc.storageMode = MTLStorageModeShared;
+        id<MTLTexture> colorTexture = [dev->device newTextureWithDescriptor:colorDesc iosurface:surface plane:0];
+        if (!colorTexture) {
+            dev->lastError = "Unable to wrap IOSurface as Metal color texture";
+            return 0;
+        }
+        MTLTextureDescriptor* depthDesc = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float
+                                         width:width
+                                        height:height
+                                     mipmapped:NO];
+        depthDesc.usage = MTLTextureUsageRenderTarget;
+        depthDesc.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> depthTexture = [dev->device newTextureWithDescriptor:depthDesc];
+        if (!depthTexture) {
+            dev->lastError = "Unable to allocate Metal depth texture";
+            return 0;
+        }
+        uint32_t index = 0;
+        if (!dev->freeTargets.empty()) {
+            index = dev->freeTargets.back();
+            dev->freeTargets.pop_back();
+        } else {
+            index = static_cast<uint32_t>(dev->targets.size());
+            dev->targets.emplace_back();
+        }
+        TargetSlot& slot = dev->targets[index];
+        CFRetain(surface);
+        slot.surface = surface;
+        slot.colorTexture = colorTexture;
+        slot.depthTexture = depthTexture;
+        slot.width = static_cast<uint32_t>(width);
+        slot.height = static_cast<uint32_t>(height);
+        slot.live = true;
+        dev->statLiveTargets += 1;
+        return packHandle(index, slot.generation);
+    }
+}
+
+extern "C" void brixG3DTargetRelease(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TargetSlot* slot = lookupTarget(dev, index, generation);
+    if (!slot) {
+        return;
+    }
+    @autoreleasepool {
+        if (slot->surface) {
+            CFRelease(slot->surface);
+            slot->surface = nullptr;
+        }
+        slot->colorTexture = nil;
+        slot->depthTexture = nil;
+        slot->width = 0;
+        slot->height = 0;
+        slot->live = false;
+        slot->generation = nextGeneration(slot->generation);
+        dev->freeTargets.push_back(index);
+        dev->statLiveTargets -= 1;
+    }
+}
+
+extern "C" bool brixG3DExecute(
+    void* pointer,
+    const void* commandsPointer,
+    uint64_t commandCount,
+    bool waitUntilCompleted
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device || !dev->queue) {
+        return false;
+    }
+    if (commandCount == 0 || !commandsPointer) {
+        return true;
+    }
+    @autoreleasepool {
+        const BxG3DCommand* commands = static_cast<const BxG3DCommand*>(commandsPointer);
+        id<MTLCommandBuffer> commandBuffer = nil;
+        id<MTLRenderCommandEncoder> encoder = nil;
+
+        for (uint64_t i = 0; i < commandCount; ++i) {
+            const BxG3DCommand& cmd = commands[i];
+            switch (cmd.kind) {
+                case kBxG3DCmdUploadBuffer: {
+                    BufferSlot* slot = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    const void* src = reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd.offset1));
+                    if (!slot || !src || cmd.count == 0) {
+                        break;
+                    }
+                    if (cmd.offset0 > slot->byteLength || cmd.count > slot->byteLength - cmd.offset0) {
+                        dev->lastError = "Buffer upload range exceeds buffer size";
+                        if (encoder) {
+                            [encoder endEncoding];
+                        }
+                        return false;
+                    }
+                    uint8_t* dst = static_cast<uint8_t*>(slot->buffer.contents);
+                    if (!dst) {
+                        dev->lastError = "Metal buffer has no CPU-accessible storage";
+                        if (encoder) {
+                            [encoder endEncoding];
+                        }
+                        return false;
+                    }
+                    std::memcpy(dst + cmd.offset0, src, static_cast<size_t>(cmd.count));
+                    dev->statUploadBytes += static_cast<int64_t>(cmd.count);
+                    break;
+                }
+                case kBxG3DCmdBeginPass: {
+                    if (encoder) {
+                        [encoder endEncoding];
+                        encoder = nil;
+                    }
+                    TargetSlot* target = lookupTarget(dev, cmd.index0, cmd.gen0);
+                    if (!target) {
+                        dev->lastError = "Invalid render target handle";
+                        return false;
+                    }
+                    if (!commandBuffer) {
+                        commandBuffer = [dev->queue commandBuffer];
+                        if (!commandBuffer) {
+                            dev->lastError = "Unable to allocate Metal command buffer";
+                            return false;
+                        }
+                    }
+                    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    pass.colorAttachments[0].texture = target->colorTexture;
+                    pass.colorAttachments[0].loadAction = (cmd.flags & 1u) ? MTLLoadActionLoad : MTLLoadActionClear;
+                    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+                    pass.colorAttachments[0].clearColor = MTLClearColorMake(
+                        static_cast<double>(cmd.clear0),
+                        static_cast<double>(cmd.clear1),
+                        static_cast<double>(cmd.clear2),
+                        static_cast<double>(cmd.clear3)
+                    );
+                    pass.depthAttachment.texture = target->depthTexture;
+                    pass.depthAttachment.loadAction = (cmd.flags & 2u) ? MTLLoadActionLoad : MTLLoadActionClear;
+                    pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+                    pass.depthAttachment.clearDepth = 1.0;
+
+                    encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+                    if (!encoder) {
+                        dev->lastError = "Unable to create Metal render command encoder";
+                        return false;
+                    }
+                    MTLViewport viewport;
+                    viewport.originX = 0.0;
+                    viewport.originY = 0.0;
+                    viewport.width = static_cast<double>(target->width);
+                    viewport.height = static_cast<double>(target->height);
+                    viewport.znear = 0.0;
+                    viewport.zfar = 1.0;
+                    [encoder setViewport:viewport];
+                    MTLScissorRect scissor;
+                    scissor.x = 0;
+                    scissor.y = 0;
+                    scissor.width = target->width;
+                    scissor.height = target->height;
+                    [encoder setScissorRect:scissor];
+                    break;
+                }
+                case kBxG3DCmdSetPipeline: {
+                    if (!encoder) {
+                        break;
+                    }
+                    PipelineSlot* pipe = lookupPipeline(dev, cmd.index0, cmd.gen0);
+                    if (!pipe) {
+                        dev->lastError = "Invalid pipeline handle";
+                        [encoder endEncoding];
+                        return false;
+                    }
+                    [encoder setRenderPipelineState:pipe->pipeline];
+                    [encoder setDepthStencilState:pipe->depthStencil];
+                    [encoder setCullMode:pipe->cullMode];
+                    [encoder setFrontFacingWinding:pipe->frontWinding];
+                    break;
+                }
+                case kBxG3DCmdSetVertexBuffer: {
+                    if (!encoder) {
+                        break;
+                    }
+                    BufferSlot* slot = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    if (!slot) {
+                        dev->lastError = "Invalid vertex buffer handle";
+                        [encoder endEncoding];
+                        return false;
+                    }
+                    [encoder setVertexBuffer:slot->buffer
+                                      offset:static_cast<NSUInteger>(cmd.offset0)
+                                     atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    break;
+                }
+                case kBxG3DCmdSetFragmentBuffer: {
+                    if (!encoder) {
+                        break;
+                    }
+                    BufferSlot* slot = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    if (!slot) {
+                        dev->lastError = "Invalid fragment buffer handle";
+                        [encoder endEncoding];
+                        return false;
+                    }
+                    [encoder setFragmentBuffer:slot->buffer
+                                        offset:static_cast<NSUInteger>(cmd.offset0)
+                                       atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    break;
+                }
+                case kBxG3DCmdDrawIndexed: {
+                    if (!encoder || cmd.count == 0) {
+                        break;
+                    }
+                    BufferSlot* idxBuf = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    if (!idxBuf) {
+                        dev->lastError = "Invalid index buffer handle";
+                        [encoder endEncoding];
+                        return false;
+                    }
+                    const uint32_t rawInstances = static_cast<uint32_t>(cmd.offset1 & 0xffffffffull);
+                    const NSUInteger instanceCount = rawInstances == 0 ? 1 : rawInstances;
+                    const NSUInteger baseInstance = static_cast<NSUInteger>(cmd.offset1 >> 32);
+                    const NSInteger baseVertex = static_cast<NSInteger>(static_cast<int32_t>(cmd.index1));
+                    [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                                        indexCount:static_cast<NSUInteger>(cmd.count)
+                                         indexType:MTLIndexTypeUInt32
+                                       indexBuffer:idxBuf->buffer
+                                 indexBufferOffset:static_cast<NSUInteger>(cmd.offset0)
+                                     instanceCount:instanceCount
+                                        baseVertex:baseVertex
+                                      baseInstance:baseInstance];
+                    dev->statDrawCalls += 1;
+                    break;
+                }
+                case kBxG3DCmdDraw: {
+                    if (!encoder || cmd.count == 0) {
+                        break;
+                    }
+                    const uint32_t rawInstances = static_cast<uint32_t>(cmd.offset1 & 0xffffffffull);
+                    const NSUInteger instanceCount = rawInstances == 0 ? 1 : rawInstances;
+                    const NSUInteger baseInstance = static_cast<NSUInteger>(cmd.offset1 >> 32);
+                    [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                                vertexStart:static_cast<NSUInteger>(cmd.offset0)
+                                vertexCount:static_cast<NSUInteger>(cmd.count)
+                              instanceCount:instanceCount
+                               baseInstance:baseInstance];
+                    dev->statDrawCalls += 1;
+                    break;
+                }
+                case kBxG3DCmdEndPass: {
+                    if (encoder) {
+                        [encoder endEncoding];
+                        encoder = nil;
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        if (encoder) {
+            [encoder endEncoding];
+            encoder = nil;
+        }
+        if (commandBuffer) {
+            [commandBuffer commit];
+            if (waitUntilCompleted) {
+                [commandBuffer waitUntilCompleted];
+                if (commandBuffer.status == MTLCommandBufferStatusError) {
+                    NSError* err = commandBuffer.error;
+                    dev->lastError = err ? std::string(err.localizedDescription.UTF8String) : "Metal command buffer failed";
+                    return false;
+                }
+            }
+            dev->statFrames += 1;
+        }
+        return true;
+    }
+}
