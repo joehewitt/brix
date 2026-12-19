@@ -3052,3 +3052,593 @@ true
 ```output
 true
 ```
+
+### Widened F32x4-element structs and u8 mask stores match scalar across lengths and slices
+
+```brix warn
+(import /core)
+(import /core/intrinsics)
+(import /core/lanes)
+
+(type + Sphere4 (is Struct)
+  (prop + v F32x4)
+  (fn-expr + cx F32 :get @inline
+    ([] v 0)
+  )
+  (fn-expr + cy F32 :get @inline
+    ([] v 1)
+  )
+  (fn-expr + cz F32 :get @inline
+    ([] v 2)
+  )
+  (fn-expr + r F32 :get @inline
+    ([] v 3)
+  )
+)
+
+(fn-do _ cull6-wide _
+  (param spheres (of Array Sphere4))
+  (param out (of Array U8))
+  (param out-tag (of Array U8))
+  (param nx0 F32)
+  (param ny0 F32)
+  (param nz0 F32)
+  (param d0 F32)
+  (param nx1 F32)
+  (param ny1 F32)
+  (param nz1 F32)
+  (param d1 F32)
+  (for-all (in i (..< 0 (. spheres length)))
+    (let s ([] spheres i))
+    (let cx (. s cx))
+    (let cy (. s cy))
+    (let cz (. s cz))
+    (let r (. s r))
+    (let vis
+      (and
+        (>= (+ (+ (+ (* nx0 cx) (* ny0 cy)) (* nz0 cz)) (+ d0 r)) 0.0f32)
+        (>= (+ (+ (+ (* nx1 cx) (* ny1 cy)) (* nz1 cz)) (+ d1 r)) 0.0f32)
+        (>= (+ cy r) -5.0f32)
+        (>= (+ (- cy) r) -5.0f32)
+        (>= (+ cz r) -4.0f32)
+        (>= (+ (- cz) r) -12.0f32)
+      )
+    )
+    (= ([] out i) (if-expr vis 1u8 0u8))
+    (= ([] out-tag i) (if-expr vis 255u8 7u8))
+  )
+)
+
+(fn-do _ scale-spheres-wide _
+  (param spheres (of Array Sphere4))
+  (param scale F32)
+  (for-all (in i (..< 0 (. spheres length)))
+    (let s ([] spheres i))
+    (= ([] spheres i) (call Sphere4 (call F32x4 (* (. s cx) scale) (+ (. s cy) 1.5f32) (- (. s cz) 0.5f32) (* (. s r) 2.0f32))))
+  )
+)
+
+(fn-expr _ same-f32-bits Bool
+  (param a F32)
+  (param b F32)
+  (== (call (of bits U32) a) (call (of bits U32) b))
+)
+
+(fn-do _ check-cull-size Bool
+  (param n Size)
+  (let sw (call (of Array Sphere4) n))
+  (let sr (call (of Array Sphere4) n))
+  (let ow (call (of Array U8) n))
+  (let or-arr (call (of Array U8) n))
+  (let tw (call (of Array U8) n))
+  (let tr (call (of Array U8) n))
+  (for (in i (..< 0 n))
+    (let cx (* (as (- (% (* i 17) 31) 15) F32) 0.75f32))
+    (let cy (* (as (- (% (* i 13) 29) 14) F32) 0.5f32))
+    (let cz (* (as (- (% (* i 11) 23) 8) F32) 0.75f32))
+    (let r (* (as (+ (% i 7) 1) F32) 0.25f32))
+    (let sp (call Sphere4 (call F32x4 cx cy cz r)))
+    (= ([] sw i) sp)
+    (= ([] sr i) sp)
+  )
+  (call cull6-wide ([] sw (..< 0 n)) ([] ow (..< 0 n)) ([] tw (..< 0 n)) 0.875f32 0.0f32 0.25f32 4.0f32 -0.875f32 0.0f32 0.25f32 4.0f32)
+  (for (in i (..< 0 n))
+    (let s ([] sr i))
+    (let cx (. s cx))
+    (let cy (. s cy))
+    (let cz (. s cz))
+    (let r (. s r))
+    (let vis
+      (and
+        (>= (+ (+ (+ (* 0.875f32 cx) (* 0.0f32 cy)) (* 0.25f32 cz)) (+ 4.0f32 r)) 0.0f32)
+        (>= (+ (+ (+ (* -0.875f32 cx) (* 0.0f32 cy)) (* 0.25f32 cz)) (+ 4.0f32 r)) 0.0f32)
+        (>= (+ cy r) -5.0f32)
+        (>= (+ (- cy) r) -5.0f32)
+        (>= (+ cz r) -4.0f32)
+        (>= (+ (- cz) r) -12.0f32)
+      )
+    )
+    (= ([] or-arr i) (if-expr vis 1u8 0u8))
+    (= ([] tr i) (if-expr vis 255u8 7u8))
+  )
+  (call scale-spheres-wide ([] sw (..< 0 n)) 1.25f32)
+  (for (in i (..< 0 n))
+    (let s ([] sr i))
+    (= ([] sr i) (call Sphere4 (call F32x4 (* (. s cx) 1.25f32) (+ (. s cy) 1.5f32) (- (. s cz) 0.5f32) (* (. s r) 2.0f32))))
+  )
+  (for (in i (..< 0 n))
+    (if (or (!= ([] ow i) ([] or-arr i)) (!= ([] tw i) ([] tr i)))
+      (return false)
+    )
+    (let a ([] sw i))
+    (let b ([] sr i))
+    (if (or (not (call same-f32-bits (. a cx) (. b cx))) (not (call same-f32-bits (. a cy) (. b cy))) (not (call same-f32-bits (. a cz) (. b cz))) (not (call same-f32-bits (. a r) (. b r))))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let sizes (list 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 63 64 65 129))
+  (let ok-sizes true)
+  (for (in n sizes)
+    (if (not (call check-cull-size n))
+      (= ok-sizes false)
+    )
+  )
+  (let buf-s (call (of Array Sphere4) 80))
+  (let buf-o (call (of Array U8) 80))
+  (let buf-t (call (of Array U8) 80))
+  (for (in i (..< 0 80))
+    (= ([] buf-s i) (call Sphere4 (call F32x4 (* (as (- i 40) F32) 0.5f32) 0.25f32 0.5f32 1.0f32)))
+    (= ([] buf-o i) 0xa5u8)
+    (= ([] buf-t i) 0x5au8)
+  )
+  (call cull6-wide ([] buf-s (..< 3 70)) ([] buf-o (..< 3 70)) ([] buf-t (..< 3 70)) 0.875f32 0.0f32 0.25f32 4.0f32 -0.875f32 0.0f32 0.25f32 4.0f32)
+  (let ok-guard true)
+  (for (in i (..< 0 3))
+    (if (or (!= ([] buf-o i) 0xa5u8) (!= ([] buf-t i) 0x5au8))
+      (= ok-guard false)
+    )
+  )
+  (for (in i (..< 70 80))
+    (if (or (!= ([] buf-o i) 0xa5u8) (!= ([] buf-t i) 0x5au8))
+      (= ok-guard false)
+    )
+  )
+  (print (str ok-sizes " " ok-guard))
+)
+```
+
+```stderr
+```
+
+```output
+true true
+```
+
+### Widened F64 to F32 and F64 to I32/U32 conversions match scalar bit-for-bit on edge cases and lengths
+
+```brix warn
+(import /core)
+(import /core/intrinsics)
+(import /core/lanes)
+
+(type + Pt3D (is Struct)
+  (prop + x F64)
+  (prop + y F64)
+  (prop + z F64)
+)
+
+(type + Vec3F (is Struct)
+  (prop + x F32)
+  (prop + y F32)
+  (prop + z F32)
+)
+
+(fn-do _ camera-rel-wide _
+  (param pts (of Array Pt3D))
+  (param out (of Array Vec3F))
+  (param cx F64)
+  (param cy F64)
+  (param cz F64)
+  (for-all (in i (..< 0 (. pts length)))
+    (let p ([] pts i))
+    (= ([] out i) (call Vec3F (as (- (. p x) cx) F32) (as (- (. p y) cy) F32) (as (- (. p z) cz) F32)))
+  )
+)
+
+(fn-do _ f64-casts-wide _
+  (param src (of Array F64))
+  (param dst-f32 (of Array F32))
+  (param dst-i32 (of Array I32))
+  (param dst-u32 (of Array U32))
+  (for-all (in i (..< 0 (. src length)))
+    (let v ([] src i))
+    (= ([] dst-f32 i) (as v F32))
+    (= ([] dst-i32 i) (as v I32))
+    (= ([] dst-u32 i) (as v U32))
+  )
+)
+
+(fn-expr _ same-f32 Bool
+  (param a F32)
+  (param b F32)
+  (== (call (of bits U32) a) (call (of bits U32) b))
+)
+
+(fn-do _ check-p3-size Bool
+  (param n Size)
+  (let pts (call (of Array Pt3D) n))
+  (let ow (call (of Array Vec3F) n))
+  (let or-arr (call (of Array Vec3F) n))
+  (let fsrc (call (of Array F64) n))
+  (let fw (call (of Array F32) n))
+  (let fr (call (of Array F32) n))
+  (let iw (call (of Array I32) n))
+  (let ir-arr (call (of Array I32) n))
+  (let uw (call (of Array U32) n))
+  (let ur (call (of Array U32) n))
+  (for (in i (..< 0 n))
+    (let x (+ 1000000.0 (* (as (- (% i 31) 15) F64) 0.125)))
+    (let y (+ -500000.0 (* (as (- (% (* i 3) 29) 14) F64) 0.0625)))
+    (let z (+ 250000.0 (* (as (- (% (* i 7) 23) 11) F64) 0.03125)))
+    (= ([] pts i) (call Pt3D x y z))
+    (= ([] fsrc i) (+ (* (as (- i 30) F64) 3.141592653589793) 0.3333333333333333))
+  )
+  (call camera-rel-wide ([] pts (..< 0 n)) ([] ow (..< 0 n)) 1000000.25 -500000.125 250000.0625)
+  (for (in i (..< 0 n))
+    (let p ([] pts i))
+    (= ([] or-arr i) (call Vec3F (as (- (. p x) 1000000.25) F32) (as (- (. p y) -500000.125) F32) (as (- (. p z) 250000.0625) F32)))
+  )
+  (call f64-casts-wide ([] fsrc (..< 0 n)) ([] fw (..< 0 n)) ([] iw (..< 0 n)) ([] uw (..< 0 n)))
+  (for (in i (..< 0 n))
+    (let v ([] fsrc i))
+    (= ([] fr i) (as v F32))
+    (= ([] ir-arr i) (as v I32))
+    (= ([] ur i) (as v U32))
+  )
+  (for (in i (..< 0 n))
+    (let a ([] ow i))
+    (let b ([] or-arr i))
+    (if (or (not (call same-f32 (. a x) (. b x))) (not (call same-f32 (. a y) (. b y))) (not (call same-f32 (. a z) (. b z))))
+      (return false)
+    )
+    (if (or (not (call same-f32 ([] fw i) ([] fr i))) (!= ([] iw i) ([] ir-arr i)) (!= ([] uw i) ([] ur i)))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let sizes (list 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 63 64 65 129))
+  (let ok-sizes true)
+  (for (in n sizes)
+    (if (not (call check-p3-size n))
+      (= ok-sizes false)
+    )
+  )
+  (let edge-bits
+    (list
+      0x0000000000000000u64
+      0x8000000000000000u64
+      0x7ff0000000000000u64
+      0xfff0000000000000u64
+      0x7ff8000000000001u64
+      0x7ff80000deadbeefu64
+      0xfff8123456789abcu64
+      0x7ff0000000000001u64
+      0x36a0000000000000u64
+      0xb6a0000000000000u64
+      0x3690000000000000u64
+      0x3690000000000001u64
+      0x380fffffe0000000u64
+      0x380ffffff0000000u64
+      0x3810000000000000u64
+      0x3600000000000000u64
+      0xb600000000000000u64
+      0x47efffffe0000000u64
+      0x47efffffefffffffu64
+      0x47effffff0000000u64
+      0xc7effffff0000000u64
+      0x3ff0000010000000u64
+      0x3ff0000010000001u64
+      0x3ff0000030000000u64
+      0xbff0000010000000u64
+      0xbff0000030000000u64
+      0x41e0000000000000u64
+      0xc1e0000000000000u64
+      0xc1e0000000200000u64
+      0x41f0000000000000u64
+      0x4310000000000000u64
+      0xc310000000000000u64
+      0x3ff999999999999au64
+      0xbff999999999999au64
+    )
+  )
+  (let en (. edge-bits length))
+  (let esrc (call (of Array F64) en))
+  (let efw (call (of Array F32) en))
+  (let efr (call (of Array F32) en))
+  (let eiw (call (of Array I32) en))
+  (let eir (call (of Array I32) en))
+  (let euw (call (of Array U32) en))
+  (let eur (call (of Array U32) en))
+  (for (in i (..< 0 en))
+    (= ([] esrc i) (call (of bits F64) ([] edge-bits i)))
+  )
+  (call f64-casts-wide ([] esrc (..< 0 en)) ([] efw (..< 0 en)) ([] eiw (..< 0 en)) ([] euw (..< 0 en)))
+  (for (in i (..< 0 en))
+    (let v ([] esrc i))
+    (= ([] efr i) (as v F32))
+    (= ([] eir i) (as v I32))
+    (= ([] eur i) (as v U32))
+  )
+  (let ok-edges true)
+  (for (in i (..< 0 en))
+    (if (or (not (call same-f32 ([] efw i) ([] efr i))) (!= ([] eiw i) ([] eir i)) (!= ([] euw i) ([] eur i)))
+      (= ok-edges false)
+    )
+  )
+  (print (str ok-sizes " " ok-edges))
+)
+```
+
+```stderr
+```
+
+```output
+true true
+```
+
+### Widened mixed narrow, 32-bit, and 64-bit integer and float loops match scalar
+
+```brix warn
+(import /core)
+(import /core/intrinsics)
+(import /core/lanes)
+
+(type + Pair16 (is Struct)
+  (prop + a U16)
+  (prop + b I16)
+)
+
+(fn-do _ mixed-narrow-a-wide _
+  (param in-u8 (of Array U8))
+  (param in-i8 (of Array I8))
+  (param in-p16 (of Array Pair16))
+  (param in-f32 (of Array F32))
+  (param out-u8 (of Array U8))
+  (param out-i8 (of Array I8))
+  (param bias I8)
+  (for-all (in i (..< 0 (. in-u8 length)))
+    (let b ([] in-u8 i))
+    (let sb ([] in-i8 i))
+    (let p ([] in-p16 i))
+    (let f ([] in-f32 i))
+    (let b-sum (+ b 200u8))
+    (let b-sh (/zrshift/ b 3u8))
+    (let sb-sum (+ sb bias))
+    (let sb-sh (/rshift/ sb 2i8))
+    (let from-f32-u8 (as f U8))
+    (let from-f32-i8 (as f I8))
+    (let pick (if-expr (< b 128u8) b-sum b-sh))
+    (= ([] out-u8 i) (/xor/ pick from-f32-u8))
+    (= ([] out-i8 i) (+ (+ sb-sum from-f32-i8) (+ sb-sh (as (. p a) I8))))
+  )
+)
+
+(fn-do _ mixed-narrow-b-wide _
+  (param in-u8 (of Array U8))
+  (param in-i8 (of Array I8))
+  (param in-p16 (of Array Pair16))
+  (param in-f32 (of Array F32))
+  (param out-u16 (of Array U16))
+  (param out-i16 (of Array I16))
+  (for-all (in i (..< 0 (. in-u8 length)))
+    (let b ([] in-u8 i))
+    (let sb ([] in-i8 i))
+    (let p ([] in-p16 i))
+    (let f ([] in-f32 i))
+    (let from-i8-u16 (as sb U16))
+    (let from-f32-i16 (as f I16))
+    (= ([] out-u16 i) (+ (+ (. p a) from-i8-u16) (as b U16)))
+    (= ([] out-i16 i) (+ (. p b) from-f32-i16))
+  )
+)
+
+(fn-do _ mixed-narrow-c-wide _
+  (param in-u8 (of Array U8))
+  (param in-i8 (of Array I8))
+  (param in-p16 (of Array Pair16))
+  (param in-f32 (of Array F32))
+  (param out-u32 (of Array U32))
+  (param out-i64 (of Array I64))
+  (param out-f64 (of Array F64))
+  (for-all (in i (..< 0 (. in-u8 length)))
+    (let b ([] in-u8 i))
+    (let sb ([] in-i8 i))
+    (let p ([] in-p16 i))
+    (let f ([] in-f32 i))
+    (let gt (> sb 0i8))
+    (let mask-u32 (if-expr gt 1u32 0u32))
+    (let from-i8-u32 (as sb U32))
+    (let from-i8-i64 (as sb I64))
+    (= ([] out-u32 i) (+ (+ from-i8-u32 (as (. p a) U32)) mask-u32))
+    (= ([] out-i64 i) (+ (+ from-i8-i64 (as (. p b) I64)) (as f I64)))
+    (= ([] out-f64 i) (+ (+ (as b F64) (as (. p b) F64)) (as f F64)))
+  )
+)
+
+(fn-do _ partial-rmw-16-wide _
+  (param ps (of Array Pair16))
+  (param delta U16)
+  (for-all (in i (..< 0 (. ps length)))
+    (= (. ([] ps i) a) (+ (. ([] ps i) a) delta))
+  )
+)
+
+(fn-do _ pure-64-wide _
+  (param xs (of Array F64))
+  (param ys (of Array I64))
+  (param out-f (of Array F64))
+  (param out-i (of Array I64))
+  (for-all (in i (..< 0 (. xs length)))
+    (let x ([] xs i))
+    (let y ([] ys i))
+    (let pos (> x 0.0))
+    (= ([] out-f i) (if-expr pos (call sqrt x) (- x)))
+    (= ([] out-i i) (if-expr (>= y 0i64) (+ y 10i64) (- y)))
+  )
+)
+
+(fn-expr _ same-f64 Bool
+  (param a F64)
+  (param b F64)
+  (== (call (of bits U64) a) (call (of bits U64) b))
+)
+
+(fn-do _ check-mixed-size Bool
+  (param n Size)
+  (let iu8 (call (of Array U8) n))
+  (let ii8 (call (of Array I8) n))
+  (let ip16 (call (of Array Pair16) n))
+  (let if32 (call (of Array F32) n))
+  (let ou8w (call (of Array U8) n))
+  (let ou8r (call (of Array U8) n))
+  (let oi8w (call (of Array I8) n))
+  (let oi8r (call (of Array I8) n))
+  (let ou16w (call (of Array U16) n))
+  (let ou16r (call (of Array U16) n))
+  (let oi16w (call (of Array I16) n))
+  (let oi16r (call (of Array I16) n))
+  (let ou32w (call (of Array U32) n))
+  (let ou32r (call (of Array U32) n))
+  (let oi64w (call (of Array I64) n))
+  (let oi64r (call (of Array I64) n))
+  (let of64w (call (of Array F64) n))
+  (let of64r (call (of Array F64) n))
+  (let rmw-w (call (of Array Pair16) n))
+  (let rmw-r (call (of Array Pair16) n))
+  (let x64 (call (of Array F64) n))
+  (let y64 (call (of Array I64) n))
+  (let f64w (call (of Array F64) n))
+  (let f64r (call (of Array F64) n))
+  (let i64w (call (of Array I64) n))
+  (let i64r (call (of Array I64) n))
+  (for (in i (..< 0 n))
+    (= ([] iu8 i) (as (% (* i 37) 256) U8))
+    (= ([] ii8 i) (as (- (% (* i 29) 256) 128) I8))
+    (let p (call Pair16 (as (+ (* i 977) 13) U16) (as (- (% (* i 1117) 65536) 32768) I16)))
+    (= ([] ip16 i) p)
+    (= ([] rmw-w i) p)
+    (= ([] rmw-r i) p)
+    (let fv (* (as (- (% (* i 19) 61) 30) F32) 11.25f32))
+    (if (== (% i 13) 0)
+      (= fv (call (of bits F32) 0x7fc00001u32))
+    )
+    (= ([] if32 i) fv)
+    (= ([] x64 i) (* (as (- (% i 17) 8) F64) 1.25))
+    (= ([] y64 i) (* (as (- (% i 19) 9) I64) 10000000000i64))
+  )
+  (call mixed-narrow-a-wide ([] iu8 (..< 0 n)) ([] ii8 (..< 0 n)) ([] ip16 (..< 0 n)) ([] if32 (..< 0 n)) ([] ou8w (..< 0 n)) ([] oi8w (..< 0 n)) -75i8)
+  (call mixed-narrow-b-wide ([] iu8 (..< 0 n)) ([] ii8 (..< 0 n)) ([] ip16 (..< 0 n)) ([] if32 (..< 0 n)) ([] ou16w (..< 0 n)) ([] oi16w (..< 0 n)))
+  (call mixed-narrow-c-wide ([] iu8 (..< 0 n)) ([] ii8 (..< 0 n)) ([] ip16 (..< 0 n)) ([] if32 (..< 0 n)) ([] ou32w (..< 0 n)) ([] oi64w (..< 0 n)) ([] of64w (..< 0 n)))
+  (for (in i (..< 0 n))
+    (let b ([] iu8 i))
+    (let sb ([] ii8 i))
+    (let p ([] ip16 i))
+    (let f ([] if32 i))
+    (let b-sum (+ b 200u8))
+    (let b-sh (/zrshift/ b 3u8))
+    (let sb-sum (+ sb -75i8))
+    (let sb-sh (/rshift/ sb 2i8))
+    (let gt (> sb 0i8))
+    (let mask-u32 (if-expr gt 1u32 0u32))
+    (let from-i8-u16 (as sb U16))
+    (let from-i8-u32 (as sb U32))
+    (let from-i8-i64 (as sb I64))
+    (let from-f32-u8 (as f U8))
+    (let from-f32-i8 (as f I8))
+    (let from-f32-i16 (as f I16))
+    (let pick (if-expr (< b 128u8) b-sum b-sh))
+    (= ([] ou8r i) (/xor/ pick from-f32-u8))
+    (= ([] oi8r i) (+ (+ sb-sum from-f32-i8) (+ sb-sh (as (. p a) I8))))
+    (= ([] ou16r i) (+ (+ (. p a) from-i8-u16) (as b U16)))
+    (= ([] oi16r i) (+ (. p b) from-f32-i16))
+    (= ([] ou32r i) (+ (+ from-i8-u32 (as (. p a) U32)) mask-u32))
+    (= ([] oi64r i) (+ (+ from-i8-i64 (as (. p b) I64)) (as f I64)))
+    (= ([] of64r i) (+ (+ (as b F64) (as (. p b) F64)) (as f F64)))
+  )
+  (call partial-rmw-16-wide ([] rmw-w (..< 0 n)) 12345u16)
+  (for (in i (..< 0 n))
+    (= (. ([] rmw-r i) a) (+ (. ([] rmw-r i) a) 12345u16))
+  )
+  (call pure-64-wide ([] x64 (..< 0 n)) ([] y64 (..< 0 n)) ([] f64w (..< 0 n)) ([] i64w (..< 0 n)))
+  (for (in i (..< 0 n))
+    (let x ([] x64 i))
+    (let y ([] y64 i))
+    (let pos (> x 0.0))
+    (= ([] f64r i) (if-expr pos (call sqrt x) (- x)))
+    (= ([] i64r i) (if-expr (>= y 0i64) (+ y 10i64) (- y)))
+  )
+  (for (in i (..< 0 n))
+    (if (or (!= ([] ou8w i) ([] ou8r i)) (!= ([] oi8w i) ([] oi8r i)) (!= ([] ou16w i) ([] ou16r i)) (!= ([] oi16w i) ([] oi16r i)) (!= ([] ou32w i) ([] ou32r i)) (!= ([] oi64w i) ([] oi64r i)) (not (call same-f64 ([] of64w i) ([] of64r i))))
+      (return false)
+    )
+    (let rw ([] rmw-w i))
+    (let rr ([] rmw-r i))
+    (if (or (!= (. rw a) (. rr a)) (!= (. rw b) (. rr b)))
+      (return false)
+    )
+    (if (or (not (call same-f64 ([] f64w i) ([] f64r i))) (!= ([] i64w i) ([] i64r i)))
+      (return false)
+    )
+  )
+  (return true)
+)
+
+(main
+  (let sizes (list 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 63 64 65 129))
+  (let ok-sizes true)
+  (for (in n sizes)
+    (if (not (call check-mixed-size n))
+      (= ok-sizes false)
+    )
+  )
+  (let g-p16 (call (of Array Pair16) 40))
+  (for (in i (..< 0 40))
+    (= ([] g-p16 i) (call Pair16 100u16 -50i16))
+  )
+  (call partial-rmw-16-wide ([] g-p16 (..< 3 34)) 7u16)
+  (let ok-guard true)
+  (for (in i (..< 0 3))
+    (let p ([] g-p16 i))
+    (if (or (!= (. p a) 100u16) (!= (. p b) -50i16))
+      (= ok-guard false)
+    )
+  )
+  (for (in i (..< 3 34))
+    (let p ([] g-p16 i))
+    (if (or (!= (. p a) 107u16) (!= (. p b) -50i16))
+      (= ok-guard false)
+    )
+  )
+  (for (in i (..< 34 40))
+    (let p ([] g-p16 i))
+    (if (or (!= (. p a) 100u16) (!= (. p b) -50i16))
+      (= ok-guard false)
+    )
+  )
+  (print (str ok-sizes " " ok-guard))
+)
+```
+
+```stderr
+```
+
+```output
+true true
+```
