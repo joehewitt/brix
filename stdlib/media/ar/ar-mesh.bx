@@ -1,0 +1,70 @@
+(import ./ar-types)
+(blank)
+
+(type + MeshClassification (is I32)
+  (variant none (= 0))
+  (variant wall (= 1))
+  (variant floor (= 2))
+  (variant ceiling (= 3))
+  (variant table (= 4))
+  (variant seat (= 5))
+  (variant window (= 6))
+  (variant door (= 7))
+)
+
+(type + SceneMeshAnchor
+  (prop + id String)
+  (prop + version U64)
+  (prop + transform WorldTransform)
+  (prop + vertices ([] F32))
+  (prop + normals ([] F32))
+  (prop + faces ([] U32))
+  (prop + classification (? ([] U8)))
+  (fn-do + This _
+    (param id _)
+    (param version _)
+    (param transform _)
+    (param vertices _)
+    (param normals _)
+    (param faces _)
+    (param classification _ (= null))
+  )
+  (fn-expr + vertex-count Size :get
+    (/ (. vertices size) 3)
+  )
+  (fn-expr + face-count Size :get
+    (/ (. faces size) 3)
+  )
+  (fn-expr + vertex-at WorldPoint
+    (param index Size)
+    (call WorldPoint ([] vertices base) ([] vertices (+ base 1)) ([] vertices (+ base 2)))
+    (where
+      (lazy base (* index 3))
+    )
+  )
+  (fn-expr + normal-at WorldPoint
+    (param index Size)
+    (call WorldPoint ([] normals base) ([] normals (+ base 1)) ([] normals (+ base 2)))
+    (where
+      (lazy base (* index 3))
+    )
+  )
+  (fn-expr + world-vertex-at WorldPoint
+    (param index Size)
+    (call (. transform apply) (call vertex-at index))
+  )
+  (fn-expr + face-at (list Size)
+    (param index Size)
+    (list (as ([] faces base) Size) (as ([] faces (+ base 1)) Size) (as ([] faces (+ base 2)) Size))
+    (where
+      (lazy base (* index 3))
+    )
+  )
+  (fn-expr + classification-at MeshClassification
+    (param face Size)
+    (if-expr (and table (< face (. table size))) (as (as ([] table face) I32) MeshClassification) (. MeshClassification none))
+    (where
+      (lazy table classification)
+    )
+  )
+)

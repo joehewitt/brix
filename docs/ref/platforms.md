@@ -16,7 +16,7 @@ the platforms its native library is built for.
 | Tree-sitter | `code/syntax` | yes | no | no |
 | Terminal emulation | `os/terminal-emulator` | yes | no | no |
 | WebKit | `gui/web-view`, `gui/web-sign-in` | yes | no | no |
-| AVFoundation | `graphics/movie` | yes | no | no |
+| AVFoundation | `graphics/movie`, `media/media-asset`, `media/video-player` | yes | yes | no |
 
 - Most `graphics` modules draw through the drawing library. `/graphics/primitives`,
   `/graphics/point`, `/graphics/color` and `/graphics/matrix` do not, and build everywhere.

@@ -1,0 +1,64 @@
+(import /BxCamera/BxCamera.h)
+(blank)
+
+(type + CameraPosition (is I32)
+  (variant unspecified (= 0))
+  (variant back (= 1))
+  (variant front (= 2))
+)
+
+(type + CameraKind (is I32)
+  (variant wide (= 0))
+  (variant ultra-wide (= 1))
+  (variant telephoto (= 2))
+  (variant dual (= 3))
+  (variant dual-wide (= 4))
+  (variant triple (= 5))
+  (variant true-depth (= 6))
+  (variant external (= 7))
+  (variant continuity (= 8))
+  (variant synthetic (= 9))
+  (variant other (= 10))
+)
+
+(type + CameraDevice (is Tuple)
+  (prop + id String)
+  (prop + name String)
+  (prop + position CameraPosition)
+  (prop + kind CameraKind)
+  (fn-expr + is-synthetic Bool :get
+    (== kind (. CameraKind synthetic))
+  )
+  (fn-expr + is-virtual Bool :get
+    (or (== kind (. CameraKind dual)) (== kind (. CameraKind dual-wide)) (== kind (. CameraKind triple)))
+  )
+  (fn-expr + is-front Bool :get
+    (== position (. CameraPosition front))
+  )
+)
+
+(fn-do + camera-devices (list CameraDevice)
+  (param synthetic Bool (= false))
+  (let native (call C:brixCameraDevicesCopy synthetic))
+  (finally
+    (inline (call C:brixCameraDevicesRelease native))
+  )
+  (let devices (list CameraDevice))
+  (for (in index (..< 0 (call C:brixCameraDevicesCount native)))
+    (+= devices
+      (call CameraDevice
+        (block
+          (arg (call C:brixCameraDevicesGetId native index))
+          (arg (call C:brixCameraDevicesGetName native index))
+          (arg (as (call C:brixCameraDevicesGetPosition native index) CameraPosition))
+          (arg (as (call C:brixCameraDevicesGetKind native index) CameraKind))
+        )
+      )
+    )
+  )
+  (return devices)
+)
+
+(fn-expr + prefers-synthetic-camera Bool
+  (call C:brixCameraPrefersSynthetic)
+)

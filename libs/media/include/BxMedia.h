@@ -6,6 +6,12 @@
 
 #include <BxGC/BxGCAnnotations.h>
 
+enum {
+    kBxAudioSessionAmbient = 0,
+    kBxAudioSessionPlayback = 1,
+    kBxAudioSessionRecord = 2,
+};
+
 
 extern "C" void* brixMediaRingCreate(int64_t capacity, int64_t width);
 extern "C" void brixMediaRingRelease(void* ring);
@@ -23,5 +29,10 @@ extern "C" BRIX_WITHOUT_GC int64_t brixAudioOutputGetFramesPlayed(void* output);
 extern "C" BRIX_WITHOUT_GC int64_t brixAudioOutputGetUnderrunFrames(void* output);
 extern "C" BRIX_WITHOUT_GC int64_t brixAudioOutputGetSliceFrames(void* output);
 extern "C" BRIX_WITHOUT_GC uint64_t brixAudioOutputGetHostTime(void* output);
+
+extern "C" bool brixAudioSessionAcquire(int32_t policy);
+extern "C" void brixAudioSessionRelease(int32_t policy);
+extern "C" const char* brixAudioSessionGetError(void);
+extern "C" int32_t brixAudioSessionGetPolicy(void);
 
 #endif

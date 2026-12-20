@@ -1,0 +1,105 @@
+(import /math)
+(blank)
+
+(type + CameraControlKind (is I32)
+  (variant system-zoom (= 0))
+  (variant system-exposure-bias (= 1))
+  (variant slider (= 2))
+  (variant picker (= 3))
+)
+
+(type + CameraControlsState (is I32)
+  (variant inactive (= 0))
+  (variant active (= 1))
+  (variant fullscreen (= 2))
+)
+
+(type + CameraControlHost (is Interface)
+  (fn-do + camera-control-value-changed _
+    (param control CameraControl)
+  )
+  (fn-do + camera-control-declaration-changed _
+    (param control CameraControl)
+  )
+)
+
+(type + CameraControl
+  (prop + kind CameraControlKind)
+  (prop + title String)
+  (prop + symbol String)
+  (prop + minimum Float)
+  (prop + maximum Float (= 1))
+  (prop + step Float)
+  (prop + options (list String))
+  (prop + value-format String)
+  (prop + value Float)
+  (prop + is-enabled Bool (= true))
+  (prop + is-installed Bool)
+  (blank)
+  (prop _ host (? CameraControlHost))
+  (blank)
+  (depends value-changed value)
+  (depends declaration-changed title symbol minimum maximum step options value-format is-enabled)
+  (fn-do + This _
+    (param kind _)
+    (param title _ (= ""))
+    (param symbol _ (= ""))
+  )
+  (fn-expr + is-system Bool :get
+    (or (== kind (. CameraControlKind system-zoom)) (== kind (. CameraControlKind system-exposure-bias)))
+  )
+  (fn-expr + selected-index Int :get
+    (call clamp (as (call round value) Int) 0 (call max 0 (- (. options length) 1)))
+  )
+  (fn-expr + selected-option (? String) :get
+    (only-if ([] options selected-index) (if (> (. options length) 0)))
+  )
+  (fn-do + attach _
+    (param owner (? CameraControlHost))
+    (= host owner)
+  )
+  (fn-do _ value-changed _
+    (call (?. host camera-control-value-changed) this)
+  )
+  (fn-do _ declaration-changed _
+    (call (?. host camera-control-declaration-changed) this)
+  )
+)
+
+(fn-do + camera-zoom-control CameraControl
+  (return (call CameraControl (. CameraControlKind system-zoom)))
+)
+
+(fn-do + camera-exposure-bias-control CameraControl
+  (return (call CameraControl (. CameraControlKind system-exposure-bias)))
+)
+
+(fn-do + camera-slider-control CameraControl
+  (param title String)
+  (param symbol String)
+  (param minimum Float)
+  (param maximum Float)
+  (param step Float (= 0))
+  (param value (? Float) (= null))
+  (param value-format String (= ""))
+  (let control (call CameraControl (. CameraControlKind slider) title symbol))
+  (= (. control minimum) minimum)
+  (= (. control maximum) maximum)
+  (= (. control step) step)
+  (= (. control value) (?? value minimum))
+  (= (. control value-format) value-format)
+  (return control)
+)
+
+(fn-do + camera-picker-control CameraControl
+  (param title String)
+  (param symbol String)
+  (param options (list String))
+  (param selected Int (= 0))
+  (let control (call CameraControl (. CameraControlKind picker) title symbol))
+  (= (. control options) options)
+  (= (. control maximum) (as (call max 0 (- (. options length) 1)) Float))
+  (= (. control step) 1)
+  (= (. control value) (as selected Float))
+  (return control)
+)

@@ -1,11 +1,9 @@
 #include "include/BxMedia.h"
 
+#include "BxAudioSession.h"
+
 #include <AudioToolbox/AudioToolbox.h>
 #include <TargetConditionals.h>
-
-#if TARGET_OS_IPHONE
-#include "BxAudioSession.h"
-#endif
 
 #include <algorithm>
 #include <atomic>
@@ -25,6 +23,7 @@ struct BxAudioOutput {
     AudioComponentInstance unit = nullptr;
     BxMediaRing* ring = nullptr;
     std::atomic<bool> playing{false};
+    bool holdsSession = false;
     std::atomic<int64_t> framesPlayed{0};
     std::atomic<int64_t> underrunFrames{0};
     std::atomic<int64_t> sliceFrames{0};
@@ -89,8 +88,8 @@ brixMediaRingConsume(void* ptr, int64_t consumed) {
 
 
 static OSStatus
-audioOutputRender(void* refCon, AudioUnitRenderActionFlags* flags, const AudioTimeStamp* time,
-                  UInt32 bus, UInt32 frames, AudioBufferList* buffers) {
+audioOutputRender(void* refCon, AudioUnitRenderActionFlags*, const AudioTimeStamp* time,
+                  UInt32, UInt32 frames, AudioBufferList* buffers) {
     BxAudioOutput* output = getOutput(refCon);
     BxMediaRing* ring = output->ring;
     float* out = static_cast<float*>(buffers->mBuffers[0].mData);
@@ -136,13 +135,14 @@ brixAudioOutputOpen(void* ringPtr, double sampleRate) {
     description.componentType = kAudioUnitType_Output;
 #if TARGET_OS_IPHONE
     description.componentSubType = kAudioUnitSubType_RemoteIO;
-    if (!bxAudioSessionActivate(output->error)) {
-        return output;
-    }
 #else
     description.componentSubType = kAudioUnitSubType_DefaultOutput;
 #endif
     description.componentManufacturer = kAudioUnitManufacturer_Apple;
+    if (!bxAudioSessionAcquire(kBxAudioSessionAmbient, output->error)) {
+        return output;
+    }
+    output->holdsSession = true;
     AudioComponent component = AudioComponentFindNext(nullptr, &description);
     if (!component) {
         output->error = "No default audio output";
@@ -191,9 +191,7 @@ brixAudioOutputOpen(void* ringPtr, double sampleRate) {
         return output;
     }
     output->playing.store(true, std::memory_order_release);
-#if TARGET_OS_IPHONE
     bxAudioSessionAttach(output->unit);
-#endif
     return output;
 }
 
@@ -204,14 +202,15 @@ brixAudioOutputRelease(void* ptr) {
         return;
     }
     if (output->unit) {
-#if TARGET_OS_IPHONE
         bxAudioSessionDetach(output->unit);
-#endif
         if (output->playing.load(std::memory_order_acquire)) {
             AudioOutputUnitStop(output->unit);
         }
         AudioUnitUninitialize(output->unit);
         AudioComponentInstanceDispose(output->unit);
+    }
+    if (output->holdsSession) {
+        bxAudioSessionRelease(kBxAudioSessionAmbient);
     }
     delete output;
 }

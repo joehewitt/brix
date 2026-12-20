@@ -1,0 +1,96 @@
+(import /graphics/point)
+(import /graphics/primitives)
+(import /graphics/video-frame)
+(import /math)
+(blank)
+
+(fn-expr + video-display-to-buffer Point
+  (param point Point)
+  (param orientation VideoOrientation)
+  (match (. orientation quarter-turns)
+    (case= 1
+      (call Point v (- 1 u))
+    )
+    (case= 2
+      (call Point (- 1 u) (- 1 v))
+    )
+    (case= 3
+      (call Point (- 1 v) u)
+    )
+    (default
+      (call Point u v)
+    )
+  )
+  (where
+    (lazy u (if-expr (. orientation is-mirrored) (- 1 (. point x)) (. point x)))
+    (lazy v (. point y))
+  )
+)
+
+(fn-expr + video-buffer-to-display Point
+  (param point Point)
+  (param orientation VideoOrientation)
+  (call Point (if-expr (. orientation is-mirrored) (- 1 (. upright x)) (. upright x)) (. upright y))
+  (where
+    (lazy across (. point x))
+    (lazy down (. point y))
+    (lazy upright
+      (match (. orientation quarter-turns)
+        (case= 1
+          (call Point (- 1 down) across)
+        )
+        (case= 2
+          (call Point (- 1 across) (- 1 down))
+        )
+        (case= 3
+          (call Point down (- 1 across))
+        )
+        (default
+          (call Point across down)
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + camera-view-to-device (? Point)
+  (param point Point)
+  (param bounds Rect)
+  (param size Dimensions)
+  (param orientation VideoOrientation)
+  (param fit VideoFit)
+  (only-if (call video-display-to-buffer (call Point u v) orientation) (if (and shown (>= u 0) (<= u 1) (>= v 0) (<= v 1))))
+  (where
+    (lazy placement (call video-frame-placement size bounds fit))
+    (lazy rect (. placement rect))
+    (lazy crop (. placement crop))
+    (lazy shown (and (> (. rect width) 0) (> (. rect height) 0)))
+    (lazy u (+ (. crop x) (* (/ (- (. point x) (. rect x)) (. rect width)) (. crop width))))
+    (lazy v (+ (. crop y) (* (/ (- (. point y) (. rect y)) (. rect height)) (. crop height))))
+  )
+)
+
+(fn-expr + camera-device-to-view Point
+  (param point Point)
+  (param bounds Rect)
+  (param size Dimensions)
+  (param orientation VideoOrientation)
+  (param fit VideoFit)
+  (call (. (call video-frame-placement size bounds fit) crop-to-view) (call video-buffer-to-display point orientation))
+)
+
+(fn-expr + camera-device-rect-to-view Rect
+  (param rect Rect)
+  (param bounds Rect)
+  (param size Dimensions)
+  (param orientation VideoOrientation)
+  (param fit VideoFit)
+  (call Rect left top (- (call max (. first x) (. last x)) left) (- (call max (. first y) (. last y)) top))
+  (where
+    (lazy placement (call video-frame-placement size bounds fit))
+    (lazy first (call (. placement crop-to-view) (call video-buffer-to-display (call Point (. rect x) (. rect y)) orientation)))
+    (lazy last (call (. placement crop-to-view) (call video-buffer-to-display (call Point (+ (. rect x) (. rect width)) (+ (. rect y) (. rect height))) orientation)))
+    (lazy left (call min (. first x) (. last x)))
+    (lazy top (call min (. first y) (. last y)))
+  )
+)

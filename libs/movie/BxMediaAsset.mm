@@ -450,7 +450,7 @@ struct BxGainTapContext {
 };
 
 static void
-bxGainTapInit(MTAudioProcessingTapRef tap, void* clientInfo, void** tapStorageOut) {
+bxGainTapInit(MTAudioProcessingTapRef, void* clientInfo, void** tapStorageOut) {
     *tapStorageOut = clientInfo;
 }
 
@@ -463,7 +463,7 @@ bxGainTapFinalize(MTAudioProcessingTapRef tap) {
 static void
 bxGainTapPrepare(
     MTAudioProcessingTapRef tap,
-    CMItemCount maxFrames,
+    CMItemCount,
     const AudioStreamBasicDescription* processingFormat
 ) {
     BxGainTapContext* ctx = static_cast<BxGainTapContext*>(MTAudioProcessingTapGetStorage(tap));
@@ -474,14 +474,14 @@ bxGainTapPrepare(
 }
 
 static void
-bxGainTapUnprepare(MTAudioProcessingTapRef tap) {
+bxGainTapUnprepare(MTAudioProcessingTapRef) {
 }
 
 static void
 bxGainTapProcess(
     MTAudioProcessingTapRef tap,
     CMItemCount numberFrames,
-    MTAudioProcessingTapFlags flags,
+    MTAudioProcessingTapFlags,
     AudioBufferList* bufferListInOut,
     CMItemCount* numberFramesOut,
     MTAudioProcessingTapFlags* flagsOut
@@ -1048,7 +1048,7 @@ brixMediaAssetCopyImage(void* ptr, int64_t time, int32_t maxPixelSize, bool exac
         __block CGImageRef found = nullptr;
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         [generator generateCGImageAsynchronouslyForTime:bxTimeFromFlicks(wanted)
-            completionHandler:^(CGImageRef image, CMTime actual, NSError* failure) {
+            completionHandler:^(CGImageRef image, CMTime, NSError*) {
                 if (image) {
                     found = CGImageRetain(image);
                 }

@@ -420,9 +420,13 @@ Drawing, text, shaders and vector geometry. There is no `/graphics` module; impo
   settings), `/graphics/point`, `/graphics/color` (`RGBA`, `HSVA` and named colors),
   `/graphics/matrix` and `/graphics/gradient`.
 - **Drawing:** `/graphics/canvas` (`Canvas`, drawing to images, SVG and PNG), `/graphics/image`,
-  `/graphics/text` (fonts and text layout), `/graphics/outline`, `/graphics/surface` and
-  `/graphics/movie`.
+  `/graphics/text` (fonts and text layout), `/graphics/outline`, `/graphics/surface`,
+  `/graphics/movie` and `/graphics/video-frame` (zero-copy BGRA and YCbCr frames with their color
+  description, drawn with `Canvas.draw-frame`).
 - **Shaders:** `/graphics/shader` and filters such as CRT, pixelate, wave, halftone and glitch.
+  `/graphics/frame-shaders` grades video frames: focus peaking, zebras, false color, `.cube` LUTs
+  and an Apple Log preview, set as a `FrameShader` on `Canvas.draw-frame` or `CameraView.look`.
+  `/graphics/luma-histogram` counts the luma of video frames off the main thread.
 - **Geometry:** `/graphics/path`, `/graphics/vector` (path commands and shapes), SVG paths, curves
   and curve fitting, intersections, polygons, offsets, strokes and boolean operations, and vector
   networks.
@@ -433,7 +437,37 @@ Drawing, text, shaders and vector geometry. There is no `/graphics` module; impo
 
 Sound. There is no `/media` module. `/media/synth` declares sound patches in `hz`,
 `/media/mixer` mixes voices, `/media/audio-output` plays them, `/media/spectrum` analyzes them,
-and `/media/wave-file` writes WAV files.
+and `/media/wave-file` writes WAV files. `/media/camera` captures live video: camera access,
+devices, their formats and a `CameraSession` that keeps its latest frame, takes zoom, focus,
+exposure, white balance and torch settings, and reports a `CameraMeter` read with each frame and
+the device's thermal `CameraPressure`. Its `start-recording` writes the session's video and
+microphone to an HEVC, H.264 or ProRes movie as `MovieSettings` ask, pauses and resumes, and reports
+the recording's duration, its dropped frames, the microphone's level in an `AudioMeter` and a failure
+as a `MovieRecordingError` in `recording-error`.
+`/gui/camera-view` shows the session and maps view points to device points for tap to focus.
+
+A `CameraSession` also takes still photos. Its `PhotoConfiguration` prepares RAW, Live Photos,
+depth, mattes and deferred delivery, and each `take-photo` with `PhotoSettings` ends in a
+`PhotoCapture` of temporary files with metadata, a thumbnail, a metric `PhotoDepth` map and the
+`CameraCalibration` that unprojects its pixels to meters. `hardware-shutter` turns the volume
+buttons and Camera Control into `shutter-event`s. `/media/photo-library` asks for photo library
+access and saves photos, RAW pairs, Live Photos and movies to the library.
+
+On iOS 18, a session's `controls` put `CameraControl`s on the Camera Control button: the system zoom
+and exposure bias sliders, and sliders and pickers of the app's own. Each control's `value` follows
+the button and the app alike, and `is-overlay-active` is true while the button's overlay fills the
+screen, for the app to hide its own. The session's `detects` asks for faces, bodies and codes, kept
+as `Detection`s in `detections` with bounds in the upright frame from 0 to 1, and each new code
+comes once as a `code-scanned` event; `camera-upright-rect-to-view` places a bound in a view.
+Synthetic sessions simulate controls and detections.
+
+Set a `CameraSession`'s `depth-stream` to a `DepthStreamConfiguration` to stream live depth,
+filtered or not and paired with video frames by serial. `take-depth` fills a `DepthMap` with the
+latest metric depth in meters, its confidence and the `CameraCalibration` that unprojects it.
+`/media/ar` tracks the device through the world: a `WorldTrackingSession` streams camera frames
+with a `CameraPose` per frame, tracking state, scene depth into a `DepthMap` and `SceneMeshAnchor`
+meshes with optional classification. `/gui/world-tracking-view` shows its frames and maps world
+points to view points. On macOS and the iOS Simulator both come from a synthetic scene.
 
 ## AI
 

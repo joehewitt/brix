@@ -1,0 +1,28 @@
+(import /BxEvents/BxEvents.h)
+(import /os/file)
+(import /unistd.h)
+(blank)
+
+(fn-do + listen-native-events _
+  (param fd I32)
+  (param drain (fn-type I32 (param descriptor I32)))
+  (param is-current (fn-type Bool))
+  (param receive (fn-type Void))
+  (return-if (if (< fd 0)))
+  (blank)
+  (do-new
+    (finally
+      (call C:brixReleaseEventDescriptor fd)
+      (call C:close fd)
+    )
+    (while true
+      (call wait-until-readable fd)
+      (if (< (call drain fd) 0)
+        (break)
+      )
+      (if (call is-current)
+        (call receive)
+      )
+    )
+  )
+)

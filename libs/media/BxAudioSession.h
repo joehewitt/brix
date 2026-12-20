@@ -4,6 +4,7 @@
 
 #include <string>
 
-bool bxAudioSessionActivate(std::string& error);
+bool bxAudioSessionAcquire(int32_t policy, std::string& error);
+void bxAudioSessionRelease(int32_t policy);
 void bxAudioSessionAttach(AudioComponentInstance unit);
 void bxAudioSessionDetach(AudioComponentInstance unit);

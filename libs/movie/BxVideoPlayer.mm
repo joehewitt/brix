@@ -380,7 +380,7 @@ issueSeek(BxVideoPlayer* player, int64_t repeat, CMTime offset, bool exact, bool
     engine.seekStarted = hostNanos();
     engine.lastQueued = kCMTimeNegativeInfinity;
     clearQueue(player, engine.wantsPlay ? 0 : 1);
-    [engine.player seekToTime:target toleranceBefore:tolerance toleranceAfter:tolerance completionHandler:^(BOOL finished) {
+    [engine.player seekToTime:target toleranceBefore:tolerance toleranceAfter:tolerance completionHandler:^(BOOL) {
         std::lock_guard<std::mutex> guard(signal->lock);
         signal->seekDone = std::max(signal->seekDone, generation);
         signal->wake.notify_one();
@@ -588,7 +588,7 @@ engineOpen(BxVideoPlayer* player) {
     engine.endObserver = [[center addObserverForName:AVPlayerItemDidPlayToEndTimeNotification
         object:engine.item
         queue:nil
-        usingBlock:^(NSNotification* note) {
+        usingBlock:^(NSNotification*) {
             std::lock_guard<std::mutex> guard(signal->lock);
             signal->endReached = true;
             signal->wake.notify_one();
@@ -596,7 +596,7 @@ engineOpen(BxVideoPlayer* player) {
     engine.failObserver = [[center addObserverForName:AVPlayerItemFailedToPlayToEndTimeNotification
         object:engine.item
         queue:nil
-        usingBlock:^(NSNotification* note) {
+        usingBlock:^(NSNotification*) {
             std::lock_guard<std::mutex> guard(signal->lock);
             signal->playFailed = true;
             signal->wake.notify_one();

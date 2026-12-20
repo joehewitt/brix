@@ -1,0 +1,46 @@
+(import /os/path)
+(import /time/datetime)
+(blank)
+
+(type + PhotoResourceKind (is I32)
+  (variant photo (= 1))
+  (variant video (= 2))
+  (variant alternate-photo (= 4))
+  (variant paired-video (= 9))
+  (variant photo-proxy (= 19))
+)
+
+(type + PhotoResource (is Tuple)
+  (prop + kind PhotoResourceKind)
+  (prop + path Path)
+)
+
+(type + PhotoLocation (is Tuple)
+  (prop + latitude Float)
+  (prop + longitude Float)
+  (prop + altitude (? Float) (= null))
+  (prop + heading (? Float) (= null))
+  (prop + timestamp (? DateTime) (= null))
+)
+
+(fn-do + photo-resources (list PhotoResource)
+  (param processed (? Path))
+  (param raw (? Path) (= null))
+  (param live-photo-video (? Path) (= null))
+  (param proxy (? Path) (= null))
+  (let resources (list PhotoResource))
+  (let primary (?? proxy processed))
+  (if proxy
+    (+= resources (call PhotoResource (. PhotoResourceKind photo-proxy) proxy))
+    (else-if processed
+      (+= resources (call PhotoResource (. PhotoResourceKind photo) processed))
+    )
+  )
+  (if raw
+    (+= resources (call PhotoResource (if-expr primary (. PhotoResourceKind alternate-photo) (. PhotoResourceKind photo)) raw))
+  )
+  (if live-photo-video
+    (+= resources (call PhotoResource (. PhotoResourceKind paired-video) live-photo-video))
+  )
+  (return resources)
+)

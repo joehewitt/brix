@@ -1,0 +1,182 @@
+(import /graphics/point)
+(import /graphics/primitives)
+(import /math)
+(import /media/camera/camera-calibration)
+(blank)
+
+(type + WorldTrackingStatus (is I32)
+  (variant idle (= 0))
+  (variant starting (= 1))
+  (variant running (= 2))
+  (variant interrupted (= 3))
+  (variant stopped (= 4))
+  (variant failed (= 5))
+)
+
+(type + TrackingState (is I32)
+  (variant not-available (= 0))
+  (variant limited (= 1))
+  (variant normal (= 2))
+)
+
+(type + TrackingReason (is I32)
+  (variant none (= 0))
+  (variant initializing (= 1))
+  (variant excessive-motion (= 2))
+  (variant insufficient-features (= 3))
+  (variant relocalizing (= 4))
+)
+
+(type + WorldDepthMode (is I32)
+  (variant none (= 0))
+  (variant scene (= 1))
+  (variant smoothed (= 2))
+)
+
+(type + WorldTrackingErrorKind (is I32)
+  (variant unsupported (= 1))
+  (variant access-denied (= 2))
+  (variant sensor (= 3))
+  (variant runtime (= 4))
+)
+
+(type + WorldTrackingError (is Error)
+  (prop + kind WorldTrackingErrorKind)
+  (fn-do + This _
+    (param kind _)
+    (param message String)
+    (call super message)
+  )
+)
+
+(type + WorldTrackingConfiguration (is Tuple)
+  (prop + depth WorldDepthMode (= (. WorldDepthMode none)))
+  (prop + scene-mesh Bool (= false))
+  (prop + mesh-classification Bool (= false))
+)
+
+(type + WorldTrackingSupport (is Tuple)
+  (prop + world-tracking Bool)
+  (prop + scene-depth Bool)
+  (prop + smoothed-depth Bool)
+  (prop + scene-mesh Bool)
+  (prop + mesh-classification Bool)
+)
+
+(type + WorldPoint (is Tuple)
+  (prop + x Float)
+  (prop + y Float)
+  (prop + z Float)
+  (fn-expr + length Float :get
+    (call sqrt (+ (* x x) (* y y) (* z z)))
+  )
+  (fn-expr + (infix this + (param other WorldPoint)) WorldPoint
+    (call WorldPoint (+ x (. other x)) (+ y (. other y)) (+ z (. other z)))
+  )
+  (fn-expr + (infix this - (param other WorldPoint)) WorldPoint
+    (call WorldPoint (- x (. other x)) (- y (. other y)) (- z (. other z)))
+  )
+  (fn-expr + distance-to Float
+    (param other WorldPoint)
+    (. (- this other) length)
+  )
+)
+
+(type + EulerAngles (is Tuple)
+  (prop + pitch Radians)
+  (prop + yaw Radians)
+  (prop + roll Radians)
+)
+
+(type + WorldTransform (is Tuple)
+  (prop + m0 Float (= 1))
+  (prop + m1 Float (= 0))
+  (prop + m2 Float (= 0))
+  (prop + m3 Float (= 0))
+  (prop + m4 Float (= 0))
+  (prop + m5 Float (= 1))
+  (prop + m6 Float (= 0))
+  (prop + m7 Float (= 0))
+  (prop + m8 Float (= 0))
+  (prop + m9 Float (= 0))
+  (prop + m10 Float (= 1))
+  (prop + m11 Float (= 0))
+  (prop + m12 Float (= 0))
+  (prop + m13 Float (= 0))
+  (prop + m14 Float (= 0))
+  (prop + m15 Float (= 1))
+  (fn-expr + values (list Float) :get
+    (list m0 m1 m2 m3 m4 m5 m6 m7 m8 m9 m10 m11 m12 m13 m14 m15)
+  )
+  (fn-expr + translation WorldPoint :get
+    (call WorldPoint m12 m13 m14)
+  )
+  (fn-expr + x-axis WorldPoint :get
+    (call WorldPoint m0 m1 m2)
+  )
+  (fn-expr + y-axis WorldPoint :get
+    (call WorldPoint m4 m5 m6)
+  )
+  (fn-expr + z-axis WorldPoint :get
+    (call WorldPoint m8 m9 m10)
+  )
+  (fn-expr + euler EulerAngles :get
+    (call EulerAngles (call asin (call clamp (- m9) -1 1)) (call atan2 m8 m10) (call atan2 m1 m5))
+  )
+  (fn-expr + apply WorldPoint
+    (param point WorldPoint)
+    (call WorldPoint
+      (+ (* m0 (. point x)) (* m4 (. point y)) (* m8 (. point z)) m12)
+      (+ (* m1 (. point x)) (* m5 (. point y)) (* m9 (. point z)) m13)
+      (+ (* m2 (. point x)) (* m6 (. point y)) (* m10 (. point z)) m14)
+    )
+  )
+  (fn-expr + unapply WorldPoint
+    (param point WorldPoint)
+    (call WorldPoint
+      (+ (* m0 dx) (* m1 dy) (* m2 dz))
+      (+ (* m4 dx) (* m5 dy) (* m6 dz))
+      (+ (* m8 dx) (* m9 dy) (* m10 dz))
+    )
+    (where
+      (lazy dx (- (. point x) m12))
+      (lazy dy (- (. point y) m13))
+      (lazy dz (- (. point z) m14))
+    )
+  )
+)
+
+(type + CameraPose (is WorldTransform)
+  (fn-expr + position WorldPoint :get
+    (call WorldPoint m12 m13 m14)
+  )
+  (fn-expr + right WorldPoint :get
+    (call WorldPoint m0 m1 m2)
+  )
+  (fn-expr + up WorldPoint :get
+    (call WorldPoint m4 m5 m6)
+  )
+  (fn-expr + forward WorldPoint :get
+    (call WorldPoint (- m8) (- m9) (- m10))
+  )
+  (fn-expr + to-world WorldPoint
+    (param point CameraSpacePoint)
+    (call (. this apply) (call WorldPoint (. point x) (- (. point y)) (- (. point z))))
+  )
+  (fn-expr + to-camera CameraSpacePoint
+    (param point WorldPoint)
+    (call CameraSpacePoint (. local x) (- (. local y)) (- (. local z)))
+    (where
+      (lazy local (call (. this unapply) point))
+    )
+  )
+  (fn-do + project (? Point)
+    (param point WorldPoint)
+    (param calibration CameraCalibration)
+    (param size Dimensions)
+    (let space (call to-camera point))
+    (return-if null (if (<= (. space z) 0)))
+    (blank)
+    (return (call (. calibration project) space size))
+  )
+)

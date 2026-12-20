@@ -1,0 +1,31 @@
+(import /BxCamera/BxCamera.h)
+(import /BxEvents/BxEvents.h)
+(import /os/file)
+(import /unistd.h)
+(blank)
+
+(type + CameraAccess (is I32)
+  (variant not-determined (= 0))
+  (variant authorized (= 1))
+  (variant denied (= 2))
+  (variant restricted (= 3))
+)
+
+(fn-expr + camera-access CameraAccess
+  (as (call C:brixCameraGetAccess) CameraAccess)
+)
+
+(fn-do + request-camera-access CameraAccess
+  (let current (call camera-access))
+  (return-if current (if (!= current (. CameraAccess not-determined))))
+  (blank)
+  (let fd (call C:brixCameraRequestAccess))
+  (return-if current (if (< fd 0)))
+  (blank)
+  (finally
+    (call C:brixReleaseEventDescriptor fd)
+    (call C:close fd)
+  )
+  (catch (call wait-until-readable fd))
+  (return (as (call C:brixCameraFinishAccessRequest fd) CameraAccess))
+)
