@@ -238,7 +238,7 @@
   (prop _ retained-move-only-invalidation _ (= false))
   (prop _ retained-transform-only-invalidation _ (= false))
   (prop _ retained-presentation-invalid _ (= false))
-  (prop _ retained-scene-node Pointer)
+  (prop _ retained-scene-node (? RetainedSceneNode))
   (prop _ retained-scene-generation U32)
   (prop _ native-artifact-kinds U8)
   (prop _ native-artifact-window (? Pointer))
@@ -279,6 +279,8 @@
   )
   (fn-do + close _ (?! Error)
     (call hold-background-image null)
+    (= retained-scene-node null)
+    (= retained-scene-generation 0)
     (call (. super close))
   )
   (fn-expr + key-scope-parent (? KeyScopeNode) :get
@@ -1287,14 +1289,22 @@
     )
   )
   (fn-do + set-retained-scene-node _
-    (param node Pointer)
+    (param node (? RetainedSceneNode))
     (param generation U32)
     (= retained-scene-node node)
     (= retained-scene-generation generation)
   )
-  (fn-expr + retained-scene-node-for _
+  (fn-do + clear-retained-scene-node _
+    (param node RetainedSceneNode)
+    (let current retained-scene-node)
+    (if (and current (== (as current Pointer) (as node Pointer)))
+      (= retained-scene-node null)
+      (= retained-scene-generation 0)
+    )
+  )
+  (fn-expr + retained-scene-node-for (? RetainedSceneNode)
     (param generation U32)
-    (case? (or (!= retained-scene-generation generation) (== retained-scene-node (call Pointer)))
+    (case? (or (== generation 0) (!= retained-scene-generation generation))
       null
     )
     (default
@@ -5675,6 +5685,8 @@
     (param scrolled (? Box))
   )
 )
+
+(type + RetainedSceneNode)
 
 (type + ScrollGoal (is (fn-type (? Point))))
 
