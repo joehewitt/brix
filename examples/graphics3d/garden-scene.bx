@@ -4,6 +4,7 @@
 (import /graphics3d)
 (import /math)
 (import /units)
+(import /units/temperature)
 
 (prop _ lawn-half-width F32 (= 19.0f32))
 (prop _ lawn-half-depth F32 (= 12.5f32))
@@ -986,7 +987,15 @@
 (fn-expr + garden-exposure Exposure
   (param hour F64)
   (param compensation F64 (= 0.0))
-  (call Exposure (:metering (call garden-exposure-ev hour)) (:compensation compensation))
+  (param auto-meter Bool (= false))
+  (param white-balance Kelvin (= 6500kelvin))
+  (call Exposure
+    (block
+      (:metering (if-expr auto-meter (. Metering automatic) (call garden-exposure-ev hour)))
+      (:compensation compensation)
+      (:white-balance white-balance)
+    )
+  )
 )
 
 (fn-expr + species-leaf-traits LeafTraits
