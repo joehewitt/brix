@@ -839,3 +839,206 @@ none
 true
 node TextStyle seg=parent gen=1 mask=1 ink=9
 ```
+
+### A parentless cleanup leaf reclaims safely when its root dies before it or in the same GC cycle.
+
+```brix
+(import /core/gc)
+(import /core/markup)
+(import /core/style)
+(import /core/task)
+(import /core/tests/support/markup-fixtures)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let first (call mount-leaf-and-drop-root))
+  (let panel (? Panel) (. first 2))
+  (call drain-scheduled)
+  (call C:brixCollect)
+  (call churn-stores)
+  (call C:brixCollect)
+  (print (str "before-dead=" (and (== (. (. first 0) get) null) (== (. (. first 1) get) null))))
+  (= panel null)
+  (call C:brixCollect)
+  (do
+    (inline (call C:brixGCDrainCleanups))
+  )
+  (blank)
+  (let same (call mount-same-cycle))
+  (call drain-scheduled)
+  (call C:brixCollect)
+  (do
+    (inline (call C:brixGCDrainCleanups))
+  )
+  (print (str "same-dead=" (and (== (. (. same 0) get) null) (== (. (. same 1) get) null) (== (. (. same 2) get) null)) " exceptions=" (call C:brixGCCleanupExceptionCount)))
+)
+
+(fn-do + drain-scheduled _
+  (let done (call Semaphore))
+  (do-new
+    (call (. done post))
+  )
+  (call (. done wait))
+)
+
+(fn-do + mount-leaf-and-drop-root (tuple (of Weak BatchDemo) (of Weak RootStyleStore) Panel)
+  (<> BatchDemo (id: demo))
+  (<> Panel (id: panel)
+    (= ink 42)
+  )
+  (call markup-adopt panel null demo)
+  (call (. demo markup-batch-queue checkpoint))
+  (let store (!! (call style-store-for demo)))
+  (let attachment (!! (call markup-attachment (as panel Pointer))))
+  (throw (call Panic "cleanup attachment retained style store") (if (. attachment retained-style-store)))
+  (return (tuple (call Weak demo) (call Weak store) panel))
+)
+
+(fn-do + mount-same-cycle (tuple (of Weak BatchDemo) (of Weak RootStyleStore) (of Weak Panel))
+  (<> BatchDemo (id: demo))
+  (<> Panel (id: panel)
+    (= ink 99)
+  )
+  (call markup-adopt panel null demo)
+  (call (. demo markup-batch-queue checkpoint))
+  (let store (!! (call style-store-for demo)))
+  (return (tuple (call Weak demo) (call Weak store) (call Weak panel)))
+)
+
+(fn-do + churn-stores _
+  (let keep (call (of List RootStyleStore)))
+  (for (in i (..< 0 64))
+    (+= keep (call RootStyleStore (call BatchDemo)))
+  )
+  (do
+    (inline (. keep length))
+  )
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TextStyle (is Style)
+  (prop + ink I64 (= 7))
+)
+
+(type + Panel (is Box)
+  (using TextStyle)
+)
+```
+
+```output
+before-dead=true
+same-dead=true exceptions=0
+```
+
+### A live parentless cleanup leaf retires cleanly after its root dies, allowing reads, release, remount, and child adoption.
+
+```brix
+(import /core/gc)
+(import /core/markup)
+(import /core/style)
+(import /core/style-debug)
+(import /core/task)
+(import /core/tests/support/markup-fixtures)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let r1 (call mount-leaf))
+  (let panel-read (. r1 1))
+  (let r2 (call mount-leaf))
+  (let panel-release (. r2 1))
+  (let r3 (call mount-leaf))
+  (let panel-remount (. r3 1))
+  (let r4 (call mount-leaf))
+  (let panel-child (. r4 1))
+  (call drain-scheduled)
+  (call C:brixCollect)
+  (call churn-stores)
+  (call C:brixCollect)
+  (print (str "roots-dead=" (and (== (. (. r1 0) get) null) (== (. (. r2 0) get) null) (== (. (. r3 0) get) null) (== (. (. r4 0) get) null))))
+  (blank)
+  (let read-attachment (!! (call markup-attachment (as panel-read Pointer))))
+  (print (str "store-null=" (== (. read-attachment store) null) " ink=" (. panel-read $ink) " snap=" (call style-attachment-snapshot (as panel-read Pointer))))
+  (blank)
+  (call markup-release panel-release)
+  (let rel-attachment (!! (call markup-attachment (as panel-release Pointer))))
+  (print (str "released-cleanup=" (. rel-attachment is-cleanup-payload) " unmounts=" (. panel-release unmount-count)))
+  (blank)
+  (<> BatchDemo (id: root2))
+  (call markup-adopt panel-remount null root2)
+  (call (. root2 markup-batch-queue checkpoint))
+  (print (str "remounted-ink=" (. panel-remount $ink) " mounts=" (. panel-remount mount-count) " unmounts=" (. panel-remount unmount-count)))
+  (blank)
+  (call markup-append panel-child (call Panel))
+  (let parent-attachment (!! (call markup-attachment (as panel-child Pointer))))
+  (print (str "child-ordinary=" (not (. parent-attachment is-cleanup-payload)) " child-store-null=" (== (. parent-attachment store) null)))
+)
+
+(fn-do + drain-scheduled _
+  (let done (call Semaphore))
+  (do-new
+    (call (. done post))
+  )
+  (call (. done wait))
+)
+
+(fn-do + mount-leaf (tuple (of Weak BatchDemo) Panel)
+  (<> BatchDemo (id: demo))
+  (<> Panel (id: panel)
+    (= ink 55)
+  )
+  (call markup-adopt panel null demo)
+  (call (. demo markup-batch-queue checkpoint))
+  (return (tuple (call Weak demo) panel))
+)
+
+(fn-do + churn-stores _
+  (let keep (call (of List RootStyleStore)))
+  (for (in i (..< 0 64))
+    (+= keep (call RootStyleStore (call BatchDemo)))
+  )
+  (do
+    (inline (. keep length))
+  )
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TextStyle (is Style)
+  (prop + ink I64 (= 7))
+)
+
+(type + Panel (is Box)
+  (using TextStyle)
+  (prop + mount-count Size (= 0))
+  (prop + unmount-count Size (= 0))
+  (fn-do + mounted _
+    (+= mount-count 1)
+  )
+  (fn-do + unmounted _
+    (+= unmount-count 1)
+  )
+)
+```
+
+```output
+roots-dead=true
+store-null=true ink=7 snap=none
+released-cleanup=false unmounts=1
+remounted-ink=55 mounts=2 unmounts=1
+child-ordinary=true child-store-null=true
+```

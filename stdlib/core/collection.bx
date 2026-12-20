@@ -81,19 +81,24 @@
   (call (of gc-object-from-pointer ObservedCollection) collection-pointer)
 )
 
-(fn-do + collection-observer-bucket-for-pointer _
-  (param collection-pointer Pointer)
+(fn-do _ collection-observer-bucket-for-owner CollectionObserverBucket
+  (param owner ObservedCollection)
   (let lane (call collection-observers-lane))
-  (let bucket (call (of gc-object-side-payload CollectionObserverBucket) collection-pointer lane))
+  (let bucket (call (of gc-object-side-payload CollectionObserverBucket) (as owner Pointer) lane))
   (if bucket
     (return bucket)
   )
   (let created (call CollectionObserverBucket))
-  (let published (call gc-publish-object-side-payload collection-pointer lane created))
+  (let published (call gc-publish-object-side-payload (as owner Pointer) lane created))
   (if (== published created)
-    (call (. published register-cleanup) collection-pointer)
+    (call (. published register-cleanup) owner)
   )
   (return published)
+)
+
+(fn-do + collection-observer-bucket-for-pointer _
+  (param collection-pointer Pointer)
+  (return (call collection-observer-bucket-for-owner (call observed-collection collection-pointer)))
 )
 
 (fn-expr + collection-observer-bucket _
@@ -104,14 +109,15 @@
 (fn-do + observe-collection _
   (param collection _)
   (param observer CollectionObserver)
-  (let owner (as collection Pointer))
-  (call (. (call collection-observer-bucket-for-pointer owner) attach) observer owner)
+  (let observed (call observed-collection (as collection Pointer)))
+  (call (. (call collection-observer-bucket-for-owner observed) attach) observer observed)
 )
 
 (fn-do + observe-collection-pointer _
   (param collection-pointer Pointer)
   (param observer CollectionObserver)
-  (call (. (call collection-observer-bucket-for-pointer collection-pointer) attach) observer collection-pointer)
+  (let observed (call observed-collection collection-pointer))
+  (call (. (call collection-observer-bucket-for-owner observed) attach) observer observed)
 )
 
 (fn-do + unobserve-collection _
@@ -123,10 +129,11 @@
 (fn-do + unobserve-collection-pointer _
   (param collection-pointer Pointer)
   (param observer CollectionObserver)
+  (let observed (call observed-collection collection-pointer))
   (let bucket
     (call (of gc-object-side-payload CollectionObserverBucket)
       (block
-        (arg collection-pointer)
+        (arg (as observed Pointer))
         (arg (call collection-observers-lane))
       )
     )
@@ -134,7 +141,7 @@
   (if bucket
     (call (. bucket detach) observer)
     (if (not (. bucket has-observers))
-      (call C:brixGCClearObjectSidePayload collection-pointer (call collection-observers-lane))
+      (call C:brixGCClearObjectSidePayload (as observed Pointer) (call collection-observers-lane))
     )
   )
 )
@@ -236,7 +243,7 @@
   )
   (fn-do + attach _
     (param observer CollectionObserver)
-    (param owner Pointer)
+    (param owner ObservedCollection)
     (let node (call CollectionObserverNode observer))
     (blank)
     (if (and (not observer-count) (not cleanup))
@@ -323,8 +330,8 @@
     (= has-inactive-nodes false)
   )
   (fn-do + register-cleanup _
-    (param owner Pointer)
-    (= cleanup (as (call C:brixCollectionObserverActivate owner) Size))
+    (param owner ObservedCollection)
+    (= cleanup (as (call C:brixCollectionObserverActivate (as owner Pointer)) Size))
     (throw (call Panic "Unable to register collection observer cleanup") (if (not cleanup)))
   )
   (fn-do + notify _

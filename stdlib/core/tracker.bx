@@ -65,7 +65,12 @@
 
 (type + SubscriberCallback (is (fn-type Void (?! Error))))
 
-(type _ PropertyOwner)
+(type + PropertyOwner)
+
+(fn-expr _ property-owner PropertyOwner
+  (param owner Pointer)
+  (call (of gc-object-from-pointer PropertyOwner) owner)
+)
 
 (type + PropertyTracker
   (implements Tracker)
@@ -83,14 +88,13 @@
     (param name _)
     (param property-id _)
     (param subscribers _)
-    (param owner Pointer)
-    (= source (call (of gc-object-from-pointer PropertyOwner) owner))
+    (param source PropertyOwner)
   )
   (fn-do + This _
     (param name _)
     (param subscribers _)
     (param owner Pointer)
-    (= source (call (of gc-object-from-pointer PropertyOwner) owner))
+    (= source (call property-owner owner))
     (= is-dynamic-name true)
   )
   (fn-expr + owner Pointer :get @inline
@@ -197,8 +201,7 @@
   (blank)
   (prop _ subscriptions (list CollectionSubscription))
   (fn-do + This _
-    (param collection Pointer)
-    (= source (call observed-collection collection))
+    (param source ObservedCollection)
   )
   (fn-expr + collection Pointer :get @inline
     (as source Pointer)
@@ -557,15 +560,15 @@
 )
 
 (type + MemoAction (is LiveAction)
-  (prop + owner Pointer)
   (prop + flag-offset Size)
   (prop + name String)
   (blank)
+  (prop _ source PropertyOwner)
   (prop _ linked-at U64)
   (fn-do + This _
     (param initial-trackers (list Tracker))
     (param action-callback SubscriberCallback)
-    (param owner _)
+    (param source PropertyOwner)
     (param flag-offset _)
     (param name _)
     (lazy trackers initial-trackers)
@@ -574,6 +577,9 @@
     (for (in tracker trackers)
       (call (. tracker attach) this)
     )
+  )
+  (fn-expr + owner Pointer :get @inline
+    (as source Pointer)
   )
   (fn-expr + is-dirty Bool :get
     (!= ([] owner flag-offset) 0)
@@ -685,12 +691,23 @@
   (return false)
 )
 
+(fn-do _ attach-owner-action-managed _
+  (param owner PropertyOwner)
+  (param action LiveAction)
+  (let found (call (of gc-object-side-payload (of List LiveAction)) (as owner Pointer) live-actions-lane))
+  (if found
+    (+= found action)
+    (return)
+  )
+  (let created (call (of List LiveAction)))
+  (let actions (call gc-publish-object-side-payload (as owner Pointer) live-actions-lane created))
+  (+= actions action)
+)
+
 (fn-do + attach-owner-action _
   (param owner Pointer)
   (param action LiveAction)
-  (let found (call (of gc-object-side-payload (of List LiveAction)) owner live-actions-lane))
-  (let actions (?? found (call gc-publish-object-side-payload owner live-actions-lane (call (of List LiveAction)))))
-  (+= actions action)
+  (call attach-owner-action-managed (call property-owner owner) action)
 )
 
 (fn-do + register-memo-action _
@@ -699,8 +716,19 @@
   (param owner Pointer)
   (param flag-offset Size)
   (param name String)
-  (let action (call MemoAction initial-trackers action-callback owner flag-offset name))
-  (call attach-owner-action owner action)
+  (let live-owner (call property-owner owner))
+  (let action (call MemoAction initial-trackers action-callback live-owner flag-offset name))
+  (call attach-owner-action-managed live-owner action)
+)
+
+(fn-do _ ensure-property-subscribers (list PropertySubscriber)
+  (param owner PropertyOwner)
+  (let found (call (of gc-object-side-payload (of List PropertySubscriber)) (as owner Pointer) property-subscribers-lane))
+  (if found
+    (return found)
+  )
+  (let created (call (of List PropertySubscriber)))
+  (return (call gc-publish-object-side-payload (as owner Pointer) property-subscribers-lane created))
 )
 
 (fn-do + track-object-property Tracker
@@ -709,9 +737,9 @@
   (param name String)
   (param property-id Size)
   (param owner Pointer)
-  (let found (call (of gc-object-side-payload (of List PropertySubscriber)) owner property-subscribers-lane))
-  (let subscribers (?? found (call gc-publish-object-side-payload owner property-subscribers-lane (call (of List PropertySubscriber)))))
-  (return (call track-property-key previous next name property-id subscribers owner false))
+  (let live-owner (call property-owner owner))
+  (let subscribers (call ensure-property-subscribers live-owner))
+  (return (call track-property-key previous next name property-id subscribers live-owner false))
 )
 
 (fn-do + track-active-object-property _
@@ -720,12 +748,12 @@
   (param owner Pointer)
   (return-if (if (not tracker-action-next)))
   (blank)
-  (let found (call (of gc-object-side-payload (of List PropertySubscriber)) owner property-subscribers-lane))
-  (let subscribers (?? found (call gc-publish-object-side-payload owner property-subscribers-lane (call (of List PropertySubscriber)))))
+  (let live-owner (call property-owner owner))
+  (let subscribers (call ensure-property-subscribers live-owner))
   (let previous (!! tracker-action-previous))
   (let next (!! tracker-action-next))
   (do
-    (inline (call track-property-key previous next name property-id subscribers owner false))
+    (inline (call track-property-key previous next name property-id subscribers live-owner false))
   )
 )
 
@@ -736,7 +764,7 @@
   (param property-id Size)
   (param subscribers (list PropertySubscriber))
   (param owner Pointer)
-  (let tracker (call track-property-key previous next name property-id subscribers owner false))
+  (let tracker (call track-property-key previous next name property-id subscribers (call property-owner owner) false))
   (return tracker)
 )
 
@@ -746,7 +774,7 @@
   (param name String)
   (param subscribers (list PropertySubscriber))
   (param owner Pointer)
-  (let tracker (call track-property-key previous next name 0 subscribers owner true))
+  (let tracker (call track-property-key previous next name 0 subscribers (call property-owner owner) true))
   (return tracker)
 )
 
@@ -754,27 +782,29 @@
   (param previous (list Tracker))
   (param next (list Tracker))
   (param collection Pointer)
+  (let observed (call observed-collection collection))
+  (let collection-pointer (as observed Pointer))
   (for (in tracker next)
-    (return-if (if (call (. tracker matches-collection-dependency) collection)))
+    (return-if (if (call (. tracker matches-collection-dependency) collection-pointer)))
   )
   (blank)
   (let expected (. next length))
   (if (< expected (. previous length))
     (let tracker ([] previous expected))
-    (if (call (. tracker matches-collection-dependency) collection)
+    (if (call (. tracker matches-collection-dependency) collection-pointer)
       (+= next tracker)
       (return)
     )
   )
   (blank)
   (for (in tracker previous)
-    (if (call (. tracker matches-collection-dependency) collection)
+    (if (call (. tracker matches-collection-dependency) collection-pointer)
       (+= next tracker)
       (return)
     )
   )
   (blank)
-  (+= next (call CollectionTracker collection))
+  (+= next (call CollectionTracker observed))
 )
 
 (fn-do + track-active-dependency _
@@ -794,7 +824,7 @@
   (let previous (!! tracker-action-previous))
   (let next (!! tracker-action-next))
   (do
-    (inline (call track-property-key previous next name property-id subscribers owner false))
+    (inline (call track-property-key previous next name property-id subscribers (call property-owner owner) false))
   )
 )
 
@@ -924,7 +954,8 @@
 (fn-do + memo-settle-at _
   (param owner Pointer)
   (param flag-offset Size)
-  (let found (call (of gc-object-side-payload (of List LiveAction)) owner live-actions-lane))
+  (let live-owner (call property-owner owner))
+  (let found (call (of gc-object-side-payload (of List LiveAction)) (as live-owner Pointer) live-actions-lane))
   (if found
     (let actions found)
     (for (in action actions)
@@ -937,7 +968,7 @@
       )
     )
   )
-  (= ([] owner flag-offset) 0)
+  (= ([] (as live-owner Pointer) flag-offset) 0)
 )
 
 (fn-do + live-batch-enter LiveBatch @inline
@@ -1163,25 +1194,22 @@
   (param name String)
   (param property-id Size)
   (param subscribers (list PropertySubscriber))
-  (param owner Pointer)
+  (param owner PropertyOwner)
   (param is-dynamic-name Bool)
-  ; Repeated reads in one evaluation are one dependency membership. This also avoids attaching the
-  ; same retained tracker twice when an authored expression reads one property more than once.
+  (let owner-pointer (as owner Pointer))
   (for (in tracker next)
     (probe-count markup.action.tracker-scans)
-    (if (call property-dependency-matches tracker owner property-id name is-dynamic-name)
+    (if (call property-dependency-matches tracker owner-pointer property-id name is-dynamic-name)
       (probe-count markup.action.tracker-reused)
       (return tracker)
     )
   )
   (blank)
-  ; Stable dependency order is the common path, so try the corresponding old slot before the
-  ; fallback scan. The fallback preserves reuse for reordered and conditionally inserted reads.
   (let expected (. next length))
   (if (< expected (. previous length))
     (probe-count markup.action.tracker-scans)
     (let tracker ([] previous expected))
-    (if (call property-dependency-matches tracker owner property-id name is-dynamic-name)
+    (if (call property-dependency-matches tracker owner-pointer property-id name is-dynamic-name)
       (+= next tracker)
       (probe-count markup.action.tracker-reused)
       (return tracker)
@@ -1190,7 +1218,7 @@
   (blank)
   (for (in tracker previous)
     (probe-count markup.action.tracker-scans)
-    (if (call property-dependency-matches tracker owner property-id name is-dynamic-name)
+    (if (call property-dependency-matches tracker owner-pointer property-id name is-dynamic-name)
       (+= next tracker)
       (probe-count markup.action.tracker-reused)
       (return tracker)

@@ -745,20 +745,15 @@
   )
 )
 
+(type + MarkupStyleStore)
+
 (type + MarkupAttachment
-  ; Linked nodes retain their owner through retained-host so the attachment tree is the structural
-  ; ownership tree. A publicly adopted parentless non-root leaf instead uses the same attachment as
-  ; a cleanup payload: retained-host is cleared, and the scalar object/witness pair reconstructs the
-  ; interface only while client code still holds the owner. Adding its first structural child moves
-  ; it back to ordinary ownership. Generated regions mount parentless only transiently and remain
-  ; ordinary payloads until their builder links them.
-  (blank)
   (prop + object-address Size (= 0))
   (prop + host-witness-address Size (= 0))
   (prop + retained-host (? MarkupElement))
   (prop + is-cleanup-payload _ (= false))
-  (prop + store-address Size (= 0))
   (prop + store-witness-address Size (= 0))
+  (prop + store-weak-handle U64 (= 0))
   (prop + retained-store (? MarkupRootElement))
   (prop + mounted-parent (? MarkupAttachment))
   (prop + mounted-callback-fired _ (= false))
@@ -772,6 +767,8 @@
   (prop + is-style-shadow _ (= false))
   (prop + attachment-id Index (= 0))
   (prop + style-store-address Size (= 0))
+  (prop + retained-style-store (? MarkupStyleStore))
+  (prop + style-store-weak-handle U64 (= 0))
   (prop + style-node-record-address Size (= 0))
   (prop + dirty-bits U32)
   (prop + pending-domains U32)
@@ -797,11 +794,21 @@
     (if retained-store
       (return retained-store)
     )
-    (return-if (if (== store-address 0)))
+    (return-if (if (== store-weak-handle 0)))
+    (let pointer (call C:brixGCOwnerWeakLoad store-weak-handle))
+    (if (not pointer)
+      (let old-handle store-weak-handle)
+      (= store-weak-handle 0)
+      (= store-witness-address 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-handle))
+      )
+      (return)
+    )
     (return
       (call (of gc-interface-from-pointer MarkupRootElement)
         (block
-          (arg (as store-address Pointer))
+          (arg pointer)
           (arg (as store-witness-address Pointer))
         )
       )
@@ -838,19 +845,91 @@
   )
   (fn-do _ set-store _
     (param store MarkupRootElement)
+    (if (!= store-weak-handle 0)
+      (let old-handle store-weak-handle)
+      (= store-weak-handle 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-handle))
+      )
+    )
+    (= store-witness-address (as (. (call interface-witness-pointer store) address) Size))
     (if is-cleanup-payload
       (= retained-store null)
+      (let handle (call C:brixGCRegisterOwnerWeak (as this Pointer) (as store Pointer)))
+      (throw (call Panic "Unable to register markup store weak handle") (if (not handle)))
+      (= store-weak-handle handle)
       (else
         (= retained-store store)
       )
     )
-    (= store-address (as (. (as store Pointer) address) Size))
-    (= store-witness-address (as (. (call interface-witness-pointer store) address) Size))
   )
   (fn-do _ clear-store _
     (= retained-store null)
-    (= store-address 0)
     (= store-witness-address 0)
+    (if (!= store-weak-handle 0)
+      (let old-handle store-weak-handle)
+      (= store-weak-handle 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-handle))
+      )
+    )
+  )
+  (fn-do + set-style-store _
+    (param store MarkupStyleStore)
+    (if (!= style-store-weak-handle 0)
+      (let old-handle style-store-weak-handle)
+      (= style-store-weak-handle 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-handle))
+      )
+    )
+    (= style-store-address (as (. (as store Pointer) address) Size))
+    (if is-cleanup-payload
+      (= retained-style-store null)
+      (let handle (call C:brixGCRegisterOwnerWeak (as this Pointer) (as store Pointer)))
+      (throw (call Panic "Unable to register style store weak handle") (if (not handle)))
+      (= style-store-weak-handle handle)
+      (else
+        (= retained-style-store store)
+      )
+    )
+  )
+  (fn-do + clear-style-store _
+    (= retained-style-store null)
+    (= style-store-address 0)
+    (if (!= style-store-weak-handle 0)
+      (let old-handle style-store-weak-handle)
+      (= style-store-weak-handle 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-handle))
+      )
+    )
+  )
+  (fn-do + load-style-store (? MarkupStyleStore)
+    (if retained-style-store
+      (return retained-style-store)
+    )
+    (return-if (if (== style-store-weak-handle 0)))
+    (let pointer (call C:brixGCOwnerWeakLoad style-store-weak-handle))
+    (if (not pointer)
+      (let old-handle style-store-weak-handle)
+      (= style-store-weak-handle 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-handle))
+      )
+      (return)
+    )
+    (return (call (of gc-object-from-pointer MarkupStyleStore) pointer))
+  )
+  (fn-do + retire-dead-style-store _
+    (call clear-style-store)
+    (= style-node-record-address 0)
+    (= attachment-id 0)
+    (= dirty-bits 0)
+    (= pending-domains 0)
+    (= descendant-domains 0)
+    (= style-settled false)
+    (+= generation 1)
   )
   (fn-do _ overflow-for-write _
     (if (not overflow)
@@ -1352,10 +1431,11 @@
   )
   (fn-do + observe-source _
     (param source-pointer Pointer)
-    (= source (call observed-collection source-pointer))
+    (let observed (call observed-collection source-pointer))
+    (= source observed)
     (let new-observer (as (. this notify) CollectionObserver))
     (= observer new-observer)
-    (call observe-collection-pointer source-pointer new-observer)
+    (call observe-collection-pointer (as observed Pointer) new-observer)
     (call rebuild)
   )
   (fn-do + replace-source _
@@ -3479,21 +3559,19 @@
 
 (fn-do _ markup-ensure-attachment _
   (param object MarkupElement)
-  (let object-pointer (as object Pointer))
-  (blank)
-  (let existing (call markup-attachment object-pointer))
+  (let existing (call markup-attachment (as object Pointer)))
   (if existing
     (return existing)
   )
   (blank)
   (let attachment (call MarkupAttachment))
-  (= (. attachment object-address) (as (. object-pointer address) Size))
+  (= (. attachment object-address) (as (. (as object Pointer) address) Size))
   (= (. attachment host-witness-address) (as (. (call interface-witness-pointer object) address) Size))
   (= (. attachment retained-host) object)
   (let published
     (call gc-publish-object-side-payload
       (block
-        (arg object-pointer)
+        (arg (as object Pointer))
         (arg (as (call markup-attachment-lane) Size))
         (arg attachment)
       )
@@ -3507,16 +3585,16 @@
 
 (fn-do _ markup-use-cleanup-payload _
   (param attachment MarkupAttachment)
+  (param owner MarkupElement)
   (return-if (if (. attachment is-cleanup-payload)))
   (blank)
-  (let object-pointer (. attachment object-pointer))
   (let overflow (. attachment overflow))
   (if overflow
     (= (. attachment overflow) null)
     (let published-overflow
       (call gc-publish-object-side-payload
         (block
-          (arg object-pointer)
+          (arg (as owner Pointer))
           (arg (as (call markup-detached-overflow-lane) Size))
           (arg overflow)
         )
@@ -3524,15 +3602,30 @@
     )
     (throw (call Panic "Unable to detach markup attachment overflow") (if (!= published-overflow overflow)))
   )
-  (call C:brixGCClearObjectSidePayload object-pointer (call markup-attachment-lane))
+  (let live-store (. attachment retained-store))
+  (let live-style-store (. attachment retained-style-store))
+  (let store-handle U64 0)
+  (if live-store
+    (= store-handle (call C:brixGCRegisterOwnerWeak (as attachment Pointer) (as live-store Pointer)))
+    (throw (call Panic "Unable to register markup store weak handle") (if (not store-handle)))
+  )
+  (let style-store-handle U64 0)
+  (if live-style-store
+    (= style-store-handle (call C:brixGCRegisterOwnerWeak (as attachment Pointer) (as live-style-store Pointer)))
+    (throw (call Panic "Unable to register style store weak handle") (if (not style-store-handle)))
+  )
+  (call C:brixGCClearObjectSidePayload (as owner Pointer) (call markup-attachment-lane))
   (= (. attachment retained-host) null)
   (= (. attachment retained-store) null)
+  (= (. attachment store-weak-handle) store-handle)
+  (= (. attachment retained-style-store) null)
+  (= (. attachment style-store-weak-handle) style-store-handle)
   (let callback (as markup-reclaim-attachment GCManagedCleanupCallback))
   (let payload (as attachment Pointer))
   (let published
     (call C:brixGCPublishCleanupObjectSidePayload
       (block
-        (arg object-pointer)
+        (arg (as owner Pointer))
         (arg (call markup-attachment-lane))
         (arg payload)
         (arg callback)
@@ -3551,7 +3644,7 @@
     (let cleanup-cleared
       (call C:brixGCClearCleanupObjectSidePayload
         (block
-          (arg (. attachment object-pointer))
+          (arg (as owner Pointer))
           (arg (call markup-attachment-lane))
         )
       )
@@ -3562,30 +3655,51 @@
     (let overflow
       (call (of gc-object-side-payload MarkupAttachmentOverflow)
         (block
-          (arg (. attachment object-pointer))
+          (arg (as owner Pointer))
           (arg (as (call markup-detached-overflow-lane) Size))
         )
       )
     )
     (if overflow
-      (call C:brixGCClearObjectSidePayload (. attachment object-pointer) (call markup-detached-overflow-lane))
+      (call C:brixGCClearObjectSidePayload (as owner Pointer) (call markup-detached-overflow-lane))
       (= (. attachment overflow) overflow)
     )
-    (if (!= (. attachment store-address) 0)
-      (= (. attachment retained-store)
-        (call (of gc-interface-from-pointer MarkupRootElement)
-          (block
-            (arg (as (. attachment store-address) Pointer))
-            (arg (as (. attachment store-witness-address) Pointer))
-          )
-        )
+    (let live-store (. attachment store))
+    (if (!= (. attachment store-weak-handle) 0)
+      (let old-store-handle (. attachment store-weak-handle))
+      (= (. attachment store-weak-handle) 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-store-handle))
+      )
+    )
+    (if live-store
+      (= (. attachment retained-store) live-store)
+      (else
+        (= (. attachment retained-store) null)
+        (= (. attachment store-witness-address) 0)
+        (= (. attachment mounted-parent) null)
+        (= (. attachment mounted-callback-fired) false)
+      )
+    )
+    (let live-style-store (call (. attachment load-style-store)))
+    (if (!= (. attachment style-store-weak-handle) 0)
+      (let old-style-handle (. attachment style-store-weak-handle))
+      (= (. attachment style-store-weak-handle) 0)
+      (do
+        (inline (call C:brixGCReleaseOwnerWeak old-style-handle))
+      )
+    )
+    (if live-style-store
+      (= (. attachment retained-style-store) live-style-store)
+      (else-if (!= (. attachment style-store-address) 0)
+        (call (. attachment retire-dead-style-store))
       )
     )
     (= (. attachment retained-host) owner)
     (let published
       (call gc-publish-object-side-payload
         (block
-          (arg (. attachment object-pointer))
+          (arg (as owner Pointer))
           (arg (as (call markup-attachment-lane) Size))
           (arg attachment)
         )
@@ -3604,6 +3718,8 @@
   (for (in hook markup-attachment-reclaim-hooks)
     (call hook attachment)
   )
+  (call (. attachment clear-store))
+  (call (. attachment clear-style-store))
   (return 1)
 )
 
@@ -3734,10 +3850,11 @@
   (call markup-shift-departing parent-attachment (call markup-departure-weight child) false)
   (blank)
   (if (and (not (. parent-attachment first-child)) (not (. parent-attachment mounted-parent)))
-    (if (and (. parent-attachment mounted-callback-fired) (. parent-attachment store))
-      (let store-pointer (as (!! (. parent-attachment store)) Pointer))
+    (let parent-store (. parent-attachment store))
+    (if (and (. parent-attachment mounted-callback-fired) parent-store)
+      (let store-pointer (as parent-store Pointer))
       (if (!= (as parent Pointer) store-pointer)
-        (call markup-use-cleanup-payload parent-attachment)
+        (call markup-use-cleanup-payload parent-attachment parent)
       )
     )
   )
@@ -3757,7 +3874,7 @@
   (let live-store store)
   (let root-pointer (as root Pointer))
   (if (and (!= node-pointer root-pointer) (not parent) should-record-mounted (not (. attachment first-child)))
-    (call markup-use-cleanup-payload attachment)
+    (call markup-use-cleanup-payload attachment node)
     (else
       (call markup-use-ordinary-payload attachment node)
     )
@@ -3791,10 +3908,10 @@
 
 (fn-do _ markup-update-parent _
   (param attachment MarkupAttachment)
+  (param store MarkupRootElement)
   (param commit MarkupMountCommit)
   (param should-record-mounted Bool)
   (param parent (? MarkupElement))
-  (let store (!! (. attachment store)))
   (let previous-parent (. attachment mounted-parent))
   (let next-parent (call markup-parent-attachment store parent))
   (blank)
@@ -3821,10 +3938,9 @@
 
 (fn-do _ markup-unmount-attachment _
   (param attachment MarkupAttachment)
-  (let store (. attachment store))
-  (return-if (if (not store)))
+  (param host MarkupElement)
+  (return-if (if (and (not (. attachment store)) (not (. attachment is-cleanup-payload)))))
   (blank)
-  (let host (. attachment host))
   (call markup-use-ordinary-payload attachment host)
   (blank)
   (call (. attachment clear-store))
@@ -3853,8 +3969,8 @@
   (let existing (call markup-attachment node-pointer))
   (blank)
   (if (not root)
-    (if (and existing (. existing store))
-      (call markup-unmount-attachment existing)
+    (if (and existing (or (. existing store) (. existing is-cleanup-payload)))
+      (call markup-unmount-attachment existing node)
       (return true)
     )
     (return false)
@@ -3862,16 +3978,21 @@
   (blank)
   (let batch root)
   (let root-pointer (as batch Pointer))
-  (if (and existing (. existing store))
+  (if existing
     (let live existing)
-    (let live-store (!! (. live store)))
-    (let live-root-pointer (as live-store Pointer))
-    (if (!= live-root-pointer root-pointer)
-      (call markup-unmount-attachment live)
-      (return (call markup-mount-attachment node commit should-record-mounted batch parent))
+    (let live-store (. live store))
+    (if live-store
+      (let live-root-pointer (as live-store Pointer))
+      (if (!= live-root-pointer root-pointer)
+        (call markup-unmount-attachment live node)
+        (return (call markup-mount-attachment node commit should-record-mounted batch parent))
+      )
+      (call markup-update-parent live live-store commit should-record-mounted parent)
+      (return false)
     )
-    (call markup-update-parent live commit should-record-mounted parent)
-    (return false)
+    (if (. live is-cleanup-payload)
+      (call markup-unmount-attachment live node)
+    )
   )
   (blank)
   (return (call markup-mount-attachment node commit should-record-mounted batch parent))
