@@ -88,12 +88,28 @@ per-species `LeafOptics`.
   `Meters` value. It applies to `Instances` only; a `MeshNode` ignores it. `.haze` stops drawing
   instances where atmospheric aerial perspective hides them: they shrink away between 96% and 99%
   haze (`Atmosphere.haze-distance` gives the distance for a haze amount) and leave the pixels
-  within a few levels of an uncut frame. A `Meters` value shrinks
-  instances away over its last 15% and must be positive and finite; anything else panics at
-  render, so use `.unlimited` to draw at any distance. `.unlimited`, or a scene with no sky, draws
-  every instance the frustum keeps. Set it on the `Scene` or a `SceneGroup` to cover every
-  `Instances` below, or on one `Instances` node. Culling applies it to whole clusters and to
-  single rows, and the vertex shaders apply the same fade to the main and shadow passes.
+  within a few levels of an uncut frame; with no sky, `.haze` applies no distance fade. A `Meters`
+  value shrinks instances away over its last 15% and must be positive and finite; anything else
+  panics at render, so use `.unlimited` to draw at any distance. `.unlimited` disables both
+  distance fading and screen-size culling (`cull-threshold`), drawing every instance the frustum
+  keeps. Set it on the `Scene` or a `SceneGroup` to cover every `Instances` below, or on one
+  `Instances` node. Culling applies it to whole clusters and to single rows, and the vertex shaders
+  apply the same fade to the main and shadow passes.
+- `ForwardRenderer.cull-threshold` and `Graphics3DView.cull-threshold` (`F32`, default `2.0f32`)
+  set the minimum projected bounding-sphere diameter in render-target pixels for main-view
+  instanced culling (`Graphics3DView` forwards the value to its renderer). Measuring in
+  render-target pixels keeps the cutoff stable across MSAA sample counts and TAA jitter while
+  tracking view resizes and display scale. The test runs in the GPU compute cull passes at both
+  cluster and per-instance granularity (for perspective and orthographic cameras), and main-view
+  forward vertex shaders smoothly shrink surviving instances over `[cull-threshold, 1.5 * cull-threshold]`
+  pixels so they reach zero scale at the cutoff without popping or disabling Early-Z/HSR. Set
+  `cull-threshold` to `0.0f32` (or `<= 0`) to disable globally, or set `draw-distance` to
+  `DrawDistance.unlimited` on a `Scene`, `SceneGroup`, or `Instances` node to opt out per batch;
+  either path bypasses both the cull test and fade band for bit-identical output. Shadow cascades
+  do not use `cull-threshold` and keep their existing cascade-space floor (`1.5 * texel-size`
+  bounding radius, 3 shadow-map texels diameter). `brix/stdlib/graphics3d/tests/gpu-culling.bx`
+  checks threshold-zero and `DrawDistance.unlimited` parity, CPU reference agreement, fade band
+  behavior, and pixel semantics across resize, MSAA, TAA, and `Graphics3DView`.
 - `ForwardRenderer.last-timings` and `Graphics3DView.last-timings` are `FrameTimings`: `settle-ns`,
   `cull-ns` (classify and gather), `shadow-cull-ns` (the same for every shadow cascade),
   `encode-ns`, `gpu-ns` (GPU time of the whole frame), `shadow-gpu-ns` (the shadow passes' share
