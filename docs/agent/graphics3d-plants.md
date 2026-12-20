@@ -105,7 +105,9 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
 Culling works on clusters of instance rows so that its cost follows what is near the camera
 rather than the number of rows. `Instances.clusters` is an `InstanceClusters`: the rows split into
 runs of `rows-per-cluster` (default 512) consecutive rows, each with a box around its positions and
-its smallest and largest scale. It rebuilds when the rows' `revision`, storage or length changes.
+its smallest and largest scale. Its `refresh` rebuilds it when the rows' `revision`, storage or
+length changes. The renderer refreshes it against `resolved-rows` only when it culls the node, so
+code that reads it elsewhere calls `refresh` first.
 
 - Row order decides how tight the boxes are. Rows stay where the app puts them, so a row index
   keeps naming the same instance. `scatter` and `scatter-into` write their grid in tiles of 32
