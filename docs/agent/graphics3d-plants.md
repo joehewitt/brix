@@ -52,10 +52,12 @@ The kit is split across four modules re-exported from `/graphics3d/plants` and `
   `tripinnate`), and `for-all` canopy exposure + 12-bit Morton + bit-reversed spatial prefix
   ordering of compact 32-byte `PlantAttachment` tables.
 - `plant-model.bx`: `PlantModel` (`Closable`, arena-backed tables, `PlantShell` <= 64 tris,
-  `PlantMetrics`, `leaf-normal-center`, `leaf-normal-bend`, `leaf-color-norm`, `wood-memory-bytes`,
-  `leaf-memory-bytes`, `memory-bytes`, `lod-leaf-counts`, `shadow-lod-leaf-counts`,
-  `lod-organ-level`, `shadow-lod-organ-level`, `default-lod-thresholds`, deterministic `checksum`)
-  built via `PlantModel.grow(profile, seed, age-stage, arena)` (or `profile.grow`).
+  `PlantMetrics`, `PlantLodStats`, `lod0-stats`, `lod1-stats`, `lod2-stats`, `lod-stats(lod)`,
+  `cull-bounding-radius`, `leaf-normal-center`, `leaf-normal-bend`, `leaf-color-norm`,
+  `wood-memory-bytes`, `leaf-memory-bytes`, `memory-bytes`, `arena-reserved-bytes`,
+  `lod-leaf-counts`, `shadow-lod-leaf-counts`, `lod-organ-level`, `shadow-lod-organ-level`,
+  `default-lod-thresholds`, deterministic `checksum`) built via
+  `PlantModel.grow(profile, seed, age-stage, arena)` (or `profile.grow`).
 
 `PlantModel.grow` is deterministic across runs and thread counts and builds a 20k-leaf tree in under
 10 ms on one core.
@@ -78,18 +80,39 @@ rows unchanged:
   active, the vertex shader passes the world crown direction and unbent geometric normal so the
   fragment shader flips the back face before bending toward the outward crown direction, matching
   double-sided shading on both faces.
+- **Per-LOD triangle budgets and `PlantLodStats`:** Each `PlantQuality` per-LOD budget
+  (`lod0-max-triangles`, `lod1-max-triangles`, `lod2-max-triangles`) limits the triangles drawn at
+  that level (wood plus leaves) for both the main pass and shadows. Budgets are computed once at
+  grow time from each level's chosen organ triangle count and enforced by capping the prefix of
+  attachment rows kept, so dropped leaves match prefix thinning order and surviving leaves receive
+  area compensation under `PlantQuality.prefix-scale-cap` (default `2.2`). If wood alone exceeds a
+  level's budget, leaf count drops to zero for that level and `PlantLodStats.over-budget` reports
+  `true` without failing. `PlantModel.lod0-stats`, `lod1-stats`, `lod2-stats`, and `lod-stats(lod)`
+  expose `budget-triangles`, `wood-triangles`, `leaf-triangles`, `leaves-kept`, `organ-level`,
+  `shadow-leaf-triangles`, `shadow-leaves-kept`, `shadow-organ-level`, `over-budget`,
+  `total-triangles`, and `shadow-total-triangles`.
+- **Conservative expanded culling bounds:** `PlantModel.cull-bounding-radius` (returned by
+  `origin-bounding-radius`) is computed at grow time across all rendered wood and organ levels,
+  accounting for attachment `size-scale`, area compensation up to `prefix-scale-cap`, organ-area
+  matching, and ground `liftZ` clamping so no expanded leaf vertex extends outside the culling
+  sphere.
 - **Continuous in-level prefix thinning:** spatially ordered `PlantAttachment` rows draw as a
-  prefix per LOD (`m0`, `m1`, `m2`, with shorter shadow prefixes `sm0`, `sm1`, `sm2` on `organ.lod2`
-  cards). Inside LOD0 (`[t0, 1.45 * t0]`) and LOD1 (`[t1, t0]`), each leaf evaluates its smooth
-  prefix fade and area-preserving scale boost (`sqrt(total / keptF)` clamped to
+  budget-capped prefix per LOD (`m0`, `m1`, `m2`, with shadow prefixes `sm0`, `sm1`, `sm2` on
+  coarser organ cards). Inside LOD0 (`[t0, 1.45 * t0]`) and LOD1 (`[t1, t0]`), each leaf evaluates
+  its smooth prefix fade and area-preserving scale boost (`sqrt(total / keptF)` clamped to
   `PlantQuality.prefix-scale-cap`, with organ-area matching across organ swaps), eliminating pops
-  across LOD transitions. TAA velocity shaders evaluate the previous frame's prefix scale from
-  `prevProjScale` and `prevCamPos`.
+  across LOD transitions. GPU LOD selection uses the same uninflated projected radius as prefix
+  evaluation (keeping wind radius inflation strictly for visibility/frustum/Hi-Z/shadow bounds).
+  TAA velocity shaders derive the previous frame's prefix and LOD from `prevProjScale` and
+  `prevCamPos`, evaluate wind at the previous expanded position, and reject history when organs do
+  not correspond across a LOD change.
 - **Per-node LOD thresholds:** GPU culling stores per-batch `lod0-threshold` and `lod1-threshold`
-  in `GPUCullBatchDesc`. When `Instances.lod0-threshold` / `Instances.lod1-threshold` are `null`
-  (default), `PlantModel` derives thresholds automatically from `default-lod-thresholds(pixel-height)`
-  based on leaf span and plant height; explicit per-node values override the automatic thresholds
-  (and `MeshLevels` continues to use `ForwardRenderer.lod0-threshold` / `lod1-threshold` when unset).
+  in `GPUCullBatchDesc` (and hashes geometry identity plus effective thresholds into the Hi-Z
+  occluder signature so threshold edits invalidate occlusion skip caches). When
+  `Instances.lod0-threshold` / `Instances.lod1-threshold` are `null` (default), `PlantModel`
+  derives thresholds automatically from `default-lod-thresholds(pixel-height)` based on leaf span
+  and plant height; explicit per-node values override the automatic thresholds (and `MeshLevels`
+  continues to use `ForwardRenderer.lod0-threshold` / `lod1-threshold` when unset).
 
 ## Verification And Specimen Sheet
 
@@ -99,12 +122,16 @@ rows unchanged:
   `plant-data` attributes, organ & attachment tables, AO gradients, bare woody trees, age stages,
   determinism across 1/4/8-thread worker pools, and the 20k-leaf single-core `< 10 ms` grow target.
 - `brix/stdlib/graphics3d/tests/plants.bx` checks per-vertex color columns, `MeshLevels`,
-  `PlantModel` geometry integrity, monotonic wood & leaf LOD reduction, finite attributes, unit
-  normals, outward winding, non-degenerate triangles, and Z-up grounding.
+  `PlantModel` geometry integrity, per-LOD triangle budget enforcement (including extreme parameters,
+  a 20k-leaf budgeted tree, and wood-over-budget behavior), monotonic wood & leaf LOD reduction,
+  finite attributes, unit normals, outward winding, non-degenerate triangles, and Z-up grounding.
 - `brix/stdlib/graphics3d/tests/plant-expanded-leaves.bx` checks GPU expanded-leaf parity against a
-  CPU-baked reference mesh, `>= 8x` model memory reduction, per-node LOD thresholds, zero-pop orbit
-  transitions across LOD0/LOD1/LOD2, expanded-leaf sun shadows, wind + pipelined TAA velocity, and
-  `< 1 ms` GPU cost for a 20k-leaf hero tree at 1600x900.
+  CPU-baked reference mesh, conservative expanded culling bounds, honest logical/arena/GPU memory
+  accounting against both budgeted and equal-detail baked meshes, per-node LOD thresholds,
+  wind-invariant LOD selection, Hi-Z disocclusion on threshold changes, `warm-pipelines` coverage,
+  plant-local wind-on coverage and diffs across narrowly bracketed LOD transitions, expanded-leaf
+  sun shadows, radial TAA + wind prefix transitions, and `< 1 ms` GPU cost for a 20k-leaf hero tree
+  at 1600x900.
 - `brix/examples/graphics3d/plant-specimen-sheet.bx` renders a headless 4-row contact sheet (twelve
   botanical `PlantProfile` specimens plus a side-by-side LOD0/LOD1/LOD2 row) using `ForwardRenderer`
   and writes a PNG to the path passed on the command line (default

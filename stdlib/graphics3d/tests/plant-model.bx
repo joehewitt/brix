@@ -234,6 +234,11 @@
   (call (. t check) (str label " lod leaf counts monotonic") (and (>= m0 m1) (>= m1 m2) (> m2 0)))
   (let (tuple sm0 sm1 sm2) (call (. model shadow-lod-leaf-counts)))
   (call (. t check) (str label " shadow lod leaf counts monotonic") (and (>= sm0 sm1) (>= sm1 sm2) (> sm2 0) (<= sm0 m0)))
+  (for (in lod (..< 0 3))
+    (let st (call (. model lod-stats) lod))
+    (call (. t check) (str label " lod" lod " stays within budget") (and (not (. st over-budget)) (<= (. st total-triangles) (. st budget-triangles)) (<= (. st shadow-total-triangles) (. st budget-triangles))))
+  )
+  (call (. t check) (str label " conservative cull radius positive") (> (. model origin-bounding-radius) 0.0f32))
   (let (tuple t0 t1) (call (. model default-lod-thresholds) 900i32))
   (call (. t check) (str label " default LOD thresholds positive and ordered") (and (> t0 t1) (> t1 0.0f32)))
 
@@ -440,6 +445,7 @@
       (:crown (call CrownProfile (:shape (. CrownShape rounded)) (:density 1.65) (:envelope-strength 0.55)))
       (:leaf (call LeafForm (:composition (. LeafComposition simple)) (:shape (. LeafShape ovate)) (:tip (. LeafTip acuminate)) (:base (. LeafBase rounded)) (:margin (. LeafMargin serrate)) (:blade-length (call DistanceRange 0.085meters 0.115meters)) (:blade-width (call DistanceRange 0.045meters 0.062meters)) (:posture (call LeafPosture (:fold 8°) (:roll 25°) (:droop (call AngleRange 10° 25°)) (:elevation (call AngleRange 15° 45°))))))
       (:appearance (call LeafAppearance (:base-color (call RGBA 0.16 0.32 0.12 1.0)) (:tip-color (call RGBA 0.34 0.54 0.18 1.0)) (:color-variation 0.14)))
+      (:quality (call PlantQuality (:lod0-max-triangles 200000) (:lod1-max-triangles 12000) (:lod2-max-triangles 600)))
     )
   )
 
@@ -464,6 +470,6 @@
   (call (. t check) "20k tree lod leaf counts strictly decrease" (and (> m0 m1) (> m1 m2) (> m2 0)))
   (let org0 (. ([] (. warm organs) 0) lod0))
   (let baked-lod0 (+ (* m0 (+ (* (. org0 vertex-count) 2 (. MeshVertex size)) (* (. org0 index-count) 2 (. U32 size)))) (* (. warm wood-lod0 vertex-count) (. MeshVertex size)) (* (. warm wood-lod0 index-count) (. U32 size))))
-  (call (. t check) "20k tree model memory drops >= 8x vs baked LOD0" (>= baked-lod0 (* (. warm memory-bytes) 8)))
+  (call (. t check) "20k tree model memory drops >= 8x vs equal-detail baked LOD0" (>= baked-lod0 (* (. warm memory-bytes) 8)))
   (return t)
 )
