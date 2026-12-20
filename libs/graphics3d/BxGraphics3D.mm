@@ -73,6 +73,7 @@ struct ComputePipelineSlot {
 struct TextureSlot {
     IOSurfaceRef surface = nullptr;
     id<MTLTexture> texture = nil;
+    std::vector<id<MTLTexture>> mipViews;
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t arrayLength = 1;
@@ -1274,6 +1275,7 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
                 CFRelease(slot.surface);
                 slot.surface = nullptr;
             }
+            slot.mipViews.clear();
             slot.texture = nil;
             slot.live = false;
         }
@@ -1601,7 +1603,7 @@ extern "C" void brixG3DComputePipelineRelease(void* pointer, uint32_t index, uin
     }
 }
 
-extern "C" uint64_t brixG3DBufferCreate(void* pointer, uint64_t byteLength) {
+static uint64_t createBufferWithOptions(void* pointer, uint64_t byteLength, MTLResourceOptions options) {
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     if (!dev || !dev->device) {
         return 0;
@@ -1609,7 +1611,7 @@ extern "C" uint64_t brixG3DBufferCreate(void* pointer, uint64_t byteLength) {
     @autoreleasepool {
         uint64_t allocLength = std::max<uint64_t>(byteLength, 16);
         id<MTLBuffer> buffer = [dev->device newBufferWithLength:static_cast<NSUInteger>(allocLength)
-                                                        options:MTLResourceStorageModeShared];
+                                                        options:options];
         if (!buffer) {
             dev->lastError = "Metal buffer allocation failed";
             return 0;
@@ -1625,13 +1627,24 @@ extern "C" uint64_t brixG3DBufferCreate(void* pointer, uint64_t byteLength) {
         BufferSlot& slot = dev->buffers[index];
         slot.buffer = buffer;
         slot.byteLength = allocLength;
+        slot.sourceData = nullptr;
         slot.arenaOpaque = nullptr;
         slot.arenaIncarnation = 0;
+        slot.arenaGeneration = 0;
+        slot.lastPinnedFrameId = 0;
         slot.isNoCopy = false;
         slot.live = true;
         dev->statLiveBuffers += 1;
         return packHandle(index, slot.generation);
     }
+}
+
+extern "C" uint64_t brixG3DBufferCreate(void* pointer, uint64_t byteLength) {
+    return createBufferWithOptions(pointer, byteLength, MTLResourceStorageModeShared);
+}
+
+extern "C" uint64_t brixG3DBufferCreatePrivate(void* pointer, uint64_t byteLength) {
+    return createBufferWithOptions(pointer, byteLength, MTLResourceStorageModePrivate);
 }
 
 extern "C" uint64_t brixG3DBufferCreateWithData(
@@ -2016,6 +2029,7 @@ extern "C" void brixG3DTextureRelease(void* pointer, uint32_t index, uint32_t ge
             CFRelease(slot->surface);
             slot->surface = nullptr;
         }
+        slot->mipViews.clear();
         slot->texture = nil;
         slot->width = 0;
         slot->height = 0;
@@ -3016,6 +3030,28 @@ extern "C" uint64_t brixG3DExecute(
                     dev->statDrawCalls += 1;
                     break;
                 }
+                case kBxG3DCmdDrawIndexedIndirect: {
+                    if (!encoder) {
+                        break;
+                    }
+                    BufferSlot* idxBuf = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    BufferSlot* indBuf = lookupBuffer(dev, cmd.index1, cmd.gen1);
+                    if (!idxBuf || !indBuf) {
+                        dev->lastError = "Invalid index or indirect buffer handle";
+                        return failEncode();
+                    }
+                    if (!pinBufferArena(idxBuf) || !pinBufferArena(indBuf)) {
+                        return failEncode();
+                    }
+                    [encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+                                         indexType:MTLIndexTypeUInt32
+                                       indexBuffer:idxBuf->buffer
+                                 indexBufferOffset:static_cast<NSUInteger>(cmd.offset0)
+                                    indirectBuffer:indBuf->buffer
+                              indirectBufferOffset:static_cast<NSUInteger>(cmd.offset1)];
+                    dev->statDrawCalls += 1;
+                    break;
+                }
                 case kBxG3DCmdDraw: {
                     if (!encoder || cmd.count == 0) {
                         break;
@@ -3045,7 +3081,7 @@ extern "C" uint64_t brixG3DExecute(
                     }
                     mainPassEncoded = true;
                     MTLComputePassDescriptor* pass = [MTLComputePassDescriptor computePassDescriptor];
-                    pass.dispatchType = MTLDispatchTypeSerial;
+                    pass.dispatchType = (cmd.index0 != 0u) ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial;
                     const uint8_t section = cmd.flags < kBxG3DSectionCount
                         ? static_cast<uint8_t>(cmd.flags)
                         : static_cast<uint8_t>(kBxG3DSectionScene);
@@ -3089,6 +3125,20 @@ extern "C" uint64_t brixG3DExecute(
                                       atIndex:static_cast<NSUInteger>(cmd.flags)];
                     break;
                 }
+                case kBxG3DCmdSetComputeBytes: {
+                    if (!computeEncoder) {
+                        break;
+                    }
+                    const void* src = reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd.offset0));
+                    if (!src || cmd.count == 0 || cmd.count > 4096) {
+                        dev->lastError = "Invalid compute bytes range";
+                        return failEncode();
+                    }
+                    [computeEncoder setBytes:src
+                                      length:static_cast<NSUInteger>(cmd.count)
+                                     atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    break;
+                }
                 case kBxG3DCmdSetComputeTexture: {
                     if (!computeEncoder) {
                         break;
@@ -3108,7 +3158,33 @@ extern "C" uint64_t brixG3DExecute(
                             return failEncode();
                         }
                         retainTextureInFlight(tex);
-                        [computeEncoder setTexture:tex->texture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                        id<MTLTexture> boundTex = tex->texture;
+                        if (cmd.offset0 > 0 || cmd.gen1 != 0) {
+                            const uint32_t mip = static_cast<uint32_t>(cmd.offset0);
+                            if (mip >= tex->mipLevels) {
+                                dev->lastError = "Compute texture mip level out of range";
+                                return failEncode();
+                            }
+                            if (tex->mipViews.size() < tex->mipLevels) {
+                                tex->mipViews.resize(tex->mipLevels, nil);
+                            }
+                            if (tex->mipViews[mip] == nil) {
+                                tex->mipViews[mip] = [tex->texture newTextureViewWithPixelFormat:tex->texture.pixelFormat
+                                                                                     textureType:MTLTextureType2D
+                                                                                          levels:NSMakeRange(mip, 1)
+                                                                                          slices:NSMakeRange(0, 1)];
+                                if (tex->mipViews[mip] == nil) {
+                                    dev->lastError = "Unable to create compute texture mip view";
+                                    return failEncode();
+                                }
+                            }
+                            boundTex = tex->mipViews[mip];
+                            if (!waitUntilCompleted && fc) {
+                                std::lock_guard<std::mutex> dataLock(fc->dataMutex);
+                                fc->retainedTextures.push_back(boundTex);
+                            }
+                        }
+                        [computeEncoder setTexture:boundTex atIndex:static_cast<NSUInteger>(cmd.flags)];
                     }
                     break;
                 }
@@ -3144,6 +3220,53 @@ extern "C" uint64_t brixG3DExecute(
                     }
                     [computeEncoder dispatchThreads:MTLSizeMake(gridW, gridH, gridD)
                               threadsPerThreadgroup:MTLSizeMake(tgW, tgH, tgD)];
+                    break;
+                }
+                case kBxG3DCmdDispatchThreadgroups: {
+                    if (!computeEncoder || !activeComputePipeline || cmd.offset0 == 0 || cmd.offset1 == 0) {
+                        break;
+                    }
+                    const NSUInteger gridW = static_cast<NSUInteger>(cmd.offset0);
+                    const NSUInteger gridH = static_cast<NSUInteger>(cmd.offset1);
+                    const NSUInteger gridD = cmd.count > 0 ? static_cast<NSUInteger>(cmd.count) : 1;
+                    const NSUInteger tgW = std::max<NSUInteger>(1, cmd.index0);
+                    const NSUInteger tgH = std::max<NSUInteger>(1, cmd.gen0);
+                    const NSUInteger tgD = std::max<NSUInteger>(1, cmd.index1);
+                    [computeEncoder dispatchThreadgroups:MTLSizeMake(gridW, gridH, gridD)
+                                   threadsPerThreadgroup:MTLSizeMake(tgW, tgH, tgD)];
+                    break;
+                }
+                case kBxG3DCmdDispatchThreadgroupsIndirect: {
+                    if (!computeEncoder || !activeComputePipeline) {
+                        break;
+                    }
+                    BufferSlot* indBuf = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    if (!indBuf) {
+                        dev->lastError = "Invalid indirect dispatch buffer handle";
+                        return failEncode();
+                    }
+                    if (!pinBufferArena(indBuf)) {
+                        return failEncode();
+                    }
+                    const NSUInteger tgW = std::max<NSUInteger>(1, cmd.index1);
+                    const NSUInteger tgH = std::max<NSUInteger>(1, cmd.gen1);
+                    const NSUInteger tgD = std::max<NSUInteger>(1, cmd.flags);
+                    [computeEncoder dispatchThreadgroupsWithIndirectBuffer:indBuf->buffer
+                                                      indirectBufferOffset:static_cast<NSUInteger>(cmd.offset0)
+                                                     threadsPerThreadgroup:MTLSizeMake(tgW, tgH, tgD)];
+                    break;
+                }
+                case kBxG3DCmdComputeBarrier: {
+                    if (!computeEncoder) {
+                        break;
+                    }
+                    MTLBarrierScope scope = MTLBarrierScopeBuffers;
+                    if (cmd.flags == 1u) {
+                        scope = MTLBarrierScopeTextures;
+                    } else if (cmd.flags == 2u) {
+                        scope = MTLBarrierScopeBuffers | MTLBarrierScopeTextures;
+                    }
+                    [computeEncoder memoryBarrierWithScope:scope];
                     break;
                 }
                 case kBxG3DCmdEndComputePass: {

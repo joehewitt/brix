@@ -28,6 +28,11 @@ enum BxG3DCommandKind {
     kBxG3DCmdEndComputePass = 20,
     kBxG3DCmdSetViewport = 21,
     kBxG3DCmdSetScissor = 22,
+    kBxG3DCmdDrawIndexedIndirect = 23,
+    kBxG3DCmdSetComputeBytes = 24,
+    kBxG3DCmdDispatchThreadgroups = 25,
+    kBxG3DCmdDispatchThreadgroupsIndirect = 26,
+    kBxG3DCmdComputeBarrier = 27,
 };
 
 enum BxG3DUploadFlags {
@@ -300,6 +305,7 @@ extern "C" uint64_t brixG3DComputePipelineCreate(
 extern "C" void brixG3DComputePipelineRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" uint64_t brixG3DBufferCreate(void* device, uint64_t byteLength);
+extern "C" uint64_t brixG3DBufferCreatePrivate(void* device, uint64_t byteLength);
 extern "C" uint64_t brixG3DBufferCreateWithData(
     void* device,
     const void* data,

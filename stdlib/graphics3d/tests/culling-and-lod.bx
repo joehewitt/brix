@@ -286,9 +286,9 @@
   (let binding (call (. renderer draw-binding) (. batch draw-id)))
   (call (. t check) "draw binding exists for MeshLevels batch" (as binding Bool))
   (if binding
-    (call (. t check) "LOD0 visible list is zero-copy page-aligned" (. binding visible is-no-copy))
-    (call (. t check) "LOD1 visible list is zero-copy page-aligned" (. binding visible-lod1 is-no-copy))
-    (call (. t check) "LOD2 visible list is zero-copy page-aligned" (. binding visible-lod2 is-no-copy))
+    (call (. t check) "GPU cull marks draw binding valid" (. binding cull valid))
+    (call (. t expect) "GPU cull records LOD0/1/2 counts on draw binding" 3 (. binding cull counts total))
+    (call (. t expect) "GPU cull performs zero visible-list buffer rewraps" 0u64 (. binding visible rewrap-count))
   )
 
   (= (. renderer lod0-threshold) 0.08f32)
@@ -522,9 +522,9 @@
   (call (. t check) "sub-page binding exists" (as binding Bool))
   (if binding
     (call (. t expect) "sub-page table position column uses copy buffer" false (. binding position is-no-copy))
-    (call (. t check) "sub-page LOD0 visible list is still page-aligned zero-copy" (. binding visible is-no-copy))
-    (call (. t check) "sub-page LOD1 visible list is still page-aligned zero-copy" (. binding visible-lod1 is-no-copy))
-    (call (. t check) "sub-page LOD2 visible list is still page-aligned zero-copy" (. binding visible-lod2 is-no-copy))
+    (call (. t check) "sub-page GPU cull marks draw binding valid" (. binding cull valid))
+    (call (. t expect) "sub-page GPU cull records 11 visible rows on draw binding" 11 (. binding cull counts total))
+    (call (. t expect) "sub-page GPU cull allocates zero CPU visible-list buffers" false (. binding visible handle is-valid))
   )
 
   (let cam-orbit (call (. cam orbited) (call Point3 0meters 10meters 0meters) 10° 0°))
