@@ -508,7 +508,9 @@
     (return t)
   )
 
-  (call (. t expect) "ForwardRenderer defaults sample-count to 1" 1 (. renderer sample-count))
+  (call (. t expect) "ForwardRenderer defaults sample-count to null" (as null (? Size)) (. renderer sample-count))
+  (call (. t expect) "ForwardRenderer legacy effective sample-count defaults to 1" 1 (call (. renderer effective-sample-count)))
+  (call (. t expect) "ForwardRenderer HDR effective sample-count defaults to 2" (if-expr (call (. renderer supports-sample-count) 2) 2 1) (call (. renderer effective-sample-count) 0 true))
   (call (. t expect) "ForwardRenderer supports 1x MSAA" true (call (. renderer supports-sample-count) 1))
   (let has-4x (call (. renderer supports-sample-count) 4))
   (call (. t check) "Metal device supports 4x MSAA" has-4x)
@@ -567,7 +569,7 @@
   (finally
     (call (. view close))
   )
-  (call (. t expect) "Graphics3DView defaults sample-count to 4" 4 (. view sample-count))
+  (call (. t expect) "Graphics3DView defaults sample-count to null" (as null (? Size)) (. view sample-count))
   (= (. view scene) edge-scene)
   (= (. view camera) cam)
   (call (. view arrange-bounds) (call Rect 0 0 120 120))
