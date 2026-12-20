@@ -1,0 +1,159 @@
+(import ./box)
+(import ./popup)
+(import ./screen)
+(import ./window)
+(import /BxAppleGUI/BxAppleGUI.h)
+(import /core/intrinsics)
+
+(type + ScreenNativeHost (facet-of Screen)
+  (fn-do ^ create-screen-native (? Pointer)
+    (return (call C:brixGuiScreenCreate))
+  )
+  (fn-do ^ bind-screen-native _
+    (let handle native)
+    (return-if (if (not handle)))
+    (blank)
+    (call C:brixGuiScreenSetCallback
+      (block
+        (arg handle)
+        (arg (as gui-screen-native-event GuiControllerCallback))
+        (arg (as this Pointer))
+      )
+    )
+    (call C:brixGuiWindowSetTitle handle title)
+    (call screen-chrome-changed)
+    (call screen-presentation-changed)
+  )
+  (fn-do ^ screen-chrome-changed _
+    (let handle native)
+    (return-if (if (not handle)))
+    (blank)
+    (call C:brixGuiScreenSetNavigationBarHidden handle (== nav-bar (. ScreenNavBar hidden)))
+    (call C:brixGuiControllerSetTabItem handle title (?? symbol ""))
+  )
+  (fn-do ^ screen-presentation-changed _
+    (let handle native)
+    (return-if (if (not handle)))
+    (blank)
+    (call C:brixGuiWindowSetInterfaceOrientations handle (call orientation-bits))
+    (let status status-bar-hidden)
+    (if status
+      (call C:brixGuiWindowSetStatusBarHidden handle status)
+    )
+    (call C:brixGuiWindowSetStatusBarStyle handle (call status-bar-style-bits))
+    (let indicator home-indicator-auto-hidden)
+    (if indicator
+      (call C:brixGuiWindowSetHomeIndicatorAutoHidden handle indicator)
+    )
+    (if deferred-edges
+      (call C:brixGuiWindowSetDeferredScreenEdges handle (call deferred-edge-bits))
+    )
+  )
+)
+
+(type + SheetNativeHost (facet-of Sheet)
+  (fn-do ^ present-sheet-native _
+    (if (not has-opened)
+      (call open-screen-native)
+    )
+    (let handle native)
+    (if (not handle)
+      (call accept-dismissed (. DismissReason programmatic))
+      (return)
+    )
+    (call C:brixGuiScreenPresentSheet handle (call detent-bits) shows-grabber dismisses-interactively)
+  )
+  (fn-do ^ dismiss-sheet-native _
+    (let handle native)
+    (if (not handle)
+      (call accept-dismissed (. DismissReason programmatic))
+      (return)
+    )
+    (call C:brixGuiScreenDismissSheet handle)
+  )
+)
+
+(type + ScreenContainerNativeHost (facet-of ScreenContainer)
+  (fn-do ^ create-container-native _
+    (return-if (if native))
+    (blank)
+    (let handle (call C:brixGuiContainerCreate (call native-kind)))
+    (= native handle)
+    (call C:brixGuiContainerSetCallback
+      (block
+        (arg handle)
+        (arg (as gui-container-native-event GuiControllerCallback))
+        (arg (as this Pointer))
+      )
+    )
+    (call container-tab-item-changed)
+    (match? this
+      (case (: tabs ScreenTabs)
+        (call C:brixGuiContainerSetSelected handle (as (. tabs selected) U32))
+      )
+    )
+  )
+  (fn-do ^ commit-container-native _
+    (param shown (list GuiNode))
+    (let handle native)
+    (return-if (if (not handle)))
+    (blank)
+    (call C:brixGuiContainerBeginChildren handle)
+    (for (in child shown)
+      (match? child
+        (case (: screen Screen)
+          (if (. screen native)
+            (call C:brixGuiContainerAddChild handle (. screen native))
+          )
+        )
+        (case (: nested ScreenContainer)
+          (if (. nested native)
+            (call C:brixGuiContainerAddChild handle (. nested native))
+          )
+        )
+      )
+    )
+    (call C:brixGuiContainerCommitChildren handle serial)
+  )
+  (fn-do ^ show-container-native _
+    (let handle native)
+    (if handle
+      (call C:brixGuiContainerShow handle)
+    )
+  )
+  (fn-do ^ release-container-native _
+    (let handle native)
+    (if handle
+      (call C:brixGuiContainerRelease handle)
+    )
+  )
+  (fn-do ^ select-container-native _
+    (param index Size)
+    (let handle native)
+    (if handle
+      (call C:brixGuiContainerSetSelected handle (as index U32))
+    )
+  )
+  (fn-do ^ container-tab-item-changed _
+    (let handle native)
+    (if handle
+      (call C:brixGuiControllerSetTabItem handle title (?? symbol ""))
+    )
+  )
+)
+
+(fn-do _ gui-screen-native-event _
+  (param context Pointer)
+  (param event-kind U32)
+  (param value U64)
+  (let screen (call (of gc-object-from-pointer Screen) context))
+  (call (. screen accept-screen-event) event-kind value)
+)
+
+(fn-do _ gui-container-native-event _
+  (param context Pointer)
+  (param event-kind U32)
+  (param value U64)
+  (let holder (call (of gc-object-from-pointer ScreenContainer) context))
+  (call (. holder accept-container-event) event-kind value)
+)

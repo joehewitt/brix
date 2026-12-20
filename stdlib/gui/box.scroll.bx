@@ -12,11 +12,16 @@
 (import /time/deadline)
 
 (type + BoxScroll (facet-of Box)
+  (sees BoxNativeHost)
   (using GUIBoxScroll)
   (prop + scroll-position _ (=> (if-expr scroll-state (. scroll-state position) (call Point 0 0))))
   (prop + scroll-x _ (=> (. scroll-position x)))
   (prop + scroll-y _ (=> (. scroll-position y)))
-  (prop + scroll-min _ (=> (call Point 0 0)))
+  (prop + scroll-overscroll _ (=> (if-expr scroll-state (. scroll-state overscroll) (call Point 0 0))))
+  (prop + scroll-content-position _ (=> (call calculate-scroll-content-position)))
+  (prop + scroll-insets _ (=> (if-expr scroll-state (. scroll-state insets) (call Insets 0 0 0 0))))
+  (prop + scroll-keyboard-inset F64 (=> (if-expr scroll-state (. scroll-state keyboard-inset) 0)))
+  (prop + scroll-min _ (=> (call calculate-scroll-min)))
   (prop + scroll-max _ (=> (call calculate-scroll-max)))
   (prop + scroll-viewport _ (=> (. content-bounds size)))
   (prop + scroll-content-bounds _ (=> (call calculate-scroll-content-bounds)))
@@ -59,18 +64,54 @@
       (lazy overflow (if-expr (== axis (. Orientation horizontal)) $overflow-x $overflow-y))
     )
   )
+  (fn-expr + scroll-axis-minimum _
+    (param axis Orientation)
+    (case? (not (call is-scroll-axis-enabled axis))
+      0
+    )
+    (default
+      (- 0 (if-expr (== axis (. Orientation horizontal)) (. insets left) (. insets top)))
+    )
+    (where
+      (lazy insets scroll-insets)
+    )
+  )
   (fn-expr + scroll-axis-maximum _
     (param axis Orientation)
     (case? (not (call is-scroll-axis-enabled axis))
       0
     )
     (default
-      (call gui-safe-span (- content viewport))
+      (- (call gui-safe-span (- (+ content start end) viewport)) start)
     )
     (where
-      (lazy viewport (if-expr (== axis (. Orientation horizontal)) (. content-bounds width) (. content-bounds height)))
-      (lazy content (if-expr (== axis (. Orientation horizontal)) inner-width inner-height))
+      (lazy is-horizontal (== axis (. Orientation horizontal)))
+      (lazy viewport (if-expr is-horizontal (. content-bounds width) (. content-bounds height)))
+      (lazy content (if-expr is-horizontal inner-width inner-height))
+      (lazy insets scroll-insets)
+      (lazy start (if-expr is-horizontal (. insets left) (. insets top)))
+      (lazy end (if-expr is-horizontal (. insets right) (+ (. insets bottom) scroll-keyboard-inset)))
     )
+  )
+  (fn-do + set-scroll-insets _
+    (param insets Insets)
+    (return-if (if (== scroll-insets insets)))
+    (blank)
+    (let state (call scroll-state-for-write))
+    (= (. state insets) insets)
+    (call clamp-scroll-after-layout)
+    (call invalidate-scroll-paint)
+    (call invalidate-visited-native-geometry)
+  )
+  (fn-do + set-scroll-keyboard-inset _
+    (param inset F64)
+    (return-if (if (== scroll-keyboard-inset inset)))
+    (blank)
+    (let state (call scroll-state-for-write))
+    (= (. state keyboard-inset) inset)
+    (call clamp-scroll-after-layout)
+    (call invalidate-scroll-paint)
+    (call invalidate-visited-native-geometry)
   )
   (fn-do + scroll-to _
     (param point Point)
@@ -187,7 +228,8 @@
   )
   (fn-do + scroll-to-start _
     (param axis Orientation)
-    (let next (if-expr (== axis (. Orientation horizontal)) (call Point 0 scroll-y) (call Point scroll-x 0)))
+    (let start scroll-min)
+    (let next (if-expr (== axis (. Orientation horizontal)) (call Point (. start x) scroll-y) (call Point scroll-x (. start y))))
     (return (call scroll-to next))
   )
   (fn-do + scroll-to-end _
@@ -437,12 +479,27 @@
       )
     )
   )
+  (fn-expr _ calculate-scroll-min _
+    (call Point
+      (block
+        (arg (call scroll-axis-minimum (. Orientation horizontal)))
+        (arg (call scroll-axis-minimum (. Orientation vertical)))
+      )
+    )
+  )
   (fn-expr _ calculate-scroll-max _
     (call Point
       (block
         (arg (call scroll-axis-maximum (. Orientation horizontal)))
         (arg (call scroll-axis-maximum (. Orientation vertical)))
       )
+    )
+  )
+  (fn-expr _ calculate-scroll-content-position Point
+    (call Point (+ (. position x) (. overscroll x)) (+ (. position y) (. overscroll y)))
+    (where
+      (lazy position scroll-position)
+      (lazy overscroll scroll-overscroll)
     )
   )
   (fn-expr _ calculate-scroll-content-bounds Rect
@@ -482,6 +539,10 @@
     (blank)
     (let state (call scroll-state-for-write))
     (= (. state position) next)
+    (if (!= cause (. ScrollCause touch))
+      (= (. state overscroll) (call Point 0 0))
+      (call push-native-scroll)
+    )
     (if (and (. cause is-direct) has-retained-scroll-indicator)
       (call linger-scroll-indicator)
     )
@@ -508,6 +569,20 @@
       (= cursor (. box material-parent))
     )
     (return null)
+  )
+  (fn-do ^ apply-touch-scroll _
+    (param offset Point)
+    (param phase ScrollPhase)
+    (param momentum-phase ScrollPhase)
+    (let logical (call clipped-scroll-position offset))
+    (let overscroll (call Point (- (. offset x) (. logical x)) (- (. offset y) (. logical y))))
+    (let state (call scroll-state-for-write))
+    (if (!= (. state overscroll) overscroll)
+      (= (. state overscroll) overscroll)
+      (call invalidate-scroll-paint)
+      (call invalidate-visited-native-geometry)
+    )
+    (let ignored (call apply-scroll-position logical (. ScrollCause touch) phase momentum-phase))
   )
   (fn-do ^ clamp-scroll-after-layout _
     (call apply-scroll-position

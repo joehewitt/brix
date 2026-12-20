@@ -1,6 +1,8 @@
 (import ./animated)
 (import ./border)
 (import ./box.focus)
+(import ./box.native-host.ios)
+(import ./box.native-host.macos)
 (import ./box.scroll)
 (import ./composite)
 (import ./drag)
@@ -48,6 +50,7 @@
 (prop + gui-pixel-scale F64)
 (blank)
 (prop _ scroll-glide-precision _ (= 0.1))
+(prop _ gui-device-tie F64 (= 0.000001))
 (prop _ gui-layout-position _ (= (call LayoutPosition)))
 (prop _ gui-arrange-cause (? MarkupCause))
 (prop _ gui-arrange-again _ (= false))
@@ -82,6 +85,7 @@
 (prop _ gui-native-artifact-peer U8 (= 1))
 (prop _ gui-native-artifact-clip U8 (= 2))
 (prop _ gui-native-artifact-material U8 (= 4))
+(prop _ gui-native-artifact-claim U8 (= 8))
 (prop _ gui-box-style-keys _ (= (call GUIBoxStyleKeys)))
 (prop _ gui-measure-axis-available-bit U8 (= 16))
 (prop _ gui-measure-axis-max-bit U8 (= 32))
@@ -117,6 +121,7 @@
   (using GUITextComposition)
   (using GUIBoxDisplay)
   (using GUIBoxCursor)
+  (using GUIBoxAccessibility)
   (using GUIBoxComposite)
   (using GUIBoxWindowDrag)
   (using GUIBoxPlacement)
@@ -180,6 +185,10 @@
   (prop + has-horizontal-overflow _ (=> (> inner-width (. content-bounds width))))
   (prop + has-vertical-overflow _ (=> (> inner-height (. content-bounds height))))
   (prop + has-overflow _ (=> (or has-horizontal-overflow has-vertical-overflow)))
+  (prop + accessibility-default-role _ (=> (. AccessibilityRole none)))
+  (prop + accessibility-text _ (=> ""))
+  (prop + accessibility-value _ (=> ""))
+  (prop + is-accessibility-selected _ (=> false))
   (blank)
   (depends own-enabled-changed is-enabled)
   (blank)
@@ -625,7 +634,7 @@
     )
   )
   (fn-expr + content-offset _ :get
-    (call device-aligned scroll-position)
+    (call device-aligned scroll-content-position)
   )
   (fn-expr + device-scale F64 :get
     (?? (?. window-host backing-scale) 1)
@@ -646,6 +655,9 @@
       (lazy viewport content-bounds)
       (lazy origin content-origin)
     )
+  )
+  (fn-expr + native-content-shift _ :get
+    (call Point 0 0)
   )
   (fn-do + presentation-layer _ :get
     (let cursor (? Box) this)
@@ -1212,7 +1224,7 @@
     (let kinds (call (of List ShaderArgKind)))
     (+= kinds (. ShaderArgKind number))
     (++= kinds (. base arg-kinds))
-    (return (call ShaderFilter (. base shader) args (list (. run from)) (. base is-live) (. base frame-rate) (. base time) kinds))
+    (return (call ShaderFilter (. base shader) args (++ (list (. run from)) (. base images)) (. base is-live) (. base frame-rate) (. base time) kinds))
   )
   (fn-do + retain-indexed-dirty-layout-child _
     (param child Box)
@@ -1329,6 +1341,7 @@
     (call invalidate-paint)
     (call sync-shaped-hit)
     (call sync-window-material-artifact)
+    (call sync-touch-claim-artifact)
     (call sync-background-image)
     (call sync-focus-home)
   )
@@ -1338,6 +1351,7 @@
     (call set-native-artifact-kind gui-native-artifact-peer (!= native-focus-handle null))
     (call sync-shaped-hit)
     (call sync-window-material-artifact)
+    (call sync-touch-claim-artifact)
     (call sync-background-image)
     (call sync-focus-home)
     (= composite-bits (/or/ composite-bits gui-composite-mounted-bit))
@@ -1916,10 +1930,14 @@
   )
   (fn-do + set-retained-native-clip-required _
     (param required Bool)
-    (call set-native-artifact-kind gui-native-artifact-clip required)
-    (if (and (not required) scroll-state (. scroll-state native-host))
-      (call C:brixGuiBoxHostRelease (. scroll-state native-host))
+    (call set-native-artifact-kind gui-native-artifact-clip (and required wants-retained-native-clip-host))
+    (let host (?. scroll-state native-host))
+    (if (and (not required) host)
+      (call C:brixGuiBoxHostRelease host)
       (= (. (!! scroll-state) native-host) null)
+      (else-if host
+        (call sync-native-scroll-host host native-zoom)
+      )
     )
   )
   (fn-do + clear-native-artifact-registration _
@@ -2201,7 +2219,7 @@
     (call ScrollAxisSnapshot
       (block
         (arg position)
-        (arg 0)
+        (arg (call scroll-axis-minimum axis))
         (arg (call scroll-axis-maximum axis))
         (arg viewport)
         (arg content)
@@ -2270,7 +2288,7 @@
         (call gui-scroll-reveal-axis
           (block
             (arg scroll-x)
-            (arg 0)
+            (arg (. scroll-min x))
             (arg (. scroll-max x))
             (arg (. viewport x))
             (arg (. viewport width))
@@ -2288,7 +2306,7 @@
         (call gui-scroll-reveal-axis
           (block
             (arg scroll-y)
-            (arg 0)
+            (arg (. scroll-min y))
             (arg (. scroll-max y))
             (arg (. viewport y))
             (arg (. viewport height))
@@ -2754,6 +2772,9 @@
       (call sync-native-material native-window visible next-parent)
     )
     (call sync-native-clip-host next-origin native-window visible next-parent next-transform pass)
+    (if (!= (/and/ native-artifact-kinds gui-native-artifact-claim) 0)
+      (call sync-native-touch-claim native-window parent-context visible transform)
+    )
     (probe-count gui.native.artifact-syncs)
   )
   (fn-expr + native-placed-point Point
@@ -2774,10 +2795,17 @@
     (let peer native-peer)
     (return-if (if (not peer)))
     (blank)
+    (call push-native-covers peer visible pass true)
+  )
+  (fn-do _ push-native-covers _
+    (param peer Pointer)
+    (param visible Bool)
+    (param pass U64)
+    (param includes-children Bool)
     (call C:brixGuiPeerBeginCovers peer)
     (if visible
       (let zoom native-zoom)
-      (for (in cover (call native-covers pass) (when (not (. cover rect is-empty))))
+      (for (in cover (call native-covers pass includes-children) (when (not (. cover rect is-empty))))
         (let rect (. cover rect))
         (call C:brixGuiPeerAddCover
           (block
@@ -2795,10 +2823,11 @@
   )
   (fn-do _ native-covers (list NativeCover)
     (param pass U64)
+    (param includes-children Bool)
     (probe-count gui.native.cover-walks)
     (let covers (list NativeCover))
     (let area bounds)
-    (let hidden (call add-native-child-covers area covers pass))
+    (let hidden (and includes-children (call add-native-child-covers area covers pass)))
     (let child Box this)
     (let cursor (only-if native-paint-parent (if (not is-presentation-layer))))
     (while cursor
@@ -3740,6 +3769,9 @@
       (call release-native-material)
     )
   )
+  (fn-do _ sync-touch-claim-artifact _
+    (call set-native-artifact-kind gui-native-artifact-claim (and wants-native-touch-claim (!= $touch-action (. TouchAction auto))))
+  )
   (fn-do _ release-native-material _
     (return-if (if (not native-material)))
     (blank)
@@ -4005,7 +4037,11 @@
   )
   (fn-expr _ clipped-scroll-position _
     (param requested Point)
-    (call Point (call min (. scroll-max x) (call max 0 (. requested x))) (call min (. scroll-max y) (call max 0 (. requested y))))
+    (call Point (call min (. highest x) (call max (. lowest x) (. requested x))) (call min (. highest y) (call max (. lowest y) (. requested y))))
+    (where
+      (lazy lowest scroll-min)
+      (lazy highest scroll-max)
+    )
   )
   (fn-do _ contains-descendant _
     (param descendant Box)
@@ -4867,8 +4903,7 @@
     (let next-origin native-origin)
     (let next-parent native-parent)
     (let next-transform transform)
-    (let needs-host (!= (/and/ native-artifact-kinds gui-native-artifact-clip) 0))
-    (= needs-host (and needs-host (!= native-window (call Pointer))))
+    (let needs-host (and needs-native-clip-host (!= native-window (call Pointer))))
     (if needs-host
       (let state (call scroll-state-for-write))
       (if (not (. state native-host))
@@ -4916,6 +4951,8 @@
             (arg (* (. rounded bottom) zoom))
           )
         )
+        (call sync-native-scroll-host (!! (. state native-host)) zoom)
+        (call sync-native-host-covers (!! (. state native-host)) visible pass)
         (let context (call NativeGeometryContext (. viewport top-left) (. state native-host) visible null))
         (= (. state native-sync-pass) pass)
         (= (. state native-sync-context) context)
@@ -5907,7 +5944,7 @@
 (fn-expr + gui-device-aligned Length
   (param value Length)
   (param scale F64)
-  (if-expr (> scale 0) (/ (call round (* value scale)) scale) value)
+  (if-expr (> scale 0) (/ (call floor (+ (* value scale) 0.5 gui-device-tie)) scale) value)
 )
 
 (fn-expr + gui-text-search-precision _
@@ -6005,6 +6042,9 @@
 
 (type _ ScrollState
   (prop + position Point)
+  (prop + overscroll Point)
+  (prop + insets Insets)
+  (prop + keyboard-inset F64)
   (prop + direct-phase U8)
   (prop + momentum-phase U8)
   (prop + indicator-deadline (? Deadline))

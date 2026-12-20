@@ -7,6 +7,8 @@
 (import ./icons/lucide/chevron-right)
 (import ./keys)
 (import ./label)
+(import ./menu.native-presentation.ios)
+(import ./menu.native-presentation.macos)
 (import ./placement)
 (import ./popup)
 (import ./primitives)
@@ -428,6 +430,20 @@
     (blank)
     (for (in index (..< 0 (. candidates length)))
       (return-if index (if (== (as ([] candidates index) Pointer) (as highlighted Pointer))))
+    )
+  )
+  (fn-do + show _
+    (param at (? PopupAnchor) (= null))
+    (return-if (if (call present-native-menu at)))
+    (blank)
+    (call (. super show) at)
+  )
+  (fn-do + native-context-menu (? Pointer)
+    (return (call native-context-menu-handle))
+  )
+  (fn-do + native-menu-closed _
+    (if (not is-open)
+      (= (?. owner-button is-open) false)
     )
   )
   (fn-do + native-menu Pointer
@@ -911,8 +927,11 @@
   (let menu (call (of gc-object-from-pointer Menu) menu-pointer))
   (if (== event-kind 0)
     (call (. menu sync-native))
-    (else
+    (else-if (== event-kind 1)
       (call (. menu choose-native) (as index Index))
+    )
+    (else
+      (call (. menu native-menu-closed))
     )
   )
 )

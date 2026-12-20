@@ -39,6 +39,10 @@
     (param parent Box)
     (param child Box)
   )
+  (fn-do + flow-outer-bounds Rect
+    (param child Box)
+    (return (. child outer-bounds))
+  )
 )
 
 (type + LayoutPosition (is Position))
@@ -88,6 +92,10 @@
     (call (. anchor note-flow))
     (call (. anchor stick))
   )
+  (fn-do + flow-outer-bounds Rect
+    (param child Box)
+    (return (call (. (call gui-sticky-flow child) outset) (. child margin-edges clamped)))
+  )
 )
 
 (type + StickyAnchor
@@ -116,7 +124,7 @@
     )
     (return-if (if (not current)))
     (blank)
-    (call (. box arrange-bounds) (call gui-sticky-rect box flow))
+    (call (. box layout) (call gui-sticky-rect box flow))
     (= stuck (. box bounds))
     (call (. box set-scroll-pinned) (!= stuck flow))
   )
@@ -126,7 +134,7 @@
     (call gui-sticky-forget this)
     (call (. box set-scroll-pinned) false)
     (if (and (== (. box bounds) stuck) (!= stuck flow))
-      (call (. box arrange-bounds) flow)
+      (call (. box layout) flow)
     )
   )
   (fn-do + clip-changed _

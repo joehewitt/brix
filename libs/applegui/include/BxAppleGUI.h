@@ -119,6 +119,7 @@ extern "C" void brixGuiMenuAddItem(
 );
 extern "C" void brixGuiMenuAddSeparator(void* menu);
 extern "C" void brixGuiMenuPerformRole(uint32_t role);
+extern "C" bool brixGuiMenuPresent(void* menu, void* window, double x, double y, double width, double height);
 
 // **********************************************************************************************
 
@@ -382,6 +383,21 @@ extern "C" bool brixGuiBoxHostContentOriginEquals(void* host, double x, double y
 extern "C" bool brixGuiBoxHostClips(void* host);
 extern "C" bool brixGuiBoxHostHasRoundedClip(void* host);
 extern "C" bool brixGuiBoxHostIsAccessibilityTransparent(void* host);
+extern "C" void brixGuiBoxHostSetScrollOptions(void* host, uint32_t options);
+extern "C" void brixGuiBoxHostSetScrollRange(
+    void* host,
+    double minX,
+    double minY,
+    double maxX,
+    double maxY,
+    double offsetX,
+    double offsetY
+);
+extern "C" void brixGuiBoxHostSetContentShift(void* host, double x, double y);
+extern "C" void brixGuiBoxHostScrollTo(void* host, double x, double y);
+extern "C" uint32_t brixGuiBoxHostTakeScrollChanges(void* host);
+extern "C" double brixGuiBoxHostGetScrollOffset(void* host, uint32_t component);
+extern "C" uint32_t brixGuiBoxHostGetScrollState(void* host);
 
 // **********************************************************************************************
 
@@ -435,9 +451,63 @@ extern "C" double brixGuiPopupGetScreenBound(void* popup, uint32_t component);
 extern "C" double brixGuiWindowGetScreenBound(void* window, uint32_t component);
 extern "C" double brixGuiWindowGetFullScreenBound(void* window, uint32_t component);
 extern "C" double brixGuiWindowGetSafeScreenBound(void* window, uint32_t component);
+extern "C" void brixGuiWindowSetInterfaceOrientations(void* window, uint32_t orientations);
+extern "C" void brixGuiWindowSetStatusBarHidden(void* window, bool hidden);
+extern "C" void brixGuiWindowSetStatusBarStyle(void* window, uint32_t style);
+extern "C" void brixGuiWindowSetHomeIndicatorAutoHidden(void* window, bool hidden);
+extern "C" void brixGuiWindowSetDeferredScreenEdges(void* window, uint32_t edges);
+extern "C" double brixGuiWindowGetKeyboardInset(void* window);
+extern "C" void brixGuiWindowBeginTouchClaims(void* window);
+extern "C" void brixGuiWindowAddTouchClaim(
+    void* window,
+    void* boxHost,
+    double x,
+    double y,
+    double width,
+    double height,
+    uint32_t action
+);
+extern "C" void brixGuiWindowCommitTouchClaims(void* window);
+extern "C" void brixGuiHapticPrepare(uint32_t style);
+extern "C" void brixGuiHapticPlay(uint32_t style, double intensity);
 extern "C" double brixGuiMouseScreenBound(uint32_t component);
 
 // **********************************************************************************************
+
+typedef void (*BxGuiControllerCallback)(void* context, uint32_t eventKind, uint64_t value);
+typedef void* (*BxGuiContextMenuCallback)(void* context, double x, double y);
+
+extern "C" void* brixGuiScreenCreate(void);
+extern "C" void brixGuiScreenSetCallback(void* screen, BxGuiControllerCallback callback, void* context);
+extern "C" void brixGuiScreenSetNavigationBarHidden(void* screen, bool hidden);
+extern "C" void brixGuiScreenPresentSheet(void* screen, uint32_t detents, bool grabber, bool dismissible);
+extern "C" void brixGuiScreenDismissSheet(void* screen);
+extern "C" void brixGuiControllerSetTabItem(void* host, const char* title, const char* symbol);
+extern "C" void* brixGuiContainerCreate(uint32_t kind);
+extern "C" void brixGuiContainerRelease(void* container);
+extern "C" void brixGuiContainerSetCallback(void* container, BxGuiControllerCallback callback, void* context);
+extern "C" void brixGuiContainerBeginChildren(void* container);
+extern "C" void brixGuiContainerAddChild(void* container, void* child);
+extern "C" void brixGuiContainerCommitChildren(void* container, uint64_t serial);
+extern "C" void brixGuiContainerSetSelected(void* container, uint32_t index);
+extern "C" void brixGuiContainerShow(void* container);
+extern "C" void brixGuiWindowSetContextMenuCallback(void* window, BxGuiContextMenuCallback callback, void* context);
+extern "C" void brixGuiWindowSetContextMenuSource(void* window, double x, double y, double width, double height);
+extern "C" void brixGuiWindowSetAccessibilityCallback(void* window, BxGuiActionCallback callback, void* context);
+extern "C" void brixGuiWindowBeginAccessibility(void* window);
+extern "C" void brixGuiWindowAddAccessibilityElement(
+    void* window,
+    uint32_t role,
+    const char* label,
+    const char* value,
+    double x,
+    double y,
+    double width,
+    double height,
+    uint32_t flags,
+    void* peer
+);
+extern "C" void brixGuiWindowCommitAccessibility(void* window);
 
 extern "C" uint64_t brixGuiClipboardChangeCount(const char* name);
 extern "C" uint64_t brixGuiClipboardItemCount(const char* name);

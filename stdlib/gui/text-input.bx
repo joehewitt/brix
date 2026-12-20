@@ -3,6 +3,8 @@
 (import ./primitives)
 (import ./shorthands)
 (import ./styles)
+(import ./text-input.native-editor.ios)
+(import ./text-input.native-editor.macos)
 (import ./theme)
 (import ./window)
 (import /BxAppleGUI/BxAppleGUI.h)
@@ -93,7 +95,10 @@
   (prop + has-selection _ (= false))
   (prop + text-scroll-y (? Length) (= null))
   (prop + native (? Pointer))
-  (prop + is-focus-ready _ (=> (or is-native-shown (not is-natively-hosted))))
+  (prop + accessibility-default-role _ (=> (. AccessibilityRole text-field)))
+  (prop + accessibility-text _ (=> placeholder))
+  (prop + accessibility-value _ (=> (if-expr is-secure "" text)))
+  (prop + is-focus-ready _ (=> native-editor-focus-ready))
   (prop + inline-ascent _ (=> (only-if (call fitted-inline-ascent) (if fits-text))))
   (prop + inline-outset _ (=> (call Dimensions $inline-outset-x $inline-outset-y)))
   (prop + native-focus-handle _ (=> native))
@@ -156,8 +161,11 @@
   )
   (fn-do + mounted _
     (call (. super mounted))
+    (call attach-native-editor)
+  )
+  (fn-do _ open-native-editor _
     (let host-box window)
-    (return-if (if (not host-box)))
+    (return-if (if (or native (not host-box))))
     (blank)
     (let host-window (as host-box Window))
     (blank)
@@ -165,6 +173,8 @@
     (return-if (if (not (. host-window native))))
     (blank)
     (= native (call C:brixGuiTextInputCreate (. host-window native) 0 0 0 0 text placeholder))
+    (return-if (if (not native)))
+    (blank)
     (call set-native-peer-artifact-required true)
     (call C:brixGuiTextInputSetEventCallback
       (block
@@ -194,6 +204,9 @@
   (fn-do + unmounted _
     (call sync-from-native)
     (call (. super unmounted))
+    (call close-native-editor)
+  )
+  (fn-do _ close-native-editor _
     (if native
       (call C:brixGuiTextInputRelease native)
       (= native null)
@@ -311,6 +324,7 @@
     )
   )
   (fn-do + did-layout _
+    (call settle-native-editor)
     (return-if (if (not native)))
     (blank)
     (if (not is-native-editing)
@@ -486,7 +500,7 @@
     (case? wraps
       (call wrapped-content-size query)
     )
-    (case? (not native)
+    (case? (not native-editor-measures)
       (call Dimensions 120 22)
     )
     (default
@@ -1184,6 +1198,7 @@
   (variant command-submit (= 6))
   (variant paste (= 7))
   (variant copy (= 8))
+  (variant resign (= 9))
 )
 
 (type + GuiTextInputEventCallback (is (c-fn-type Void (param input-pointer Pointer) (param event-kind U32) (param text-pointer (of CPointer Char8)) (param selection-start U32) (param selection-end U32) (param modifier-bits U64))))
@@ -1224,6 +1239,9 @@
     )
     (case= (. NativeTextInputEventKind copy)
       (call (. input accept-native-copy))
+    )
+    (case= (. NativeTextInputEventKind resign)
+      (call (. input accept-native-resign))
     )
   )
 )

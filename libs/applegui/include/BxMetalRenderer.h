@@ -140,6 +140,8 @@ enum BxGuiMetalTilePool {
 extern "C" bool brixGuiMetalRendererIsAvailable(void);
 extern "C" void brixGuiMetalWarmUp(void);
 extern "C" void brixGuiMetalReleaseIdle(void);
+extern "C" bool brixGuiMetalTrimPresentation(void* target);
+extern "C" void brixGuiMetalRestorePresentation(void* target);
 // Returns a retained CGImage for a BxGraphics canvas. This narrow bridge keeps Brix callers from
 // importing both native headers into one module.
 extern "C" void* brixGuiMetalCanvasCreateCGImage(void* canvas);
@@ -257,13 +259,27 @@ extern "C" bool brixGuiMetalPacketAppendItems(
     const uint32_t* itemStates,
     const uint64_t* imageIdentities,
     uint64_t imageCount,
+    void* const* frames,
+    uint64_t frameCount,
     int64_t pathSet,
     const void* quadBytes,
     uint64_t quadCount,
     const uint32_t* order,
     uint64_t orderCount,
     const uint8_t* requirements,
-    uint32_t requirementBits
+    uint32_t requirementBits,
+    const uint32_t* frameShaders,
+    uint64_t frameShaderCount
+);
+extern "C" uint32_t brixGuiMetalPacketAddFrameShader(
+    void* renderer,
+    uint32_t shader,
+    const double* args,
+    uint64_t argCount,
+    void* const* images,
+    const double* imageScales,
+    uint64_t imageCount,
+    double epoch
 );
 extern "C" uint32_t brixGuiMetalItemRequirements(
     const void* scalarItemBytes,

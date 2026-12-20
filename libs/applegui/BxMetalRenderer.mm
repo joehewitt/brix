@@ -74,6 +74,7 @@ enum PacketOpKind : uint8_t {
     PacketOpQuads,
     PacketOpRasterTile,
     PacketOpPushContentTransform,
+    PacketOpFrame,
 };
 
 struct QuadOp {
@@ -156,6 +157,15 @@ struct ImageOp {
     uint32_t sampling;
     uint32_t pattern;
     float tile[4];
+    float contentMask[4];
+};
+
+struct FrameOp {
+    uint32_t slot;
+    uint32_t orientation;
+    uint32_t shader;
+    float x, y, width, height;
+    float crop[4];
     float contentMask[4];
 };
 
@@ -253,10 +263,58 @@ struct UnsupportedOp {
     uint8_t displayItemKind;
 };
 
+struct FrameHold {
+    void* frame = nullptr;
+    id<MTLTexture> luma = nil;
+    id<MTLTexture> chroma = nil;
+    uint32_t color = 0;
+};
+
+struct FrameShaderBinding {
+    uint32_t shader;
+    uint32_t argStart;
+    uint32_t argCount;
+    uint32_t imageStart;
+    uint32_t imageCount;
+    double epoch;
+};
+
 struct FramePacket {
     std::vector<uint8_t> bytes;
     uint32_t opCount = 0;
     std::vector<id<MTLTexture>> images;
+    std::vector<FrameHold> frames;
+    std::vector<FrameShaderBinding> frameShaders;
+    std::vector<float> frameShaderArgs;
+    std::vector<float> frameShaderFrames;
+};
+
+struct FrameShaderParamsGPU {
+    float crop[4];
+    float size[2];
+    float pixel[2];
+    uint32_t orientation;
+    uint32_t packed;
+    uint32_t argCount;
+    uint32_t imageCount;
+    float time;
+    uint32_t padding[3];
+};
+
+struct FrameShaderDraw {
+    uint32_t shader;
+    uint32_t argStart;
+    uint32_t imageStart;
+    FrameShaderParamsGPU params;
+    float frames[32];
+};
+
+struct VideoFrameTexture {
+    void* surface = nullptr;
+    int32_t layout = -1;
+    id<MTLTexture> luma = nil;
+    id<MTLTexture> chroma = nil;
+    int64_t lastUsedFrame = 0;
 };
 
 struct Instance {
@@ -282,7 +340,11 @@ enum PipelineIndex : uint32_t {
     PipelineBackdropBlur = 6,
     PipelineDeferredLayer = 7,
     PipelineDab = 8,
+    PipelineFrame = 9,
+    PipelineFrameShader = 10,
 };
+
+static const int kSurfacePipelineCount = 10;
 
 struct Batch {
     uint32_t pipeline;
@@ -292,6 +354,8 @@ struct Batch {
     uint32_t count;
     bool blend;
     uint32_t shader;
+    id<MTLTexture> texture2;
+    uint32_t draw;
 };
 
 struct LayerPass {
@@ -1233,6 +1297,7 @@ enum ShaderRole : uint8_t {
     ShaderRoleText,
     ShaderRoleDab,
     ShaderRoleFilter,
+    ShaderRoleFrame,
 };
 
 struct ShaderRequest {
@@ -1258,8 +1323,8 @@ struct ShaderCompiles {
 
 struct SurfacePipelines {
     MTLPixelFormat format = MTLPixelFormatInvalid;
-    id<MTLRenderPipelineState> pipelines[6] = {nil, nil, nil, nil, nil, nil};
-    id<MTLRenderPipelineState> blendPipelines[6] = {nil, nil, nil, nil, nil, nil};
+    id<MTLRenderPipelineState> pipelines[kSurfacePipelineCount] = {};
+    id<MTLRenderPipelineState> blendPipelines[kSurfacePipelineCount] = {};
     id<MTLRenderPipelineState> fillRender = nil;
     id<MTLRenderPipelineState> fillRenderNoClips = nil;
     id<MTLRenderPipelineState> fillRenderPlain = nil;
@@ -1361,6 +1426,9 @@ struct MetalRenderer {
     std::vector<BackdropTexture> backdropTextures;
     std::vector<BackdropRecord> backdrops;
     std::vector<float> backdropArgs;
+    std::vector<FrameShaderDraw> frameShaderDraws;
+    std::vector<float> frameShaderArgs;
+    std::vector<id<MTLTexture>> frameShaderImages;
     std::vector<uint32_t> layerOrder;
     std::vector<uint32_t> deferredLayers;
     std::vector<double> stateMatrices;
@@ -1398,6 +1466,7 @@ struct MetalRenderer {
     bool glyphAtlasFull = false;
     std::unordered_map<uint64_t, AtlasEntry> imageEntries;
     std::unordered_map<uint64_t, ImageTexture> imageTextures;
+    std::unordered_map<uint32_t, VideoFrameTexture> videoFrameTextures;
     uint64_t imageTextureBytes = 0;
     uint64_t imageTextureEvictions = 0;
     uint64_t imageTextureUploadBytes = 0;
@@ -1432,6 +1501,7 @@ struct MetalRenderer {
     int64_t frameCount = 0;
     uint64_t memoryPressureSeen = 0;
     bool targetVolatile = false;
+    bool presentationTrimmed = false;
 
     uint64_t rendererAllocations = 0;
     uint64_t markedRendererAllocations = 0;
@@ -1441,6 +1511,7 @@ struct MetalRenderer {
     std::unordered_map<uint32_t, ShaderPipelines> textShaders;
     std::unordered_map<uint32_t, ShaderPipelines> dabShaders;
     std::unordered_map<uint32_t, ShaderPipelines> filterShaders;
+    std::unordered_map<uint32_t, ShaderPipelines> frameShaderPipelines;
     std::vector<ShaderRequest> shaderRequests;
     std::shared_ptr<ShaderCompiles> shaderCompiles = std::make_shared<ShaderCompiles>();
     bool skippedPendingShader = false;
@@ -1524,6 +1595,16 @@ struct MetalRenderer {
 
 static void countAllocation(MetalRenderer* renderer) {
     ++renderer->rendererAllocations;
+}
+
+static void restorePresentation(MetalRenderer* renderer) {
+    if (!renderer->presentationTrimmed) {
+        return;
+    }
+    renderer->presentationTrimmed = false;
+    if (renderer->presentationLayer) {
+        renderer->presentationLayer.drawableSize = CGSizeMake(renderer->pixelWidth, renderer->pixelHeight);
+    }
 }
 
 static bool restoreTarget(MetalRenderer* renderer) {
@@ -1836,7 +1917,7 @@ vertex VertexOut brixGuiMetalVertex(
         float reach = max(abs(instance.contentMask.x), abs(instance.contentMask.y));
         pad = instance.params.y * 3.0 + max(instance.contentMask.z, 0.0) + reach +
             instance.params.w + 1.0;
-    } else if (shapeKind >= 7u && shapeKind <= 10u && (instance.kind & kInstanceEdges) != 0u) {
+    } else if (shapeKind >= 7u && shapeKind <= 11u && (instance.kind & kInstanceEdges) != 0u) {
         pad = 1.0;
     }
     VertexOut out;
@@ -4968,6 +5049,206 @@ fragment float4 brixGuiMetalBackdropFragment(
 }
 )METAL";
 
+static const char* frameCoverageSource = R"METAL(
+static float frameCoverage(
+    VertexOut in,
+    const device RoundedClip* clips,
+    device const float4* pieces,
+    device const uint* starts,
+    device const uint* counts,
+    device const int* backdrops,
+    constant FillParams& params,
+    device const FillDraw* draws,
+    device const CoverageClip* coverageClips,
+    device const uint* stats,
+    device const FillPaint* paints,
+    device const FillStop* stops,
+    texture2d<float> atlas0,
+    texture2d<float> atlas1,
+    array<texture2d<float>, 4> maskPages
+) {
+    uint edges = (in.kind >> 8u) & 0xfu;
+    float2 low = in.local + in.halfSize;
+    float2 high = in.halfSize - in.local;
+    float left = (edges & 1u) != 0u ? saturate(low.x + 0.5) : step(0.0, low.x);
+    float top = (edges & 2u) != 0u ? saturate(low.y + 0.5) : step(0.0, low.y);
+    float right = (edges & 4u) != 0u ? saturate(high.x + 0.5) : step(0.0, high.x);
+    float bottom = (edges & 8u) != 0u ? saturate(high.y + 0.5) : step(0.0, high.y);
+    float inside = left * top * right * bottom * step(in.contentMask.x, in.pixelPosition.x) *
+        step(in.contentMask.y, in.pixelPosition.y) *
+        step(in.pixelPosition.x, in.contentMask.z) *
+        step(in.pixelPosition.y, in.contentMask.w);
+    return inside * roundedClipCoverage(in.pixelPosition, in.roundedClip, clips) *
+        instanceCoverage(
+            in.pixelPosition,
+            in.coverageClip,
+            pieces,
+            starts,
+            counts,
+            backdrops,
+            params,
+            draws,
+            coverageClips,
+            stats,
+            paints,
+            stops,
+            atlas0,
+            atlas1,
+            maskPages
+        );
+}
+
+static float2 frameUV(VertexOut in) {
+    return in.uvBase + (in.local / (in.halfSize * 2.0) + 0.5) * in.uvSize;
+}
+)METAL";
+
+static const char* frameFragmentSource = R"METAL(
+fragment float4 brixGuiMetalFrameFragment(
+    VertexOut in [[stage_in]],
+    texture2d<float> luma [[texture(0)]],
+    const device RoundedClip* clips [[buffer(0)]],
+    device const float4* pieces [[buffer(1)]],
+    device const uint* starts [[buffer(2)]],
+    device const uint* counts [[buffer(3)]],
+    device const int* backdrops [[buffer(4)]],
+    constant FillParams& params [[buffer(5)]],
+    device const FillDraw* draws [[buffer(6)]],
+    device const CoverageClip* coverageClips [[buffer(7)]],
+    device const uint* stats [[buffer(8)]],
+    device const FillPaint* paints [[buffer(9)]],
+    device const FillStop* stops [[buffer(10)]],
+    texture2d<float> atlas0 [[texture(1)]],
+    texture2d<float> atlas1 [[texture(2)]],
+    array<texture2d<float>, 4> maskPages [[texture(3)]],
+    texture2d<float> chroma [[texture(7)]],
+    float4 dest [[color(0), function_constant(kBlendDraw)]]
+) {
+    constexpr sampler planes(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 uv = frameUV(in);
+    float2 spread = abs(dfdx(uv)) + abs(dfdy(uv));
+    float2 texels = spread * float2(luma.get_width(), luma.get_height());
+    float4 y;
+    float4 c;
+    if (max(texels.x, texels.y) > 1.5) {
+        float2 reach = spread * 0.25;
+        float2 across = float2(reach.x, -reach.y);
+        y = (luma.sample(planes, uv - reach) + luma.sample(planes, uv + reach) +
+            luma.sample(planes, uv - across) + luma.sample(planes, uv + across)) * 0.25;
+        c = (chroma.sample(planes, uv - reach) + chroma.sample(planes, uv + reach) +
+            chroma.sample(planes, uv - across) + chroma.sample(planes, uv + across)) * 0.25;
+    } else {
+        y = luma.sample(planes, uv);
+        c = chroma.sample(planes, uv);
+    }
+    float3 rgb = brixVideoColor(y, c, (in.kind >> kInstanceSpaceShift) & 0x3ffu, kBrixOutputSpace);
+    float4 sampled = float4(kBrixExtendedOutput ? rgb : saturate(rgb), 1.0) * in.opacity;
+    float shape = frameCoverage(
+        in,
+        clips,
+        pieces,
+        starts,
+        counts,
+        backdrops,
+        params,
+        draws,
+        coverageClips,
+        stats,
+        paints,
+        stops,
+        atlas0,
+        atlas1,
+        maskPages
+    );
+    if (kBlendDraw) {
+        return blendResult(sampled, shape, dest, in.blend);
+    }
+    return sampled * shape;
+}
+)METAL";
+
+static const char* frameShaderFragmentSource = R"METAL(
+float4 shade(float2 position, ShaderFrame frame, ShaderArgs args);
+
+struct FrameShaderParams {
+    float4 crop;
+    float2 size;
+    float2 pixel;
+    uint orientation;
+    uint packed;
+    uint argCount;
+    uint imageCount;
+    float time;
+};
+
+fragment float4 brixGuiMetalFrameShaderFragment(
+    VertexOut in [[stage_in]],
+    texture2d<float> luma [[texture(0)]],
+    const device RoundedClip* clips [[buffer(0)]],
+    device const float4* pieces [[buffer(1)]],
+    device const uint* starts [[buffer(2)]],
+    device const uint* counts [[buffer(3)]],
+    device const int* backdrops [[buffer(4)]],
+    constant FillParams& params [[buffer(5)]],
+    device const FillDraw* draws [[buffer(6)]],
+    device const CoverageClip* coverageClips [[buffer(7)]],
+    device const uint* stats [[buffer(8)]],
+    device const FillPaint* paints [[buffer(9)]],
+    device const FillStop* stops [[buffer(10)]],
+    constant FrameShaderParams& frameParams [[buffer(11)]],
+    device const float* args [[buffer(12)]],
+    constant float4* frames [[buffer(13)]],
+    texture2d<float> atlas0 [[texture(1)]],
+    texture2d<float> atlas1 [[texture(2)]],
+    array<texture2d<float>, 4> maskPages [[texture(3)]],
+    texture2d<float> chroma [[texture(7)]],
+    array<texture2d<float>, 8> images [[texture(8)]],
+    float4 dest [[color(0), function_constant(kBlendDraw)]]
+) {
+    float2 shown = brixFrameDisplayPoint(frameUV(in), frameParams.orientation);
+    float2 position = (shown - frameParams.crop.xy) / max(frameParams.crop.zw, float2(1.0e-6)) * frameParams.size;
+    ShaderFrame frame = {
+        luma,
+        chroma,
+        frameParams.crop,
+        frameParams.size,
+        frameParams.pixel,
+        frameParams.orientation,
+        frameParams.packed,
+        kBrixOutputSpace,
+    };
+    ShaderArgs shaderArgs = {
+        args, frameParams.argCount, images, frames, frameParams.imageCount, kBrixOutputSpace, frameParams.time
+    };
+    float4 sampled = brixShaderOutput(
+        shade(position, frame, shaderArgs),
+        kBrixOutputSpace,
+        kBrixExtendedOutput ? 0u : 1u
+    ) * in.opacity;
+    float shape = frameCoverage(
+        in,
+        clips,
+        pieces,
+        starts,
+        counts,
+        backdrops,
+        params,
+        draws,
+        coverageClips,
+        stats,
+        paints,
+        stops,
+        atlas0,
+        atlas1,
+        maskPages
+    );
+    if (kBlendDraw) {
+        return blendResult(sampled, shape, dest, in.blend);
+    }
+    return sampled * shape;
+}
+)METAL";
+
 
 static const char* dabShaderSource = R"METAL(
 struct DabDraw {
@@ -5178,7 +5459,7 @@ static MTLFunctionConstantValues* newSurfaceConstants(
 }
 
 static void releaseSurfacePipelines(SurfacePipelines& set) {
-    for (int index = 0; index < 6; ++index) {
+    for (int index = 0; index < kSurfacePipelineCount; ++index) {
         set.pipelines[index] = nil;
         set.blendPipelines[index] = nil;
     }
@@ -5302,16 +5583,20 @@ static bool buildSurfacePipelines(SharedPipelines& shared, SurfacePipelines& set
     id<MTLFunction> blurVertex = [library newFunctionWithName:@"brixGuiMetalShadowBlurVertex"];
     id<MTLFunction> layerBlurVertex = [library newFunctionWithName:@"brixGuiMetalLayerBlurVertex"];
     id<MTLFunction> composeVertex = [library newFunctionWithName:@"brixGuiMetalFilterComposeVertex"];
-    NSString* fragments[6] = {
+    NSString* fragments[kSurfacePipelineCount] = {
         @"brixGuiMetalTier1Fragment",
         @"brixGuiMetalMaskFragment",
         @"brixGuiMetalRGBAFragment",
         @"brixGuiMetalTier1Fragment",
         nil,
         @"brixGuiMetalBackdropFragment",
+        nil,
+        nil,
+        nil,
+        @"brixGuiMetalFrameFragment",
     };
     std::vector<RenderPipelineJob> jobs;
-    for (int index = 0; index < 6; ++index) {
+    for (int index = 0; index < kSurfacePipelineCount; ++index) {
         if (!fragments[index]) {
             continue;
         }
@@ -5441,7 +5726,8 @@ static bool buildSharedPipelines(SharedPipelines& shared) {
         fill + fillCountSource,
         fill + fillKernelSource,
         std::string(commonShaderSource) + effectShaderSource + rendererColorSource() + fillTypesSource +
-            fillCoverageSource + fillTileSource + fillDrawSource + instanceFragmentSource,
+            fillCoverageSource + fillTileSource + fillDrawSource + instanceFragmentSource +
+            brixGraphicsShaderVideo() + frameCoverageSource + frameFragmentSource,
     };
     const std::string* source = sources;
     bool results[4] = {false, false, false, false};
@@ -5649,7 +5935,7 @@ static double instancePad(const Instance& instance) {
         return instance.params[1] * 3.0 + std::max(instance.contentMask[2], 0.0f) + reach +
             instance.params[3] + 1.0;
     }
-    if (kind >= 7u && kind <= 10u && (instance.kind & kInstanceEdges) != 0u) {
+    if (kind >= 7u && kind <= 11u && (instance.kind & kInstanceEdges) != 0u) {
         return 1.0;
     }
     return 0;
@@ -5805,7 +6091,9 @@ static void emitInstance(
     uint32_t pipeline,
     __unsafe_unretained id<MTLTexture> texture,
     const Instance& instance,
-    uint32_t shader = 0
+    uint32_t shader = 0,
+    __unsafe_unretained id<MTLTexture> texture2 = nil,
+    uint32_t draw = 0
 ) {
     MTLScissorRect scissor = clipToScissor(state.renderer, state.clip);
     uint32_t blend = pipeline == PipelineClear ? 0 : pipeline == PipelineBackdrop ? kBlendCopy : drawBlend(state);
@@ -5828,9 +6116,12 @@ static void emitInstance(
     if (batches.empty() || batches.back().pipeline != pipeline ||
         batches.back().texture != texture || !scissorsEqual(batches.back().scissor, scissor) ||
         batches.back().blend != (blend != 0) || batches.back().shader != shader ||
+        batches.back().texture2 != texture2 || batches.back().draw != draw ||
         batches.back().start + batches.back().count != instances.size()) {
         ensureVectorCapacity(state.renderer, batches, batches.size() + 1);
-        Batch batch = {pipeline, texture, scissor, static_cast<uint32_t>(instances.size()), 0, blend != 0, shader};
+        Batch batch = {
+            pipeline, texture, scissor, static_cast<uint32_t>(instances.size()), 0, blend != 0, shader, texture2, draw,
+        };
         batches.push_back(batch);
     }
     ensureVectorCapacity(state.renderer, instances, instances.size() + 1);
@@ -7485,6 +7776,15 @@ static const FormatPipeline* fillShaderVariant(
     return shaderVariant(device, pipelines, format, @"brixGuiMetalFillVertex", @"brixGuiMetalFillFragment", blend);
 }
 
+static const FormatPipeline* frameShaderVariant(
+    id<MTLDevice> device,
+    ShaderPipelines& pipelines,
+    MTLPixelFormat format,
+    bool blend
+) {
+    return shaderVariant(device, pipelines, format, @"brixGuiMetalVertex", @"brixGuiMetalFrameShaderFragment", blend);
+}
+
 static std::string userShaderCore() {
     return std::string(commonShaderSource) + rendererColorSource() + brixGraphicsShaderInputTypes() +
         fillTypesSource + fillCoverageSource + fillDrawSource;
@@ -7548,6 +7848,8 @@ static std::unordered_map<uint32_t, ShaderPipelines>& shaderCache(MetalRenderer*
             return renderer->dabShaders;
         case ShaderRoleFilter:
             return renderer->filterShaders;
+        case ShaderRoleFrame:
+            return renderer->frameShaderPipelines;
         case ShaderRoleFill:
             break;
     }
@@ -7562,6 +7864,8 @@ static const char* shaderRoleName(ShaderRole role) {
             return "brush";
         case ShaderRoleFilter:
             return "filter";
+        case ShaderRoleFrame:
+            return "frame";
         case ShaderRoleFill:
             break;
     }
@@ -7586,6 +7890,10 @@ static std::string shaderLibrarySource(ShaderRole role, const char* user) {
         case ShaderRoleFilter:
             return std::string(filterShaderSource) + rendererColorSource() + brixGraphicsShaderTypes() +
                 brixGraphicsShaderArgsType() + filterPassSource + "\n#line 1\n" + user;
+        case ShaderRoleFrame:
+            return userShaderCore() + instanceFragmentSource + brixGraphicsShaderTypes() +
+                brixGraphicsShaderArgsType() + brixGraphicsShaderVideo() + brixGraphicsShaderFrame() +
+                frameCoverageSource + frameShaderFragmentSource + "\n#line 1\n" + user;
         case ShaderRoleFill:
             break;
     }
@@ -7626,6 +7934,9 @@ static void buildShaderPipelines(
         case ShaderRoleFilter:
             pipelines.failed = !filterShaderVariant(device, pipelines, format);
             break;
+        case ShaderRoleFrame:
+            pipelines.failed = !frameShaderVariant(device, pipelines, format, false);
+            break;
     }
 }
 
@@ -7640,6 +7951,10 @@ static ShaderJob shaderJob(ShaderRole role, uint32_t shader, MTLPixelFormat form
 }
 
 static bool warmShaderRole(const char* source, ShaderRole& role) {
+    if (std::strstr(source, "ShaderFrame frame")) {
+        role = ShaderRoleFrame;
+        return true;
+    }
     if (std::strstr(source, "paint(PaintInput") || std::strstr(source, "shade(float2 position, float2 size")) {
         role = ShaderRoleFill;
         return true;
@@ -9669,6 +9984,9 @@ static id<MTLTexture> acquireBackdropTexture(MetalRenderer* renderer, uint32_t w
 static void resetBackdrops(MetalRenderer* renderer) {
     renderer->backdrops.clear();
     renderer->backdropArgs.clear();
+    renderer->frameShaderDraws.clear();
+    renderer->frameShaderArgs.clear();
+    renderer->frameShaderImages.clear();
     std::vector<BackdropTexture>& textures = renderer->backdropTextures;
     size_t kept = 0;
     for (BackdropTexture& entry : textures) {
@@ -10142,7 +10460,7 @@ static bool batchMergeable(const Batch& batch) {
 static bool batchesMatch(const Batch& left, const Batch& right) {
     return left.pipeline == right.pipeline && left.texture == right.texture &&
         scissorsEqual(left.scissor, right.scissor) && left.blend == right.blend &&
-        left.shader == right.shader;
+        left.shader == right.shader && left.texture2 == right.texture2 && left.draw == right.draw;
 }
 
 static bool batchRectsOverlap(const BatchRects& left, const BatchRects& right) {
@@ -10269,6 +10587,173 @@ static void mergeBatches(MetalRenderer* renderer) {
             }
         }
     }
+}
+
+static void frameBufferPoint(double u, double v, uint32_t turns, bool mirrored, double* point) {
+    if (mirrored) {
+        u = 1 - u;
+    }
+    switch (turns & 3u) {
+        case 1:
+            point[0] = v;
+            point[1] = 1 - u;
+            break;
+        case 2:
+            point[0] = 1 - u;
+            point[1] = 1 - v;
+            break;
+        case 3:
+            point[0] = 1 - v;
+            point[1] = u;
+            break;
+        default:
+            point[0] = u;
+            point[1] = v;
+            break;
+    }
+}
+
+static void frameDisplayPoint(double bu, double bv, uint32_t turns, bool mirrored, double* point) {
+    switch (turns & 3u) {
+        case 1:
+            point[0] = 1 - bv;
+            point[1] = bu;
+            break;
+        case 2:
+            point[0] = 1 - bu;
+            point[1] = 1 - bv;
+            break;
+        case 3:
+            point[0] = bv;
+            point[1] = 1 - bu;
+            break;
+        default:
+            point[0] = bu;
+            point[1] = bv;
+            break;
+    }
+    if (mirrored) {
+        point[0] = 1 - point[0];
+    }
+}
+
+static uint32_t frameShaderDraw(
+    ExpandState& state,
+    const FrameOp& op,
+    const FrameHold& hold,
+    const FramePacket* packet
+) {
+    MetalRenderer* renderer = state.renderer;
+    if (op.shader >= packet->frameShaders.size() || !hold.frame) {
+        return 0;
+    }
+    const FrameShaderBinding& binding = packet->frameShaders[op.shader];
+    if (!ensureShader(renderer, ShaderRoleFrame, binding.shader)) {
+        return 0;
+    }
+    const BxVideoFrame* frame = static_cast<const BxVideoFrame*>(hold.frame);
+    bool sideways = (op.orientation & 1u) != 0;
+    double uprightWidth = sideways ? frame->color.height : frame->color.width;
+    double uprightHeight = sideways ? frame->color.width : frame->color.height;
+    if (!(uprightWidth > 0) || !(uprightHeight > 0)) {
+        return 0;
+    }
+    FrameShaderDraw draw = {};
+    draw.shader = binding.shader;
+    draw.argStart = static_cast<uint32_t>(renderer->frameShaderArgs.size());
+    draw.imageStart = static_cast<uint32_t>(renderer->frameShaderImages.size());
+    memcpy(draw.params.crop, op.crop, sizeof(draw.params.crop));
+    draw.params.size[0] = op.width;
+    draw.params.size[1] = op.height;
+    draw.params.pixel[0] = static_cast<float>(op.width / (op.crop[2] * uprightWidth));
+    draw.params.pixel[1] = static_cast<float>(op.height / (op.crop[3] * uprightHeight));
+    draw.params.orientation = op.orientation & 7u;
+    draw.params.packed = hold.color;
+    draw.params.argCount = std::min<uint32_t>(binding.argCount, kMaxFilterArgs);
+    draw.params.imageCount = std::min<uint32_t>(binding.imageCount, kMaxFilterImages);
+    draw.params.time = binding.epoch >= 0
+        ? static_cast<float>(std::max(0.0, renderer->fillTime - binding.epoch))
+        : 0.0f;
+    ensureVectorCapacity(renderer, renderer->frameShaderArgs, renderer->frameShaderArgs.size() + draw.params.argCount);
+    renderer->frameShaderArgs.insert(
+        renderer->frameShaderArgs.end(),
+        packet->frameShaderArgs.begin() + binding.argStart,
+        packet->frameShaderArgs.begin() + binding.argStart + draw.params.argCount
+    );
+    for (uint32_t image = 0; image < draw.params.imageCount; ++image) {
+        size_t slot = static_cast<size_t>(binding.imageStart) + image;
+        id<MTLTexture> texture = slot < packet->images.size() ? packet->images[slot] : nil;
+        renderer->frameShaderImages.push_back(texture ? texture : renderer->blankTexture);
+        memcpy(draw.frames + image * 4, packet->frameShaderFrames.data() + slot * 4, 4 * sizeof(float));
+    }
+    ensureVectorCapacity(renderer, renderer->frameShaderDraws, renderer->frameShaderDraws.size() + 1);
+    renderer->frameShaderDraws.push_back(draw);
+    return static_cast<uint32_t>(renderer->frameShaderDraws.size());
+}
+
+static void expandFrame(ExpandState& state, const FrameOp& op, const FrameHold& hold, const FramePacket* packet) {
+    if (!(op.width > 0) || !(op.height > 0) || !(op.crop[2] > 0) || !(op.crop[3] > 0) || !hold.luma) {
+        return;
+    }
+    MetalRenderer* renderer = state.renderer;
+    uint32_t turns = op.orientation & 3u;
+    bool mirrored = (op.orientation & 4u) != 0;
+    double first[2];
+    double last[2];
+    frameBufferPoint(op.crop[0], op.crop[1], turns, mirrored, first);
+    frameBufferPoint(op.crop[0] + op.crop[2], op.crop[1] + op.crop[3], turns, mirrored, last);
+    double low[2] = {std::min(first[0], last[0]), std::min(first[1], last[1])};
+    double high[2] = {std::max(first[0], last[0]), std::max(first[1], last[1])};
+    const double* m = state.matrix;
+    double scale = renderer->scale;
+    double corners[3][2];
+    const double params[3][2] = {{0, 0}, {1, 0}, {0, 1}};
+    for (int corner = 0; corner < 3; ++corner) {
+        double shown[2];
+        frameDisplayPoint(
+            low[0] + params[corner][0] * (high[0] - low[0]),
+            low[1] + params[corner][1] * (high[1] - low[1]),
+            turns,
+            mirrored,
+            shown
+        );
+        double x = op.x + (shown[0] - op.crop[0]) / op.crop[2] * op.width;
+        double y = op.y + (shown[1] - op.crop[1]) / op.crop[3] * op.height;
+        corners[corner][0] = (m[0] * x + m[2] * y + m[4]) * scale;
+        corners[corner][1] = (m[1] * x + m[3] * y + m[5]) * scale;
+    }
+    double axisU[2] = {corners[1][0] - corners[0][0], corners[1][1] - corners[0][1]};
+    double axisV[2] = {corners[2][0] - corners[0][0], corners[2][1] - corners[0][1]};
+    if (!(std::fabs(axisU[0] * axisV[1] - axisU[1] * axisV[0]) > 1e-9)) {
+        return;
+    }
+    bool aligned = (std::fabs(axisU[1]) < 1e-6 && std::fabs(axisV[0]) < 1e-6) ||
+        (std::fabs(axisU[0]) < 1e-6 && std::fabs(axisV[1]) < 1e-6);
+    Instance instance = {};
+    applyContentMask(renderer, op.contentMask, state, instance);
+    instance.rect[0] = static_cast<float>(corners[0][0]);
+    instance.rect[1] = static_cast<float>(corners[0][1]);
+    instance.rect[2] = static_cast<float>(axisU[0]);
+    instance.rect[3] = static_cast<float>(axisU[1]);
+    instance.params[0] = static_cast<float>(axisV[0]);
+    instance.params[1] = static_cast<float>(axisV[1]);
+    instance.params[2] = static_cast<float>(low[0]);
+    instance.params[3] = static_cast<float>(low[1]);
+    float uvSize[2] = {static_cast<float>(high[0] - low[0]), static_cast<float>(high[1] - low[1])};
+    memcpy(instance.padding, uvSize, sizeof(uvSize));
+    instance.color = 0xffffffffu;
+    instance.kind = 11u | kInstanceAffine | (aligned ? 0u : 0xfu << 8u) | ((hold.color & 0x3ffu) << kInstanceSpaceShift);
+    instance.opacity = 1;
+    uint32_t draw = frameShaderDraw(state, op, hold, packet);
+    emitInstance(
+        state,
+        draw ? PipelineFrameShader : PipelineFrame,
+        hold.luma,
+        instance,
+        0,
+        hold.chroma ? hold.chroma : hold.luma,
+        draw
+    );
 }
 
 static void expandPacket(MetalRenderer* renderer, FramePacket* packet, FrameStats& stats, bool tiles) {
@@ -10491,6 +10976,14 @@ static void expandPacket(MetalRenderer* renderer, FramePacket* packet, FrameStat
             ImageOp op;
             if (!readPacketValue(cursor, end, op)) break;
             expandImage(state, op, stats);
+        } else if (kind == PacketOpFrame) {
+            FrameOp op;
+            if (!readPacketValue(cursor, end, op)) break;
+            if (op.slot >= packet->frames.size()) {
+                ++stats.skippedOps;
+                continue;
+            }
+            expandFrame(state, op, packet->frames[op.slot], packet);
         } else if (kind == PacketOpFill) {
             FillOp op;
             if (!readPacketValue(cursor, end, op)) break;
@@ -11718,7 +12211,36 @@ static void encodeBatches(
             }
             continue;
         }
-        if (batch.shader) {
+        if (batch.pipeline == PipelineFrameShader) {
+            const FrameShaderDraw* draw = batch.draw && batch.draw <= renderer->frameShaderDraws.size()
+                ? &renderer->frameShaderDraws[batch.draw - 1]
+                : nullptr;
+            auto found = draw ? renderer->frameShaderPipelines.find(draw->shader) : renderer->frameShaderPipelines.end();
+            const FormatPipeline* variant = found != renderer->frameShaderPipelines.end() && !found->second.failed &&
+                    !found->second.pending
+                ? frameShaderVariant(renderer->device, found->second, target.format, batch.blend)
+                : nullptr;
+            if (!variant) {
+                continue;
+            }
+            [encoder setRenderPipelineState:batch.blend ? variant->blend : variant->render];
+            previousPipeline = UINT32_MAX;
+            ++pipelineSwitches;
+            const float none = 0;
+            const float* args = draw->params.argCount
+                ? renderer->frameShaderArgs.data() + draw->argStart
+                : &none;
+            id<MTLTexture> images[kMaxFilterImages];
+            for (uint32_t slot = 0; slot < kMaxFilterImages; ++slot) {
+                images[slot] = slot < draw->params.imageCount
+                    ? renderer->frameShaderImages[draw->imageStart + slot]
+                    : renderer->blankTexture;
+            }
+            [encoder setFragmentBytes:&draw->params length:sizeof(draw->params) atIndex:11];
+            [encoder setFragmentBytes:args length:std::max<uint32_t>(draw->params.argCount, 1) * sizeof(float) atIndex:12];
+            [encoder setFragmentBytes:draw->frames length:sizeof(draw->frames) atIndex:13];
+            [encoder setFragmentTextures:images withRange:NSMakeRange(8, kMaxFilterImages)];
+        } else if (batch.shader) {
             auto found = renderer->textShaders.find(batch.shader);
             const FormatPipeline* variant = found != renderer->textShaders.end() && !found->second.failed
                 ? textShaderVariant(renderer->device, found->second, target.format, batch.blend)
@@ -11741,6 +12263,9 @@ static void encodeBatches(
         }
         if (batch.texture) {
             [encoder setFragmentTexture:batch.texture atIndex:0];
+        }
+        if (batch.pipeline == PipelineFrame || batch.pipeline == PipelineFrameShader) {
+            [encoder setFragmentTexture:batch.texture2 atIndex:7];
         }
         [encoder setVertexBufferOffset:batch.start * sizeof(Instance) atIndex:1];
         for (size_t area = 0; area < scissorCount; ++area) {
@@ -12933,6 +13458,64 @@ static void enqueuePresent(MetalRenderer* renderer, int64_t frameId, int64_t ser
     });
 }
 
+static void releaseFrameHolds(FramePacket& packet) {
+    for (FrameHold& hold : packet.frames) {
+        brixGraphicsVideoFrameRelease(hold.frame);
+    }
+    packet.frames.clear();
+}
+
+static const int64_t kVideoFrameTextureLinger = 3;
+
+static void evictVideoFrameTextures(MetalRenderer* renderer) {
+    for (auto entry = renderer->videoFrameTextures.begin(); entry != renderer->videoFrameTextures.end();) {
+        if (entry->second.lastUsedFrame + kVideoFrameTextureLinger < renderer->frameCount) {
+            entry = renderer->videoFrameTextures.erase(entry);
+        } else {
+            ++entry;
+        }
+    }
+}
+
+static uint32_t holdVideoFrame(MetalRenderer* renderer, void* pointer) {
+    BxVideoFrame* frame = static_cast<BxVideoFrame*>(pointer);
+    FramePacket* packet = renderer->currentPacket;
+    if (!frame || !frame->surface || !packet) {
+        return UINT32_MAX;
+    }
+    for (size_t index = 0; index < packet->frames.size(); ++index) {
+        if (packet->frames[index].frame == frame) {
+            return static_cast<uint32_t>(index);
+        }
+    }
+    uint32_t identity = brixGraphicsVideoFrameGetSurfaceId(frame);
+    VideoFrameTexture& cached = renderer->videoFrameTextures[identity];
+    if (!cached.luma || cached.surface != frame->surface || cached.layout != frame->color.layout ||
+        cached.luma.width != static_cast<NSUInteger>(frame->color.width) ||
+        cached.luma.height != static_cast<NSUInteger>(frame->color.height)) {
+        cached = VideoFrameTexture();
+        void* device = (__bridge void*)renderer->device;
+        cached.luma = (__bridge_transfer id<MTLTexture>)brixGraphicsVideoFramePlaneTexture(frame, device, 0);
+        if (brixGraphicsVideoFramePlaneCount(frame) > 1) {
+            cached.chroma = (__bridge_transfer id<MTLTexture>)brixGraphicsVideoFramePlaneTexture(frame, device, 1);
+        }
+        if (!cached.luma || (brixGraphicsVideoFramePlaneCount(frame) > 1 && !cached.chroma)) {
+            renderer->videoFrameTextures.erase(identity);
+            return UINT32_MAX;
+        }
+        cached.surface = frame->surface;
+        cached.layout = frame->color.layout;
+    }
+    cached.lastUsedFrame = renderer->frameCount;
+    FrameHold hold;
+    hold.frame = brixGraphicsVideoFrameRetain(frame);
+    hold.luma = cached.luma;
+    hold.chroma = cached.chroma;
+    hold.color = brixGraphicsVideoFramePackedColor(frame);
+    packet->frames.push_back(hold);
+    return static_cast<uint32_t>(packet->frames.size() - 1);
+}
+
 static void releaseRendererResources(MetalRenderer* renderer) {
     for (TileRecord& tile : renderer->tiles) {
         tile.texture = nil;
@@ -12956,7 +13539,11 @@ static void releaseRendererResources(MetalRenderer* renderer) {
     }
     for (FramePacket& packet : renderer->packets) {
         packet.images.clear();
+        packet.frameShaders.clear();
+        releaseFrameHolds(packet);
     }
+    renderer->frameShaderImages.clear();
+    renderer->videoFrameTextures.clear();
     releaseLayerTargets(renderer);
     renderer->outputTexture = nil;
     if (renderer->outputSurface) {
@@ -12973,6 +13560,9 @@ static void releaseRendererResources(MetalRenderer* renderer) {
         releaseShaderPipelines(entry.second);
     }
     for (auto& entry : renderer->filterShaders) {
+        releaseShaderPipelines(entry.second);
+    }
+    for (auto& entry : renderer->frameShaderPipelines) {
         releaseShaderPipelines(entry.second);
     }
     renderer->backdropTextures.clear();
@@ -13042,6 +13632,37 @@ extern "C" void brixGuiMetalReleaseIdle(void) {
                 (!renderer->presentGate || renderer->presentGate->outstanding == 0)) {
             [renderer->target setPurgeableState:MTLPurgeableStateVolatile];
             renderer->targetVolatile = true;
+        }
+    }
+}
+
+extern "C" bool brixGuiMetalTrimPresentation(void* target) {
+    bool trimmed = false;
+    std::lock_guard<std::mutex> lock(gRenderersMutex);
+    for (MetalRenderer* renderer : gRenderers) {
+        if (!target || renderer->presentationWindow != target || !renderer->presentationLayer ||
+                renderer->presentationTrimmed || renderer->currentPacket ||
+                (renderer->presentGate && renderer->presentGate->outstanding != 0)) {
+            continue;
+        }
+        if (renderer->target) {
+            [renderer->target setPurgeableState:MTLPurgeableStateEmpty];
+            renderer->targetVolatile = true;
+        }
+        releaseLayerTargets(renderer);
+        forgetPresentBuffers(*renderer->presentDamage);
+        renderer->presentationLayer.drawableSize = CGSizeMake(1, 1);
+        renderer->presentationTrimmed = true;
+        trimmed = true;
+    }
+    return trimmed;
+}
+
+extern "C" void brixGuiMetalRestorePresentation(void* target) {
+    std::lock_guard<std::mutex> lock(gRenderersMutex);
+    for (MetalRenderer* renderer : gRenderers) {
+        if (target && renderer->presentationWindow == target) {
+            restorePresentation(renderer);
         }
     }
 }
@@ -13219,6 +13840,7 @@ extern "C" bool brixGuiMetalRendererResize(
         releaseLayerTargets(renderer);
         countAllocation(renderer);
     }
+    renderer->presentationTrimmed = false;
     if (renderer->presentationLayer) {
         renderer->presentationLayer.contentsScale = scale;
         renderer->presentationLayer.drawableSize = CGSizeMake(pixelWidth, pixelHeight);
@@ -13494,6 +14116,7 @@ extern "C" void brixGuiMetalRendererDetachWindow(void* pointer, void* window) {
     renderer->presentationVisibility = nullptr;
     renderer->presentationWasUnoccluded = false;
     detachPresentGate(renderer);
+    restorePresentation(renderer);
     renderer->presentationLayer = nil;
     renderer->presentationWindow = nullptr;
     renderer->attachStatus = 0;
@@ -14579,6 +15202,7 @@ extern "C" void brixGuiMetalPacketBegin(void* pointer) {
     }
     waitForPresenter(renderer);
     dispatch_semaphore_wait(renderer->inflight, DISPATCH_TIME_FOREVER);
+    restorePresentation(renderer);
     if (restoreTarget(renderer)) {
         renderer->fillRedraw.store(true);
     }
@@ -14591,6 +15215,8 @@ extern "C" void brixGuiMetalPacketBegin(void* pointer) {
     }
     renderer->packetIndex = (renderer->packetIndex + 1) % 3;
     renderer->fallbackTextures[renderer->packetIndex].clear();
+    releaseFrameHolds(renderer->packets[renderer->packetIndex]);
+    evictVideoFrameTextures(renderer);
     renderer->frameUploadBytes = 0;
     renderer->glyphUploadsDeferred = false;
     renderer->glyphAtlasFull = false;
@@ -14602,6 +15228,9 @@ extern "C" void brixGuiMetalPacketBegin(void* pointer) {
     renderer->currentPacket->bytes.clear();
     renderer->currentPacket->opCount = 0;
     renderer->currentPacket->images.clear();
+    renderer->currentPacket->frameShaders.clear();
+    renderer->currentPacket->frameShaderArgs.clear();
+    renderer->currentPacket->frameShaderFrames.clear();
     renderer->packetBeginNanos = nowNanos();
 }
 
@@ -14895,11 +15524,13 @@ static bool itemKindUniform(const BxGuiMetalDisplayItem& item, uint32_t& bits) {
         return false;
     }
     if (item.kind != 0 && item.kind != 1 && item.kind != 2 && item.kind != 4 && item.kind != 7 &&
-            item.kind != 9 && item.kind != 10 && item.kind != 11 && item.kind != 12 && item.kind != 14) {
+            item.kind != 9 && item.kind != 10 && item.kind != 11 && item.kind != 12 && item.kind != 14 &&
+            item.kind != 15) {
         bits &= ~RequireKinds;
         return false;
     }
-    return !(item.kind == 4 || item.kind == 9 || item.kind == 10 || item.kind == 11 || item.kind == 12);
+    return !(item.kind == 4 || item.kind == 9 || item.kind == 10 || item.kind == 11 || item.kind == 12 ||
+        item.kind == 15);
 }
 
 extern "C" uint32_t brixGuiMetalItemRequirements(
@@ -15120,6 +15751,52 @@ static void syncItemState(
     }
 }
 
+extern "C" uint32_t brixGuiMetalPacketAddFrameShader(
+    void* pointer,
+    uint32_t shader,
+    const double* args,
+    uint64_t argCount,
+    void* const* images,
+    const double* imageScales,
+    uint64_t imageCount,
+    double epoch
+) {
+    MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
+    FramePacket* packet = renderer ? renderer->currentPacket : nullptr;
+    if (!packet || !shader) {
+        return UINT32_MAX;
+    }
+    uint32_t count = static_cast<uint32_t>(std::min<uint64_t>(args ? argCount : 0, kMaxFilterArgs));
+    uint32_t inputs = static_cast<uint32_t>(
+        std::min<uint64_t>(images && imageScales ? imageCount : 0, kMaxFilterImages)
+    );
+    requestShader(renderer, ShaderRoleFrame, shader);
+    FrameShaderBinding binding = {
+        shader,
+        static_cast<uint32_t>(packet->frameShaderArgs.size()),
+        count,
+        static_cast<uint32_t>(packet->images.size()),
+        inputs,
+        std::isfinite(epoch) ? epoch : -1.0,
+    };
+    for (uint32_t index = 0; index < count; ++index) {
+        packet->frameShaderArgs.push_back(static_cast<float>(args[index]));
+    }
+    for (uint32_t index = 0; index < inputs; ++index) {
+        id<MTLTexture> texture = (__bridge id<MTLTexture>)brixGraphicsCanvasGPUTexture(images[index], false);
+        packet->images.push_back(texture);
+        double scale = imageScales[index] > 0 ? imageScales[index] : 1;
+        packet->frameShaderFrames.resize(packet->images.size() * 4);
+        float* frame = packet->frameShaderFrames.data() + (packet->images.size() - 1) * 4;
+        frame[0] = static_cast<float>(brixGraphicsCanvasGetPixelWidth(images[index]) / scale);
+        frame[1] = static_cast<float>(brixGraphicsCanvasGetPixelHeight(images[index]) / scale);
+        frame[2] = static_cast<float>(scale);
+        frame[3] = static_cast<float>(brixGraphicsCanvasGetColorSpaceKind(images[index]));
+    }
+    packet->frameShaders.push_back(binding);
+    return static_cast<uint32_t>(packet->frameShaders.size() - 1);
+}
+
 extern "C" bool brixGuiMetalPacketAppendItems(
     void* pointer,
     const void* scalarItemBytes,
@@ -15142,13 +15819,17 @@ extern "C" bool brixGuiMetalPacketAppendItems(
     const uint32_t* itemStates,
     const uint64_t* imageIdentities,
     uint64_t imageCount,
+    void* const* frames,
+    uint64_t frameCount,
     int64_t pathSet,
     const void* quadBytes,
     uint64_t quadCount,
     const uint32_t* order,
     uint64_t orderCount,
     const uint8_t* requirements,
-    uint32_t requirementBits
+    uint32_t requirementBits,
+    const uint32_t* frameShaders,
+    uint64_t frameShaderCount
 ) {
     MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
     const QuadOp* quads = static_cast<const QuadOp*>(quadBytes);
@@ -15409,6 +16090,38 @@ extern "C" bool brixGuiMetalPacketAppendItems(
         } else if (item.kind == 13) {
             BackdropShaderOp op = {item.x, item.y, item.width, item.height, pathSlot, pathSerial, item.data1, item.value};
             appendPacketOp(renderer, PacketOpBackdropShader, op);
+        } else if (item.kind == 15) {
+            uint32_t slot = frames && item.data0 < frameCount && clips && item.data2 < clipCount
+                ? holdVideoFrame(renderer, frames[item.data0])
+                : UINT32_MAX;
+            if (slot == UINT32_MAX) {
+                UnsupportedOp op = {item.kind};
+                appendPacketOp(renderer, PacketOpUnsupported, op);
+                continue;
+            }
+            const BxGuiMetalRect& crop = clips[item.data2];
+            FrameOp op = {};
+            op.slot = slot;
+            op.orientation = item.aux;
+            op.shader = frameShaders && item.data1 > 0 && item.data1 <= frameShaderCount
+                ? frameShaders[item.data1 - 1]
+                : UINT32_MAX;
+            op.x = item.x;
+            op.y = item.y;
+            op.width = item.width;
+            op.height = item.height;
+            op.crop[0] = static_cast<float>(crop.x);
+            op.crop[1] = static_cast<float>(crop.y);
+            op.crop[2] = static_cast<float>(crop.width);
+            op.crop[3] = static_cast<float>(crop.height);
+            if ((item.flags & 1u) && item.data3 < clipCount) {
+                const BxGuiMetalRect& clip = clips[item.data3];
+                op.contentMask[0] = static_cast<float>(clip.x);
+                op.contentMask[1] = static_cast<float>(clip.y);
+                op.contentMask[2] = static_cast<float>(clip.x + clip.width);
+                op.contentMask[3] = static_cast<float>(clip.y + clip.height);
+            }
+            appendPacketOp(renderer, PacketOpFrame, op);
         } else if (item.kind == 12) {
             SpriteOp op = {};
             op.key = static_cast<uint64_t>(item.data0) | (static_cast<uint64_t>(item.data1) << 32);
