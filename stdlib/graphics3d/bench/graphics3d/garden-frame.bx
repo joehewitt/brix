@@ -20,6 +20,8 @@
 (import /graphics3d/scene)
 (import /graphics3d/space)
 (import /graphics3d/terrain)
+(import /graphics3d/terrain-field)
+(import /graphics3d/terrain-patches)
 (import /graphics3d/vec)
 (import /math)
 (import /units)
@@ -59,7 +61,11 @@
     (call (. arena release))
   )
   (let terrain (call (. Terrain rolling) 72meters 72meters 0.5meters 1.6meters 0.03f32 3 7u64))
-  (let ground (call (. terrain to-mesh) arena (call TerrainPalette)))
+  (let ground-field (call (. TerrainField from-terrain) terrain null null (call TerrainFieldConfig (:window-size 256) (:level-count 3) (:base-cell-size 0.5) (:snap-step 16) (:worker-threads 4)) (call (. (call TerrainPalette) sampler))))
+  (finally
+    (call (. ground-field close))
+  )
+  (call (. ground-field update-sync) 0.0 0.0)
   (let grass-profile (call (. PlantProfile grass-tuft) (:blades 28) (:height 0.12meters) (:tuft-radius 0.07meters) (:leaf-traits (call LeafTraits (:structure 1.35) (:chlorophyll 38.0) (:carotenoids 9.0) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.04 0.0)) (:back (call LeafFaceTraits 0.56 0.04 0.0))))))
   (let meadow-profile (call (. PlantProfile grass-tuft) (:blades 44) (:height 0.5meters) (:leaf-traits (call LeafTraits (:structure 1.40) (:chlorophyll 24.0) (:carotenoids 11.0) (:brown-pigments 0.06) (:thickness 150µm) (:front (call LeafFaceTraits 0.48 0.04 0.04)) (:back (call LeafFaceTraits 0.58 0.04 0.06))))))
   (let rosette-profile (call (. PlantProfile rosette) (:leaves 14) (:leaf-length 0.26meters) (:leaf-traits (call LeafTraits (:structure 1.45) (:chlorophyll 36.0) (:carotenoids 7.0) (:thickness 240µm) (:front (call LeafFaceTraits 0.24 0.14 0.0)) (:back (call LeafFaceTraits 0.52 0.30 0.0))))))
@@ -87,9 +93,10 @@
       (= sun (call Sun (:azimuth 270°) (:elevation 31°) (:illuminance 128000lux)))
       (= sky (call Atmosphere (:visibility 25km) (:ground-albedo (call RGBA 0.28 0.34 0.18 1.0))))
       (= wind (call (. Wind breeze) 24° 0.45))
-      (<> MeshNode
+      (<> TerrainPatches
         (= name "ground")
-        (= mesh ground)
+        (= field ground-field)
+        (= bounds (call TerrainBounds (as (. terrain min-x) F64) (as (. terrain min-y) F64) (as (. terrain max-x) F64) (as (. terrain max-y) F64)))
         (= roughness 0.95)
       )
       (<> Instances

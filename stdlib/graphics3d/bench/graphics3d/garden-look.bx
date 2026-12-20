@@ -185,7 +185,8 @@
   )
   (let plantings (call plant-garden small arena 1.0))
   (let big (call tiled-terrain tiles))
-  (let ground (call (. big to-mesh)))
+  (let ground-field (call (. TerrainField from-terrain) big null null (call TerrainFieldConfig (:window-size 256) (:level-count 3) (:base-cell-size (as (. big cell-size) F64)) (:snap-step 32) (:worker-threads 4)) null))
+  (call (. ground-field update-sync) 0.0 0.0)
   (let tiled (call (of List (of Table Instance))))
   (let planted U64 0u64)
   (for (in planting plantings)
@@ -199,8 +200,10 @@
     (= sun (call Sun (:azimuth 250°) (:elevation 18°)))
     (= shadows (call SunShadows (:cascades 4) (:distance 100meters)))
     (= wind (call (. Wind breeze) 24° 0.45))
-    (<> MeshNode
-      (= mesh ground)
+    (<> TerrainPatches
+      (= name "ground")
+      (= field ground-field)
+      (= bounds (call TerrainBounds (as (. big min-x) F64) (as (. big min-y) F64) (as (. big max-x) F64) (as (. big max-y) F64)))
       (= roughness 0.96)
     )
     (for (in k (..< 0 (. plantings length)))
@@ -216,7 +219,7 @@
   )
   (finally
     (call (. scene close))
-    (call (. ground close))
+    (call (. ground-field close))
   )
   (let renderer (call ForwardRenderer))
   (= (. renderer exposure) (call garden-exposure 18.0))

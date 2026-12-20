@@ -824,13 +824,34 @@
   (return pts)
 )
 
+(fn-do _ garden-ground-paint GroundPaint
+  (return
+    (call GroundPaint
+      (block
+        (arg (call linear-rgb 0.20 0.34 0.11))
+        (arg (call linear-rgb 0.58 0.53 0.45))
+        (arg (call linear-rgb 0.17 0.12 0.09))
+        (arg (call linear-rgb 0.26 0.32 0.13))
+        (arg (call linear-rgb 0.42 0.39 0.21))
+      )
+    )
+  )
+)
+
+(fn-do + garden-ground-color-sampler (fn-type Vec3 (param x F64) (param y F64) (param height F32) (param slope F32))
+  (let paint (call garden-ground-paint))
+  (return (=> (x y height slope) (call ground-color (as x F32) (as y F32) paint)))
+)
+
 (fn-do + garden-terrain-field TerrainField
   (param config TerrainFieldConfig (= (call TerrainFieldConfig (:window-size 64) (:level-count 1) (:worker-threads 0))))
+  (param with-color Bool (= false))
   (let rolling (call (. Terrain rolling) 164meters 164meters 0.3meters 2.4meters 0.016f32 4 7u64))
   (let base (as (call (. rolling height-at) 0.0f32 0.0f32) F64))
   (let src (call (. GridHeightSource from-terrain) rolling 0.0 (- base) null null true))
   (let lawn (call (. FlattenPolygon create) (call garden-lawn-polygon) 0.0 23.0))
-  (return (call (. TerrainField create) (list (as src TerrainSource)) (list (as lawn TerrainModifier)) null config))
+  (let color-fn (only-if (call garden-ground-color-sampler) (if with-color)))
+  (return (call (. TerrainField create) (list (as src TerrainSource)) (list (as lawn TerrainModifier)) null config color-fn))
 )
 
 (fn-do + garden-terrain Terrain
@@ -879,32 +900,6 @@
   (let island (- 1.0f32 (call smooth-step (- island-radius 0.08f32) (+ island-radius 0.08f32) (call island-distance x y))))
   (= color (call (. color lerp) mulch island))
   (return color)
-)
-
-(fn-do + ground-colors (of Array Vec3)
-  (param terrain Terrain)
-  (let paint
-    (call GroundPaint
-      (block
-        (arg (call linear-rgb 0.20 0.34 0.11))
-        (arg (call linear-rgb 0.58 0.53 0.45))
-        (arg (call linear-rgb 0.17 0.12 0.09))
-        (arg (call linear-rgb 0.26 0.32 0.13))
-        (arg (call linear-rgb 0.42 0.39 0.21))
-      )
-    )
-  )
-  (let columns (. terrain columns))
-  (let cell (. terrain cell-size))
-  (let colors (call (of Array Vec3) (* columns (. terrain rows))))
-  (for (in r (..< 0 (. terrain rows)))
-    (let y (call fma (as r F32) cell (. terrain origin-y)))
-    (for (in c (..< 0 columns))
-      (let x (call fma (as c F32) cell (. terrain origin-x)))
-      (= ([] colors (+ (* r columns) c)) (call ground-color x y paint))
-    )
-  )
-  (return colors)
 )
 
 (fn-expr _ mix-rgba RGBA
@@ -1050,10 +1045,11 @@
   (prop + use-ground-fog Bool (= false))
   (prop + fog-visibility F64 (= 1100.0))
   (prop + use-shadows Bool (= true))
+  (prop + terrain-display TerrainDisplayMode (= (. TerrainDisplayMode shaded)))
   (prop + planted Size (= 0))
   (prop _ mesh-arena Arena (= (call Arena 8388608)))
-  (prop + terrain Terrain (= (call garden-terrain)))
-  (prop _ ground-mesh Mesh (= (call (. terrain to-mesh) null null (call ground-colors terrain))))
+  (prop + terrain-field TerrainField (= (call garden-terrain-field (call TerrainFieldConfig (:window-size 512) (:level-count 4) (:base-cell-size 0.25) (:snap-step 16) (:worker-threads 4)) true)))
+  (prop + terrain Terrain (= (call (. terrain-field bake-terrain) 164meters 164meters 0.3meters)))
   (prop + plantings (list Planting) (= (call plant-garden terrain mesh-arena 1.0)))
   (prop _ grass-plantings _ (= (call layer-plantings #plantings (. GardenLayer grass))))
   (prop _ perennial-plantings _ (= (call layer-plantings #plantings (. GardenLayer perennial))))
@@ -1067,9 +1063,11 @@
       (= sun (call garden-physical-sun #sun-hour))
       (= shadows (if-expr #use-shadows (call SunShadows (:cascades 4) (:distance 100meters)) null))
       (= wind (call (. Wind breeze) 24° #wind-strength))
-      (<> MeshNode (• ground)
+      (<> TerrainPatches (• ground)
         (= name "Ground")
-        (= mesh ground-mesh)
+        (= field terrain-field)
+        (= bounds (call TerrainBounds -82.0 -82.0 82.0 82.0))
+        (= display-mode #terrain-display)
       )
       (<> SceneGroup (• grass-layer)
         (for (in planting #grass-plantings)
@@ -1128,7 +1126,7 @@
   )
   (fn-do + close _
     (call (. super close))
-    (call (. ground-mesh close))
+    (call (. terrain-field close))
     (call (. mesh-arena release))
   )
 )
