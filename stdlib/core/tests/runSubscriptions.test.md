@@ -4648,3 +4648,241 @@ dead true true true
 drain:true:true, machine:leaf, machine:root
 dead true true
 ```
+
+### Publishing an event on a temporary owner keeps it rooted across GC in payload evaluation
+
+```brix
+(import /core/gc)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let holder (call TempPublishHolder))
+  (<- (. (call make-temp-publish-owner holder) ping) (call make-temp-publish-payload holder))
+  (call C:brixCollect)
+  (print (str "alive " (. holder alive-in-payload)))
+  (print (str "seen " (. holder seen-tag) " " (. holder seen-value)))
+  (print (str "collected " (== (. (!! (. holder weak)) get) null)))
+)
+
+(fn-do + make-temp-publish-owner TempPublishOwner
+  (param holder TempPublishHolder)
+  (let owner (call TempPublishOwner 77 holder))
+  (= (. holder weak) (call Weak owner))
+  (return owner)
+)
+
+(fn-do + churn-temp-publish-heap _
+  (let empty (call TempPublishHolder))
+  (for (in i (..< 0 256))
+    (let junk (call TempPublishOwner i empty))
+    (if (== (. junk tag) -1)
+      (print "never")
+    )
+  )
+)
+
+(fn-do + make-temp-publish-payload Int
+  (param holder TempPublishHolder)
+  (call C:brixCollect)
+  (call churn-temp-publish-heap)
+  (call C:brixCollect)
+  (= (. holder alive-in-payload) (!= (. (!! (. holder weak)) get) null))
+  (return 42)
+)
+
+(type + TempPublishHolder
+  (prop + weak (? (of Weak TempPublishOwner)))
+  (prop + alive-in-payload _ (= false))
+  (prop + seen-tag _ (= 0))
+  (prop + seen-value _ (= 0))
+)
+
+(type + TempPublishOwner
+  (prop + tag Int)
+  (prop + holder TempPublishHolder)
+  (event + ping Int)
+  (fn-do + This _
+    (param tag _)
+    (param holder _)
+  )
+  (subscribe-for (on value ping)
+    (= (. holder seen-tag) tag)
+    (= (. holder seen-value) value)
+  )
+)
+```
+
+```output
+alive true
+seen 77 42
+collected true
+```
+
+### Publishing a keyed event on a temporary owner keeps it rooted across GC in key and payload evaluation
+
+```brix
+(import /core/gc)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let holder (call TempKeyedHolder))
+  (<- ([] (. (call make-temp-keyed-owner holder) ping) (call make-temp-keyed-key holder)) (call make-temp-keyed-payload holder))
+  (call C:brixCollect)
+  (print (str "alive-key " (. holder alive-in-key)))
+  (print (str "alive-payload " (. holder alive-in-payload)))
+  (print (str "seen " (. holder seen-value)))
+  (print (str "collected " (== (. (!! (. holder weak)) get) null)))
+)
+
+(fn-do + make-temp-keyed-owner TempKeyedOwner
+  (param holder TempKeyedHolder)
+  (let owner (call TempKeyedOwner))
+  (= (. holder weak) (call Weak owner))
+  (= (. holder receiver) (call TempKeyedReceiver owner holder))
+  (= (. (!! (. holder receiver)) owner) null)
+  (return owner)
+)
+
+(fn-do + churn-temp-keyed-heap _
+  (for (in i (..< 0 256))
+    (let junk (call TempKeyedOwner))
+    (if (== (as junk Pointer) null)
+      (print "never")
+    )
+  )
+)
+
+(fn-do + make-temp-keyed-key U64
+  (param holder TempKeyedHolder)
+  (call C:brixCollect)
+  (call churn-temp-keyed-heap)
+  (call C:brixCollect)
+  (= (. holder alive-in-key) (!= (. (!! (. holder weak)) get) null))
+  (return 7)
+)
+
+(fn-do + make-temp-keyed-payload Int
+  (param holder TempKeyedHolder)
+  (call C:brixCollect)
+  (call churn-temp-keyed-heap)
+  (call C:brixCollect)
+  (= (. holder alive-in-payload) (!= (. (!! (. holder weak)) get) null))
+  (return 55)
+)
+
+(type + TempKeyedHolder
+  (prop + weak (? (of Weak TempKeyedOwner)))
+  (prop + receiver (? TempKeyedReceiver))
+  (prop + alive-in-key _ (= false))
+  (prop + alive-in-payload _ (= false))
+  (prop + seen-value _ (= 0))
+)
+
+(type + TempKeyedReceiver
+  (prop + owner (? TempKeyedOwner))
+  (prop + holder TempKeyedHolder)
+  (fn-do + This _
+    (param owner _)
+    (param holder _)
+  )
+  (subscribe-for (on value ([] (. (!! owner) ping) 7))
+    (= (. holder seen-value) value)
+  )
+)
+
+(type + TempKeyedOwner
+  (event + ping Int U64)
+)
+```
+
+```output
+alive-key true
+alive-payload true
+seen 55
+collected true
+```
+
+### Publishing a routed event on a temporary owner keeps it rooted across GC in payload evaluation
+
+```brix
+(import /core/gc)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let holder (call TempRouteHolder))
+  (<- (. (call make-temp-route-owner holder) step) (call make-temp-route-payload holder))
+  (call C:brixCollect)
+  (print (str "alive " (. holder alive-in-payload)))
+  (print (str "seen " (. holder seen-tag) " " (. holder seen-value)))
+  (print (str "collected " (== (. (!! (. holder weak)) get) null)))
+)
+
+(fn-do + make-temp-route-owner TempRouteOwner
+  (param holder TempRouteHolder)
+  (let owner (call TempRouteOwner 88 holder))
+  (= (. holder weak) (call Weak owner))
+  (return owner)
+)
+
+(fn-do + churn-temp-route-heap _
+  (let empty (call TempRouteHolder))
+  (for (in i (..< 0 256))
+    (let junk (call TempRouteOwner i empty))
+    (if (== (. junk tag) -1)
+      (print "never")
+    )
+  )
+)
+
+(fn-do + make-temp-route-payload TempRoutedEvent
+  (param holder TempRouteHolder)
+  (call C:brixCollect)
+  (call churn-temp-route-heap)
+  (call C:brixCollect)
+  (= (. holder alive-in-payload) (!= (. (!! (. holder weak)) get) null))
+  (return (call TempRoutedEvent 99))
+)
+
+(type + TempRouteHolder
+  (prop + weak (? (of Weak TempRouteOwner)))
+  (prop + alive-in-payload _ (= false))
+  (prop + seen-tag _ (= 0))
+  (prop + seen-value _ (= 0))
+)
+
+(type + TempRoutedEvent
+  (implements RoutedEvent)
+  (prop + value Int)
+  (prop + is-canceled _ (= false))
+  (fn-do + This _
+    (param value _)
+  )
+  (fn-do + next-event-owner (? Pointer)
+    (param raw-current Pointer)
+    (return null)
+  )
+)
+
+(type + TempRouteOwner
+  (prop + tag Int)
+  (prop + holder TempRouteHolder)
+  (event + step TempRoutedEvent)
+  (fn-do + This _
+    (param tag _)
+    (param holder _)
+  )
+  (subscribe-for (on event step)
+    (= (. holder seen-tag) tag)
+    (= (. holder seen-value) (. event value))
+  )
+)
+```
+
+```output
+alive true
+seen 88 99
+collected true
+```
