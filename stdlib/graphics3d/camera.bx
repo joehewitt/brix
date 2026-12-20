@@ -5,31 +5,174 @@
 (import /core/intrinsics)
 (import /core/lanes)
 (import /math)
+(import /time/duration)
 (import /units)
+(import /units/temperature)
 
-(type + CameraLens (is Union)
+(prop _ ln-2 F64 (= 0.6931471805599453))
+
+(fn-do _ compute-ev100 ExposureValue
+  (param f-stop F64)
+  (param shutter Seconds)
+  (param iso F64)
+  (let n (call max f-stop 1e-9))
+  (let t (call max (as shutter F64) 1e-9))
+  (let s (call max iso 1e-9))
+  (return (as (/ (call log (* (/ (* n n) t) (/ 100.0 s))) ln-2) ExposureValue))
+)
+
+(fn-expr _ compute-exposure-scale F64
+  (param ev ExposureValue)
+  (/ 1.0 (* 1.2 (call pow 2.0 (as ev F64))))
+)
+
+(fn-do + focal-length-from-fov Millimeters
+  (param fov Degrees)
+  (param sensor-height Millimeters (= 24mm))
+  (let fov-deg (as fov F64))
+  (let h (as sensor-height F64))
+  (if (or (<= fov-deg 0.0) (>= fov-deg 180.0) (<= h 0.0))
+    (return 0mm)
+  )
+  (let half-tan (call tan (* (as (as fov Radians) F64) 0.5)))
+  (if (<= half-tan 0.0)
+    (return 0mm)
+  )
+  (return (as (/ h (* 2.0 half-tan)) Millimeters))
+)
+
+(fn-do + fov-from-focal-length Degrees
+  (param focal-length Millimeters)
+  (param sensor-height Millimeters (= 24mm))
+  (let f (as focal-length F64))
+  (let h (as sensor-height F64))
+  (if (or (<= f 0.0) (<= h 0.0))
+    (return 0°)
+  )
+  (return (as (* 2.0 (call atan (/ h (* 2.0 f)))) Degrees))
+)
+
+(fn-expr + ev100 ExposureValue
+  (param f-stop F64)
+  (param shutter Seconds)
+  (param iso F64 (= 100.0))
+  (call compute-ev100 f-stop shutter iso)
+)
+
+(fn-expr + exposure-scale F64
+  (param ev ExposureValue)
+  (call compute-exposure-scale ev)
+)
+
+(type + Projection (is Union)
   (variant perspective)
   (variant orthographic Meters)
+)
+
+(type + Sensor (is Tuple)
+  (prop + width Millimeters (= 36mm))
+  (prop + height Millimeters (= 24mm))
+  (fn-expr + aspect F64 :get
+    (if-expr (> (as height F64) 0.0) (/ (as width F64) (as height F64)) 1.0)
+  )
+)
+
+(type + Lens (is Tuple)
+  (prop + focal-length Millimeters (= 28.97056274847714mm))
+  (prop + f-stop F64 (= 8.0))
+  (prop + focus-distance Meters (= 10meters))
+  (prop + blades Size (= 0))
+  (prop + blade-rotation Degrees (= 0°))
+  (fn-do + from-fov Lens :static
+    (param fov Degrees)
+    (param sensor Sensor (= (call Sensor)))
+    (param f-stop F64 (= 8.0))
+    (param focus-distance Meters (= 10meters))
+    (param blades Size (= 0))
+    (param blade-rotation Degrees (= 0°))
+    (return (call Lens (call focal-length-from-fov fov (. sensor height)) f-stop focus-distance blades blade-rotation))
+  )
+  (fn-expr + fov Degrees
+    (param sensor Sensor (= (call Sensor)))
+    (call fov-from-focal-length focal-length (. sensor height))
+  )
+  (fn-do + circle-of-confusion Millimeters
+    (param distance Meters)
+    (let f (as focal-length F64))
+    (let s (as (as focus-distance Millimeters) F64))
+    (let d (as (as distance Millimeters) F64))
+    (let n f-stop)
+    (if (or (<= f 0.0) (<= n 0.0) (<= d 0.0) (<= s f))
+      (return 0mm)
+    )
+    (return (as (/ (* (* f f) (call abs (- d s))) (* (* n d) (- s f))) Millimeters))
+  )
+  (fn-do + circle-of-confusion-pixels F64
+    (param distance Meters)
+    (param image-height F64)
+    (param sensor Sensor (= (call Sensor)))
+    (let sensor-h (as (. sensor height) F64))
+    (if (or (<= sensor-h 0.0) (<= image-height 0.0))
+      (return 0.0)
+    )
+    (return (* (as (call circle-of-confusion distance) F64) (/ image-height sensor-h)))
+  )
+)
+
+(type + Metering (is Union)
+  (variant camera)
+  (variant automatic)
+  (variant ExposureValue)
+)
+
+(type + Exposure (is Tuple)
+  (prop + metering Metering (= (. Metering camera)))
+  (prop + shutter Seconds (= 8ms))
+  (prop + iso F64 (= 100.0))
+  (prop + compensation F64 (= 0.0))
+  (prop + white-balance Kelvin (= 6500kelvin))
+  (fn-do + ev100 ExposureValue
+    (param f-stop F64 (= 8.0))
+    (let base
+      (match metering
+        (case (: value ExposureValue)
+          value
+        )
+        (default
+          (call compute-ev100 f-stop shutter iso)
+        )
+      )
+    )
+    (return (as (- (as base F64) compensation) ExposureValue))
+  )
+  (fn-expr + exposure-scale F64
+    (param f-stop F64 (= 8.0))
+    (call compute-exposure-scale (call ev100 f-stop))
+  )
 )
 
 (type + Camera (is Tuple)
   (implements Animatable)
   (prop + position Point3 (= (call Point3 0meters -5meters 2meters)))
   (prop + rotation Rotation (= (call Rotation)))
-  (prop + fov Degrees (= 45°))
   (prop + near Meters (= 0.1meters))
   (prop + far Meters (= 1000meters))
-  (prop + lens CameraLens (= (. CameraLens perspective)))
+  (prop + projection Projection (= (. Projection perspective)))
+  (prop + lens Lens (= (call Lens)))
+  (prop + sensor Sensor (= (call Sensor)))
+  (prop + exposure Exposure (= (call Exposure)))
   (fn-do + This _
     (param vector (list F64))
     (return
       (call This
         (call Point3 (as ([] vector 0) Meters) (as ([] vector 1) Meters) (as ([] vector 2) Meters))
         (call (. (call Rotation ([] vector 3) ([] vector 4) ([] vector 5) ([] vector 6)) normalized))
-        (as ([] vector 7) Degrees)
+        (as ([] vector 7) Meters)
         (as ([] vector 8) Meters)
-        (as ([] vector 9) Meters)
-        (. CameraLens perspective)
+        (. Projection perspective)
+        (call Lens (as ([] vector 9) Millimeters) ([] vector 10) (as ([] vector 11) Meters) 0 (as ([] vector 12) Degrees))
+        (call Sensor (as ([] vector 13) Millimeters) (as ([] vector 14) Millimeters))
+        (call Exposure (. Metering camera) (as ([] vector 15) Seconds) ([] vector 16) ([] vector 17) (as ([] vector 18) Kelvin))
       )
     )
   )
@@ -42,7 +185,7 @@
     (param far Meters (= 1000meters))
     (let forward (call (. position direction-to) target))
     (let rot (if-expr (. forward is-zero) (call (. Rotation identity)) (call (. Rotation look-at) forward world-up)))
-    (return (call Camera position rot fov near far (. CameraLens perspective)))
+    (return (call Camera position rot near far (. Projection perspective) (call (. Lens from-fov) fov)))
   )
   (fn-do + orbit Camera :static
     (param target Point3)
@@ -60,6 +203,24 @@
     (let offset (call Vector3 (* (call sin az) cos-e) (* (- (call cos az)) cos-e) sin-e))
     (let pos (call (. target offset) offset (as safe-dist Meters)))
     (return (call (. Camera looking-at) pos target (call (. Vector3 up)) fov near far))
+  )
+  (fn-expr + fov Degrees :get @inline
+    (call (. lens fov) sensor)
+  )
+  (fn-expr + ev100 ExposureValue :get
+    (call (. exposure ev100) (. lens f-stop))
+  )
+  (fn-expr + exposure-scale F64 :get
+    (call (. exposure exposure-scale) (. lens f-stop))
+  )
+  (fn-expr + circle-of-confusion Millimeters
+    (param distance Meters)
+    (call (. lens circle-of-confusion) distance)
+  )
+  (fn-expr + circle-of-confusion-pixels F64
+    (param distance Meters)
+    (param image-height F64)
+    (call (. lens circle-of-confusion-pixels) distance image-height sensor)
   )
   (fn-expr + forward Vector3 :get @inline
     (call (. rotation rotate) (call (. Vector3 north)))
@@ -93,7 +254,7 @@
     (let safe-aspect (if-expr (> aspect 0.0) aspect 1.0f32))
     (let n (as (as near F64) F32))
     (let f (as (as far F64) F32))
-    (match lens
+    (match projection
       (case .perspective
         (return (call (. Matrix4 perspective) (as fov Radians) safe-aspect n f))
       )
@@ -124,7 +285,7 @@
   )
   (fn-do + projection-scale F32
     (param viewport-height F32 (= 1.0f32))
-    (match lens
+    (match projection
       (case .perspective
         (let half-tan (call tan (* (as (as fov Radians) F64) 0.5)))
         (return (as (/ (as viewport-height F64) half-tan) F32))
@@ -152,7 +313,7 @@
     (let next-az (as (+ current-az (as delta-azimuth F64)) Radians))
     (let next-elev (as (call clamp (+ current-elev (as delta-elevation F64)) -1.5533430342749532 1.5533430342749532) Radians))
     (let next (call (. Camera orbit) target (as dist Meters) next-az next-elev fov near far))
-    (return (call Camera (. next position) (. next rotation) (. next fov) (. next near) (. next far) lens))
+    (return (call Camera (. next position) (. next rotation) near far projection lens sensor exposure))
   )
   (fn-do + zoomed Camera
     (param target Point3)
@@ -164,12 +325,12 @@
     (let next-dist (call clamp (* dist factor) (as min-distance F64) (as max-distance F64)))
     (let dir (if-expr (> dist 1e-6) (/ rel dist) (- forward)))
     (let next-pos (call (. target offset) dir (as next-dist Meters)))
-    (return (call Camera next-pos rotation fov near far lens))
+    (return (call Camera next-pos rotation near far projection lens sensor exposure))
   )
   (fn-expr + panned Camera
     (param right-delta Meters)
     (param up-delta Meters)
-    (call Camera (call (. (call (. position offset) right right-delta) offset) up up-delta) rotation fov near far lens)
+    (call Camera (call (. (call (. position offset) right right-delta) offset) up up-delta) rotation near far projection lens sensor exposure)
   )
   (fn-do + screen-ray Ray
     (param u F64)
@@ -190,9 +351,18 @@
       (. rotation y)
       (. rotation z)
       (. rotation w)
-      (as fov F64)
       (as near F64)
       (as far F64)
+      (as (. lens focal-length) F64)
+      (. lens f-stop)
+      (as (. lens focus-distance) F64)
+      (as (. lens blade-rotation) F64)
+      (as (. sensor width) F64)
+      (as (. sensor height) F64)
+      (as (. exposure shutter) F64)
+      (. exposure iso)
+      (. exposure compensation)
+      (as (. exposure white-balance) F64)
     )
   )
 )
