@@ -37,22 +37,54 @@ The kit is split across four modules re-exported from `/graphics3d/plants` and `
   `BranchingArchitecture`, `GrowthRhythm`, `BranchingGradient`, `Phyllotaxis`, `CrownShape`,
   `LeafComposition`, `LeafShape`, `LeafTip`, `LeafBase`, `LeafMargin`, `LeafLobing`,
   `VenationClass`, `FoliageHabit`, `InflorescenceType`, `OrganPosition`, `FruitShape`,
-  `LeafHabitOptics`) with numeric mappings, `validate` (`PlantProfileError`), `resolved` (fills
-  defaults for trait-poor taxa from habit and crown shape), stable `hash`, `leaf-optics`, and nine
-  presets (`grass-tuft`, `rosette`, `branching`, `decussate-shrub`, `tiered-conifer`,
-  `distichous-plant`, `pinnate-compound`, `unbranched-crown`, `weeping-tree`).
+  `LeafHabitOptics`) with human-readable `.title` getters and numeric mappings, `validate`
+  (`PlantProfileError`), `resolved` returning `ResolvedPlantProfile` (`profile`, `provenance`,
+  `hash`) with typed `PlantProfileProvenance` (`FieldSource`: `.supplied`, `.habit-default`,
+  `.crown-default`, `.derived`), stable `hash`, `leaf-optics`, and nine presets (`grass-tuft`,
+  `rosette`, `branching`, `decussate-shrub`, `tiered-conifer`, `distichous-plant`,
+  `pinnate-compound`, `unbranched-crown`, `weeping-tree`).
+  - **Unspecified vs deliberately empty `axes`:** `PlantProfile.axes` is `(? (list AxisRule))`
+    (default `null`). `null` means unspecified so `resolved` fills axis rules from the crown shape
+    and habit (unless `stems.stem-count == 0`). Passing an empty `(call (of List AxisRule))`
+    explicitly requests an acaulescent plant (including acaulescent palms, trees, or shrubs) and
+    `resolved` preserves it with `provenance.axes == .supplied`.
+  - **LAI-driven crown foliage and scale-aware budgets:** `CrownProfile.target-lai` (`(? F64)`,
+    default `null`) defaults from `GrowthHabit.default-target-lai(crown.shape)` (roughly 3.3–4.6
+    for broadleaf trees, 5.0 for conifers, 3.5 for shrubs). When `LeafForm.blade-count` is unset on
+    a woody plant, `resolved` derives whole-leaf count from the projected crown footprint, effective
+    LAI (`target-lai * crown.density`), and single-leaf area (`LeafShape.area-fill-factor`), and
+    `PlantQuality`'s optional `lod0/1/2-max-triangles` and `prefix-scale-cap` scale automatically
+    for dense crowns while honoring any explicit values supplied by the caller.
+  - **Compound whole-leaf length:** `LeafForm.blade-length` (`(? DistanceRange)`, default `null`)
+    and `LeafForm.whole-leaf-length` (`(? DistanceRange)`, default `null`) allow compound-leaf
+    callers to pass the whole-leaf / rachis-plus-blade length directly; `resolved` derives leaflet
+    `blade-length` using `LeafComposition.leaflet-length-divisor` and `petiole-length` (marking
+    `provenance.blade-length == .derived`) while using `whole-leaf-length` to size emitted rachises.
+  - **Glossary geometry vs hints:** `CrownShape.tiered` shapes rhythmic horizontal whorled tiers;
+    `LeafShape.oblanceolate`, `reniform`, `falcate`, and `peltate`, `LeafTip.cuspidate`,
+    `LeafBase.oblique` and `sagittate`, and `LeafMargin.serrulate`, `doubly-serrate`, and `sinuate`
+    all alter leaf outline or 3D organ geometry; `BarkClass.lenticellate` supplies bark color and
+    roughness. `InflorescenceType` (including `fascicle`) and `OrganPosition` (including
+    `ramiflorous`) are stored botanical trait hints because flower and fruit organ meshes are not
+    yet generated.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with `+Z` outward winding and `for-all` normal/bounds finalization.
-- `plant-skeleton.bx`: Hallé–Oldeman multi-order axis skeleton (`SkeletonNode`, `WindGroup`, 3-level
-  wood tube tessellation `WoodMeshLevel` with the `PlantWoodVertex.plant-data: U32` column),
-  universal phyllotaxis placement (`place-phyllotaxis-along-axis` for spiral, distichous,
-  opposite/decussate, whorled, and basal tuft/rosette arrangements — driving both buds/branches and
-  leaves/leaflets), compound leaf emission (`trifoliate`, `palmate`, `pinnate`, `bipinnate`,
-  `tripinnate`), and `for-all` canopy exposure + 12-bit Morton + bit-reversed spatial prefix
-  ordering of compact 32-byte `PlantAttachment` tables.
-- `plant-model.bx`: `PlantModel` (`Closable`, arena-backed tables, `PlantShell` <= 64 tris,
-  `PlantMetrics`, `PlantLodStats`, `lod0-stats`, `lod1-stats`, `lod2-stats`, `lod-stats(lod)`,
+- `plant-skeleton.bx`: two-pass Hallé–Oldeman multi-order axis skeleton (`SkeletonNode`,
+  `WindGroup`, 3-level wood tube tessellation `WoodMeshLevel` with the `PlantWoodVertex.plant-data:
+  U32` column). Pass 1 applies a da Vinci pipe-model radius balance across forks
+  (`Σ r_child² ≈ R_parent²`), continues every non-spire parent smoothly into a dominant welded
+  child (`skeleton-flag-continuation`) with `M -> N` ring stitching across side-count transitions,
+  adds root flare and embedded flared branch collars on visible lateral branches, and builds a
+  clean tapered trunk frustum at LOD 2 for leafy trees (avoiding cone spikes). Pass 2 distributes
+  LAI-derived foliage across leaf-bearing shoots via crown-envelope-bounded leafy shootlets
+  (sprigs) with universal phyllotaxis (`place-phyllotaxis-along-axis`), compound leaf emission
+  (`trifoliate`, `palmate`, `pinnate`, `bipinnate`, `tripinnate`, including acaulescent compound
+  fronds without rachis wood), and `for-all` canopy exposure + 12-bit Morton + bit-reversed spatial
+  prefix ordering of compact 32-byte `PlantAttachment` tables.
+- `plant-model.bx`: `PlantModel` (`Closable`, arena-backed tables, `provenance:
+  PlantProfileProvenance`, `PlantShell` <= 64 tris, `PlantMetrics` with elliptical crown footprint
+  LAI, `PlantLodStats`, `lod0-stats`, `lod1-stats`, `lod2-stats`, `lod-stats(lod)`,
   `cull-bounding-radius`, `leaf-normal-center`, `leaf-normal-bend`, `leaf-color-norm`,
   `wood-memory-bytes`, `leaf-memory-bytes`, `memory-bytes`, `arena-reserved-bytes`,
   `lod-leaf-counts`, `shadow-lod-leaf-counts`, `lod-organ-level`, `shadow-lod-organ-level`,
@@ -82,15 +114,16 @@ rows unchanged:
   double-sided shading on both faces.
 - **Per-LOD triangle budgets and `PlantLodStats`:** Each `PlantQuality` per-LOD budget
   (`lod0-max-triangles`, `lod1-max-triangles`, `lod2-max-triangles`) limits the triangles drawn at
-  that level (wood plus leaves) for both the main pass and shadows. Budgets are computed once at
-  grow time from each level's chosen organ triangle count and enforced by capping the prefix of
-  attachment rows kept, so dropped leaves match prefix thinning order and surviving leaves receive
-  area compensation under `PlantQuality.prefix-scale-cap` (default `2.2`). If wood alone exceeds a
-  level's budget, leaf count drops to zero for that level and `PlantLodStats.over-budget` reports
-  `true` without failing. `PlantModel.lod0-stats`, `lod1-stats`, `lod2-stats`, and `lod-stats(lod)`
-  expose `budget-triangles`, `wood-triangles`, `leaf-triangles`, `leaves-kept`, `organ-level`,
-  `shadow-leaf-triangles`, `shadow-leaves-kept`, `shadow-organ-level`, `over-budget`,
-  `total-triangles`, and `shadow-total-triangles`.
+  that level (wood plus leaves) for both the main pass and shadows. When left `null`, `resolved`
+  picks budgets and `prefix-scale-cap` appropriate to the habit and target leaf count; explicit
+  caller values always win. Budgets are computed once at grow time from each level's chosen organ
+  triangle count and enforced by capping the prefix of attachment rows kept, so dropped leaves match
+  prefix thinning order and surviving leaves receive area compensation under
+  `PlantQuality.prefix-scale-cap`. If wood alone exceeds a level's budget, leaf count drops to zero
+  for that level and `PlantLodStats.over-budget` reports `true` without failing. `PlantModel.lod0-stats`,
+  `lod1-stats`, `lod2-stats`, and `lod-stats(lod)` expose `budget-triangles`, `wood-triangles`,
+  `leaf-triangles`, `leaves-kept`, `organ-level`, `shadow-leaf-triangles`, `shadow-leaves-kept`,
+  `shadow-organ-level`, `over-budget`, `total-triangles`, and `shadow-total-triangles`.
 - **Conservative expanded culling bounds:** `PlantModel.cull-bounding-radius` (returned by
   `origin-bounding-radius`) is computed at grow time across all rendered wood and organ levels,
   accounting for attachment `size-scale`, area compensation up to `prefix-scale-cap`, organ-area

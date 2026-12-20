@@ -47,7 +47,7 @@
   (= (. renderer antialiasing) null)
   (= (. renderer exposure) (call Exposure (:metering 14.3ev)))
 
-  (let mesh-arena (call Arena 4194304))
+  (let mesh-arena (call Arena 12582912))
   (finally
     (call (. mesh-arena release))
   )
@@ -76,6 +76,27 @@
 
   (let prof-fern (call (. PlantProfile rosette) (:leaves 34) (:leaf-length 0.66meters) (:leaf-width 0.105meters) (:droop 76°) (:curl -22°) (:ruffle 0.28) (:tip-taper 0.84) (:petiole-ratio 0.14) (:leaf-shape (. LeafShape lanceolate)) (:base-color (call RGBA 0.14 0.32 0.11 1.0)) (:tip-color (call RGBA 0.42 0.66 0.22 1.0)) (:leaf-traits t-fern)))
   (let kit-fern (use (call (. PlantModel grow) prof-fern 19u64 0 mesh-arena)))
+
+  (let prof-small-leaf
+    (call PlantProfile
+      (block
+        (:habit (. GrowthHabit tree))
+        (:size (call PlantSize (call DistanceRange 6.0meters 10.0meters)))
+        (:crown (call CrownProfile (:shape (. CrownShape rounded)) (:density 1.0)))
+        (:leaf
+          (call LeafForm
+            (block
+              (:composition (. LeafComposition simple))
+              (:shape (. LeafShape elliptic))
+              (:blade-length (call DistanceRange 7.8cm 7.8cm))
+              (:blade-width (call DistanceRange 3.0cm 3.0cm))
+            )
+          )
+        )
+      )
+    )
+  )
+  (let kit-small-leaf (use (call (. PlantModel grow) prof-small-leaf 1u64 0 mesh-arena)))
 
   (let prof-branch (call (. PlantProfile branching) (:height 2.05meters) (:trunk-radius 0.055meters) (:orders 4) (:children-per-branch 4) (:branch-angle 40°) (:taper 0.66) (:clear-bole-fraction 0.34) (:leaf-density 1.35) (:leaf-size 0.125meters) (:tropism 0.28) (:leaf-color (call RGBA 0.22 0.36 0.20 1.0)) (:leaf-tip-color (call RGBA 0.46 0.58 0.36 1.0)) (:leaf-traits t-olive)))
   (let kit-branch (use (call (. PlantModel grow) prof-branch 202u64 0 mesh-arena)))
@@ -149,7 +170,7 @@
   )
   (let row2
     (list
-      (call SpecimenSpec "Olive Sapling" "tree · 4 orders · spiral · ovate" kit-branch white-tint 0.56 l-olive 18° 40°)
+      (call SpecimenSpec "Small-Leaf Broadleaf" "sparse tree · 6–10 m · 7.8×3 cm elliptic" kit-small-leaf white-tint 0.56 (. prof-small-leaf leaf-optics) 18° 40°)
       (call SpecimenSpec "Japanese Maple" "tree · decussate · spreading · palmate" kit-maple white-tint 0.54 (. prof-maple leaf-optics) 18° 38°)
       (call SpecimenSpec "Decussate Shrub" "opposite decussate · 3 stems · ovate" kit-decussate white-tint 0.52 (. prof-decussate leaf-optics) 22° 34°)
       (call SpecimenSpec "Tiered Conifer" "monopodial rhythmic · 7 whorled tiers" kit-conifer white-tint 0.56 (. prof-conifer leaf-optics) 16° 32°)
@@ -216,8 +237,8 @@
   (let lod-items
     (list
       (call SpecimenSpec "Profile · Meadow Sedge" "LOD0 -> LOD1 -> LOD2" kit-grass white-tint 0.52 l-sedge 22° 16°)
-      (call SpecimenSpec "Profile · Hosta" "LOD0 -> LOD1 -> LOD2" kit-rosette white-tint 0.48 l-hosta 30° 16°)
       (call SpecimenSpec "Profile · Olive Sapling" "LOD0 -> LOD1 -> LOD2" kit-branch white-tint 0.56 l-olive 18° 16°)
+      (call SpecimenSpec "Profile · Small-Leaf Broadleaf" "LOD0 -> LOD1 -> LOD2" kit-small-leaf white-tint 0.56 (. prof-small-leaf leaf-optics) 18° 16°)
     )
   )
   (for (in i (..< 0 3))
