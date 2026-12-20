@@ -1,0 +1,310 @@
+(import ./canvas)
+(import ./color)
+(import ./image)
+(import ./primitives)
+(import ./shader)
+(export ./shader-declarations)
+(import /os/file)
+(import /os/path)
+(import /stream/aggregate)
+(blank)
+(prop _ cube-lut-limit Int (= 128))
+
+(type + FocusPeaking (is FrameShader)
+  (prop + color RGBA)
+  (prop + sensitivity F64)
+  (prop + spread F64)
+  (fn-do + This _
+    (param color _ (= (call RGBA 1 0.1 0.1 1)))
+    (param sensitivity _ (= 0.5))
+    (param spread _ (= 1))
+  )
+  (fn-expr + metal _
+    (paragraph
+      "float4 grade(float2 position, ShaderFrame frame, FocusPeakingArgs args) {"
+      "    float2 d = frame.pixel * max(args.spread, 0.5);"
+      "    float tl = frame.luma(position + float2(-d.x, -d.y));"
+      "    float t = frame.luma(position + float2(0.0, -d.y));"
+      "    float tr = frame.luma(position + float2(d.x, -d.y));"
+      "    float l = frame.luma(position + float2(-d.x, 0.0));"
+      "    float r = frame.luma(position + float2(d.x, 0.0));"
+      "    float bl = frame.luma(position + float2(-d.x, d.y));"
+      "    float b = frame.luma(position + float2(0.0, d.y));"
+      "    float br = frame.luma(position + float2(d.x, d.y));"
+      "    float gx = (tr + 2.0 * r + br) - (tl + 2.0 * l + bl);"
+      "    float gy = (bl + 2.0 * b + br) - (tl + 2.0 * t + tr);"
+      "    float edge = length(float2(gx, gy)) * 0.25;"
+      "    float threshold = mix(0.3, 0.025, saturate(args.sensitivity));"
+      "    float amount = smoothstep(threshold, threshold * 1.5, edge) * args.color.a;"
+      "    float4 base = frame.color(position);"
+      "    return float4(mix(base.rgb, args.color.rgb, amount), 1.0);"
+      "}"
+    )
+  )
+)
+
+(type + Zebras (is FrameShader)
+  (prop + high F64)
+  (prop + color RGBA)
+  (prop + low F64)
+  (prop + low-color RGBA)
+  (prop + spacing F64)
+  (prop + speed F64)
+  (prop + by-channel Bool)
+  (prop + time FrameTime)
+  (fn-do + This _
+    (param high _ (= 0.95))
+    (param color _ (= (call RGBA 1 1 1 0.85)))
+    (param low _ (= 0))
+    (param low-color _ (= (call RGBA 0.2 0.45 1 0.85)))
+    (param spacing _ (= 10))
+    (param speed _ (= 0))
+    (param by-channel _ (= false))
+  )
+  (fn-expr + metal _
+    (paragraph
+      "float4 grade(float2 position, ShaderFrame frame, ZebrasArgs args) {"
+      "    float4 base = frame.color(position);"
+      "    float3 signal = frame.signal(position);"
+      "    float level = args.by_channel ? max(signal.r, max(signal.g, signal.b)) : frame.luma(position);"
+      "    float period = max(args.spacing, 2.0);"
+      "    float phase = fract((position.x + position.y - args.time * args.speed) / period);"
+      "    float edge = 0.75 / period;"
+      "    float stripe = smoothstep(0.5 - edge, 0.5 + edge, phase) * (1.0 - smoothstep(1.0 - edge, 1.0, phase));"
+      "    float over = args.high > 0.0 ? step(args.high, level) : 0.0;"
+      "    float under = args.low > 0.0 ? step(level, args.low) : 0.0;"
+      "    float3 rgb = mix(base.rgb, args.color.rgb, over * stripe * args.color.a);"
+      "    rgb = mix(rgb, args.low_color.rgb, under * stripe * args.low_color.a);"
+      "    return float4(rgb, 1.0);"
+      "}"
+    )
+  )
+)
+
+(type + FalseColor (is FrameShader)
+  (prop + opacity F64)
+  (fn-do + This _
+    (param opacity _ (= 1))
+  )
+  (fn-expr + metal _
+    (paragraph
+      "static float3 falseColorZone(float ire, float3 gray) {"
+      "    if (ire < 2.5) {"
+      "        return float3(0.55, 0.0, 0.65);"
+      "    }"
+      "    if (ire < 10.0) {"
+      "        return float3(0.0, 0.3, 1.0);"
+      "    }"
+      "    if (ire >= 38.0 && ire <= 42.0) {"
+      "        return float3(0.1, 0.8, 0.2);"
+      "    }"
+      "    if (ire >= 52.0 && ire <= 56.0) {"
+      "        return float3(1.0, 0.5, 0.75);"
+      "    }"
+      "    if (ire >= 97.0 && ire < 99.5) {"
+      "        return float3(1.0, 0.92, 0.0);"
+      "    }"
+      "    if (ire >= 99.5) {"
+      "        return float3(1.0, 0.0, 0.0);"
+      "    }"
+      "    return gray;"
+      "}"
+      (blank)
+      "float4 grade(float2 position, ShaderFrame frame, FalseColorArgs args) {"
+      "    float y = frame.luma(position);"
+      "    float3 zone = brixLinearColor(falseColorZone(y * 100.0, float3(saturate(y))), 0u, frame.target);"
+      "    float4 base = frame.color(position);"
+      "    return float4(mix(base.rgb, zone, saturate(args.opacity)), 1.0);"
+      "}"
+    )
+  )
+)
+
+(type + Lut (is FrameShader)
+  (prop + table Image)
+  (prop + size F64)
+  (prop + amount F64)
+  (prop + from-display Bool)
+  (fn-do + This _
+    (param table _)
+    (param amount _ (= 1))
+    (param from-display _ (= false))
+    (= size (as (. table pixel-height) F64))
+  )
+  (fn-expr + metal _
+    (paragraph
+      "static float3 lutTexel(ShaderImage table, float2 pixel) {"
+      "    constexpr sampler texels(coord::pixel, address::clamp_to_edge, filter::linear);"
+      "    return table.texture.sample(texels, pixel, level(0.0)).rgb;"
+      "}"
+      (blank)
+      "static float3 lutLookup(ShaderImage table, float n, float3 input) {"
+      "    float3 cell = saturate(input) * (n - 1.0);"
+      "    float slice = min(floor(cell.b), n - 2.0);"
+      "    float blend = cell.b - slice;"
+      "    float2 at = float2(cell.r + 0.5, cell.g + 0.5);"
+      "    float3 near = lutTexel(table, at + float2(slice * n, 0.0));"
+      "    float3 far = lutTexel(table, at + float2((slice + 1.0) * n, 0.0));"
+      "    return mix(near, far, blend);"
+      "}"
+      (blank)
+      "float4 grade(float2 position, ShaderFrame frame, LutArgs args) {"
+      "    float4 base = frame.color(position);"
+      "    float n = max(args.size, 2.0);"
+      "    float3 input = frame.signal(position);"
+      "    if (args.from_display) {"
+      "        float3 shown = saturate(kBrixPrimaryConversions[kBrixSpacePrimaries[min(frame.target, 4u)] * 3u] * base.rgb);"
+      "        input = select(1.099 * pow(shown, 0.45) - 0.099, 4.5 * shown, shown < 0.018);"
+      "    }"
+      "    float3 graded = brixVideoLinearize(lutLookup(args.table, n, input), 0u);"
+      "    float3 rgb = brixLinearColor(graded, 2u, frame.target);"
+      "    return float4(mix(base.rgb, rgb, saturate(args.amount)), 1.0);"
+      "}"
+    )
+  )
+)
+
+(type + AppleLogPreview (is FrameShader)
+  (prop + exposure F64)
+  (prop + contrast F64)
+  (prop + saturation F64)
+  (fn-do + This _
+    (param exposure _ (= 0))
+    (param contrast _ (= 1))
+    (param saturation _ (= 1))
+  )
+  (fn-expr + metal _
+    (paragraph
+      "static float3 appleLogFilmic(float3 x) {"
+      "    x *= 0.8;"
+      "    return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));"
+      "}"
+      (blank)
+      "float4 grade(float2 position, ShaderFrame frame, AppleLogPreviewArgs args) {"
+      "    float3 rgb = frame.working(max(frame.scene(position), 0.0) * exp2(args.exposure));"
+      "    rgb = 0.18 * pow(max(rgb, 0.0) / 0.18, max(args.contrast, 0.01));"
+      "    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));"
+      "    rgb = max(mix(float3(luma), rgb, max(args.saturation, 0.0)), 0.0);"
+      "    return float4(appleLogFilmic(rgb), 1.0);"
+      "}"
+    )
+  )
+)
+
+(type + CubeLutError (is Error)
+  (fn-to-expr + String
+    (?? message "Invalid cube LUT")
+  )
+)
+
+(fn-expr + load-cube-lut Image (?! Error)
+  (param path Path)
+  (call parse-cube-lut (call read-file-text path))
+)
+
+(fn-do + parse-cube-lut Image (?! CubeLutError)
+  (param text String)
+  (let size 0)
+  (let low (list 0.0 0.0 0.0))
+  (let high (list 1.0 1.0 1.0))
+  (let values (call (of List F64)))
+  (for (in raw (call (. text split) "\n"))
+    (let fields (call cube-fields raw))
+    (if (or (== (. fields length) 0) (call (. ([] fields 0) starts-with) "#"))
+      (continue)
+    )
+    (let keyword (. ([] fields 0) uppercased))
+    (if (== keyword "LUT_3D_SIZE")
+      (throw (call CubeLutError "LUT_3D_SIZE needs one value") (if (!= (. fields length) 2)))
+      (blank)
+      (= size (as (call cube-number ([] fields 1)) Int))
+      (throw (call CubeLutError (str "LUT_3D_SIZE " size " is outside 2 to " cube-lut-limit)) (if (or (< size 2) (> size cube-lut-limit))))
+      (else-if (== keyword "LUT_1D_SIZE")
+        (throw (call CubeLutError "1D cube LUTs are not supported"))
+      )
+      (else-if (== keyword "DOMAIN_MIN")
+        (= low (call cube-triple fields))
+      )
+      (else-if (== keyword "DOMAIN_MAX")
+        (= high (call cube-triple fields))
+      )
+      (else-if (call cube-is-number ([] fields 0))
+        (throw (call CubeLutError "Cube LUT data row needs three values") (if (!= (. fields length) 3)))
+        (blank)
+        (for (in field fields)
+          (+= values (call cube-number field))
+        )
+      )
+    )
+  )
+  (throw (call CubeLutError "Cube LUT has no LUT_3D_SIZE") (if (== size 0)))
+  (throw (call CubeLutError (str "Cube LUT has " (/ (. values length) 3) " entries, not " (* size size size))) (if (!= (. values length) (* size size size 3))))
+  (blank)
+  (for (in channel (..< 0 3))
+    (let span (- ([] high channel) ([] low channel)))
+    (throw (call CubeLutError "Cube LUT domain is empty") (if (<= span 0)))
+    (if (or (!= ([] low channel) 0) (!= span 1))
+      (for (in index (..< channel (. values length) (by: 3)))
+        (= ([] values index) (/ (- ([] values index) ([] low channel)) span))
+      )
+    )
+  )
+  (return (call cube-lut-image size values))
+)
+
+(fn-do + cube-lut-image Image
+  (param size Int)
+  (param values (list F64))
+  (throw (call Panic (str "Cube LUT size " size " is outside 2 to " cube-lut-limit)) (if (or (< size 2) (> size cube-lut-limit))))
+  (throw (call Panic (str "Cube LUT of size " size " needs " (* size size size 3) " values")) (if (!= (. values length) (* size size size 3))))
+  (blank)
+  (let width (as (* size size) I32))
+  (let pixels (call (of List F32)))
+  (for (in green (..< 0 size))
+    (for (in blue (..< 0 size))
+      (for (in red (..< 0 size))
+        (let at (* (+ red (* green size) (* blue size size)) 3))
+        (+= pixels (as ([] values at) F32))
+        (+= pixels (as ([] values (+ at 1)) F32))
+        (+= pixels (as ([] values (+ at 2)) F32))
+        (+= pixels 1.0)
+      )
+    )
+  )
+  (let canvas (call RasterCanvas width (as size I32) 1.0 (. ColorSpace linear-srgb) (. PixelFormat rgba16-float)))
+  (throw (call Panic "Cube LUT image could not be written") (if (not (call (. canvas write-float-pixels) pixels))))
+  (blank)
+  (return (call Image canvas))
+)
+
+(fn-do _ cube-fields (list String)
+  (param line String)
+  (let fields (call (of List String)))
+  (for (in part (call (. (call (. line trim)) split) " "))
+    (for (in piece (call (. part split) "\t"))
+      (if (> (. piece length) 0)
+        (+= fields piece)
+      )
+    )
+  )
+  (return fields)
+)
+
+(fn-expr _ cube-is-number Bool
+  (param field String)
+  (and (> (. field length) 0) (call all field (:where (or (and (>= each '0') (<= each '9')) (== each '-') (== each '+') (== each '.') (== each 'e') (== each 'E')))))
+)
+
+(fn-do _ cube-number F64 (?! CubeLutError)
+  (param field String)
+  (throw (call CubeLutError (str "Cube LUT value " field " is not a number")) (if (not (call cube-is-number field))))
+  (blank)
+  (return (as field F64))
+)
+
+(fn-do _ cube-triple (list F64) (?! CubeLutError)
+  (param fields (list String))
+  (throw (call CubeLutError (str ([] fields 0) " needs three values")) (if (!= (. fields length) 4)))
+  (blank)
+  (return (list (call cube-number ([] fields 1)) (call cube-number ([] fields 2)) (call cube-number ([] fields 3))))
+)

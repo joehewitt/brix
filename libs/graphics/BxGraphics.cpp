@@ -2037,6 +2037,29 @@ brixGraphicsCanvasWritePixels(void* ptr, const uint8_t* in, uint64_t size) {
     return true;
 }
 
+extern "C" bool
+brixGraphicsCanvasWriteFloatPixels(void* ptr, const float* in, uint64_t count) {
+    BxGraphicsCanvas* canvas = getCanvas(ptr);
+    if (!canvas || !canvas->pixels || !in || canvas->format != BxGraphicsFormatRGBA16Float) {
+        return false;
+    }
+    const size_t width = static_cast<size_t>(canvas->pixelWidth);
+    const size_t height = static_cast<size_t>(canvas->pixelHeight);
+    if (count < width * height * 4) {
+        return false;
+    }
+    uint8_t* pixels = static_cast<uint8_t*>(canvas->pixels);
+    for (size_t py = 0; py < height; ++py) {
+        _Float16* row = reinterpret_cast<_Float16*>(pixels + py * canvas->bytesPerRow);
+        const float* source = in + py * width * 4;
+        for (size_t index = 0; index < width * 4; ++index) {
+            row[index] = static_cast<_Float16>(source[index]);
+        }
+    }
+    brixGraphicsCanvasPixelsChanged(ptr);
+    return true;
+}
+
 extern "C" uint64_t
 brixGraphicsCanvasCountDifferentPixels(void* leftPtr, void* rightPtr) {
     BxGraphicsCanvas* left = getCanvas(leftPtr);
@@ -2946,6 +2969,137 @@ brixGraphicsDrawImage(
     if (retainedForSelfDraw) {
         CGImageRelease(image);
     }
+}
+
+extern "C" void
+brixGraphicsDrawVideoFrame(
+    void* canvasPtr,
+    void* frame,
+    double x,
+    double y,
+    double width,
+    double height,
+    double cropX,
+    double cropY,
+    double cropWidth,
+    double cropHeight,
+    int32_t turns,
+    bool mirrored
+) {
+    BxGraphicsCanvas* canvas = getCanvas(canvasPtr);
+    if (!canvas || !canvas->context || !frame || !(width > 0) || !(height > 0) || !(cropWidth > 0) ||
+            !(cropHeight > 0)) {
+        return;
+    }
+    const double crop[4] = {cropX, cropY, cropX + cropWidth, cropY + cropHeight};
+    double region[4];
+    CGColorSpaceRef colorSpace = canvas->namedSpace ? canvas->colorSpace : getSRGBColorSpace();
+    int32_t space = canvas->namedSpace ? canvas->space : BxGraphicsSpaceSRGB;
+    CGImageRef image = bxGraphicsVideoFrameImage(frame, crop, turns, mirrored, space, canvas->format, colorSpace, region);
+    if (!image) {
+        return;
+    }
+    double scaleX = width / cropWidth;
+    double scaleY = height / cropHeight;
+    CGRect placed = CGRectMake(
+        x + (region[0] - cropX) * scaleX,
+        y + (region[1] - cropY) * scaleY,
+        (region[2] - region[0]) * scaleX,
+        (region[3] - region[1]) * scaleY
+    );
+    invalidateUserRect(canvas, CGRectMake(x, y, width, height));
+    CGContextSaveGState(canvas->context);
+    CGContextClipToRect(canvas->context, CGRectMake(x, y, width, height));
+    CGContextTranslateCTM(canvas->context, placed.origin.x, placed.origin.y + placed.size.height);
+    CGContextScaleCTM(canvas->context, 1, -1);
+    CGContextSetInterpolationQuality(canvas->context, kCGInterpolationHigh);
+    CGContextDrawImage(canvas->context, CGRectMake(0, 0, placed.size.width, placed.size.height), image);
+    CGContextRestoreGState(canvas->context);
+    CGImageRelease(image);
+}
+
+extern "C" void
+brixGraphicsDrawVideoFrameShader(
+    void* canvasPtr,
+    void* frame,
+    double x,
+    double y,
+    double width,
+    double height,
+    double cropX,
+    double cropY,
+    double cropWidth,
+    double cropHeight,
+    int32_t turns,
+    bool mirrored,
+    uint32_t shader,
+    const double* args,
+    int64_t argCount,
+    void* const* images,
+    const double* imageScales,
+    int64_t imageCount,
+    double time
+) {
+    BxGraphicsCanvas* canvas = getCanvas(canvasPtr);
+    if (!canvas || !canvas->context || !frame || !(width > 0) || !(height > 0) || !(cropWidth > 0) ||
+            !(cropHeight > 0) || (!args && argCount) || imageCount < 0 ||
+            imageCount > bxGraphicsShaderImageLimit || ((!images || !imageScales) && imageCount)) {
+        return;
+    }
+    CGRect rect = CGRectMake(x, y, width, height);
+    BxGraphicsShaderArea area;
+    if (!shaderArea(canvas, rect, area)) {
+        return;
+    }
+    void* textures[bxGraphicsShaderImageLimit] = {};
+    double frames[bxGraphicsShaderImageLimit * 4] = {};
+    CGImageRef image = nullptr;
+    if (canvasGPUInputs(images, imageScales, imageCount, textures, frames)) {
+        CGAffineTransform raster = CGAffineTransformConcat(
+            CGAffineTransformConcat(
+                CGAffineTransformMake(1, 0, 0, -1, area.left, area.bottom + area.rows),
+                area.inverse
+            ),
+            CGAffineTransformMakeTranslation(-x, -y)
+        );
+        const double transform[6] = {raster.a, raster.b, raster.c, raster.d, raster.tx, raster.ty};
+        const double crop[4] = {cropX, cropY, cropWidth, cropHeight};
+        uint32_t orientation = static_cast<uint32_t>(((turns % 4) + 4) % 4) | (mirrored ? 4u : 0u);
+        image = static_cast<CGImageRef>(bxGraphicsShaderFrameRaster(
+            shader,
+            frame,
+            area.columns,
+            area.rows,
+            transform,
+            width,
+            height,
+            crop,
+            orientation,
+            args,
+            argCount,
+            textures,
+            frames,
+            static_cast<int32_t>(imageCount),
+            time,
+            canvas->format,
+            canvas->namedSpace ? canvas->space : BxGraphicsSpaceSRGB,
+            canvas->namedSpace ? canvas->colorSpace : getSRGBColorSpace()
+        ));
+    }
+    if (!image) {
+        brixGraphicsDrawVideoFrame(
+            canvasPtr, frame, x, y, width, height, cropX, cropY, cropWidth, cropHeight, turns, mirrored
+        );
+        return;
+    }
+    invalidateUserRect(canvas, rect);
+    CGContextSaveGState(canvas->context);
+    CGContextClipToRect(canvas->context, rect);
+    CGContextConcatCTM(canvas->context, area.inverse);
+    CGContextSetInterpolationQuality(canvas->context, kCGInterpolationNone);
+    CGContextDrawImage(canvas->context, CGRectMake(area.left, area.bottom, area.columns, area.rows), image);
+    CGContextRestoreGState(canvas->context);
+    CGImageRelease(image);
 }
 
 extern "C" void

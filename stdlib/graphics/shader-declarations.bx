@@ -3,6 +3,7 @@
 (import ./shader)
 (blank)
 (prop _ shader-layouts _ (:= (call (of Map String ShaderLayout))))
+(prop _ shader-image-limit Size (= 8))
 
 (type + FrameTime (is Tuple))
 
@@ -18,6 +19,9 @@
     ""
   )
   (fn-expr + leading-args Size :get
+    0
+  )
+  (fn-expr + leading-images Size :get
     0
   )
   (fn-expr + entry-size String :get
@@ -37,6 +41,8 @@
   )
   (fn-to-do + ShaderFill
     (let layout (call shader-layout this))
+    (throw (call Panic (str "Fill shader " (. (type-of this) concrete-name) " takes an image, which fills cannot sample")) (if (> (. layout images length) 0)))
+    (blank)
     (return
       (call ShaderFill
         (block
@@ -62,7 +68,7 @@
   (fn-to-do + ShaderFilter
     (let layout (call shader-layout this))
     (let args (call packed-args this layout))
-    (return (call ShaderFilter (. layout shader) args (call (of List Image)) (. layout is-live) frame-rate 0 (. layout arg-kinds)))
+    (return (call ShaderFilter (. layout shader) args (call packed-images this layout) (. layout is-live) frame-rate 0 (. layout arg-kinds)))
   )
 )
 
@@ -84,7 +90,7 @@
               (block
                 (arg (. layout shader))
                 (arg args)
-                (arg (call (of List Image)))
+                (arg (call packed-images this layout))
                 (arg (. layout is-live))
                 (arg frame-rate)
                 (arg 0)
@@ -116,7 +122,7 @@
               (block
                 (arg (. layout shader))
                 (arg args)
-                (arg (call (of List Image)))
+                (arg (call packed-images this layout))
                 (arg (. layout is-live))
                 (arg frame-rate)
                 (arg 0)
@@ -132,6 +138,9 @@
 
 (type + TransitionShader (is ShaderDeclaration)
   (fn-expr + leading-args _ :get
+    1
+  )
+  (fn-expr + leading-images _ :get
     1
   )
   (fn-expr + entry-input _ :get
@@ -151,7 +160,41 @@
               (block
                 (arg (. layout shader))
                 (arg args)
-                (arg (call (of List Image)))
+                (arg (call packed-images this layout))
+                (arg (. layout is-live))
+                (arg frame-rate)
+                (arg 0)
+                (arg (. layout arg-kinds))
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(type + FrameShader (is ShaderDeclaration)
+  (fn-expr + entry-input _ :get
+    "ShaderFrame frame"
+  )
+  (fn-expr + entry-size _ :get
+    "frame.size"
+  )
+  (fn-expr + entry-result _ :get
+    "return grade(position, frame, values);"
+  )
+  (fn-to-do + ShaderGrade
+    (let layout (call shader-layout this))
+    (return
+      (call ShaderGrade
+        (block
+          (arg
+            (call ShaderFilter
+              (block
+                (arg (. layout shader))
+                (arg (call packed-args this layout))
+                (arg (call packed-images this layout))
                 (arg (. layout is-live))
                 (arg frame-rate)
                 (arg 0)
@@ -169,6 +212,7 @@
   (prop + shader Shader)
   (prop + fields (list ShaderField))
   (prop + arg-kinds (list ShaderArgKind))
+  (prop + images (list Size))
   (prop + is-live Bool)
 )
 
@@ -202,6 +246,13 @@
   (return args)
 )
 
+(fn-do _ packed-images (list Image)
+  (param declaration ShaderDeclaration)
+  (param layout ShaderLayout)
+  (let base (as declaration Pointer))
+  (return (call (of List Image) (in ([] (as (+ base each) (of CPointer Image)) 0) (. layout images))))
+)
+
 (fn-do _ shader-layout ShaderLayout
   (param declaration ShaderDeclaration)
   (let type (type-of declaration))
@@ -213,8 +264,10 @@
   (let arg-kinds (call (of List ShaderArgKind)))
   (let members (call (of List String)))
   (let loads (call (of List String)))
+  (let images (call (of List Size)))
   (let is-live false)
   (let slot (. declaration leading-args))
+  (let image-slot (. declaration leading-images))
   (let properties (. type properties))
   (for (in index (..< (. ShaderDeclaration properties length) (. properties length)))
     (let property ([] properties index))
@@ -247,6 +300,13 @@
         (+= fields (call ShaderField (call shader-parts (. property properties) (. property offset) (. property name))))
         (++= arg-kinds (call (of List ShaderArgKind) (in (. ShaderArgKind color) (..< 0 4))))
         (+= slot 4)
+      )
+      (else-if (== (. property type-key) (. Image key))
+        (throw (call Panic (str "Shader parameter " (. property name) " is image " (+ image-slot 1) "; a shader takes at most " shader-image-limit)) (if (>= image-slot shader-image-limit)))
+        (+= members (str "    ShaderImage " member ";"))
+        (+= loads (str "    values." member " = args.image(" image-slot "u);"))
+        (+= images (. property offset))
+        (+= image-slot 1)
       )
       (else-if (. property is-aggregate)
         (let parts (call shader-parts (. property properties) (. property offset) (. property name)))
@@ -286,7 +346,7 @@
     )
   )
   (let source (call shader-source name members loads declaration))
-  (let layout (call ShaderLayout (call Shader source) fields arg-kinds is-live))
+  (let layout (call ShaderLayout (call Shader source) fields arg-kinds images is-live))
   (= ([] shader-layouts key) layout)
   (return layout)
 )

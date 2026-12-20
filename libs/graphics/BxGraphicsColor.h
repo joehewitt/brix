@@ -1,5 +1,6 @@
 #pragma once
 
+#include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurfaceRef.h>
 
 #include <cstddef>
@@ -24,6 +25,37 @@ bxGraphicsFormatBytesPerPixel(int32_t format) {
     return format == BxGraphicsFormatRGBA16Float ? 8 : 4;
 }
 
+void bxGraphicsPrimaryConversion(int32_t from, int32_t to, double* matrix);
+CGImageRef bxGraphicsVideoFrameImage(
+    void* frame,
+    const double* crop,
+    int32_t turns,
+    bool mirrored,
+    int32_t space,
+    int32_t format,
+    CGColorSpaceRef colorSpace,
+    double* region
+);
+void* bxGraphicsShaderFrameRaster(
+    uint32_t shader,
+    void* frame,
+    int32_t columns,
+    int32_t rows,
+    const double* transform,
+    double width,
+    double height,
+    const double* crop,
+    uint32_t orientation,
+    const double* args,
+    int64_t argCount,
+    void* const* images,
+    const double* frames,
+    int32_t imageCount,
+    double time,
+    int32_t format,
+    int32_t space,
+    void* colorSpace
+);
 void* bxGraphicsGPUCreate(int32_t width, int32_t height, int32_t format);
 void* bxGraphicsGPUCreateWithSurface(IOSurfaceRef surface);
 void bxGraphicsGPURelease(void* store);

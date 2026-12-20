@@ -1,0 +1,63 @@
+(import ./video-frame)
+(import /BxGraphics/BxGraphics.h)
+(blank)
+
+(type + LumaHistogram
+  (implements Closable)
+  (prop + bin-count Int)
+  (prop + stride Int)
+  (prop _ histogram Pointer)
+  (fn-do + This _
+    (param bin-count _ (= 64))
+    (param stride _ (= 4))
+    (throw (call Panic (str "A luma histogram takes 1 to 4096 bins, not " bin-count)) (if (or (< bin-count 1) (> bin-count 4096))))
+    (blank)
+    (= histogram (call C:brixGraphicsLumaHistogramCreate bin-count stride))
+  )
+  (fn-do + submit Bool
+    (param frame VideoFrame)
+    (return-if false (if (or (== histogram (call Pointer)) (. frame is-released))))
+    (blank)
+    (return (call C:brixGraphicsLumaHistogramSubmit histogram (. frame native)))
+  )
+  (fn-do + analyze Bool
+    (param frame VideoFrame)
+    (return-if false (if (or (== histogram (call Pointer)) (. frame is-released))))
+    (return-if false (if (not (call C:brixGraphicsLumaHistogramAnalyze histogram (. frame native)))))
+    (blank)
+    (call update)
+    (return true)
+  )
+  (fn-do + update Bool
+    (return-if false (if (== histogram (call Pointer))))
+    (blank)
+    (return (call C:brixGraphicsLumaHistogramUpdate histogram))
+  )
+  (fn-expr + count U32
+    (param bin Int)
+    (call C:brixGraphicsLumaHistogramCount histogram bin)
+  )
+  (fn-expr + level F64
+    (param bin Int)
+    (if-expr (== peak 0) 0.0 (/ (as (call count bin) F64) (as peak F64)))
+  )
+  (fn-expr + share F64
+    (param bin Int)
+    (if-expr (== total 0) 0.0 (/ (as (call count bin) F64) (as total F64)))
+  )
+  (fn-expr + peak U32 :get
+    (call C:brixGraphicsLumaHistogramPeak histogram)
+  )
+  (fn-expr + total U64 :get
+    (call C:brixGraphicsLumaHistogramTotal histogram)
+  )
+  (fn-expr + serial U64 :get
+    (call C:brixGraphicsLumaHistogramSerial histogram)
+  )
+  (fn-do + close _
+    (return-if (if (== histogram (call Pointer))))
+    (blank)
+    (call C:brixGraphicsLumaHistogramRelease histogram)
+    (= histogram (call Pointer))
+  )
+)

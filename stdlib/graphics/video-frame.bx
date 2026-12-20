@@ -1,0 +1,303 @@
+(import ./color)
+(import ./point)
+(import ./primitives)
+(import /BxGraphics/BxGraphics.h)
+(import /math)
+(blank)
+
+(type + VideoPixelLayout (is I32)
+  (variant bgra8 (= 0))
+  (variant ycbcr420-8bit (= 1))
+  (variant ycbcr420-10bit (= 2))
+  (variant ycbcr422-10bit (= 3))
+)
+
+(type + VideoRange (is I32)
+  (variant video (= 0))
+  (variant full (= 1))
+)
+
+(type + VideoMatrix (is I32)
+  (variant bt601 (= 0))
+  (variant bt709 (= 1))
+  (variant bt2020 (= 2))
+)
+
+(type + VideoPrimaries (is I32)
+  (variant bt709 (= 0))
+  (variant display-p3 (= 1))
+  (variant bt2020 (= 2))
+)
+
+(type + VideoTransfer (is I32)
+  (variant bt709 (= 0))
+  (variant srgb (= 1))
+  (variant hlg (= 2))
+  (variant pq (= 3))
+  (variant apple-log (= 4))
+  (variant linear (= 5))
+)
+
+(type + VideoFit (is Union)
+  (variant fill)
+  (variant fit)
+  (variant stretch)
+)
+
+(type + VideoColor (is Tuple)
+  (prop + layout VideoPixelLayout (= (. VideoPixelLayout bgra8)))
+  (prop + range VideoRange (= (. VideoRange full)))
+  (prop + matrix VideoMatrix (= (. VideoMatrix bt709)))
+  (prop + primaries VideoPrimaries (= (. VideoPrimaries bt709)))
+  (prop + transfer VideoTransfer (= (. VideoTransfer srgb)))
+  (prop + width I32)
+  (prop + height I32)
+)
+
+(type + VideoOrientation (is Tuple)
+  (prop + turns I32)
+  (prop + is-mirrored Bool)
+  (fn-expr + quarter-turns I32 :get
+    (% (+ (% turns 4) 4) 4)
+  )
+  (fn-expr + is-sideways Bool :get
+    (== (% quarter-turns 2) 1)
+  )
+)
+
+(type + VideoPlacement (is Tuple)
+  (prop + rect Rect)
+  (prop + crop Rect)
+  (fn-expr + crop-to-view Point
+    (param point Point)
+    (call Point
+      (+ (. rect x) (* (/ (- (. point x) (. crop x)) (. crop width)) (. rect width)))
+      (+ (. rect y) (* (/ (- (. point y) (. crop y)) (. crop height)) (. rect height)))
+    )
+  )
+)
+
+(type + LiveVideoSource (is Interface)
+  (fn-expr + frame-serial U64 :get)
+  (fn-expr + taken-serial U64 :get)
+  (fn-expr + taken-orientation VideoOrientation :get)
+  (fn-do + take-frame Bool
+    (param into VideoFrame)
+  )
+  (fn-do + bind-preview-layer _
+    (param layer Pointer)
+  )
+)
+
+(type + VideoFrame
+  (implements Closable)
+  (prop + color VideoColor)
+  (prop _ frame Pointer)
+  (prop _ retains U32)
+  (prop _ is-closed Bool)
+  (fn-do + This _
+    (param native Pointer)
+    (= frame native)
+    (= color (call read-video-color native))
+  )
+  (fn-expr + native Pointer :get
+    frame
+  )
+  (fn-expr + is-released Bool :get
+    (== frame (call Pointer))
+  )
+  (fn-expr + is-held Bool :get
+    (> retains 0)
+  )
+  (fn-do + adopt Bool
+    (param native Pointer)
+    (return-if false (if (or is-closed (> retains 0) (== native (call Pointer)))))
+    (blank)
+    (call release-native)
+    (= frame native)
+    (= color (call read-video-color native))
+    (return true)
+  )
+  (fn-expr + width I32 :get
+    (. color width)
+  )
+  (fn-expr + height I32 :get
+    (. color height)
+  )
+  (fn-expr + surface Pointer :get
+    (call C:brixGraphicsVideoFrameGetSurface frame)
+  )
+  (fn-expr + surface-id U32 :get
+    (call C:brixGraphicsVideoFrameGetSurfaceId frame)
+  )
+  (fn-expr + plane-count I32 :get
+    (call C:brixGraphicsVideoFramePlaneCount frame)
+  )
+  (fn-expr + plane-width I32
+    (param plane I32)
+    (call C:brixGraphicsVideoFramePlaneWidth frame plane)
+  )
+  (fn-expr + plane-height I32
+    (param plane I32)
+    (call C:brixGraphicsVideoFramePlaneHeight frame plane)
+  )
+  (fn-expr + plane-bytes-per-element I32
+    (param plane I32)
+    (call C:brixGraphicsVideoFramePlaneBytesPerElement frame plane)
+  )
+  (fn-expr + upright-size Dimensions
+    (param orientation VideoOrientation)
+    (if-expr (. orientation is-sideways) (call Dimensions height width) (call Dimensions width height))
+  )
+  (fn-do + write-plane Bool
+    (param plane I32)
+    (param bytes ([] Byte))
+    (param bytes-per-row Size)
+    (return-if false (if (or (== bytes-per-row 0) (== frame (call Pointer)))))
+    (blank)
+    (let rows (as (/ (. bytes size) bytes-per-row) I32))
+    (return (call C:brixGraphicsVideoFrameWritePlane frame plane (. bytes data) bytes-per-row rows))
+  )
+  (fn-do + read-color (? RGBA)
+    (param point Point)
+    (param space ColorSpace (= (. ColorSpace srgb)))
+    (let values (list 0.0 0.0 0.0 0.0))
+    (return-if null (if (not (call C:brixGraphicsVideoFrameReadColor frame (. point x) (. point y) space (. values buffer-pointer)))))
+    (return (call RGBA ([] values 0) ([] values 1) ([] values 2) ([] values 3)))
+  )
+  (fn-do + retain Bool
+    (return-if false (if (== frame (call Pointer))))
+    (blank)
+    (+= retains 1)
+    (return true)
+  )
+  (fn-do + release _
+    (return-if (if (== retains 0)))
+    (blank)
+    (-= retains 1)
+    (if (and is-closed (== retains 0))
+      (call release-native)
+    )
+  )
+  (fn-do + close _
+    (return-if (if is-closed))
+    (blank)
+    (= is-closed true)
+    (if (== retains 0)
+      (call release-native)
+    )
+  )
+  (fn-do _ release-native _
+    (return-if (if (== frame (call Pointer))))
+    (blank)
+    (call C:brixGraphicsVideoFrameRelease frame)
+    (= frame (call Pointer))
+  )
+)
+
+(fn-expr _ read-video-color VideoColor
+  (param native Pointer)
+  (call VideoColor
+    (block
+      (arg (as (as (/and/ packed 3) I32) VideoPixelLayout))
+      (arg (as (as (/and/ (/zrshift/ packed 2) 1) I32) VideoRange))
+      (arg (as (as (/and/ (/zrshift/ packed 3) 3) I32) VideoMatrix))
+      (arg (as (as (/and/ (/zrshift/ packed 5) 3) I32) VideoPrimaries))
+      (arg (as (as (/and/ (/zrshift/ packed 7) 7) I32) VideoTransfer))
+      (arg (call C:brixGraphicsVideoFramePlaneWidth native 0))
+      (arg (call C:brixGraphicsVideoFramePlaneHeight native 0))
+    )
+  )
+  (where
+    (lazy packed (call C:brixGraphicsVideoFramePackedColor native))
+  )
+)
+
+(fn-do + allocate-video-frame (? VideoFrame)
+  (param width I32)
+  (param height I32)
+  (param color VideoColor)
+  (let made
+    (call C:brixGraphicsVideoFrameAllocate
+      (block
+        (arg width)
+        (arg height)
+        (arg (as (. color layout) I32))
+        (arg (as (. color range) I32))
+        (arg (as (. color matrix) I32))
+        (arg (as (. color primaries) I32))
+        (arg (as (. color transfer) I32))
+      )
+    )
+  )
+  (return-if null (if (not made)))
+  (blank)
+  (return (call VideoFrame made))
+)
+
+(fn-do + wrap-video-surface (? VideoFrame)
+  (param surface Pointer)
+  (param color VideoColor)
+  (let made
+    (call C:brixGraphicsVideoFrameCreate
+      (block
+        (arg surface)
+        (arg null)
+        (arg null)
+        (arg (as (. color layout) I32))
+        (arg (as (. color range) I32))
+        (arg (as (. color matrix) I32))
+        (arg (as (. color primaries) I32))
+        (arg (as (. color transfer) I32))
+      )
+    )
+  )
+  (return-if null (if (not made)))
+  (blank)
+  (return (call VideoFrame made))
+)
+
+(fn-expr + video-frame-placement VideoPlacement
+  (param size Dimensions)
+  (param bounds Rect)
+  (param fit VideoFit (= (. VideoFit fill)))
+  (case? (or (<= (. size width) 0) (<= (. size height) 0) (== fit (. VideoFit stretch)))
+    (call VideoPlacement bounds unit)
+  )
+  (case? (== fit (. VideoFit fit))
+    (call VideoPlacement
+      (block
+        (arg
+          (call Rect
+            (block
+              (arg (+ (. bounds x) (/ (- (. bounds width) shown-width) 2)))
+              (arg (+ (. bounds y) (/ (- (. bounds height) shown-height) 2)))
+              (arg shown-width)
+              (arg shown-height)
+            )
+          )
+        )
+        (arg unit)
+      )
+    )
+  )
+  (default
+    (call VideoPlacement
+      (block
+        (arg bounds)
+        (arg (call Rect (/ (- 1 seen-width) 2) (/ (- 1 seen-height) 2) seen-width seen-height))
+      )
+    )
+  )
+  (where
+    (lazy unit (call Rect 0 0 1 1))
+    (lazy across (/ (. bounds width) (. size width)))
+    (lazy down (/ (. bounds height) (. size height)))
+    (lazy smaller (call min across down))
+    (lazy larger (call max across down))
+    (lazy shown-width (* (. size width) smaller))
+    (lazy shown-height (* (. size height) smaller))
+    (lazy seen-width (/ (/ (. bounds width) larger) (. size width)))
+    (lazy seen-height (/ (/ (. bounds height) larger) (. size height)))
+  )
+)

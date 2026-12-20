@@ -89,6 +89,7 @@ extern "C" bool brixGraphicsCanvasOpaqueBounds(void* canvas, int32_t minimumAlph
 extern "C" uint64_t brixGraphicsCanvasCountDifferentPixels(void* canvas, void* otherCanvas);
 extern "C" bool brixGraphicsCanvasCopyPixels(void* canvas, uint8_t* out, uint64_t size);
 extern "C" bool brixGraphicsCanvasWritePixels(void* canvas, const uint8_t* in, uint64_t size);
+extern "C" bool brixGraphicsCanvasWriteFloatPixels(void* canvas, const float* in, uint64_t count);
 extern "C" BRIX_WITHOUT_GC uint32_t brixGraphicsCanvasGetPixel(void* canvas, double x, double y);
 
 // **********************************************************************************************
@@ -642,5 +643,235 @@ extern "C" void* brixGraphicsFontRegister(const char* path);
 extern "C" void brixGraphicsFontRegistrationRelease(void* registration);
 extern "C" bool brixGraphicsFontRegistrationIsValid(void* registration);
 extern "C" const char* brixGraphicsFontRegistrationGetFamily(void* registration);
+
+enum {
+    kBxVideoLayoutBGRA8 = 0,
+    kBxVideoLayoutYCbCr420_8 = 1,
+    kBxVideoLayoutYCbCr420_10 = 2,
+    kBxVideoLayoutYCbCr422_10 = 3,
+};
+
+enum {
+    kBxVideoRangeVideo = 0,
+    kBxVideoRangeFull = 1,
+};
+
+enum {
+    kBxVideoMatrixBT601 = 0,
+    kBxVideoMatrixBT709 = 1,
+    kBxVideoMatrixBT2020 = 2,
+};
+
+enum {
+    kBxVideoPrimariesBT709 = 0,
+    kBxVideoPrimariesDisplayP3 = 1,
+    kBxVideoPrimariesBT2020 = 2,
+};
+
+enum {
+    kBxVideoTransferBT709 = 0,
+    kBxVideoTransferSRGB = 1,
+    kBxVideoTransferHLG = 2,
+    kBxVideoTransferPQ = 3,
+    kBxVideoTransferAppleLog = 4,
+    kBxVideoTransferLinear = 5,
+};
+
+typedef struct BxVideoColor {
+    int32_t layout;
+    int32_t range;
+    int32_t matrix;
+    int32_t primaries;
+    int32_t transfer;
+    int32_t width;
+    int32_t height;
+} BxVideoColor;
+
+typedef void (*BxVideoFrameRelease)(void* owner);
+
+typedef struct BxVideoFrame {
+    void* surface;
+    void* owner;
+    BxVideoFrameRelease release;
+    BxVideoColor color;
+    int32_t references;
+} BxVideoFrame;
+
+extern "C" void* brixGraphicsVideoFrameCreate(
+    void* surface,
+    void* owner,
+    BxVideoFrameRelease release,
+    int32_t layout,
+    int32_t range,
+    int32_t matrix,
+    int32_t primaries,
+    int32_t transfer
+);
+extern "C" void* brixGraphicsVideoFrameAllocate(
+    int32_t width,
+    int32_t height,
+    int32_t layout,
+    int32_t range,
+    int32_t matrix,
+    int32_t primaries,
+    int32_t transfer
+);
+extern "C" BRIX_WITHOUT_GC void* brixGraphicsVideoFrameRetain(void* frame);
+extern "C" BRIX_WITHOUT_GC void brixGraphicsVideoFrameRelease(void* frame);
+extern "C" BRIX_WITHOUT_GC void* brixGraphicsVideoFrameGetSurface(void* frame);
+extern "C" BRIX_WITHOUT_GC uint32_t brixGraphicsVideoFrameGetSurfaceId(void* frame);
+extern "C" BRIX_WITHOUT_GC void brixGraphicsVideoFrameCopyColor(void* frame, int32_t* values);
+extern "C" BRIX_WITHOUT_GC uint32_t brixGraphicsVideoFramePackedColor(void* frame);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsVideoFramePlaneCount(void* frame);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsVideoFramePlaneWidth(void* frame, int32_t plane);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsVideoFramePlaneHeight(void* frame, int32_t plane);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsVideoFramePlaneBytesPerElement(void* frame, int32_t plane);
+extern "C" bool brixGraphicsVideoFrameWritePlane(
+    void* frame,
+    int32_t plane,
+    const uint8_t* bytes,
+    uint64_t bytesPerRow,
+    int32_t rows
+);
+extern "C" void* brixGraphicsVideoFramePlaneTexture(void* frame, void* device, int32_t plane);
+extern "C" bool brixGraphicsVideoFrameReadColor(
+    void* frame,
+    double x,
+    double y,
+    int32_t space,
+    double* color
+);
+extern "C" const char* brixGraphicsShaderVideo();
+extern "C" const char* brixGraphicsShaderFrame();
+extern "C" void brixGraphicsDrawVideoFrame(
+    void* canvas,
+    void* frame,
+    double x,
+    double y,
+    double width,
+    double height,
+    double cropX,
+    double cropY,
+    double cropWidth,
+    double cropHeight,
+    int32_t turns,
+    bool mirrored
+);
+extern "C" void brixGraphicsDrawVideoFrameShader(
+    void* canvas,
+    void* frame,
+    double x,
+    double y,
+    double width,
+    double height,
+    double cropX,
+    double cropY,
+    double cropWidth,
+    double cropHeight,
+    int32_t turns,
+    bool mirrored,
+    uint32_t shader,
+    const double* args,
+    int64_t argCount,
+    void* const* images,
+    const double* imageScales,
+    int64_t imageCount,
+    double time
+);
+extern "C" void* brixGraphicsLumaHistogramCreate(int32_t bins, int32_t stride);
+extern "C" void brixGraphicsLumaHistogramRelease(void* histogram);
+extern "C" bool brixGraphicsLumaHistogramSubmit(void* histogram, void* frame);
+extern "C" bool brixGraphicsLumaHistogramAnalyze(void* histogram, void* frame);
+extern "C" BRIX_WITHOUT_GC bool brixGraphicsLumaHistogramUpdate(void* histogram);
+extern "C" BRIX_WITHOUT_GC uint32_t brixGraphicsLumaHistogramCount(void* histogram, int32_t bin);
+extern "C" BRIX_WITHOUT_GC uint32_t brixGraphicsLumaHistogramPeak(void* histogram);
+extern "C" BRIX_WITHOUT_GC uint64_t brixGraphicsLumaHistogramTotal(void* histogram);
+extern "C" BRIX_WITHOUT_GC uint64_t brixGraphicsLumaHistogramSerial(void* histogram);
+
+enum {
+    kBxDepthAccuracyRelative = 0,
+    kBxDepthAccuracyAbsolute = 1,
+};
+
+enum {
+    kBxDepthConfidenceLow = 0,
+    kBxDepthConfidenceMedium = 1,
+    kBxDepthConfidenceHigh = 2,
+};
+
+enum {
+    kBxDepthCalibrationReferenceWidth = 0,
+    kBxDepthCalibrationReferenceHeight = 1,
+    kBxDepthCalibrationPixelSize = 2,
+    kBxDepthCalibrationCenterX = 3,
+    kBxDepthCalibrationCenterY = 4,
+};
+
+typedef void (*BxDepthMapRelease)(void* owner);
+
+extern "C" void* brixGraphicsDepthCalibrationCreate(
+    const double* intrinsics,
+    const double* extrinsics,
+    double referenceWidth,
+    double referenceHeight,
+    double pixelSize,
+    double centerX,
+    double centerY,
+    const float* distortion,
+    int32_t distortionCount,
+    const float* inverseDistortion,
+    int32_t inverseCount
+);
+extern "C" BRIX_WITHOUT_GC void* brixGraphicsDepthCalibrationRetain(void* calibration);
+extern "C" BRIX_WITHOUT_GC void brixGraphicsDepthCalibrationRelease(void* calibration);
+extern "C" BRIX_WITHOUT_GC bool brixGraphicsDepthCalibrationMatches(
+    void* calibration,
+    const double* intrinsics,
+    double referenceWidth,
+    double referenceHeight
+);
+extern "C" BRIX_WITHOUT_GC uint64_t brixGraphicsDepthCalibrationKey(void* calibration);
+extern "C" BRIX_WITHOUT_GC double brixGraphicsDepthCalibrationValue(void* calibration, int32_t key);
+extern "C" BRIX_WITHOUT_GC double brixGraphicsDepthCalibrationIntrinsic(void* calibration, int32_t index);
+extern "C" BRIX_WITHOUT_GC double brixGraphicsDepthCalibrationExtrinsic(void* calibration, int32_t index);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsDepthCalibrationDistortionCount(void* calibration, bool inverse);
+extern "C" BRIX_WITHOUT_GC double brixGraphicsDepthCalibrationDistortion(void* calibration, bool inverse, int32_t index);
+
+extern "C" void* brixGraphicsDepthMapCreate(
+    const float* meters,
+    int64_t metersBytesPerRow,
+    const uint8_t* confidence,
+    int64_t confidenceBytesPerRow,
+    int32_t width,
+    int32_t height,
+    void* owner,
+    BxDepthMapRelease release
+);
+extern "C" void brixGraphicsDepthMapDescribe(
+    void* map,
+    uint64_t serial,
+    int64_t time,
+    uint64_t frameSerial,
+    int32_t accuracy,
+    bool filtered,
+    void* calibration
+);
+extern "C" BRIX_WITHOUT_GC void* brixGraphicsDepthMapRetain(void* map);
+extern "C" BRIX_WITHOUT_GC void brixGraphicsDepthMapRelease(void* map);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsDepthMapWidth(void* map);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsDepthMapHeight(void* map);
+extern "C" BRIX_WITHOUT_GC uint64_t brixGraphicsDepthMapSerial(void* map);
+extern "C" BRIX_WITHOUT_GC int64_t brixGraphicsDepthMapTime(void* map);
+extern "C" BRIX_WITHOUT_GC uint64_t brixGraphicsDepthMapFrameSerial(void* map);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsDepthMapAccuracy(void* map);
+extern "C" BRIX_WITHOUT_GC bool brixGraphicsDepthMapIsFiltered(void* map);
+extern "C" BRIX_WITHOUT_GC bool brixGraphicsDepthMapHasConfidence(void* map);
+extern "C" BRIX_WITHOUT_GC double brixGraphicsDepthMapMeters(void* map, int32_t x, int32_t y);
+extern "C" BRIX_WITHOUT_GC int32_t brixGraphicsDepthMapConfidence(void* map, int32_t x, int32_t y);
+extern "C" BRIX_WITHOUT_GC double brixGraphicsDepthMapMinMeters(void* map);
+extern "C" BRIX_WITHOUT_GC double brixGraphicsDepthMapMaxMeters(void* map);
+extern "C" BRIX_WITHOUT_GC int64_t brixGraphicsDepthMapCopyMeters(void* map, float* values, int64_t count);
+extern "C" BRIX_WITHOUT_GC int64_t brixGraphicsDepthMapCopyConfidence(void* map, uint8_t* values, int64_t count);
+extern "C" BRIX_WITHOUT_GC void* brixGraphicsDepthMapGetCalibration(void* map);
 
 #endif

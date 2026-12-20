@@ -30,6 +30,7 @@ struct BxGraphicsShaderEntry {
     BxGraphicsShaderKernel filter;
     BxGraphicsShaderKernel render;
     BxGraphicsShaderKernel paint;
+    BxGraphicsShaderKernel frame;
     id<MTLRenderPipelineState> dabPipelines[2] = {nil, nil};
     bool dabTried[2] = {false, false};
 };
@@ -39,6 +40,16 @@ struct BxGraphicsShaderRasterParams {
     float width, height;
     uint32_t columns, rows, argCount, imageCount;
     uint32_t format, target, clamped;
+    float time;
+};
+
+struct BxGraphicsShaderFrameParams {
+    float a, b, c, d, tx, ty;
+    float width, height;
+    float cropX, cropY, cropWidth, cropHeight;
+    float pixelX, pixelY;
+    uint32_t columns, rows, argCount, imageCount;
+    uint32_t format, target, clamped, orientation, packed;
     float time;
 };
 
@@ -391,6 +402,58 @@ kernel void brixShaderKernel(
 }
 )METAL";
 
+static const char* bxGraphicsShaderFrameKernel = R"METAL(
+float4 shade(float2 position, ShaderFrame frame, ShaderArgs args);
+
+struct BrixShaderFrameParams {
+    float a, b, c, d, tx, ty;
+    float width, height;
+    float cropX, cropY, cropWidth, cropHeight;
+    float pixelX, pixelY;
+    uint columns, rows, argCount, imageCount;
+    uint format, target, clamped, orientation, packed;
+    float time;
+};
+
+kernel void brixShaderKernel(
+    device uchar* pixels [[buffer(0)]],
+    constant BrixShaderFrameParams& params [[buffer(1)]],
+    device const float* args [[buffer(2)]],
+    constant float4* frames [[buffer(3)]],
+    array<texture2d<float>, 8> images [[texture(0)]],
+    texture2d<float> lumaPlane [[texture(8)]],
+    texture2d<float> chromaPlane [[texture(9)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= params.columns || gid.y >= params.rows) {
+        return;
+    }
+    float2 pixel = float2(gid) + 0.5;
+    float2 position = float2(
+        params.a * pixel.x + params.c * pixel.y + params.tx,
+        params.b * pixel.x + params.d * pixel.y + params.ty
+    );
+    ShaderFrame frame = {
+        lumaPlane,
+        chromaPlane,
+        float4(params.cropX, params.cropY, params.cropWidth, params.cropHeight),
+        float2(params.width, params.height),
+        float2(params.pixelX, params.pixelY),
+        params.orientation,
+        params.packed,
+        params.target,
+    };
+    ShaderArgs shaderArgs = {args, params.argCount, images, frames, params.imageCount, params.target, params.time};
+    float4 color = brixShaderOutput(shade(position, frame, shaderArgs), params.target, params.clamped);
+    uint index = gid.y * params.columns + gid.x;
+    if (params.format != 0u) {
+        ((device half4*)pixels)[index] = half4(color);
+    } else {
+        ((device uint*)pixels)[index] = pack_float_to_unorm4x8(color);
+    }
+}
+)METAL";
+
 static const char* bxGraphicsShaderPaintKernel = R"METAL(
 float4 paint(PaintInput input, ShaderArgs args);
 
@@ -640,6 +703,24 @@ bxGraphicsPrimariesToXYZ(const double* primaries, double* out) {
     }
 }
 
+void
+bxGraphicsPrimaryConversion(int32_t from, int32_t to, double* matrix) {
+    from = std::min(std::max(from, 0), 2);
+    to = std::min(std::max(to, 0), 2);
+    const double identity[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    memcpy(matrix, identity, sizeof(identity));
+    if (from == to) {
+        return;
+    }
+    double source[9];
+    double target[9];
+    double inverse[9];
+    bxGraphicsPrimariesToXYZ(kBxGraphicsPrimaries[from], source);
+    bxGraphicsPrimariesToXYZ(kBxGraphicsPrimaries[to], target);
+    bxGraphicsInvert3(target, inverse);
+    bxGraphicsMultiply3(inverse, source, matrix);
+}
+
 static const std::string&
 bxGraphicsShaderColorSource() {
     static const std::string source = [] {
@@ -753,8 +834,12 @@ bxGraphicsShaderLibrary(const std::string& source, std::string& message) {
 
 static std::string
 bxGraphicsShaderCombined(const char* kernel, const std::string& source) {
+    std::string frame = source.find("ShaderFrame frame") != std::string::npos
+        ? std::string(brixGraphicsShaderVideo()) + brixGraphicsShaderFrame()
+        : std::string();
     return std::string(bxGraphicsShaderIncludes) + bxGraphicsShaderColorSource() + bxGraphicsShaderTypes +
-        bxGraphicsShaderInputTypes + bxGraphicsShaderArgsType + (kernel ? kernel : "") + "\n#line 1\n" + source;
+        bxGraphicsShaderInputTypes + bxGraphicsShaderArgsType + frame + (kernel ? kernel : "") + "\n#line 1\n" +
+        source;
 }
 
 static void
@@ -1021,6 +1106,111 @@ bxGraphicsShaderRaster(
             }
         }
         [pixels release];
+    }
+    return bxGraphicsShaderImage(bxGraphicsShaderBytes(bytes, byteCount), columns, rows, format, colorSpace);
+}
+
+void*
+bxGraphicsShaderFrameRaster(
+    uint32_t shader,
+    void* frame,
+    int32_t columns,
+    int32_t rows,
+    const double* transform,
+    double width,
+    double height,
+    const double* crop,
+    uint32_t orientation,
+    const double* args,
+    int64_t argCount,
+    void* const* images,
+    const double* frames,
+    int32_t imageCount,
+    double time,
+    int32_t format,
+    int32_t space,
+    void* colorSpace
+) {
+    BxGraphicsShaderEntry* entry = bxGraphicsShaderEntry(shader);
+    if (!entry || !frame || columns <= 0 || rows <= 0 || argCount < 0 || imageCount < 0 ||
+            imageCount > kShaderImageLimit) {
+        return nullptr;
+    }
+    id<MTLComputePipelineState> pipeline =
+        bxGraphicsShaderKernelFor(entry, entry->frame, bxGraphicsShaderFrameKernel, "frame");
+    if (!pipeline) {
+        return nullptr;
+    }
+    int32_t color[7] = {};
+    brixGraphicsVideoFrameCopyColor(frame, color);
+    bool sideways = (orientation & 1u) != 0;
+    double uprightWidth = sideways ? color[6] : color[5];
+    double uprightHeight = sideways ? color[5] : color[6];
+    if (!(uprightWidth > 0) || !(uprightHeight > 0) || !(crop[2] > 0) || !(crop[3] > 0)) {
+        return nullptr;
+    }
+    const size_t bytesPerPixel = bxGraphicsFormatBytesPerPixel(format);
+    size_t byteCount = static_cast<size_t>(columns) * static_cast<size_t>(rows) * bytesPerPixel;
+    void* bytes = nullptr;
+    @autoreleasepool {
+        id<MTLTexture> luma = (id<MTLTexture>)brixGraphicsVideoFramePlaneTexture(frame, bxGraphicsShaderDevice, 0);
+        id<MTLTexture> chroma = brixGraphicsVideoFramePlaneCount(frame) > 1
+            ? (id<MTLTexture>)brixGraphicsVideoFramePlaneTexture(frame, bxGraphicsShaderDevice, 1)
+            : [luma retain];
+        id<MTLBuffer> pixels = luma && chroma
+            ? [bxGraphicsShaderDevice newBufferWithLength:byteCount options:MTLResourceStorageModeShared]
+            : nil;
+        if (pixels) {
+            std::vector<float> values = bxGraphicsShaderArgs(args, argCount);
+            BxGraphicsShaderFrameParams params = {
+                static_cast<float>(transform[0]),
+                static_cast<float>(transform[1]),
+                static_cast<float>(transform[2]),
+                static_cast<float>(transform[3]),
+                static_cast<float>(transform[4]),
+                static_cast<float>(transform[5]),
+                static_cast<float>(width),
+                static_cast<float>(height),
+                static_cast<float>(crop[0]),
+                static_cast<float>(crop[1]),
+                static_cast<float>(crop[2]),
+                static_cast<float>(crop[3]),
+                static_cast<float>(width / (crop[2] * uprightWidth)),
+                static_cast<float>(height / (crop[3] * uprightHeight)),
+                static_cast<uint32_t>(columns),
+                static_cast<uint32_t>(rows),
+                static_cast<uint32_t>(argCount),
+                static_cast<uint32_t>(imageCount),
+                static_cast<uint32_t>(format),
+                static_cast<uint32_t>(space),
+                format == BxGraphicsFormatRGBA16Float ? 0u : 1u,
+                orientation,
+                brixGraphicsVideoFramePackedColor(frame),
+                static_cast<float>(time),
+            };
+            id<MTLCommandBuffer> commands = bxGraphicsShaderCommandBuffer();
+            id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+            [encoder setComputePipelineState:pipeline];
+            [encoder setBuffer:pixels offset:0 atIndex:0];
+            [encoder setBytes:&params length:sizeof(params) atIndex:1];
+            [encoder setBytes:values.data() length:values.size() * sizeof(float) atIndex:2];
+            bxGraphicsShaderBindImages(encoder, 0, 3, images, frames, imageCount);
+            [encoder setTexture:luma atIndex:8];
+            [encoder setTexture:chroma atIndex:9];
+            bxGraphicsShaderDispatch(encoder, pipeline, columns, rows);
+            [encoder endEncoding];
+            [commands commit];
+            [commands waitUntilCompleted];
+            if (commands.status == MTLCommandBufferStatusCompleted) {
+                bytes = malloc(byteCount);
+                if (bytes) {
+                    memcpy(bytes, pixels.contents, byteCount);
+                }
+            }
+        }
+        [pixels release];
+        [chroma release];
+        [luma release];
     }
     return bxGraphicsShaderImage(bxGraphicsShaderBytes(bytes, byteCount), columns, rows, format, colorSpace);
 }
