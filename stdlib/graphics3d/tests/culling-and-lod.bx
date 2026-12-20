@@ -180,11 +180,7 @@
   (call (. t check) "orthographic camera keeps visible rows" (> (. counts-o total) 0))
   (call (. t expect) "orthographic camera is pixel-equal with culling on vs off" 0u64 diff-ortho)
 
-  (let bush (call (. (call (. PlantProfile branching) (:height 2.1meters) (:orders 3) (:children-per-branch 3) (:leaf-density 1.0)) mesh) 17 1))
-  (let same-bush-levels (call MeshLevels bush bush bush))
-  (finally
-    (call (. bush close))
-  )
+  (let bush (use (call (. PlantModel grow) (call (. PlantProfile branching) (:height 2.1meters) (:orders 3) (:children-per-branch 3) (:leaf-density 1.0)) 17u64 0 null)))
   (let plant-rows (call (of Table Instance) 256))
   (let q-id (call (. Quat identity)))
   (for (in i (..< 0 256))
@@ -204,7 +200,9 @@
     (= sun (call Sun (:azimuth 125°) (:elevation 42°)))
     (<> Instances
       (= name "grounded-plants")
-      (= levels same-bush-levels)
+      (= mesh bush)
+      (= lod0-threshold 0.0f32)
+      (= lod1-threshold 0.0f32)
       (= rows plant-rows)
       (= base-color (call RGBA 1.0 1.0 1.0 1.0))
       (= roughness 0.55)
@@ -243,7 +241,10 @@
     (call (. surface close))
   )
 
-  (let grass (call (. (call (. PlantProfile grass-tuft) (:blades 64) (:height 0.65meters)) levels) 21))
+  (let g-lod0 (call cylinder-mesh 0.45meters 0.65meters 24))
+  (let g-lod1 (call cylinder-mesh 0.45meters 0.65meters 12))
+  (let g-lod2 (call cylinder-mesh 0.45meters 0.65meters 6))
+  (let grass (call MeshLevels g-lod0 g-lod1 g-lod2))
   (finally
     (call (. grass close))
   )
@@ -380,7 +381,10 @@
   (let count Size 20000)
   (let instances (call (of Table Instance) count))
   (call fill-field-instances instances 142 0.85f32)
-  (let plant (call (. (call (. PlantProfile grass-tuft) (:blades 40) (:height 0.5meters)) levels) 9))
+  (let p-lod0 (call cylinder-mesh 0.35meters 0.5meters 16))
+  (let p-lod1 (call cylinder-mesh 0.35meters 0.5meters 8))
+  (let p-lod2 (call cylinder-mesh 0.35meters 0.5meters 4))
+  (let plant (call MeshLevels p-lod0 p-lod1 p-lod2))
   (finally
     (call (. plant close))
   )
@@ -580,7 +584,10 @@
 
 (fn-do + shared-scene-two-views-tests TestCase
   (param t TestCase)
-  (let plant (call (. (call (. PlantProfile grass-tuft) (:blades 48) (:height 0.7meters)) levels) 33))
+  (let s-lod0 (call cylinder-mesh 0.45meters 0.7meters 16))
+  (let s-lod1 (call cylinder-mesh 0.45meters 0.7meters 8))
+  (let s-lod2 (call cylinder-mesh 0.45meters 0.7meters 4))
+  (let plant (call MeshLevels s-lod0 s-lod1 s-lod2))
   (finally
     (call (. plant close))
   )

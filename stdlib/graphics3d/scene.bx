@@ -2,6 +2,7 @@
 (import ./instance)
 (import ./material)
 (import ./mesh)
+(import ./plant-model)
 (import ./shadows)
 (import ./space)
 (import ./terrain-field)
@@ -381,12 +382,53 @@
   )
 )
 
+(type + InstanceMesh (is Union)
+  (variant Null)
+  (variant Mesh)
+  (variant MeshLevels)
+  (variant PlantModel)
+  (fn-expr + is-empty Bool :get
+    (match this
+      (case Null
+        true
+      )
+      (case (: single Mesh)
+        (. single is-empty)
+      )
+      (case (: levels MeshLevels)
+        (. levels is-empty)
+      )
+      (case (: model PlantModel)
+        (. model is-empty)
+      )
+    )
+  )
+  (fn-expr + origin-bounding-radius F32 :get
+    (match this
+      (case Null
+        0.0f32
+      )
+      (case (: single Mesh)
+        (. single origin-bounding-radius)
+      )
+      (case (: levels MeshLevels)
+        (. levels origin-bounding-radius)
+      )
+      (case (: model PlantModel)
+        (. model origin-bounding-radius)
+      )
+    )
+  )
+)
+
 (type + Instances (is MarkupNode)
   (using SurfaceStyle)
   (prop + name String (= ""))
   (prop + mesh InstanceMesh (= null))
   (prop + rows (? (of Table Instance)) (= null))
   (prop + visible Bool (= true))
+  (prop + lod0-threshold (? F32) (= null))
+  (prop + lod1-threshold (? F32) (= null))
   (prop + draw-id U32 (= (call allocate-draw-id)))
   (prop _ scene-owner (? Scene) (= null))
   (prop _ scene-parent-group (? SceneGroup) (= null))
@@ -399,7 +441,7 @@
   (prop _ scene-compose-runs U64 (= 0u64))
   (prop _ scene-clusters InstanceClusters (= (call InstanceClusters)))
   (depends scene-instances-rows-changed rows)
-  (depends scene-instances-prop-changed mesh visible)
+  (depends scene-instances-prop-changed mesh visible lod0-threshold lod1-threshold)
   (fn-expr + levels (? MeshLevels) :get
     (match mesh
       (case (: lv MeshLevels)
@@ -412,6 +454,20 @@
   )
   (fn-do + levels _ :set
     (param value (? MeshLevels))
+    (= mesh value)
+  )
+  (fn-expr + plant (? PlantModel) :get
+    (match mesh
+      (case (: model PlantModel)
+        model
+      )
+      (default
+        null
+      )
+    )
+  )
+  (fn-do + plant _ :set
+    (param value (? PlantModel))
     (= mesh value)
   )
   (fn-expr + compose-count U64 :get

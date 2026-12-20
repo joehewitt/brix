@@ -20,12 +20,13 @@ for indexed access.
 
 Species are plain, hashable data (`PlantProfile`) with no callbacks, using `/units` distances
 (`Meters`, accepting `cm`, `ft`, etc.), `/math` angles (`Degrees`), botanical glossary enums, and
-seed-sampled trait ranges (`DistanceRange`, `AngleRange`, `ScalarRange`):
+seed-sampled trait ranges (`DistanceRange`, `AngleRange`, `ScalarRange`). Grow a `PlantModel` and
+pass it directly to `Instances.mesh` (or `Instances.plant`):
 
 ```text
-(call (. (call (. PlantProfile grass-tuft) (:blades 88) (:height 0.52meters) (:curvature 62°)) levels) 22u64)
-(call (. (call (. PlantProfile rosette) (:leaves 14) (:leaf-length 0.55meters) (:droop 40°)) levels) 7u64)
-(call (. (call (. PlantProfile branching) (:height 2.05meters) (:orders 4) (:branch-angle 40°) (:taper 0.66) (:leaf-density 1.35)) levels) 202u64)
+(call (. PlantModel grow) (call (. PlantProfile grass-tuft) (:blades 88) (:height 0.52meters) (:curvature 62°)) 22u64 0 arena)
+(call (. PlantModel grow) (call (. PlantProfile rosette) (:leaves 14) (:leaf-length 0.55meters) (:droop 40°)) 7u64 0 arena)
+(call (. PlantModel grow) (call (. PlantProfile branching) (:height 2.05meters) (:orders 4) (:branch-angle 40°) (:taper 0.66) (:leaf-density 1.35)) 202u64 0 arena)
 ```
 
 The kit is split across four modules re-exported from `/graphics3d/plants` and `/graphics3d`:
@@ -44,45 +45,66 @@ The kit is split across four modules re-exported from `/graphics3d/plants` and `
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with `+Z` outward winding and `for-all` normal/bounds finalization.
 - `plant-skeleton.bx`: Hallé–Oldeman multi-order axis skeleton (`SkeletonNode`, `WindGroup`, 3-level
-  wood tube tessellation `WoodMeshLevel`), universal phyllotaxis placement
-  (`place-phyllotaxis-along-axis` for spiral, distichous, opposite/decussate, whorled, and basal
-  tuft/rosette arrangements — driving both buds/branches and leaves/leaflets), compound leaf
-  emission (`trifoliate`, `palmate`, `pinnate`, `bipinnate`, `tripinnate`), and `for-all` canopy
-  exposure + 12-bit Morton + bit-reversed spatial prefix ordering of `PlantAttachment` tables.
+  wood tube tessellation `WoodMeshLevel` with the `PlantWoodVertex.plant-data: U32` column),
+  universal phyllotaxis placement (`place-phyllotaxis-along-axis` for spiral, distichous,
+  opposite/decussate, whorled, and basal tuft/rosette arrangements — driving both buds/branches and
+  leaves/leaflets), compound leaf emission (`trifoliate`, `palmate`, `pinnate`, `bipinnate`,
+  `tripinnate`), and `for-all` canopy exposure + 12-bit Morton + bit-reversed spatial prefix
+  ordering of compact 32-byte `PlantAttachment` tables.
 - `plant-model.bx`: `PlantModel` (`Closable`, arena-backed tables, `PlantShell` <= 64 tris,
-  `PlantMetrics`, deterministic `checksum`) built via `PlantModel.grow(profile, seed, age-stage, arena)`,
-  plus the `MeshLevels` adapter (`to-mesh`, `to-mesh-levels`, and convenience `.grow`/`.mesh`/`.levels`
-  on `PlantProfile`). Double-sided foliage expansion widens in `for-all` with a 0.4 mm half-thickness
-  offset, emitting `MeshPartKind` parts (`.wood`, `.leaf-front`, `.leaf-back`), generator AO in
-  vertex alpha, and canopy `leaf-normal-bend`.
+  `PlantMetrics`, `leaf-normal-center`, `leaf-normal-bend`, `leaf-color-norm`, `wood-memory-bytes`,
+  `leaf-memory-bytes`, `memory-bytes`, `lod-leaf-counts`, `shadow-lod-leaf-counts`,
+  `lod-organ-level`, `shadow-lod-organ-level`, `default-lod-thresholds`, deterministic `checksum`)
+  built via `PlantModel.grow(profile, seed, age-stage, arena)` (or `profile.grow`).
 
-`PlantModel.grow` is deterministic across runs and thread counts and bakes a 20k-leaf tree in under
+`PlantModel.grow` is deterministic across runs and thread counts and builds a 20k-leaf tree in under
 10 ms on one core.
 
-## Triangle Budgets
+## GPU Expanded-Leaf Draws, Prefix Thinning And Per-Node Thresholds
 
-Per-profile triangle budgets live in `PlantProfile.quality` (`PlantQuality`: `lod0-max-triangles`,
-`lod1-max-triangles`, `lod2-max-triangles`, `prefix-scale-cap`, `leaf-budget-fraction`). The
-`MeshLevels` adapter enforces those budgets strictly and guarantees `LOD0 > LOD1 > LOD2`, using
-prefix thinning over spatially ordered `PlantAttachment` rows and bounded area-preserving scale
-boost:
+`InstanceMesh` accepts `Mesh`, `MeshLevels`, or `PlantModel` directly, keeping 44-byte `Instance`
+rows unchanged:
 
-| Preset Family | Default LOD0 Max | Default LOD1 Max | Default LOD2 Max |
-| --- | ---: | ---: | ---: |
-| `PlantProfile.grass-tuft` | 2,500 | 500 | 64 |
-| `PlantProfile.rosette` | 3,000 | 500 | 64 |
-| `PlantProfile.branching` / woody presets | 4,000 | 700 | 72 |
+- **Plant vertex column:** woody levels upload `PlantWoodVertex.plant-data` (packed wind group,
+  wind weight, and birth) to vertex `buffer(2)` alongside `position`, `normal`, and `color`.
+- **Attachment tables and chunked organ expansion:** `PlantModel` uploads its small single-sheet
+  organ meshes (`lod0`, `lod1`, `lod2`) and 32-byte `PlantAttachment` columns (`position`,
+  `rotation`, `packed`) once per model. Each organ mesh builds a chunked index buffer packing up to
+  `K = min(32, maxLeaves)` leaves per draw chunk (`vid = (localLeaf << shift) | organVid`), so the
+  GPU expands single-sheet leaves directly in Metal vertex shaders (`g3d_hdr_plant_leaf_*` and
+  `g3d_plant_leaf_shadow_vertex`) without baking double-sided leaf triangles onto the CPU.
+- **Single-sheet two-sided leaves:** expanded leaves draw single-sided geometry with
+  `cull-mode = none` and use `front_facing` in the fragment shader. When crown normal bending is
+  active, the vertex shader passes the world crown direction and unbent geometric normal so the
+  fragment shader flips the back face before bending toward the outward crown direction, matching
+  double-sided shading on both faces.
+- **Continuous in-level prefix thinning:** spatially ordered `PlantAttachment` rows draw as a
+  prefix per LOD (`m0`, `m1`, `m2`, with shorter shadow prefixes `sm0`, `sm1`, `sm2` on `organ.lod2`
+  cards). Inside LOD0 (`[t0, 1.45 * t0]`) and LOD1 (`[t1, t0]`), each leaf evaluates its smooth
+  prefix fade and area-preserving scale boost (`sqrt(total / keptF)` clamped to
+  `PlantQuality.prefix-scale-cap`, with organ-area matching across organ swaps), eliminating pops
+  across LOD transitions. TAA velocity shaders evaluate the previous frame's prefix scale from
+  `prevProjScale` and `prevCamPos`.
+- **Per-node LOD thresholds:** GPU culling stores per-batch `lod0-threshold` and `lod1-threshold`
+  in `GPUCullBatchDesc`. When `Instances.lod0-threshold` / `Instances.lod1-threshold` are `null`
+  (default), `PlantModel` derives thresholds automatically from `default-lod-thresholds(pixel-height)`
+  based on leaf span and plant height; explicit per-node values override the automatic thresholds
+  (and `MeshLevels` continues to use `ForwardRenderer.lod0-threshold` / `lod1-threshold` when unset).
 
 ## Verification And Specimen Sheet
 
 - `brix/stdlib/graphics3d/tests/plant-profile.bx` checks unit ranges, glossary mappings, preset
   defaults, trait-poor default filling, `PlantProfileError` validation messages, and stable hashing.
-- `brix/stdlib/graphics3d/tests/plant-model.bx` checks all nine presets, phyllotaxis modes,
-  `MeshPartKind` splits, AO gradients, bare woody trees, age stages, determinism across 1/4/8-thread
-  worker pools, and the 20k-leaf single-core `< 10 ms` bake target.
-- `brix/stdlib/graphics3d/tests/plants.bx` checks per-vertex color columns, `MeshLevels`, strict
-  triangle budgets (including extreme parameters), monotonic LOD reduction, finite attributes, unit
+- `brix/stdlib/graphics3d/tests/plant-model.bx` checks all nine presets, phyllotaxis modes, wood
+  `plant-data` attributes, organ & attachment tables, AO gradients, bare woody trees, age stages,
+  determinism across 1/4/8-thread worker pools, and the 20k-leaf single-core `< 10 ms` grow target.
+- `brix/stdlib/graphics3d/tests/plants.bx` checks per-vertex color columns, `MeshLevels`,
+  `PlantModel` geometry integrity, monotonic wood & leaf LOD reduction, finite attributes, unit
   normals, outward winding, non-degenerate triangles, and Z-up grounding.
+- `brix/stdlib/graphics3d/tests/plant-expanded-leaves.bx` checks GPU expanded-leaf parity against a
+  CPU-baked reference mesh, `>= 8x` model memory reduction, per-node LOD thresholds, zero-pop orbit
+  transitions across LOD0/LOD1/LOD2, expanded-leaf sun shadows, wind + pipelined TAA velocity, and
+  `< 1 ms` GPU cost for a 20k-leaf hero tree at 1600x900.
 - `brix/examples/graphics3d/plant-specimen-sheet.bx` renders a headless 4-row contact sheet (twelve
   botanical `PlantProfile` specimens plus a side-by-side LOD0/LOD1/LOD2 row) using `ForwardRenderer`
   and writes a PNG to the path passed on the command line (default
