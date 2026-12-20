@@ -741,6 +741,16 @@
       (= dummy-visible-buffer (call (. G3DHandle from-packed) (call C:brixG3DBufferCreate device 16u64)))
     )
   )
+  (fn-do + last-error String :get
+    (if (not device)
+      (return "")
+    )
+    (let raw (call C:brixG3DDeviceLastError device))
+    (if (== (. raw address) 0)
+      (return "")
+    )
+    (return (as (call C:brixStringAdopt raw) String))
+  )
   (fn-expr + is-available Bool :get
     (and
       (not is-closed)
@@ -2865,7 +2875,14 @@
     )
     (if can-no-copy
       (let aligned-backing (call align-up-page effective-backing page-size))
-      (if (and (. binding handle is-valid) (. binding is-no-copy) (== (. binding source-address) addr) (>= (. binding backing-bytes) aligned-backing))
+      (if
+        (and
+          (. binding handle is-valid)
+          (. binding is-no-copy)
+          (== (. binding source-address) addr)
+          (>= (. binding backing-bytes) aligned-backing)
+          (call C:brixG3DBufferOwnerValid device (. binding handle index) (. binding handle generation))
+        )
         (= (. binding active-bytes) active-bytes)
         (= (. binding pinned-source) source)
         (return true)

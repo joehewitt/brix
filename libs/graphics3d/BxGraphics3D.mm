@@ -36,8 +36,11 @@ inline uint32_t nextGeneration(uint32_t generation) {
 struct BufferSlot {
     id<MTLBuffer> buffer = nil;
     uint64_t byteLength = 0;
+    const void* sourceData = nullptr;
     void* arenaOpaque = nullptr;
     size_t arenaIncarnation = 0;
+    size_t arenaGeneration = 0;
+    uint64_t lastPinnedFrameId = 0;
     uint32_t generation = 1;
     bool live = false;
     bool isNoCopy = false;
@@ -857,15 +860,18 @@ extern "C" uint64_t brixG3DBufferCreateWithData(
         }
         void* arenaOpaque = nullptr;
         size_t arenaIncarnation = 0;
+        size_t arenaGeneration = 0;
         if (isNoCopy) {
-            size_t arenaGeneration = 0;
             arenaOpaque = brixArenaFindOwner(data, &arenaIncarnation, &arenaGeneration);
         }
         BufferSlot& slot = dev->buffers[index];
         slot.buffer = buffer;
         slot.byteLength = allocLength;
+        slot.sourceData = isNoCopy ? data : nullptr;
         slot.arenaOpaque = arenaOpaque;
         slot.arenaIncarnation = arenaIncarnation;
+        slot.arenaGeneration = arenaGeneration;
+        slot.lastPinnedFrameId = 0;
         slot.isNoCopy = isNoCopy;
         slot.live = true;
         dev->statLiveBuffers += 1;
@@ -877,6 +883,24 @@ extern "C" bool brixG3DBufferIsNoCopy(void* pointer, uint32_t index, uint32_t ge
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     BufferSlot* slot = lookupBuffer(dev, index, generation);
     return slot ? slot->isNoCopy : false;
+}
+
+extern "C" bool brixG3DBufferOwnerValid(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    BufferSlot* slot = lookupBuffer(dev, index, generation);
+    if (!slot) {
+        return false;
+    }
+    if (!slot->isNoCopy) {
+        return true;
+    }
+    if (slot->arenaOpaque) {
+        return brixArenaGeneration(slot->arenaOpaque, slot->arenaIncarnation) == slot->arenaGeneration &&
+            brixArenaOwns(slot->arenaOpaque, slot->arenaIncarnation, slot->sourceData);
+    }
+    size_t inc = 0;
+    size_t gen = 0;
+    return brixArenaFindOwner(slot->sourceData, &inc, &gen) == nullptr;
 }
 
 extern "C" void brixG3DBufferRelease(void* pointer, uint32_t index, uint32_t generation) {
@@ -891,8 +915,11 @@ extern "C" void brixG3DBufferRelease(void* pointer, uint32_t index, uint32_t gen
         }
         slot->buffer = nil;
         slot->byteLength = 0;
+        slot->sourceData = nullptr;
         slot->arenaOpaque = nullptr;
         slot->arenaIncarnation = 0;
+        slot->arenaGeneration = 0;
+        slot->lastPinnedFrameId = 0;
         slot->isNoCopy = false;
         slot->live = false;
         slot->generation = nextGeneration(slot->generation);
@@ -1222,19 +1249,44 @@ extern "C" uint64_t brixG3DExecute(
         bool frameEventWaited = false;
         bool mainPassEncoded = false;
 
-        auto pinBufferArena = [&](const BufferSlot* s) {
-            if (waitUntilCompleted || !fc || !s || !s->arenaOpaque) {
-                return;
+        auto pinBufferArena = [&](BufferSlot* s) -> bool {
+            if (!s || !s->arenaOpaque || s->lastPinnedFrameId == frameId) {
+                return true;
             }
+            if (waitUntilCompleted) {
+                if (brixArenaGeneration(s->arenaOpaque, s->arenaIncarnation) != s->arenaGeneration ||
+                    !brixArenaOwns(s->arenaOpaque, s->arenaIncarnation, s->sourceData)) {
+                    dev->lastError = "No-copy buffer arena owner was released or invalidated";
+                    return false;
+                }
+                s->lastPinnedFrameId = frameId;
+                return true;
+            }
+            if (!fc) {
+                return true;
+            }
+            bool alreadyPinned = false;
             for (const auto& existing : fc->pinnedArenas) {
                 if (existing.first == s->arenaOpaque && existing.second == s->arenaIncarnation) {
-                    return;
+                    alreadyPinned = true;
+                    break;
                 }
             }
-            if (brixArenaPin(s->arenaOpaque, s->arenaIncarnation)) {
+            if (!alreadyPinned) {
+                if (!brixArenaPin(s->arenaOpaque, s->arenaIncarnation)) {
+                    dev->lastError = "Cannot pin released arena backing no-copy buffer";
+                    return false;
+                }
                 std::lock_guard<std::mutex> dataLock(fc->dataMutex);
                 fc->pinnedArenas.emplace_back(s->arenaOpaque, s->arenaIncarnation);
             }
+            if (brixArenaGeneration(s->arenaOpaque, s->arenaIncarnation) != s->arenaGeneration ||
+                !brixArenaOwns(s->arenaOpaque, s->arenaIncarnation, s->sourceData)) {
+                dev->lastError = "No-copy buffer arena owner was reset or rewound";
+                return false;
+            }
+            s->lastPinnedFrameId = frameId;
+            return true;
         };
 
         auto failEncode = [&]() -> uint64_t {
@@ -1415,7 +1467,9 @@ extern "C" uint64_t brixG3DExecute(
                         dev->lastError = "Invalid vertex buffer handle";
                         return failEncode();
                     }
-                    pinBufferArena(bufSlot);
+                    if (!pinBufferArena(bufSlot)) {
+                        return failEncode();
+                    }
                     [encoder setVertexBuffer:bufSlot->buffer
                                       offset:static_cast<NSUInteger>(cmd.offset0)
                                      atIndex:static_cast<NSUInteger>(cmd.flags)];
@@ -1430,7 +1484,9 @@ extern "C" uint64_t brixG3DExecute(
                         dev->lastError = "Invalid fragment buffer handle";
                         return failEncode();
                     }
-                    pinBufferArena(bufSlot);
+                    if (!pinBufferArena(bufSlot)) {
+                        return failEncode();
+                    }
                     [encoder setFragmentBuffer:bufSlot->buffer
                                         offset:static_cast<NSUInteger>(cmd.offset0)
                                        atIndex:static_cast<NSUInteger>(cmd.flags)];
@@ -1445,7 +1501,9 @@ extern "C" uint64_t brixG3DExecute(
                         dev->lastError = "Invalid index buffer handle";
                         return failEncode();
                     }
-                    pinBufferArena(idxBuf);
+                    if (!pinBufferArena(idxBuf)) {
+                        return failEncode();
+                    }
                     const uint32_t rawInstances = static_cast<uint32_t>(cmd.offset1 & 0xffffffffull);
                     const NSUInteger instanceCount = rawInstances == 0 ? 1 : rawInstances;
                     const NSUInteger baseInstance = static_cast<NSUInteger>(cmd.offset1 >> 32);

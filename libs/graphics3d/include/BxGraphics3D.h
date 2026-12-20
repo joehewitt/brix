@@ -134,6 +134,7 @@ extern "C" uint64_t brixG3DBufferCreateWithData(
     bool allowNoCopy
 );
 extern "C" BRIX_WITHOUT_GC bool brixG3DBufferIsNoCopy(void* device, uint32_t index, uint32_t generation);
+extern "C" BRIX_WITHOUT_GC bool brixG3DBufferOwnerValid(void* device, uint32_t index, uint32_t generation);
 extern "C" void brixG3DBufferRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" uint64_t brixG3DTargetCreateWithSurface(void* device, void* ioSurface, uint8_t sampleCount);

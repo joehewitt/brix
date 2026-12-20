@@ -187,11 +187,16 @@ so steady-state frame time approaches `max(CPU, GPU)` rather than `CPU + GPU`.
   buffers retain bound `MTLBuffer` and `MTLTexture` wrappers until completion. Each in-flight slot
   pins its bound GC objects (`Table Instance`, `Array U32`, `Mesh`) until completion, and
   `BxGraphics3D` pins every `Arena` backing a no-copy buffer bound by an in-flight frame
-  (`brixArenaPin` / `brixArenaUnpin`). `Arena.release`, `Arena.reset`, `Arena.rewind` and
-  `Arena.reclaim-dedicated` automatically wait for any pinned GPU frames to finish before freeing
-  or reusing storage, so closing a `Scene`, closing a `Mesh`, or releasing/rewinding an `Arena`
-  while frames are in flight is safe by construction. `Graphics3DView` also waits idle when its
-  scene is replaced or closed, and `wait-idle`, `release-target` and `close` drain pending work.
+  (`brixArenaPin` / `brixArenaUnpin`). While an arena is pinned, `Arena.release` marks the slot
+  dead and defers freeing its blocks and recycling the slot until the last unpin, and
+  `Arena.reset`, `Arena.rewind` (detaching rewound suffix blocks and sealing any rewound tail),
+  and `Arena.reclaim-dedicated` detach affected blocks for deferred free on unpin without blocking
+  leaf calls. Closing a `Scene`, closing a `Mesh`, or releasing/resetting/rewinding an `Arena`
+  while frames are in flight is therefore safe by construction; rendering a cached no-copy buffer
+  whose arena was already released or invalidated fails encode loudly, and no-copy column reuse
+  verifies the recorded arena owner is still live before reusing a buffer. `Graphics3DView` also
+  waits idle when its scene is replaced or closed, and `wait-idle`, `release-target` and `close`
+  drain pending work.
 - **Timings**: `FrameTimings` keeps CPU stage timings for the submitted frame, adds `wait-ns` and
   `gpu-pacing-ns`, and snapshots `gpu-ns`, `shadow-gpu-ns` and `gpu-pacing-ns` atomically from the
   same completed frame under lock (delayed by in-flight frames when pipelined).
