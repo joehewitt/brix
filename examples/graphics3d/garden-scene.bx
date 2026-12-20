@@ -21,12 +21,6 @@
 (prop _ stripe-width F32 (= 1.6f32))
 (prop _ perimeter-scale F32 (= 18.0f32))
 
-(type + PlantForm (is Union)
-  (variant GrassTuft)
-  (variant RosettePlant)
-  (variant BranchingPlant)
-)
-
 (type + GardenLayer (is Union)
   (variant grass)
   (variant perennial)
@@ -81,7 +75,7 @@
 
 (type + PlantSpecies (is Tuple)
   (prop + name String)
-  (prop + form PlantForm)
+  (prop + profile PlantProfile)
   (prop + seed U64)
   (prop + layer GardenLayer)
   (prop + site PlantSite)
@@ -92,17 +86,18 @@
   (prop + lift F32 (= 0.0f32))
   (prop + crowns Index (= 1))
   (prop + spots (list Vec3) (= (call (of List Vec3))))
-  (fn-expr + levels MeshLevels
+  (fn-expr + leaf-optics LeafOptics :get
+    (. profile leaf-optics)
+  )
+  (fn-do + levels MeshLevels
     (param arena Arena)
-    (match form
-      (case (: tuft GrassTuft)
-        (call (. tuft levels) seed arena)
+    (let res (catch (call (. profile levels) seed arena)))
+    (match res
+      (case (: err PlantProfileError)
+        (throw (call Panic (str "Invalid plant profile for " name ": " (. err message))))
       )
-      (case (: rosette RosettePlant)
-        (call (. rosette levels) seed arena)
-      )
-      (case (: branching BranchingPlant)
-        (call (. branching levels) seed arena)
+      (case (: lvls MeshLevels)
+        (return lvls)
       )
     )
   )
@@ -128,7 +123,7 @@
     (call PlantSpecies
       (block
         (:name "Lawn Fescue")
-        (:form (call GrassTuft (:blades 22) (:height 0.085meters) (:height-variation 0.3) (:blade-width 0.005meters) (:tuft-radius 0.06meters) (:curvature 24°) (:spread 34°) (:twist 18°) (:base-color (call RGBA 0.10 0.22 0.06 1.0)) (:tip-color (call RGBA 0.30 0.52 0.14 1.0)) (:color-variation 0.10)))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 22) (:height 0.085meters) (:height-variation 0.3) (:blade-width 0.005meters) (:tuft-radius 0.06meters) (:curvature 24°) (:spread 34°) (:twist 18°) (:base-color (call RGBA 0.10 0.22 0.06 1.0)) (:tip-color (call RGBA 0.30 0.52 0.14 1.0)) (:color-variation 0.10) (:leaf-traits (call LeafTraits (:structure 1.35) (:chlorophyll 38.0) (:carotenoids 9.0) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.04 0.0)) (:back (call LeafFaceTraits 0.56 0.04 0.0))))))
         (:seed 5u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite lawn))
@@ -141,7 +136,7 @@
     (call PlantSpecies
       (block
         (:name "Sweet Vernal Grass")
-        (:form (call GrassTuft (:blades 44) (:height 0.38meters) (:blade-width 0.009meters) (:tuft-radius 0.11meters) (:curvature 46°) (:spread 30°) (:base-color (call RGBA 0.15 0.28 0.08 1.0)) (:tip-color (call RGBA 0.50 0.62 0.22 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 44) (:height 0.38meters) (:blade-width 0.009meters) (:tuft-radius 0.11meters) (:curvature 46°) (:spread 30°) (:base-color (call RGBA 0.15 0.28 0.08 1.0)) (:tip-color (call RGBA 0.50 0.62 0.22 1.0)) (:leaf-traits (call LeafTraits (:structure 1.30) (:chlorophyll 24.0) (:carotenoids 11.0) (:brown-pigments 0.06) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.0 0.06)) (:back (call LeafFaceTraits 0.58 0.0 0.08))))))
         (:seed 61u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite meadow))
@@ -153,7 +148,7 @@
     (call PlantSpecies
       (block
         (:name "Timothy")
-        (:form (call GrassTuft (:blades 36) (:height 0.55meters) (:blade-width 0.009meters) (:tuft-radius 0.10meters) (:curvature 30°) (:spread 20°) (:base-color (call RGBA 0.18 0.30 0.10 1.0)) (:tip-color (call RGBA 0.62 0.64 0.30 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 36) (:height 0.55meters) (:blade-width 0.009meters) (:tuft-radius 0.10meters) (:curvature 30°) (:spread 20°) (:base-color (call RGBA 0.18 0.30 0.10 1.0)) (:tip-color (call RGBA 0.62 0.64 0.30 1.0)) (:leaf-traits (call LeafTraits (:structure 1.40) (:chlorophyll 18.0) (:carotenoids 12.0) (:brown-pigments 0.12) (:thickness 150µm) (:front (call LeafFaceTraits 0.50 0.06 0.0)) (:back (call LeafFaceTraits 0.58 0.06 0.0))))))
         (:seed 62u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite meadow))
@@ -165,7 +160,7 @@
     (call PlantSpecies
       (block
         (:name "Wild Rye")
-        (:form (call GrassTuft (:blades 40) (:height 0.66meters) (:blade-width 0.011meters) (:tuft-radius 0.12meters) (:curvature 64°) (:spread 26°) (:base-color (call RGBA 0.24 0.30 0.12 1.0)) (:tip-color (call RGBA 0.78 0.70 0.40 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 40) (:height 0.66meters) (:blade-width 0.011meters) (:tuft-radius 0.12meters) (:curvature 64°) (:spread 26°) (:base-color (call RGBA 0.24 0.30 0.12 1.0)) (:tip-color (call RGBA 0.78 0.70 0.40 1.0)) (:leaf-traits (call LeafTraits (:structure 1.50) (:chlorophyll 10.0) (:carotenoids 13.0) (:brown-pigments 0.22) (:thickness 160µm) (:front (call LeafFaceTraits 0.52 0.08 0.04)) (:back (call LeafFaceTraits 0.60 0.08 0.06))))))
         (:seed 63u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite meadow))
@@ -177,7 +172,7 @@
     (call PlantSpecies
       (block
         (:name "Blue Fescue")
-        (:form (call GrassTuft (:blades 90) (:height 0.28meters) (:blade-width 0.010meters) (:tuft-radius 0.12meters) (:curvature 40°) (:spread 38°) (:base-color (call RGBA 0.14 0.28 0.30 1.0)) (:tip-color (call RGBA 0.46 0.64 0.62 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 90) (:height 0.28meters) (:blade-width 0.010meters) (:tuft-radius 0.12meters) (:curvature 40°) (:spread 38°) (:base-color (call RGBA 0.14 0.28 0.30 1.0)) (:tip-color (call RGBA 0.46 0.64 0.62 1.0)) (:leaf-traits (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.98 0.0)) (:back (call LeafFaceTraits 0.48 0.98 0.0))))))
         (:seed 11u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite border-front))
@@ -189,7 +184,7 @@
     (call PlantSpecies
       (block
         (:name "Lamb's Ear")
-        (:form (call RosettePlant (:leaves 22) (:leaf-length 0.20meters) (:leaf-width 0.08meters) (:droop 30°) (:curl 18°) (:petiole-ratio 0.05) (:tip-taper 0.55) (:base-color (call RGBA 0.42 0.50 0.44 1.0)) (:tip-color (call RGBA 0.66 0.72 0.64 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 22) (:leaf-length 0.20meters) (:leaf-width 0.08meters) (:droop 30°) (:curl 18°) (:petiole-ratio 0.05) (:tip-taper 0.55) (:base-color (call RGBA 0.42 0.50 0.44 1.0)) (:tip-color (call RGBA 0.66 0.72 0.64 1.0)) (:leaf-traits (call LeafTraits (:structure 1.85) (:chlorophyll 26.0) (:carotenoids 4.0) (:thickness 320µm) (:front (call LeafFaceTraits 0.80 0.10 0.88)) (:back (call LeafFaceTraits 0.85 0.10 0.95))))))
         (:seed 13u64)
         (:layer (. GardenLayer perennial))
         (:site (. PlantSite border-front))
@@ -201,7 +196,7 @@
     (call PlantSpecies
       (block
         (:name "Heuchera")
-        (:form (call RosettePlant (:leaves 20) (:leaf-length 0.20meters) (:leaf-width 0.13meters) (:droop 34°) (:curl 30°) (:ruffle 0.22) (:petiole-ratio 0.30) (:tip-taper 0.35) (:base-color (call RGBA 0.26 0.08 0.14 1.0)) (:tip-color (call RGBA 0.50 0.18 0.26 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 20) (:leaf-length 0.20meters) (:leaf-width 0.13meters) (:droop 34°) (:curl 30°) (:ruffle 0.22) (:petiole-ratio 0.30) (:tip-taper 0.35) (:base-color (call RGBA 0.26 0.08 0.14 1.0)) (:tip-color (call RGBA 0.50 0.18 0.26 1.0)) (:leaf-traits (call LeafTraits (:structure 1.50) (:chlorophyll 20.0) (:carotenoids 4.0) (:anthocyanins 34.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.24 0.12 0.0)) (:back (call LeafFaceTraits 0.58 0.08 0.15))))))
         (:seed 17u64)
         (:layer (. GardenLayer perennial))
         (:site (. PlantSite border-front))
@@ -213,7 +208,7 @@
     (call PlantSpecies
       (block
         (:name "Hosta")
-        (:form (call RosettePlant (:leaves 24) (:leaf-length 0.48meters) (:leaf-width 0.21meters) (:droop 56°) (:curl 34°) (:ruffle 0.08) (:petiole-ratio 0.20) (:tip-taper 0.44) (:base-color (call RGBA 0.12 0.32 0.18 1.0)) (:tip-color (call RGBA 0.34 0.60 0.28 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 24) (:leaf-length 0.48meters) (:leaf-width 0.21meters) (:droop 56°) (:curl 34°) (:ruffle 0.08) (:petiole-ratio 0.20) (:tip-taper 0.44) (:base-color (call RGBA 0.12 0.32 0.18 1.0)) (:tip-color (call RGBA 0.34 0.60 0.28 1.0)) (:leaf-traits (call LeafTraits (:structure 1.45) (:chlorophyll 36.0) (:carotenoids 7.0) (:thickness 240µm) (:front (call LeafFaceTraits 0.20 0.18 0.0)) (:back (call LeafFaceTraits 0.52 0.40 0.0))))))
         (:seed 7u64)
         (:layer (. GardenLayer perennial))
         (:site (. PlantSite border-middle))
@@ -225,7 +220,7 @@
     (call PlantSpecies
       (block
         (:name "Lady Fern")
-        (:form (call RosettePlant (:leaves 34) (:leaf-length 0.66meters) (:leaf-width 0.105meters) (:droop 76°) (:curl -22°) (:ruffle 0.28) (:tip-taper 0.84) (:petiole-ratio 0.14) (:base-color (call RGBA 0.14 0.32 0.11 1.0)) (:tip-color (call RGBA 0.42 0.66 0.22 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 34) (:leaf-length 0.66meters) (:leaf-width 0.105meters) (:droop 76°) (:curl -22°) (:ruffle 0.28) (:tip-taper 0.84) (:petiole-ratio 0.14) (:leaf-shape (. LeafShape lanceolate)) (:base-color (call RGBA 0.14 0.32 0.11 1.0)) (:tip-color (call RGBA 0.42 0.66 0.22 1.0)) (:leaf-traits (call LeafTraits (:structure 1.12) (:chlorophyll 28.0) (:carotenoids 7.0) (:dry-matter 0.004) (:thickness 100µm) (:front (call LeafFaceTraits 0.38 0.0 0.0)) (:back (call LeafFaceTraits 0.56 0.0 0.0))))))
         (:seed 19u64)
         (:layer (. GardenLayer perennial))
         (:site (. PlantSite border-middle))
@@ -237,7 +232,7 @@
     (call PlantSpecies
       (block
         (:name "Hakone Grass")
-        (:form (call GrassTuft (:blades 90) (:height 0.36meters) (:blade-width 0.014meters) (:tuft-radius 0.12meters) (:curvature 95°) (:spread 44°) (:base-color (call RGBA 0.42 0.48 0.10 1.0)) (:tip-color (call RGBA 0.80 0.78 0.24 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 90) (:height 0.36meters) (:blade-width 0.014meters) (:tuft-radius 0.12meters) (:curvature 95°) (:spread 44°) (:base-color (call RGBA 0.42 0.48 0.10 1.0)) (:tip-color (call RGBA 0.80 0.78 0.24 1.0)) (:leaf-traits (call LeafTraits (:structure 1.25) (:chlorophyll 12.0) (:carotenoids 7.5) (:thickness 130µm) (:front (call LeafFaceTraits 0.36 0.04 0.0)) (:back (call LeafFaceTraits 0.50 0.04 0.0))))))
         (:seed 23u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite border-middle))
@@ -249,7 +244,7 @@
     (call PlantSpecies
       (block
         (:name "Fountain Grass")
-        (:form (call GrassTuft (:blades 128) (:height 0.72meters) (:blade-width 0.019meters) (:tuft-radius 0.16meters) (:curvature 88°) (:spread 34°) (:width-taper 0.82) (:base-color (call RGBA 0.22 0.30 0.10 1.0)) (:tip-color (call RGBA 0.72 0.70 0.30 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 128) (:height 0.72meters) (:blade-width 0.019meters) (:tuft-radius 0.16meters) (:curvature 88°) (:spread 34°) (:width-taper 0.82) (:base-color (call RGBA 0.22 0.30 0.10 1.0)) (:tip-color (call RGBA 0.72 0.70 0.30 1.0)) (:leaf-traits (call LeafTraits (:structure 1.40) (:chlorophyll 19.0) (:carotenoids 11.0) (:brown-pigments 0.08) (:thickness 160µm) (:front (call LeafFaceTraits 0.42 0.06 0.04)) (:back (call LeafFaceTraits 0.54 0.06 0.08))))))
         (:seed 33u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite border-back))
@@ -261,7 +256,7 @@
     (call PlantSpecies
       (block
         (:name "Feather Reed Grass")
-        (:form (call GrassTuft (:blades 80) (:height 1.15meters) (:blade-width 0.012meters) (:tuft-radius 0.12meters) (:curvature 20°) (:spread 14°) (:width-taper 0.70) (:base-color (call RGBA 0.20 0.30 0.12 1.0)) (:tip-color (call RGBA 0.74 0.62 0.32 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 80) (:height 1.15meters) (:blade-width 0.012meters) (:tuft-radius 0.12meters) (:curvature 20°) (:spread 14°) (:width-taper 0.70) (:base-color (call RGBA 0.20 0.30 0.12 1.0)) (:tip-color (call RGBA 0.74 0.62 0.32 1.0)) (:leaf-traits (call LeafTraits (:structure 1.55) (:chlorophyll 22.0) (:carotenoids 11.0) (:brown-pigments 0.16) (:thickness 180µm) (:front (call LeafFaceTraits 0.44 0.10 0.0)) (:back (call LeafFaceTraits 0.54 0.10 0.0))))))
         (:seed 44u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite border-back))
@@ -271,7 +266,7 @@
     (call PlantSpecies
       (block
         (:name "Hydrangea")
-        (:form (call BranchingPlant (:height 1.1meters) (:trunk-radius 0.025meters) (:depth 3) (:children-per-branch 4) (:branch-angle 52°) (:taper 0.70) (:trunk-fraction 0.10) (:leaf-density 1.8) (:leaf-size 0.12meters) (:phototropism 0.25) (:leaf-color (call RGBA 0.16 0.36 0.14 1.0)) (:leaf-tip-color (call RGBA 0.34 0.56 0.22 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 1.1meters) (:trunk-radius 0.025meters) (:orders 4) (:children-per-branch 4) (:branch-angle 52°) (:taper 0.70) (:clear-bole-fraction 0.10) (:leaf-density 1.8) (:leaf-size 0.12meters) (:tropism 0.25) (:phyllotaxis (call (. Phyllotaxis decussate))) (:leaf-shape (. LeafShape ovate)) (:leaf-color (call RGBA 0.16 0.36 0.14 1.0)) (:leaf-tip-color (call RGBA 0.34 0.56 0.22 1.0)) (:leaf-traits (call LeafTraits (:structure 1.50) (:chlorophyll 42.0) (:carotenoids 8.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.28 0.08 0.0)) (:back (call LeafFaceTraits 0.56 0.08 0.12))))))
         (:seed 105u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite border-back))
@@ -281,7 +276,7 @@
     (call PlantSpecies
       (block
         (:name "Blue Fescue Ring")
-        (:form (call GrassTuft (:blades 90) (:height 0.28meters) (:blade-width 0.010meters) (:tuft-radius 0.12meters) (:curvature 40°) (:spread 38°) (:base-color (call RGBA 0.14 0.28 0.30 1.0)) (:tip-color (call RGBA 0.46 0.64 0.62 1.0))))
+        (:profile (call (. PlantProfile grass-tuft) (:blades 90) (:height 0.28meters) (:blade-width 0.010meters) (:tuft-radius 0.12meters) (:curvature 40°) (:spread 38°) (:base-color (call RGBA 0.14 0.28 0.30 1.0)) (:tip-color (call RGBA 0.46 0.64 0.62 1.0)) (:leaf-traits (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.98 0.0)) (:back (call LeafFaceTraits 0.48 0.98 0.0))))))
         (:seed 12u64)
         (:layer (. GardenLayer grass))
         (:site (. PlantSite island))
@@ -293,7 +288,7 @@
     (call PlantSpecies
       (block
         (:name "Heuchera Ring")
-        (:form (call RosettePlant (:leaves 20) (:leaf-length 0.20meters) (:leaf-width 0.13meters) (:droop 34°) (:curl 30°) (:ruffle 0.22) (:petiole-ratio 0.30) (:tip-taper 0.35) (:base-color (call RGBA 0.26 0.08 0.14 1.0)) (:tip-color (call RGBA 0.50 0.18 0.26 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 20) (:leaf-length 0.20meters) (:leaf-width 0.13meters) (:droop 34°) (:curl 30°) (:ruffle 0.22) (:petiole-ratio 0.30) (:tip-taper 0.35) (:base-color (call RGBA 0.26 0.08 0.14 1.0)) (:tip-color (call RGBA 0.50 0.18 0.26 1.0)) (:leaf-traits (call LeafTraits (:structure 1.50) (:chlorophyll 20.0) (:carotenoids 4.0) (:anthocyanins 34.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.24 0.12 0.0)) (:back (call LeafFaceTraits 0.58 0.08 0.15))))))
         (:seed 18u64)
         (:layer (. GardenLayer perennial))
         (:site (. PlantSite island))
@@ -305,7 +300,7 @@
     (call PlantSpecies
       (block
         (:name "Boxwood")
-        (:form (call BranchingPlant (:height 1.15meters) (:trunk-radius 0.032meters) (:depth 3) (:children-per-branch 4) (:branch-angle 46°) (:taper 0.68) (:trunk-fraction 0.16) (:leaf-density 2.2) (:leaf-size 0.085meters) (:phototropism 0.22) (:leaf-color (call RGBA 0.12 0.30 0.10 1.0)) (:leaf-tip-color (call RGBA 0.28 0.50 0.18 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 1.15meters) (:trunk-radius 0.032meters) (:orders 4) (:children-per-branch 4) (:branch-angle 46°) (:taper 0.68) (:clear-bole-fraction 0.16) (:leaf-density 2.2) (:leaf-size 0.085meters) (:tropism 0.22) (:phyllotaxis (call (. Phyllotaxis decussate))) (:leaf-shape (. LeafShape elliptic)) (:leaf-color (call RGBA 0.12 0.30 0.10 1.0)) (:leaf-tip-color (call RGBA 0.28 0.50 0.18 1.0)) (:leaf-traits (call LeafTraits (:structure 1.90) (:chlorophyll 62.0) (:carotenoids 10.0) (:dry-matter 0.014) (:thickness 320µm) (:front (call LeafFaceTraits 0.16 0.04 0.0)) (:back (call LeafFaceTraits 0.48 0.10 0.0))))))
         (:seed 101u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite hedge))
@@ -317,7 +312,7 @@
     (call PlantSpecies
       (block
         (:name "Coneflower")
-        (:form (call RosettePlant (:leaves 13) (:leaf-length 0.075meters) (:leaf-width 0.022meters) (:droop 28°) (:curl 12°) (:petiole-ratio 0.08) (:tip-taper 0.5) (:spread-radius 0.012meters) (:base-color (call RGBA 0.42 0.10 0.24 1.0)) (:tip-color (call RGBA 0.86 0.40 0.62 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 13) (:leaf-length 0.075meters) (:leaf-width 0.022meters) (:droop 28°) (:curl 12°) (:petiole-ratio 0.08) (:tip-taper 0.5) (:spread-radius 0.012meters) (:base-color (call RGBA 0.42 0.10 0.24 1.0)) (:tip-color (call RGBA 0.86 0.40 0.62 1.0)) (:leaf-traits (call LeafTraits (:structure 1.60) (:chlorophyll 0.0) (:carotenoids 0.0) (:anthocyanins 14.0) (:dry-matter 0.004) (:thickness 150µm) (:front (call LeafFaceTraits 0.45 0.0 0.10)) (:back (call LeafFaceTraits 0.55 0.0 0.10))))))
         (:seed 71u64)
         (:layer (. GardenLayer bloom))
         (:site (. PlantSite wildflowers))
@@ -328,7 +323,7 @@
     (call PlantSpecies
       (block
         (:name "Black-eyed Susan")
-        (:form (call RosettePlant (:leaves 14) (:leaf-length 0.06meters) (:leaf-width 0.018meters) (:droop 8°) (:curl 10°) (:petiole-ratio 0.06) (:tip-taper 0.5) (:spread-radius 0.012meters) (:base-color (call RGBA 0.80 0.50 0.04 1.0)) (:tip-color (call RGBA 0.98 0.78 0.18 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 14) (:leaf-length 0.06meters) (:leaf-width 0.018meters) (:droop 8°) (:curl 10°) (:petiole-ratio 0.06) (:tip-taper 0.5) (:spread-radius 0.012meters) (:base-color (call RGBA 0.80 0.50 0.04 1.0)) (:tip-color (call RGBA 0.98 0.78 0.18 1.0)) (:leaf-traits (call LeafTraits (:structure 1.80) (:chlorophyll 0.0) (:carotenoids 14.0) (:anthocyanins 0.0) (:dry-matter 0.004) (:thickness 160µm) (:front (call LeafFaceTraits 0.46 0.0 0.12)) (:back (call LeafFaceTraits 0.55 0.0 0.12))))))
         (:seed 72u64)
         (:layer (. GardenLayer bloom))
         (:site (. PlantSite wildflowers))
@@ -339,7 +334,7 @@
     (call PlantSpecies
       (block
         (:name "Ox-eye Daisy")
-        (:form (call RosettePlant (:leaves 18) (:leaf-length 0.045meters) (:leaf-width 0.012meters) (:droop 4°) (:curl 6°) (:petiole-ratio 0.06) (:tip-taper 0.4) (:spread-radius 0.01meters) (:base-color (call RGBA 0.92 0.90 0.80 1.0)) (:tip-color (call RGBA 0.98 0.98 0.94 1.0))))
+        (:profile (call (. PlantProfile rosette) (:leaves 18) (:leaf-length 0.045meters) (:leaf-width 0.012meters) (:droop 4°) (:curl 6°) (:petiole-ratio 0.06) (:tip-taper 0.4) (:spread-radius 0.01meters) (:base-color (call RGBA 0.92 0.90 0.80 1.0)) (:tip-color (call RGBA 0.98 0.98 0.94 1.0)) (:leaf-traits (call LeafTraits (:structure 2.40) (:chlorophyll 0.0) (:carotenoids 0.4) (:anthocyanins 0.0) (:dry-matter 0.003) (:thickness 170µm) (:front (call LeafFaceTraits 0.48 0.0 0.08)) (:back (call LeafFaceTraits 0.56 0.0 0.08))))))
         (:seed 73u64)
         (:layer (. GardenLayer bloom))
         (:site (. PlantSite wildflowers))
@@ -350,7 +345,7 @@
     (call PlantSpecies
       (block
         (:name "Japanese Maple")
-        (:form (call BranchingPlant (:height 2.15meters) (:trunk-radius 0.054meters) (:depth 3) (:children-per-branch 4) (:branch-angle 50°) (:taper 0.65) (:trunk-fraction 0.30) (:leaf-density 1.45) (:leaf-size 0.135meters) (:phototropism 0.14) (:leaf-color (call RGBA 0.46 0.14 0.10 1.0)) (:leaf-tip-color (call RGBA 0.78 0.28 0.16 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.15meters) (:trunk-radius 0.054meters) (:orders 4) (:children-per-branch 4) (:branch-angle 50°) (:taper 0.65) (:clear-bole-fraction 0.30) (:leaf-density 1.45) (:leaf-size 0.135meters) (:tropism 0.14) (:phyllotaxis (call (. Phyllotaxis decussate))) (:crown-shape (. CrownShape broad-spreading)) (:leaf-shape (. LeafShape palmate-lobed)) (:leaf-color (call RGBA 0.46 0.14 0.10 1.0)) (:leaf-tip-color (call RGBA 0.78 0.28 0.16 1.0)) (:leaf-traits (call LeafTraits (:structure 1.18) (:chlorophyll 8.0) (:carotenoids 10.0) (:anthocyanins 28.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.28 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.0))))))
         (:seed 303u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite specimen))
@@ -361,7 +356,7 @@
     (call PlantSpecies
       (block
         (:name "Olive")
-        (:form (call BranchingPlant (:height 2.05meters) (:trunk-radius 0.055meters) (:depth 3) (:children-per-branch 4) (:branch-angle 40°) (:taper 0.66) (:trunk-fraction 0.34) (:leaf-density 1.35) (:leaf-size 0.125meters) (:phototropism 0.28) (:leaf-color (call RGBA 0.22 0.36 0.20 1.0)) (:leaf-tip-color (call RGBA 0.46 0.58 0.36 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.05meters) (:trunk-radius 0.055meters) (:orders 4) (:children-per-branch 4) (:branch-angle 40°) (:taper 0.66) (:clear-bole-fraction 0.34) (:leaf-density 1.35) (:leaf-size 0.125meters) (:tropism 0.28) (:phyllotaxis (call (. Phyllotaxis decussate))) (:leaf-shape (. LeafShape elliptic)) (:leaf-color (call RGBA 0.22 0.36 0.20 1.0)) (:leaf-tip-color (call RGBA 0.46 0.58 0.36 1.0)) (:leaf-traits (call LeafTraits (:structure 1.95) (:chlorophyll 50.0) (:carotenoids 9.0) (:dry-matter 0.015) (:thickness 310µm) (:front (call LeafFaceTraits 0.30 0.12 0.02)) (:back (call LeafFaceTraits 0.70 0.16 0.48))))))
         (:seed 202u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite specimen))
@@ -372,7 +367,7 @@
     (call PlantSpecies
       (block
         (:name "Silver Birch")
-        (:form (call BranchingPlant (:height 2.3meters) (:trunk-radius 0.04meters) (:depth 3) (:children-per-branch 3) (:branch-angle 30°) (:taper 0.62) (:trunk-fraction 0.42) (:leaf-density 1.3) (:leaf-size 0.10meters) (:phototropism 0.45) (:bark-color (call RGBA 0.86 0.84 0.80 1.0)) (:leaf-color (call RGBA 0.30 0.48 0.16 1.0)) (:leaf-tip-color (call RGBA 0.56 0.70 0.26 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.3meters) (:trunk-radius 0.04meters) (:orders 4) (:children-per-branch 3) (:branch-angle 30°) (:taper 0.62) (:clear-bole-fraction 0.42) (:leaf-density 1.3) (:leaf-size 0.10meters) (:tropism 0.45) (:bark (. BarkClass peeling)) (:leaf-shape (. LeafShape deltoid)) (:bark-color (call RGBA 0.86 0.84 0.80 1.0)) (:leaf-color (call RGBA 0.30 0.48 0.16 1.0)) (:leaf-tip-color (call RGBA 0.56 0.70 0.26 1.0)) (:leaf-traits (call LeafTraits (:structure 1.18) (:chlorophyll 24.0) (:carotenoids 8.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.30 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.06))))))
         (:seed 404u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite specimen))
@@ -383,7 +378,7 @@
     (call PlantSpecies
       (block
         (:name "Weeping Willow")
-        (:form (call BranchingPlant (:height 2.25meters) (:trunk-radius 0.060meters) (:depth 3) (:children-per-branch 4) (:branch-angle 46°) (:taper 0.68) (:trunk-fraction 0.36) (:leaf-density 1.6) (:leaf-size 0.130meters) (:phototropism -0.42) (:leaf-color (call RGBA 0.20 0.42 0.14 1.0)) (:leaf-tip-color (call RGBA 0.48 0.70 0.26 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.25meters) (:trunk-radius 0.060meters) (:orders 4) (:children-per-branch 4) (:branch-angle 46°) (:taper 0.68) (:clear-bole-fraction 0.36) (:leaf-density 1.6) (:leaf-size 0.130meters) (:tropism -0.42) (:crown-shape (. CrownShape weeping)) (:leaf-shape (. LeafShape lanceolate)) (:leaf-color (call RGBA 0.20 0.42 0.14 1.0)) (:leaf-tip-color (call RGBA 0.48 0.70 0.26 1.0)) (:leaf-traits (call LeafTraits (:structure 1.25) (:chlorophyll 27.0) (:carotenoids 8.0) (:thickness 150µm) (:front (call LeafFaceTraits 0.32 0.08 0.0)) (:back (call LeafFaceTraits 0.56 0.30 0.28))))))
         (:seed 505u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite specimen))
@@ -394,7 +389,7 @@
     (call PlantSpecies
       (block
         (:name "Field Maple")
-        (:form (call BranchingPlant (:height 2.2meters) (:trunk-radius 0.06meters) (:depth 3) (:children-per-branch 4) (:branch-angle 44°) (:taper 0.66) (:trunk-fraction 0.32) (:leaf-density 1.5) (:leaf-size 0.12meters) (:phototropism 0.2) (:leaf-color (call RGBA 0.16 0.34 0.12 1.0)) (:leaf-tip-color (call RGBA 0.40 0.60 0.20 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.2meters) (:trunk-radius 0.06meters) (:orders 4) (:children-per-branch 4) (:branch-angle 44°) (:taper 0.66) (:clear-bole-fraction 0.32) (:leaf-density 1.5) (:leaf-size 0.12meters) (:tropism 0.2) (:phyllotaxis (call (. Phyllotaxis decussate))) (:leaf-shape (. LeafShape palmate-lobed)) (:leaf-color (call RGBA 0.16 0.34 0.12 1.0)) (:leaf-tip-color (call RGBA 0.40 0.60 0.20 1.0)) (:leaf-traits (call LeafTraits (:structure 1.38) (:chlorophyll 36.0) (:carotenoids 8.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.30 0.06 0.0)) (:back (call LeafFaceTraits 0.56 0.08 0.14))))))
         (:seed 606u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite specimen))
@@ -405,7 +400,7 @@
     (call PlantSpecies
       (block
         (:name "Oak")
-        (:form (call BranchingPlant (:height 2.3meters) (:trunk-radius 0.07meters) (:depth 3) (:children-per-branch 4) (:branch-angle 54°) (:taper 0.66) (:trunk-fraction 0.30) (:leaf-density 2.0) (:leaf-size 0.10meters) (:phototropism 0.18) (:bark-color (call RGBA 0.24 0.20 0.16 1.0)) (:leaf-color (call RGBA 0.12 0.26 0.09 1.0)) (:leaf-tip-color (call RGBA 0.30 0.46 0.16 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.3meters) (:trunk-radius 0.07meters) (:orders 4) (:children-per-branch 4) (:branch-angle 54°) (:taper 0.66) (:clear-bole-fraction 0.30) (:leaf-density 2.0) (:leaf-size 0.10meters) (:tropism 0.18) (:crown-shape (. CrownShape broad-spreading)) (:leaf-shape (. LeafShape obovate)) (:bark-color (call RGBA 0.24 0.20 0.16 1.0)) (:leaf-color (call RGBA 0.12 0.26 0.09 1.0)) (:leaf-tip-color (call RGBA 0.30 0.46 0.16 1.0)) (:leaf-traits (call LeafTraits (:structure 1.80) (:chlorophyll 58.0) (:carotenoids 10.0) (:dry-matter 0.012) (:thickness 270µm) (:front (call LeafFaceTraits 0.26 0.04 0.0)) (:back (call LeafFaceTraits 0.60 0.12 0.22))))))
         (:seed 707u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite woodland))
@@ -418,7 +413,7 @@
     (call PlantSpecies
       (block
         (:name "Hornbeam")
-        (:form (call BranchingPlant (:height 2.4meters) (:trunk-radius 0.05meters) (:depth 3) (:children-per-branch 4) (:branch-angle 34°) (:taper 0.64) (:trunk-fraction 0.26) (:leaf-density 2.0) (:leaf-size 0.09meters) (:phototropism 0.5) (:leaf-color (call RGBA 0.16 0.32 0.11 1.0)) (:leaf-tip-color (call RGBA 0.38 0.56 0.20 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.4meters) (:trunk-radius 0.05meters) (:orders 4) (:children-per-branch 4) (:branch-angle 34°) (:taper 0.64) (:clear-bole-fraction 0.26) (:leaf-density 2.0) (:leaf-size 0.09meters) (:tropism 0.5) (:crown-shape (. CrownShape oval)) (:leaf-shape (. LeafShape ovate)) (:leaf-color (call RGBA 0.16 0.32 0.11 1.0)) (:leaf-tip-color (call RGBA 0.38 0.56 0.20 1.0)) (:leaf-traits (call LeafTraits (:structure 1.48) (:chlorophyll 40.0) (:carotenoids 8.5) (:thickness 195µm) (:front (call LeafFaceTraits 0.30 0.06 0.0)) (:back (call LeafFaceTraits 0.55 0.08 0.10))))))
         (:seed 708u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite woodland))
@@ -431,7 +426,7 @@
     (call PlantSpecies
       (block
         (:name "Woodland Birch")
-        (:form (call BranchingPlant (:height 2.3meters) (:trunk-radius 0.04meters) (:depth 3) (:children-per-branch 3) (:branch-angle 30°) (:taper 0.62) (:trunk-fraction 0.42) (:leaf-density 1.8) (:leaf-size 0.09meters) (:phototropism 0.45) (:bark-color (call RGBA 0.86 0.84 0.80 1.0)) (:leaf-color (call RGBA 0.28 0.46 0.15 1.0)) (:leaf-tip-color (call RGBA 0.54 0.68 0.24 1.0))))
+        (:profile (call (. PlantProfile branching) (:height 2.3meters) (:trunk-radius 0.04meters) (:orders 4) (:children-per-branch 3) (:branch-angle 30°) (:taper 0.62) (:clear-bole-fraction 0.42) (:leaf-density 1.8) (:leaf-size 0.09meters) (:tropism 0.45) (:bark (. BarkClass peeling)) (:leaf-shape (. LeafShape deltoid)) (:bark-color (call RGBA 0.86 0.84 0.80 1.0)) (:leaf-color (call RGBA 0.28 0.46 0.15 1.0)) (:leaf-tip-color (call RGBA 0.54 0.68 0.24 1.0)) (:leaf-traits (call LeafTraits (:structure 1.18) (:chlorophyll 24.0) (:carotenoids 8.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.30 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.06))))))
         (:seed 709u64)
         (:layer (. GardenLayer woody))
         (:site (. PlantSite woodland))
@@ -993,118 +988,6 @@
   )
 )
 
-(fn-expr + species-leaf-traits LeafTraits
-  (param name String)
-  (match name
-    (case "Lawn Fescue"
-      (call LeafTraits (:structure 1.35) (:chlorophyll 38.0) (:carotenoids 9.0) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.04 0.0)) (:back (call LeafFaceTraits 0.56 0.04 0.0)))
-    )
-    (case "Sweet Vernal Grass"
-      (call LeafTraits (:structure 1.30) (:chlorophyll 24.0) (:carotenoids 11.0) (:brown-pigments 0.06) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.0 0.06)) (:back (call LeafFaceTraits 0.58 0.0 0.08)))
-    )
-    (case "Timothy"
-      (call LeafTraits (:structure 1.40) (:chlorophyll 18.0) (:carotenoids 12.0) (:brown-pigments 0.12) (:thickness 150µm) (:front (call LeafFaceTraits 0.50 0.06 0.0)) (:back (call LeafFaceTraits 0.58 0.06 0.0)))
-    )
-    (case "Wild Rye"
-      (call LeafTraits (:structure 1.50) (:chlorophyll 10.0) (:carotenoids 13.0) (:brown-pigments 0.22) (:thickness 160µm) (:front (call LeafFaceTraits 0.52 0.08 0.04)) (:back (call LeafFaceTraits 0.60 0.08 0.06)))
-    )
-    (case "Blue Fescue"
-      (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.98 0.0)) (:back (call LeafFaceTraits 0.48 0.98 0.0)))
-    )
-    (case "Blue Fescue Ring"
-      (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.98 0.0)) (:back (call LeafFaceTraits 0.48 0.98 0.0)))
-    )
-    (case "Lamb's Ear"
-      (call LeafTraits (:structure 1.85) (:chlorophyll 26.0) (:carotenoids 4.0) (:thickness 320µm) (:front (call LeafFaceTraits 0.80 0.10 0.88)) (:back (call LeafFaceTraits 0.85 0.10 0.95)))
-    )
-    (case "Heuchera"
-      (call LeafTraits (:structure 1.50) (:chlorophyll 20.0) (:carotenoids 4.0) (:anthocyanins 34.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.24 0.12 0.0)) (:back (call LeafFaceTraits 0.58 0.08 0.15)))
-    )
-    (case "Heuchera Ring"
-      (call LeafTraits (:structure 1.50) (:chlorophyll 20.0) (:carotenoids 4.0) (:anthocyanins 34.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.24 0.12 0.0)) (:back (call LeafFaceTraits 0.58 0.08 0.15)))
-    )
-    (case "Hosta"
-      (call LeafTraits (:structure 1.45) (:chlorophyll 36.0) (:carotenoids 7.0) (:thickness 240µm) (:front (call LeafFaceTraits 0.20 0.18 0.0)) (:back (call LeafFaceTraits 0.52 0.40 0.0)))
-    )
-    (case "Lady Fern"
-      (call LeafTraits (:structure 1.12) (:chlorophyll 28.0) (:carotenoids 7.0) (:dry-matter 0.004) (:thickness 100µm) (:front (call LeafFaceTraits 0.38 0.0 0.0)) (:back (call LeafFaceTraits 0.56 0.0 0.0)))
-    )
-    (case "Hakone Grass"
-      (call LeafTraits (:structure 1.25) (:chlorophyll 12.0) (:carotenoids 7.5) (:thickness 130µm) (:front (call LeafFaceTraits 0.36 0.04 0.0)) (:back (call LeafFaceTraits 0.50 0.04 0.0)))
-    )
-    (case "Fountain Grass"
-      (call LeafTraits (:structure 1.40) (:chlorophyll 19.0) (:carotenoids 11.0) (:brown-pigments 0.08) (:thickness 160µm) (:front (call LeafFaceTraits 0.42 0.06 0.04)) (:back (call LeafFaceTraits 0.54 0.06 0.08)))
-    )
-    (case "Feather Reed Grass"
-      (call LeafTraits (:structure 1.55) (:chlorophyll 22.0) (:carotenoids 11.0) (:brown-pigments 0.16) (:thickness 180µm) (:front (call LeafFaceTraits 0.44 0.10 0.0)) (:back (call LeafFaceTraits 0.54 0.10 0.0)))
-    )
-    (case "Hydrangea"
-      (call LeafTraits (:structure 1.50) (:chlorophyll 42.0) (:carotenoids 8.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.28 0.08 0.0)) (:back (call LeafFaceTraits 0.56 0.08 0.12)))
-    )
-    (case "Boxwood"
-      (call LeafTraits (:structure 1.90) (:chlorophyll 62.0) (:carotenoids 10.0) (:dry-matter 0.014) (:thickness 320µm) (:front (call LeafFaceTraits 0.16 0.04 0.0)) (:back (call LeafFaceTraits 0.48 0.10 0.0)))
-    )
-    (case "Coneflower"
-      (call LeafTraits (:structure 1.60) (:chlorophyll 0.0) (:carotenoids 0.0) (:anthocyanins 14.0) (:dry-matter 0.004) (:thickness 150µm) (:front (call LeafFaceTraits 0.45 0.0 0.10)) (:back (call LeafFaceTraits 0.55 0.0 0.10)))
-    )
-    (case "Black-eyed Susan"
-      (call LeafTraits (:structure 1.80) (:chlorophyll 0.0) (:carotenoids 14.0) (:anthocyanins 0.0) (:dry-matter 0.004) (:thickness 160µm) (:front (call LeafFaceTraits 0.46 0.0 0.12)) (:back (call LeafFaceTraits 0.55 0.0 0.12)))
-    )
-    (case "Ox-eye Daisy"
-      (call LeafTraits (:structure 2.40) (:chlorophyll 0.0) (:carotenoids 0.4) (:anthocyanins 0.0) (:dry-matter 0.003) (:thickness 170µm) (:front (call LeafFaceTraits 0.48 0.0 0.08)) (:back (call LeafFaceTraits 0.56 0.0 0.08)))
-    )
-    (case "Japanese Maple"
-      (call LeafTraits (:structure 1.18) (:chlorophyll 8.0) (:carotenoids 10.0) (:anthocyanins 28.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.28 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.0)))
-    )
-    (case "Olive"
-      (call LeafTraits (:structure 1.95) (:chlorophyll 50.0) (:carotenoids 9.0) (:dry-matter 0.015) (:thickness 310µm) (:front (call LeafFaceTraits 0.30 0.12 0.02)) (:back (call LeafFaceTraits 0.70 0.16 0.48)))
-    )
-    (case "Silver Birch"
-      (call LeafTraits (:structure 1.18) (:chlorophyll 24.0) (:carotenoids 8.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.30 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.06)))
-    )
-    (case "Woodland Birch"
-      (call LeafTraits (:structure 1.18) (:chlorophyll 24.0) (:carotenoids 8.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.30 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.06)))
-    )
-    (case "Weeping Willow"
-      (call LeafTraits (:structure 1.25) (:chlorophyll 27.0) (:carotenoids 8.0) (:thickness 150µm) (:front (call LeafFaceTraits 0.32 0.08 0.0)) (:back (call LeafFaceTraits 0.56 0.30 0.28)))
-    )
-    (case "Field Maple"
-      (call LeafTraits (:structure 1.38) (:chlorophyll 36.0) (:carotenoids 8.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.30 0.06 0.0)) (:back (call LeafFaceTraits 0.56 0.08 0.14)))
-    )
-    (case "Oak"
-      (call LeafTraits (:structure 1.80) (:chlorophyll 58.0) (:carotenoids 10.0) (:dry-matter 0.012) (:thickness 270µm) (:front (call LeafFaceTraits 0.26 0.04 0.0)) (:back (call LeafFaceTraits 0.60 0.12 0.22)))
-    )
-    (case "Hornbeam"
-      (call LeafTraits (:structure 1.48) (:chlorophyll 40.0) (:carotenoids 8.5) (:thickness 195µm) (:front (call LeafFaceTraits 0.30 0.06 0.0)) (:back (call LeafFaceTraits 0.55 0.08 0.10)))
-    )
-    (default
-      (call LeafTraits)
-    )
-  )
-)
-
-(fn-expr + species-leaf-optics LeafOptics
-  (param name String)
-  (call (. LeafOptics from-traits) (call species-leaf-traits name))
-)
-
-(type _ StyledPlanting (is Tuple)
-  (prop + planting Planting)
-  (prop + leaf LeafOptics)
-)
-
-(fn-do _ layer-styled-plantings (list StyledPlanting)
-  (param plantings (list Planting))
-  (param layer GardenLayer)
-  (let picked (call (of List StyledPlanting)))
-  (for (in planting plantings)
-    (if (== (. planting species layer) layer)
-      (+= picked (call StyledPlanting planting (call species-leaf-optics (. planting species name))))
-    )
-  )
-  (return picked)
-)
-
 (fn-do + layer-plantings (list Planting)
   (param plantings (list Planting))
   (param layer GardenLayer)
@@ -1172,10 +1055,10 @@
   (prop + terrain Terrain (= (call garden-terrain)))
   (prop _ ground-mesh Mesh (= (call (. terrain to-mesh) null null (call ground-colors terrain))))
   (prop + plantings (list Planting) (= (call plant-garden terrain mesh-arena 1.0)))
-  (prop _ grass-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer grass))))
-  (prop _ perennial-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer perennial))))
-  (prop _ bloom-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer bloom))))
-  (prop _ woody-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer woody))))
+  (prop _ grass-plantings _ (= (call layer-plantings #plantings (. GardenLayer grass))))
+  (prop _ perennial-plantings _ (= (call layer-plantings #plantings (. GardenLayer perennial))))
+  (prop _ bloom-plantings _ (= (call layer-plantings #plantings (. GardenLayer bloom))))
+  (prop _ woody-plantings _ (= (call layer-plantings #plantings (. GardenLayer woody))))
   (depends replant density)
   (content
     (<> This
@@ -1189,42 +1072,42 @@
         (= mesh ground-mesh)
       )
       (<> SceneGroup (• grass-layer)
-        (for (in item #grass-plantings)
+        (for (in planting #grass-plantings)
           (<> Instances
-            (= name (. item planting species name))
-            (= mesh (. item planting levels))
-            (= rows (. item planting #rows))
-            (= leaf (. item leaf))
+            (= name (. planting species name))
+            (= mesh (. planting levels))
+            (= rows (. planting #rows))
+            (= leaf (. planting species leaf-optics))
           )
         )
       )
       (<> SceneGroup (• perennial-layer)
-        (for (in item #perennial-plantings)
+        (for (in planting #perennial-plantings)
           (<> Instances
-            (= name (. item planting species name))
-            (= mesh (. item planting levels))
-            (= rows (. item planting #rows))
-            (= leaf (. item leaf))
+            (= name (. planting species name))
+            (= mesh (. planting levels))
+            (= rows (. planting #rows))
+            (= leaf (. planting species leaf-optics))
           )
         )
       )
       (<> SceneGroup (• bloom-layer)
-        (for (in item #bloom-plantings)
+        (for (in planting #bloom-plantings)
           (<> Instances
-            (= name (. item planting species name))
-            (= mesh (. item planting levels))
-            (= rows (. item planting #rows))
-            (= leaf (. item leaf))
+            (= name (. planting species name))
+            (= mesh (. planting levels))
+            (= rows (. planting #rows))
+            (= leaf (. planting species leaf-optics))
           )
         )
       )
       (<> SceneGroup (• woody-layer)
-        (for (in item #woody-plantings)
+        (for (in planting #woody-plantings)
           (<> Instances
-            (= name (. item planting species name))
-            (= mesh (. item planting levels))
-            (= rows (. item planting #rows))
-            (= leaf (. item leaf))
+            (= name (. planting species name))
+            (= mesh (. planting levels))
+            (= rows (. planting #rows))
+            (= leaf (. planting species leaf-optics))
           )
         )
       )
