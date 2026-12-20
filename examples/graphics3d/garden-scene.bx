@@ -959,6 +959,164 @@
   )
 )
 
+(fn-expr + garden-physical-sun Sun
+  (param hour F64)
+  (call Sun
+    (block
+      (:azimuth (as (call sun-azimuth hour) Degrees))
+      (:elevation (as (call sun-elevation hour) Degrees))
+      (:illuminance 128000lux)
+    )
+  )
+)
+
+(fn-expr + garden-atmosphere Atmosphere
+  (call Atmosphere (:visibility 25km) (:ground-albedo (call RGBA 0.28 0.34 0.18 1.0)))
+)
+
+(fn-expr + garden-exposure-ev ExposureValue
+  (param hour F64)
+  (as (call clamp (+ 14.5 (* 0.72 (/ (call log sin-el) 0.6931471805599453))) 11.3 14.5) ExposureValue)
+  (where
+    (lazy el-rad (* (call sun-elevation hour) (/ (as π F64) 180.0)))
+    (lazy sin-el (call max (call sin el-rad) 0.04))
+  )
+)
+
+(fn-expr + garden-exposure Exposure
+  (param hour F64)
+  (param compensation F64 (= 0.0))
+  (call Exposure (:metering (call garden-exposure-ev hour)) (:compensation compensation))
+)
+
+(fn-expr _ blue-fescue-optics LeafOptics
+  (call (. LeafOptics from-spectra)
+    (block
+      (arg (call (. LeafSpectrum from-wavelengths) (list 400nm 440nm 480nm 520nm 560nm 600nm 650nm 700nm) (list 0.16 0.21 0.25 0.26 0.20 0.11 0.08 0.14)))
+      (arg (call (. LeafSpectrum from-wavelengths) (list 400nm 440nm 480nm 520nm 560nm 600nm 650nm 700nm) (list 0.02 0.04 0.08 0.16 0.18 0.09 0.04 0.12)))
+      (arg (call (. LeafSpectrum from-wavelengths) (list 400nm 440nm 480nm 520nm 560nm 600nm 650nm 700nm) (list 0.17 0.22 0.26 0.27 0.21 0.12 0.09 0.15)))
+      (arg (call LeafFaceOptics 1.56 0.42 0.06))
+      (arg (call LeafFaceOptics 1.56 0.48 0.08))
+      (arg 180µm)
+    )
+  )
+)
+
+(fn-expr + species-leaf-traits LeafTraits
+  (param name String)
+  (match name
+    (case "Lawn Fescue"
+      (call LeafTraits (:structure 1.35) (:chlorophyll 38.0) (:carotenoids 9.0) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.04 0.0)) (:back (call LeafFaceTraits 0.56 0.04 0.0)))
+    )
+    (case "Sweet Vernal Grass"
+      (call LeafTraits (:structure 1.30) (:chlorophyll 24.0) (:carotenoids 11.0) (:brown-pigments 0.06) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.0 0.06)) (:back (call LeafFaceTraits 0.58 0.0 0.08)))
+    )
+    (case "Timothy"
+      (call LeafTraits (:structure 1.40) (:chlorophyll 18.0) (:carotenoids 12.0) (:brown-pigments 0.12) (:thickness 150µm) (:front (call LeafFaceTraits 0.50 0.06 0.0)) (:back (call LeafFaceTraits 0.58 0.06 0.0)))
+    )
+    (case "Wild Rye"
+      (call LeafTraits (:structure 1.50) (:chlorophyll 10.0) (:carotenoids 13.0) (:brown-pigments 0.22) (:thickness 160µm) (:front (call LeafFaceTraits 0.52 0.08 0.04)) (:back (call LeafFaceTraits 0.60 0.08 0.06)))
+    )
+    (case "Blue Fescue"
+      (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.98 0.0)) (:back (call LeafFaceTraits 0.48 0.98 0.0)))
+    )
+    (case "Blue Fescue Ring"
+      (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.98 0.0)) (:back (call LeafFaceTraits 0.48 0.98 0.0)))
+    )
+    (case "Lamb's Ear"
+      (call LeafTraits (:structure 1.85) (:chlorophyll 26.0) (:carotenoids 4.0) (:thickness 320µm) (:front (call LeafFaceTraits 0.80 0.10 0.88)) (:back (call LeafFaceTraits 0.85 0.10 0.95)))
+    )
+    (case "Heuchera"
+      (call LeafTraits (:structure 1.50) (:chlorophyll 20.0) (:carotenoids 4.0) (:anthocyanins 34.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.24 0.12 0.0)) (:back (call LeafFaceTraits 0.58 0.08 0.15)))
+    )
+    (case "Heuchera Ring"
+      (call LeafTraits (:structure 1.50) (:chlorophyll 20.0) (:carotenoids 4.0) (:anthocyanins 34.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.24 0.12 0.0)) (:back (call LeafFaceTraits 0.58 0.08 0.15)))
+    )
+    (case "Hosta"
+      (call LeafTraits (:structure 1.45) (:chlorophyll 36.0) (:carotenoids 7.0) (:thickness 240µm) (:front (call LeafFaceTraits 0.20 0.18 0.0)) (:back (call LeafFaceTraits 0.52 0.40 0.0)))
+    )
+    (case "Lady Fern"
+      (call LeafTraits (:structure 1.12) (:chlorophyll 28.0) (:carotenoids 7.0) (:dry-matter 0.004) (:thickness 100µm) (:front (call LeafFaceTraits 0.38 0.0 0.0)) (:back (call LeafFaceTraits 0.56 0.0 0.0)))
+    )
+    (case "Hakone Grass"
+      (call LeafTraits (:structure 1.25) (:chlorophyll 12.0) (:carotenoids 7.5) (:thickness 130µm) (:front (call LeafFaceTraits 0.36 0.04 0.0)) (:back (call LeafFaceTraits 0.50 0.04 0.0)))
+    )
+    (case "Fountain Grass"
+      (call LeafTraits (:structure 1.40) (:chlorophyll 19.0) (:carotenoids 11.0) (:brown-pigments 0.08) (:thickness 160µm) (:front (call LeafFaceTraits 0.42 0.06 0.04)) (:back (call LeafFaceTraits 0.54 0.06 0.08)))
+    )
+    (case "Feather Reed Grass"
+      (call LeafTraits (:structure 1.55) (:chlorophyll 22.0) (:carotenoids 11.0) (:brown-pigments 0.16) (:thickness 180µm) (:front (call LeafFaceTraits 0.44 0.10 0.0)) (:back (call LeafFaceTraits 0.54 0.10 0.0)))
+    )
+    (case "Hydrangea"
+      (call LeafTraits (:structure 1.50) (:chlorophyll 42.0) (:carotenoids 8.0) (:thickness 220µm) (:front (call LeafFaceTraits 0.28 0.08 0.0)) (:back (call LeafFaceTraits 0.56 0.08 0.12)))
+    )
+    (case "Boxwood"
+      (call LeafTraits (:structure 1.90) (:chlorophyll 62.0) (:carotenoids 10.0) (:dry-matter 0.014) (:thickness 320µm) (:front (call LeafFaceTraits 0.16 0.04 0.0)) (:back (call LeafFaceTraits 0.48 0.10 0.0)))
+    )
+    (case "Coneflower"
+      (call LeafTraits (:structure 1.60) (:chlorophyll 0.0) (:carotenoids 0.0) (:anthocyanins 14.0) (:dry-matter 0.004) (:thickness 150µm) (:front (call LeafFaceTraits 0.45 0.0 0.10)) (:back (call LeafFaceTraits 0.55 0.0 0.10)))
+    )
+    (case "Black-eyed Susan"
+      (call LeafTraits (:structure 1.80) (:chlorophyll 0.0) (:carotenoids 14.0) (:anthocyanins 0.0) (:dry-matter 0.004) (:thickness 160µm) (:front (call LeafFaceTraits 0.46 0.0 0.12)) (:back (call LeafFaceTraits 0.55 0.0 0.12)))
+    )
+    (case "Ox-eye Daisy"
+      (call LeafTraits (:structure 2.40) (:chlorophyll 0.0) (:carotenoids 0.4) (:anthocyanins 0.0) (:dry-matter 0.003) (:thickness 170µm) (:front (call LeafFaceTraits 0.48 0.0 0.08)) (:back (call LeafFaceTraits 0.56 0.0 0.08)))
+    )
+    (case "Japanese Maple"
+      (call LeafTraits (:structure 1.18) (:chlorophyll 8.0) (:carotenoids 10.0) (:anthocyanins 28.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.28 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.0)))
+    )
+    (case "Olive"
+      (call LeafTraits (:structure 1.95) (:chlorophyll 50.0) (:carotenoids 9.0) (:dry-matter 0.015) (:thickness 310µm) (:front (call LeafFaceTraits 0.30 0.12 0.02)) (:back (call LeafFaceTraits 0.70 0.16 0.48)))
+    )
+    (case "Silver Birch"
+      (call LeafTraits (:structure 1.18) (:chlorophyll 24.0) (:carotenoids 8.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.30 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.06)))
+    )
+    (case "Woodland Birch"
+      (call LeafTraits (:structure 1.18) (:chlorophyll 24.0) (:carotenoids 8.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.30 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.06)))
+    )
+    (case "Weeping Willow"
+      (call LeafTraits (:structure 1.25) (:chlorophyll 27.0) (:carotenoids 8.0) (:thickness 150µm) (:front (call LeafFaceTraits 0.32 0.08 0.0)) (:back (call LeafFaceTraits 0.56 0.30 0.28)))
+    )
+    (case "Field Maple"
+      (call LeafTraits (:structure 1.38) (:chlorophyll 36.0) (:carotenoids 8.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.30 0.06 0.0)) (:back (call LeafFaceTraits 0.56 0.08 0.14)))
+    )
+    (case "Oak"
+      (call LeafTraits (:structure 1.80) (:chlorophyll 58.0) (:carotenoids 10.0) (:dry-matter 0.012) (:thickness 270µm) (:front (call LeafFaceTraits 0.26 0.04 0.0)) (:back (call LeafFaceTraits 0.60 0.12 0.22)))
+    )
+    (case "Hornbeam"
+      (call LeafTraits (:structure 1.48) (:chlorophyll 40.0) (:carotenoids 8.5) (:thickness 195µm) (:front (call LeafFaceTraits 0.30 0.06 0.0)) (:back (call LeafFaceTraits 0.55 0.08 0.10)))
+    )
+    (default
+      (call LeafTraits)
+    )
+  )
+)
+
+(fn-expr + species-leaf-optics LeafOptics
+  (param name String)
+  (if-expr (or (== name "Blue Fescue") (== name "Blue Fescue Ring"))
+    (call blue-fescue-optics)
+    (call (. LeafOptics from-traits) (call species-leaf-traits name))
+  )
+)
+
+(type _ StyledPlanting (is Tuple)
+  (prop + planting Planting)
+  (prop + leaf LeafOptics)
+)
+
+(fn-do _ layer-styled-plantings (list StyledPlanting)
+  (param plantings (list Planting))
+  (param layer GardenLayer)
+  (let picked (call (of List StyledPlanting)))
+  (for (in planting plantings)
+    (if (== (. planting species layer) layer)
+      (+= picked (call StyledPlanting planting (call species-leaf-optics (. planting species name))))
+    )
+  )
+  (return picked)
+)
+
 (fn-do + layer-plantings (list Planting)
   (param plantings (list Planting))
   (param layer GardenLayer)
@@ -1025,22 +1183,24 @@
   (using GardenSurfaceStyle)
   (prop + density F64 (= 1.0))
   (prop + wind-strength F64 (= 0.45))
-  (prop + sun-hour F64 (= 18.0))
+  (prop + sun-hour F64 (= 19.0))
+  (prop + use-legacy Bool (= false))
   (prop + planted Size (= 0))
   (prop _ mesh-arena Arena (= (call Arena 8388608)))
   (prop + terrain Terrain (= (call garden-terrain)))
   (prop _ ground-mesh Mesh (= (call (. terrain to-mesh) null null (call ground-colors terrain))))
   (prop + plantings (list Planting) (= (call plant-garden terrain mesh-arena 1.0)))
-  (prop _ grass-plantings _ (= (call layer-plantings #plantings (. GardenLayer grass))))
-  (prop _ perennial-plantings _ (= (call layer-plantings #plantings (. GardenLayer perennial))))
-  (prop _ bloom-plantings _ (= (call layer-plantings #plantings (. GardenLayer bloom))))
-  (prop _ woody-plantings _ (= (call layer-plantings #plantings (. GardenLayer woody))))
+  (prop _ grass-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer grass))))
+  (prop _ perennial-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer perennial))))
+  (prop _ bloom-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer bloom))))
+  (prop _ woody-plantings _ (= (call layer-styled-plantings #plantings (. GardenLayer woody))))
   (depends replant density)
   (content
     (<> This
       (= background (call garden-horizon #sun-hour))
-      (= sky (call garden-sky #sun-hour))
+      (= sky (if-expr #use-legacy (as (call garden-sky #sun-hour) Sky) (as (call garden-atmosphere) Sky)))
       (= light (call garden-sun #sun-hour))
+      (= sun (if-expr #use-legacy (as null (? Sun)) (call garden-physical-sun #sun-hour)))
       (= shadows (call SunShadows (:cascades 4) (:distance 100meters)))
       (= wind (call (. Wind breeze) 24° #wind-strength))
       (<> MeshNode (• ground)
@@ -1048,38 +1208,42 @@
         (= mesh ground-mesh)
       )
       (<> SceneGroup (• grass-layer)
-        (for (in planting #grass-plantings)
+        (for (in item #grass-plantings)
           (<> Instances
-            (= name (. planting species name))
-            (= mesh (. planting levels))
-            (= rows (. planting #rows))
+            (= name (. item planting species name))
+            (= mesh (. item planting levels))
+            (= rows (. item planting #rows))
+            (= leaf (. item leaf))
           )
         )
       )
       (<> SceneGroup (• perennial-layer)
-        (for (in planting #perennial-plantings)
+        (for (in item #perennial-plantings)
           (<> Instances
-            (= name (. planting species name))
-            (= mesh (. planting levels))
-            (= rows (. planting #rows))
+            (= name (. item planting species name))
+            (= mesh (. item planting levels))
+            (= rows (. item planting #rows))
+            (= leaf (. item leaf))
           )
         )
       )
       (<> SceneGroup (• bloom-layer)
-        (for (in planting #bloom-plantings)
+        (for (in item #bloom-plantings)
           (<> Instances
-            (= name (. planting species name))
-            (= mesh (. planting levels))
-            (= rows (. planting #rows))
+            (= name (. item planting species name))
+            (= mesh (. item planting levels))
+            (= rows (. item planting #rows))
+            (= leaf (. item leaf))
           )
         )
       )
       (<> SceneGroup (• woody-layer)
-        (for (in planting #woody-plantings)
+        (for (in item #woody-plantings)
           (<> Instances
-            (= name (. planting species name))
-            (= mesh (. planting levels))
-            (= rows (. planting #rows))
+            (= name (. item planting species name))
+            (= mesh (. item planting levels))
+            (= rows (. item planting #rows))
+            (= leaf (. item leaf))
           )
         )
       )
