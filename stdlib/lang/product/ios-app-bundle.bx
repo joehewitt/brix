@@ -1,10 +1,12 @@
 (import ./bundle-files)
 (import ./ios-device)
 (import /lang/backend/mir-text)
+(import /lang/emit/link)
 (import /lang/emit/products)
 (import /lang/target)
 (import /os/file)
 (import /os/path)
+(import /stream/aggregate)
 (blank)
 (prop _ sips _ (= "/usr/bin/sips"))
 (prop _ xcrun _ (= "/usr/bin/xcrun"))
@@ -14,11 +16,15 @@
   (param product AppProduct)
   (param executable Path)
   (param target Target)
+  (param device (? String) (= null))
+  (param required-plist-keys (list RequiredPlistKey) (= (call (of List RequiredPlistKey))))
   ; Writes the flat app bundle an iOS device or simulator installs: the executable and its
   ; Info.plist at the bundle's root. A simulator's bundle is signed ad hoc; a device's embeds the
   ; provisioning profile it is signed with.
   (let bundle (/ (. executable dir) (str (. product name) ".app")))
   (throw (call Error (str "-o " executable " is where the app bundle goes; give the executable another name")) (if (== (as bundle String) (as executable String))))
+  (let plist (call ios-info-plist product target))
+  (call validate-required-plist-keys plist required-plist-keys)
   (blank)
   (let info (/ bundle "Info.plist"))
   (let inner (/ bundle (. product name)))
@@ -50,13 +56,19 @@
       (call remove-tree icon-cache (. PathKind directory))
     )
   )
-  (call write-if-changed info (call info-plist product target))
+  (call write-if-changed info plist)
   (if (. inner exists)
     (call (. inner delete))
   )
   (call (. executable clone) inner)
   (if (is (. target runner) .device)
-    (call sign-for-device bundle (. product id) (call device-work-path executable))
+    (let work (call device-work-path executable))
+    (let target-udid (? String) null)
+    (if device
+      (let resolved (call connected-device work device))
+      (= target-udid (. resolved udid))
+    )
+    (call sign-for-device bundle (. product id) work target-udid)
     (else
       (call sign bundle)
     )
@@ -69,7 +81,7 @@
   (call Path (str executable ".device"))
 )
 
-(fn-expr _ info-plist _
+(fn-expr + ios-info-plist String
   (param product AppProduct)
   (param target Target)
   (paragraph
@@ -126,22 +138,137 @@
     "    <key>UIRequiresFullScreen</key>"
     "    <true/>"
     "    <key>UIStatusBarHidden</key>"
+    (str "    " (if-expr (. product status-bar-hidden) "<true/>" "<false/>"))
+    "    <key>UIViewControllerBasedStatusBarAppearance</key>"
+    "    <true/>"
+    "    <key>CADisableMinimumFrameDurationOnPhone</key>"
     "    <true/>"
     "    <key>UISupportedInterfaceOrientations</key>"
     "    <array>"
-    "        <string>UIInterfaceOrientationLandscapeLeft</string>"
-    "        <string>UIInterfaceOrientationLandscapeRight</string>"
+    (str orientations)
     "    </array>"
     "    <key>UISupportedInterfaceOrientations~ipad</key>"
     "    <array>"
-    "        <string>UIInterfaceOrientationLandscapeLeft</string>"
-    "        <string>UIInterfaceOrientationLandscapeRight</string>"
+    (str orientations)
     "    </array>"
-    "</dict>"
+    (str usage-descriptions "</dict>")
     "</plist>"
   )
   (where
     (lazy icons (if-expr (. product icon) (str (call icons-plist) "\n") ""))
+    (lazy orientations (call orientations-plist (. product orientations)))
+    (lazy usage-descriptions (call usage-descriptions-plist product))
+  )
+)
+
+(fn-do + validate-required-plist-keys _ (?! Error)
+  (param plist String)
+  (param required (list RequiredPlistKey))
+  (return-if (if (== (. required length) 0)))
+  (let lines (list String) (call (. plist split) "\n"))
+  (let missing-order (list String))
+  (let missing-components (map String (list String)))
+  (for (in requirement required)
+    (let key (. requirement key))
+    (if (not (has lines (str "    <key>" key "</key>")))
+      (let owners ([] missing-components key))
+      (if owners
+        (if (not (has owners (. requirement component)))
+          (+= owners (. requirement component))
+        )
+        (else
+          (+= missing-order key)
+          (= ([] missing-components key) (list (. requirement component)))
+        )
+      )
+    )
+  )
+  (return-if (if (== (. missing-order length) 0)))
+  (let messages (list String))
+  (for (in key missing-order)
+    (let components (call (. ", " join) (!! ([] missing-components key))))
+    (let property (call plist-key-property key))
+    (if property
+      (+= messages (str "IOSApp is missing Info.plist key " key ", required by " components "; set " property " on IOSApp"))
+      (else
+        (+= messages (str "IOSApp is missing Info.plist key " key ", required by " components))
+      )
+    )
+  )
+  (throw (call Error (call (. "\n" join) messages)))
+)
+
+(fn-do _ usage-descriptions-plist String
+  (param product AppProduct)
+  (let lines (list String))
+  (call append-usage lines "NSCameraUsageDescription" (. product camera-usage))
+  (call append-usage lines "NSMicrophoneUsageDescription" (. product microphone-usage))
+  (call append-usage lines "NSPhotoLibraryAddUsageDescription" (. product photo-library-add-usage))
+  (call append-usage lines "NSPhotoLibraryUsageDescription" (. product photo-library-usage))
+  (call append-usage lines "NSLocationWhenInUseUsageDescription" (. product location-usage))
+  (if (== (. lines length) 0)
+    (return "")
+  )
+  (return (str (call (. "\n" join) lines) "\n"))
+)
+
+(fn-do _ append-usage _
+  (param lines (list String))
+  (param key String)
+  (param value (? String))
+  (if (and value (!= (call (. value trim)) ""))
+    (+= lines (str "    <key>" key "</key>"))
+    (+= lines (str "    " (call plist-string value)))
+  )
+)
+
+(fn-expr _ plist-key-property (? String)
+  (param key String)
+  (match? key
+    (case= "NSCameraUsageDescription"
+      "camera-usage"
+    )
+    (case= "NSMicrophoneUsageDescription"
+      "microphone-usage"
+    )
+    (case= "NSPhotoLibraryAddUsageDescription"
+      "photo-library-add-usage"
+    )
+    (case= "NSPhotoLibraryUsageDescription"
+      "photo-library-usage"
+    )
+    (case= "NSLocationWhenInUseUsageDescription"
+      "location-usage"
+    )
+    (case= "CFBundleIcons"
+      "icon"
+    )
+    (case= "CFBundleIcons~ipad"
+      "icon"
+    )
+  )
+)
+
+(fn-expr _ orientations-plist String
+  (param names (list String))
+  (call (. "\n" join) (in (str "        <string>" (call orientation-key each) "</string>") names))
+)
+
+(fn-expr _ orientation-key String
+  (param name String)
+  (match name
+    (case= "portrait"
+      "UIInterfaceOrientationPortrait"
+    )
+    (case= "portrait-upside-down"
+      "UIInterfaceOrientationPortraitUpsideDown"
+    )
+    (case= "landscape-left"
+      "UIInterfaceOrientationLandscapeLeft"
+    )
+    (default
+      "UIInterfaceOrientationLandscapeRight"
+    )
   )
 )
 
@@ -270,12 +397,9 @@
   (return out)
 )
 
-(fn-do _ has-all-icons Bool
+(fn-expr _ has-all-icons Bool
   (param directory Path)
-  (for (in name ios-icon-files)
-    (return-if false (if (not (. (/ directory name) is-file))))
-  )
-  (return true)
+  (call all ios-icon-files (:where (. (/ directory each) is-file)))
 )
 
 (fn-do _ install-file _ (?! Error)

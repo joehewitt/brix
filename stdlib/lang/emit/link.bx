@@ -11,12 +11,18 @@
 (import /os/process)
 (import /unistd.h)
 
+(type + RequiredPlistKey (is Tuple)
+  (prop + component String)
+  (prop + key String)
+)
+
 (type + LinkPlan (is Tuple)
   ; A link's linker command line, and the files besides the object that it reads or that the runtime
   ; it links was built from.
   (blank)
   (prop + arguments (list String))
   (prop + inputs (list String))
+  (prop + required-plist-keys (list RequiredPlistKey))
 )
 
 (fn-do + link-plan LinkPlan (?! Error)
@@ -93,7 +99,7 @@
   (++= inputs (. linked library-files))
   (++= inputs (. linked archives))
   (++= inputs runtime-files)
-  (return (call LinkPlan arguments inputs))
+  (return (call LinkPlan arguments inputs (. linked required-plist-keys)))
 )
 
 (fn-do + link-executable _ (?! Error)
@@ -126,6 +132,11 @@
   (return 1)
 )
 
+(type _ LinkedComponent (is Tuple)
+  (prop + name String)
+  (prop + config JSON)
+)
+
 (type _ LinkInputs (is Tuple)
   ; What a link reads from the runtime build config: the config, the target's entry in it, where the
   ; target's runtime is built, the components the program links, the target's family, and the
@@ -134,14 +145,14 @@
   (prop + config JSON)
   (prop + platform JSON)
   (prop + build-path Path)
-  (prop + components (list JSON))
+  (prop + components (list LinkedComponent))
   (prop + family String)
   (prop + omitted (list String))
   (fn-do + library-files (list String) :get
     ; The prebuilt libraries the components name.
     (let files (list String))
     (for (in component components)
-      (for (in path (call component-strings component family "libraryPaths"))
+      (for (in path (call component-strings (. component config) family "libraryPaths"))
         (+= files (as (call runtime-file path build-path) String))
       )
     )
@@ -151,7 +162,7 @@
     ; The archives the runtime build makes for the components.
     (let paths (list String))
     (for (in component components)
-      (let archive ([] (as component (map String JSON)) "archive"))
+      (let archive ([] (as (. component config) (map String JSON)) "archive"))
       (if (and archive (is archive String))
         (let path (as (/ build-path (as archive String)) String))
         (if (not (has omitted path))
@@ -160,6 +171,13 @@
       )
     )
     (return paths)
+  )
+  (fn-do + required-plist-keys (list RequiredPlistKey) :get
+    (let keys (list RequiredPlistKey))
+    (for (in component components)
+      (++= keys (call component-required-plist-keys (. component name) (. component config) family))
+    )
+    (return keys)
   )
 )
 
@@ -301,7 +319,7 @@
   (+= arguments (as sdk String))
   (let frameworks (list String))
   (for (in component (. linked components))
-    (for (in framework (call component-strings component (. linked family) "frameworks"))
+    (for (in framework (call component-strings (. component config) (. linked family) "frameworks"))
       (if (not (has frameworks framework))
         (+= frameworks framework)
       )
@@ -410,7 +428,7 @@
   )
 )
 
-(fn-do _ link-components (list JSON) (?! Error)
+(fn-do _ link-components (list LinkedComponent) (?! Error)
   (param config JSON)
   (param program Program)
   (param target Target)
@@ -482,13 +500,24 @@
     )
   )
   (blank)
-  (let linked (list JSON))
+  (let linked (list LinkedComponent))
   (for (in (tuple name component) components)
     (if ([] required name)
-      (+= linked component)
+      (+= linked (call LinkedComponent name component))
     )
   )
   (return linked)
+)
+
+(fn-do + component-required-plist-keys (list RequiredPlistKey)
+  (param component-name String)
+  (param component JSON)
+  (param family String)
+  (let keys (list RequiredPlistKey))
+  (for (in key (call component-strings component family "requiredPlistKeys"))
+    (+= keys (call RequiredPlistKey component-name key))
+  )
+  (return keys)
 )
 
 (fn-expr _ component-strings (list String)
