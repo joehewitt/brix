@@ -366,6 +366,26 @@
 (type + Atmosphere (is Tuple)
   (prop + visibility Meters (= 25000meters))
   (prop + ground-albedo RGBA (= (call RGBA 0.584 0.584 0.584 1.0)))
+  (fn-expr + haze-distance (? Meters)
+    (param amount F64)
+    (if-expr (and (> ext 0.0) (> amount 0.0) (< amount 1.0))
+      (as (/ (- (call log (- 1.0 amount))) ext) Meters)
+      null
+    )
+    (where
+      (lazy ext (+ (* beta-r-photopic-km 1.0e-3) (as (call atmosphere-mie-extinction visibility) F64)))
+    )
+  )
+  (fn-expr + haze-fade-range (tuple F32 F32) :get
+    (if-expr (and start end)
+      (tuple (as (as start F64) F32) (as (as end F64) F32))
+      (tuple 0.0f32 0.0f32)
+    )
+    (where
+      (lazy start (call haze-distance 0.96))
+      (lazy end (call haze-distance 0.99))
+    )
+  )
 )
 
 (fn-do + sky-direction-to-uv Vec2

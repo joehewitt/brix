@@ -78,14 +78,18 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
 - `Terrain.to-mesh(arena, palette, colors)` takes an optional `Array'Vec3` of linear vertex colors,
   one per heightfield sample, which overrides the palette. The garden paints lawn stripes, paths
   and mulch this way.
-- `Scene.sky` takes a `Sky` (`zenith-color`, `horizon-color`, `haze-density`, `haze-start`,
-  `sun-glow`). With a sky the renderer draws a gradient behind the scene, with a glow around the
-  sun, and fades geometry beyond `haze-start` into the horizon color.
+- `Scene.sky` takes a `Sky` union (`Null`, `GradientSky`, or `Atmosphere`). With a `GradientSky`
+  (`zenith-color`, `horizon-color`, `haze-density`, `haze-start`, `sun-glow`) the renderer draws a
+  gradient behind the scene, with a glow around the sun, and fades geometry beyond `haze-start`
+  into the horizon color. With an `Atmosphere` and `Scene.sun`, the HDR path draws the physical
+  sky table and solar disk, dims direct sunlight by atmospheric transmittance, lights ambient from
+  L2 spherical-harmonic irradiance, and applies analytic aerial perspective.
 - The `draw-distance` style prop is a `DrawDistance`: `.haze` (the default), `.unlimited`, or a
   `Meters` value. It applies to `Instances` only; a `MeshNode` ignores it. `.haze` stops drawing
   instances where the sky's haze hides them: they shrink away between 96% and 99% haze
-  (`Sky.haze-distance` gives the distance for a haze amount), about 380 to 447 m for the garden
-  sky, and leave the pixels within a few levels of an uncut frame. A `Meters` value shrinks
+  (`GradientSky.haze-distance` or `Atmosphere.haze-distance` gives the distance for a haze amount),
+  about 380 to 447 m for the garden sky, and leave the pixels within a few levels of an uncut
+  frame. A `Meters` value shrinks
   instances away over its last 15% and must be positive and finite; anything else panics at
   render, so use `.unlimited` to draw at any distance. `.unlimited`, or a scene with no sky, draws
   every instance the frustum keeps. Set it on the `Scene` or a `SceneGroup` to cover every

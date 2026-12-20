@@ -1,3 +1,4 @@
+(import ./atmosphere)
 (import ./space)
 (import ./vec)
 (import /core/intrinsics)
@@ -58,13 +59,13 @@
   (variant unlimited)
   (variant Meters)
   (fn-do + fade-range (tuple F32 F32)
-    (param sky (? Sky))
+    (param sky Sky)
     (match this
       (case .unlimited
         (return (tuple 0.0f32 0.0f32))
       )
       (case .haze
-        (return (if-expr sky (. sky haze-fade-range) (tuple 0.0f32 0.0f32)))
+        (return (. sky haze-fade-range))
       )
       (case (: limit Meters)
         (let end (as (as limit F64) F32))
@@ -119,7 +120,7 @@
   )
 )
 
-(type + Sky (is Tuple)
+(type + GradientSky (is Tuple)
   (prop + zenith-color RGBA (= (call RGBA 0.34 0.54 0.86 1.0)))
   (prop + horizon-color RGBA (= (call RGBA 0.80 0.86 0.92 1.0)))
   (prop + haze-density F64 (= 0.01))
@@ -140,6 +141,35 @@
     (where
       (lazy start (call haze-distance haze-fade-start))
       (lazy end (call haze-distance haze-fade-end))
+    )
+  )
+)
+
+(type + Sky (is Union)
+  (variant Null)
+  (variant GradientSky)
+  (variant Atmosphere)
+  (fn-expr + is-none Bool :get
+    (match this
+      (case Null
+        true
+      )
+      (default
+        false
+      )
+    )
+  )
+  (fn-expr + haze-fade-range (tuple F32 F32) :get
+    (match this
+      (case Null
+        (tuple 0.0f32 0.0f32)
+      )
+      (case (: grad GradientSky)
+        (. grad haze-fade-range)
+      )
+      (case (: atmo Atmosphere)
+        (. atmo haze-fade-range)
+      )
     )
   )
 )
