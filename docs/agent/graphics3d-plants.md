@@ -108,9 +108,11 @@ runs of `rows-per-cluster` (default 512) consecutive rows, each with a box aroun
 its smallest and largest scale. It rebuilds when the rows' `revision`, storage or length changes.
 
 - Row order decides how tight the boxes are. Rows stay where the app puts them, so a row index
-  keeps naming the same instance; apps that scatter instances should order them spatially once,
-  with `sort-instances-spatially`, which sorts rows along a Morton curve. `plant-rows` in the
-  garden does this.
+  keeps naming the same instance. `scatter` and `scatter-into` write their grid in tiles of 32
+  grid rows by 16 columns, in a serpentine over the terrain, so each run of rows covers a small
+  patch. Apps that place rows another way should order them spatially once with
+  `sort-instances-spatially`, which sorts rows along a Morton curve; `plant-rows` in the garden
+  does this.
 - `classify-instance-clusters` gives each cluster one byte: rejected, row-tested, or inside, with
   the lowest and highest LOD its rows can take. Rejected clusters cost nothing more; inside
   clusters skip the frustum and distance tests and compute only each row's LOD, and an inside
