@@ -506,3 +506,274 @@ Exception: The two sides of this "if" are I32 and F32, which have no common type
 items 2
 text c
 ```
+
+### A choice whose expected type is a union infers the union across bindings, assignments, calls, lists, and markup attributes.
+
+```brix
+(import /core/markup)
+
+(type + Alpha (is Tuple)
+  (prop + a Int (= 1))
+)
+
+(type + Beta (is Tuple)
+  (prop + b Int (= 2))
+)
+
+(type + Choice (is Union)
+  (variant Alpha)
+  (variant Beta)
+)
+
+(type + NullableChoice (is Union)
+  (variant Null)
+  (variant Alpha)
+  (variant Beta)
+)
+
+(fn-expr + describe String
+  (param value Choice)
+  (match value
+    (case (: x Alpha) (str "a:" (. x a)))
+    (case (: y Beta) (str "b:" (. y b)))
+  )
+)
+
+(fn-expr + describe-opt String
+  (param value (? Choice))
+  (match value
+    (case= null "null")
+    (case (: x Alpha) (str "a:" (. x a)))
+    (case (: y Beta) (str "b:" (. y b)))
+  )
+)
+
+(fn-expr + describe-nullable String
+  (param value NullableChoice)
+  (match value
+    (case Null "null")
+    (case (: x Alpha) (str "a:" (. x a)))
+    (case (: y Beta) (str "b:" (. y b)))
+  )
+)
+
+(fn-do + ret-choice Choice
+  (param flag Bool)
+  (return (if-expr flag (call Alpha 10) (call Beta 20)))
+)
+
+(fn-expr + take-choice String
+  (param value Choice)
+  (call describe value)
+)
+
+(fn-expr + take-named String
+  (param tag String)
+  (param value Choice (= (if-expr true (call Alpha 9) (call Beta 8))))
+  (str tag "=" (call describe value))
+)
+
+(type + Pair (is Tuple)
+  (prop + value Choice)
+)
+
+(type + Box
+  (prop + value Choice (= (if-expr true (call Alpha 3) (call Beta 4))))
+  (fn-do + This _
+    (param value Choice)
+    (= (. this value) value)
+  )
+  (fn-do + set-by-flag _
+    (param flag Bool)
+    (= value (if-expr flag (call Alpha 5) (call Beta 6)))
+  )
+)
+
+(type + Child (is MarkupNode)
+  (prop + value Choice (= (call Alpha 0)))
+)
+
+(type + Host (is MarkupNode)
+  (prop + flag Bool (= true))
+  (prop + value Choice)
+  (prop + nullable NullableChoice)
+  (prop + child (? Child))
+  (content
+    (<> This
+      (= value (if-expr #flag (call Alpha 11) (call Beta 22)))
+      (= nullable (if-expr #flag null (call Beta 33)))
+      (<> Child (id: c)
+        (= value (if-expr #flag (call Beta 44) (call Alpha 55)))
+      )
+      (= child c)
+    )
+  )
+)
+
+(main
+  (let flag true)
+  (let v1 Choice (if-expr flag (call Alpha 1) (call Beta 2)))
+  (let v2 Choice (call Alpha 0))
+  (= v2 (if-expr (not flag) (call Alpha 1) (call Beta 2)))
+  (print (call describe v1))
+  (print (call describe v2))
+  (print (call describe (call ret-choice false)))
+  (print (call take-choice (if-expr flag (call Alpha 7) (call Beta 8))))
+  (print (call take-named "n" (:value (if-expr false (call Alpha 7) (call Beta 8)))))
+  (print (call take-named "d"))
+
+  (let pair (call Pair (if-expr flag (call Alpha 6) (call Beta 7))))
+  (print (call describe (. pair value)))
+
+  (let box (call Box (if-expr false (call Alpha 1) (call Beta 2))))
+  (print (call describe (. box value)))
+  (= (. box value) (if-expr flag (call Alpha 3) (call Beta 4)))
+  (print (call describe (. box value)))
+  (call (. box set-by-flag) false)
+  (print (call describe (. box value)))
+
+  (let items (list Choice) (list (if-expr flag (call Alpha 1) (call Beta 2))))
+  (= ([] items 0) (if-expr false (call Alpha 1) (call Beta 9)))
+  (print (call describe ([] items 0)))
+
+  (let opt-alpha (? Alpha) null)
+  (let o1 (? Choice) (if-expr flag null (call Beta 6)))
+  (let o2 (? Choice) (only-if (call Alpha 7) (if flag)))
+  (let c1 Choice (?? opt-alpha (call Beta 8)))
+  (print (call describe-opt o1))
+  (print (call describe-opt o2))
+  (print (call describe c1))
+
+  (let n1 NullableChoice (if-expr flag null (call Alpha 9)))
+  (let n2 NullableChoice (if-expr false null (call Alpha 9)))
+  (print (call describe-nullable n1))
+  (print (call describe-nullable n2))
+
+  (let host (call Host))
+  (print (call describe (. host value)))
+  (print (call describe-nullable (. host nullable)))
+  (print (call describe (. (!! (. host child)) value)))
+  (= (. host flag) false)
+  (print (call describe (. host value)))
+  (print (call describe-nullable (. host nullable)))
+  (print (call describe (. (!! (. host child)) value)))
+)
+```
+
+```output
+a:1
+b:2
+b:20
+a:7
+n=b:8
+d=a:9
+a:6
+b:2
+a:3
+b:6
+b:9
+null
+a:7
+b:8
+null
+a:9
+a:11
+null
+b:44
+b:22
+b:33
+a:55
+```
+
+### A match or conditional block whose expected type is a union infers the union in call arguments and markup attributes.
+
+```brix
+(import /core/markup)
+
+(type + Alpha (is Tuple)
+  (prop + a Int (= 1))
+)
+
+(type + Beta (is Tuple)
+  (prop + b Int (= 2))
+)
+
+(type + Choice (is Union)
+  (variant Alpha)
+  (variant Beta)
+)
+
+(fn-expr + describe String
+  (param value Choice)
+  (match value
+    (case (: x Alpha) (str "a:" (. x a)))
+    (case (: y Beta) (str "b:" (. y b)))
+  )
+)
+
+(type + Child (is MarkupNode)
+  (prop + value Choice (= (call Alpha 0)))
+)
+
+(type + Host (is MarkupNode)
+  (prop + mode Int (= 0))
+  (prop + value Choice)
+  (prop + child (? Child))
+  (content
+    (<> This
+      (= value
+        (match #mode
+          (case= 0 (call Alpha 1))
+          (default (call Beta 2))
+        )
+      )
+      (<> Child (id: c)
+        (= value
+          (block
+            (case? (== #mode 0) (call Beta 3))
+            (default (call Alpha 4))
+          )
+        )
+      )
+      (= child c)
+    )
+  )
+)
+
+(main
+  (let mode 1)
+  (print
+    (call describe
+      (block
+        (match mode
+          (case= 0 (call Alpha 10))
+          (default (call Beta 20))
+        )
+      )
+    )
+  )
+  (print
+    (call describe
+      (block
+        (case? (== mode 0) (call Beta 30))
+        (default (call Alpha 40))
+      )
+    )
+  )
+  (let host (call Host))
+  (print (call describe (. host value)))
+  (print (call describe (. (!! (. host child)) value)))
+  (= (. host mode) 1)
+  (print (call describe (. host value)))
+  (print (call describe (. (!! (. host child)) value)))
+)
+```
+
+```output
+b:20
+a:40
+a:1
+b:3
+b:2
+a:4
+```

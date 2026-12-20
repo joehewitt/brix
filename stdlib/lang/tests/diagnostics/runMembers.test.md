@@ -488,3 +488,145 @@ Exception: Union cases take this literal as different types: F64 for case 'left'
       (print (call (. item scaled) 2))
                                    ^
 ```
+
+### tracking a property of an item in an untracked markup for loop
+
+```brix compile-error
+(import /core/markup)
+
+(type + Row
+  (prop + name String (= ""))
+)
+
+(type + Item (is MarkupNode)
+  (prop + label String (= ""))
+)
+
+(type + Box (is MarkupNode)
+  (prop + items (list Row) (= (list (call Row))))
+  (content
+    (<> This
+      (for (in item items)
+        (<> Item
+          (= label (. item #name))
+        )
+      )
+    )
+  )
+)
+
+(main
+  (let b (call Box))
+)
+```
+
+```output
+Exception: Loop item "item" cannot be tracked because this markup "for" iterates over an untracked source "items"; track the source with "#" (as in "#items", using a tracked List or Table) or read without "#"
+<no file:18>
+              (= label (. item #name))
+                          ^^^^
+```
+
+### tracking the loop item itself in an untracked markup for loop
+
+```brix compile-error
+(import /core/markup)
+
+(type + Item (is MarkupNode)
+  (prop + label String (= ""))
+)
+
+(type + Box (is MarkupNode)
+  (prop + items (list String) (= (list "a")))
+  (content
+    (<> This
+      (for (in item items)
+        (<> Item (= label #item))
+      )
+    )
+  )
+)
+
+(main
+  (let b (call Box))
+)
+```
+
+```output
+Exception: Loop item "item" cannot be tracked because this markup "for" iterates over an untracked source "items"; track the source with "#" (as in "#items", using a tracked List or Table) or read without "#"
+<no file:13>
+            (<> Item (= label #item))
+                              ^^^^^
+```
+
+### tracking state inside an untracked markup for loop clause
+
+```brix compile-error
+(import /core/markup)
+
+(type + Item (is MarkupNode)
+  (prop + label String (= ""))
+)
+
+(type + Box (is MarkupNode)
+  (prop + flag Bool (= true))
+  (prop + items (list String) (= (list "a")))
+  (content
+    (<> This
+      (for (in item items (when #flag))
+        (<> Item (= label item))
+      )
+    )
+  )
+)
+
+(main
+  (let b (call Box))
+)
+```
+
+```output
+Exception: A markup "for" over an untracked source "items" runs only once and cannot react to tracked reads; track the source with "#" (as in "#items", using a tracked List or Table) or remove "#"
+<no file:13>
+          (for (in item items (when #flag))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### a markup loop source that converts to Collection instead of implementing it
+
+```brix compile-error
+(import /core/markup)
+
+(type + Wrap
+  (prop + items (list String) (= (list "a")))
+  (fn-to-expr + (of Collection String)
+    items
+  )
+)
+
+(type + Item (is MarkupNode)
+  (prop + label String (= ""))
+)
+
+(type + Box (is MarkupNode)
+  (prop + wrap Wrap (= (call Wrap)))
+  (content
+    (<> This
+      (for (in item #wrap)
+        (<> Item (= label item))
+      )
+    )
+  )
+)
+
+(main
+  (let b (call Box))
+)
+```
+
+```output
+Exception: Markup loop source Wrap converts to Collection rather than implementing it; use a concrete tracked List or Collection, or convert it before the loop
+<no file:19>
+          (for (in item #wrap)
+          ^^^^^^^^^^^^^^^^^^^
+```
