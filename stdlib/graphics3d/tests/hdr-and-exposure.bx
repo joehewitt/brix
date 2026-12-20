@@ -263,6 +263,12 @@
   (let expected-sunny16 (call grey-card-cook-torrance-linear 100000.0 (. cam-sunny16 ev100)))
   (call (. t check) "f/16 8ms ISO 100 camera metering matches EV100 prediction" (< (call abs (- (as (. hdr-sunny16 x) F64) expected-sunny16)) 0.001))
 
+  (= (. renderer exposure) (call Exposure (:metering 14ev)))
+  (call (. renderer render) scene cam-ev15 tgt-edr 64 64 true view)
+  (let hdr-override (call (. renderer read-texture-pixel) (. view hdr-color) 32 32))
+  (call (. t check) "renderer.exposure overrides camera exposure without rebuilding Camera" (< (call abs (- (/ (as (. hdr-override x) F64) (as (. hdr-px x) F64)) 2.0)) 0.01))
+  (= (. renderer exposure) null)
+
   (let pred-in (call Vec3 (as expected-lin15 F32) (as expected-lin15 F32) (as expected-lin15 F32)))
   (let modes (list (as (. ToneMap aces) (? ToneMap)) (as (. ToneMap neutral) (? ToneMap)) (as null (? ToneMap))))
   (let mode-names (list "ACES" "PBR Neutral" "tone-map off"))

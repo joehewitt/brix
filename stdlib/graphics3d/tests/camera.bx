@@ -45,16 +45,17 @@
   (call (. t check) "0.18 grey card under 100,000 lux at EV 15 lands near 0.146 linear" (< (call abs (- grey-card-linear 0.146)) 0.001))
 
   (let default-exp (call Exposure))
-  (call (. t check) "default Exposure shutter is 8ms" (< (call abs (- (as (. default-exp shutter) F64) 0.008)) 1e-12))
+  (call (. t check) "default Exposure shutter is 2ms" (< (call abs (- (as (. default-exp shutter) F64) 0.002)) 1e-12))
   (call (. t expect) "default Exposure ISO is 100" 100.0 (. default-exp iso))
   (call (. t expect) "default Exposure compensation is 0" 0.0 (. default-exp compensation))
   (call (. t expect) "default Exposure white balance is 6500K" 6500kelvin (. default-exp white-balance))
   (call (. t check) "default Exposure metering is camera" (is (. default-exp metering) .camera))
-  (call (. t check) "Exposure.ev100 at f/16 matches sunny 16" (< (call abs (- (as (call (. default-exp ev100) 16.0) F64) expected-sunny16)) 1e-12))
+  (call (. t check) "default Exposure at f/8 matches sunny 16 daylight EV" (< (call abs (- (as (call (. default-exp ev100) 8.0) F64) expected-sunny16)) 1e-12))
+  (call (. t check) "default Camera matches sunny 16 daylight EV" (< (call abs (- (as (. (call Camera) ev100) F64) expected-sunny16)) 1e-12))
 
   (let bright-exp (call Exposure (:compensation 1.0)))
-  (call (. t check) "+1 stop compensation lowers effective EV by 1" (< (call abs (- (as (call (. bright-exp ev100) 16.0) F64) (- expected-sunny16 1.0))) 1e-12))
-  (call (. t check) "+1 stop compensation doubles exposure scale" (< (call abs (- (call (. bright-exp exposure-scale) 16.0) (* (call (. default-exp exposure-scale) 16.0) 2.0))) 1e-16))
+  (call (. t check) "+1 stop compensation lowers effective EV by 1" (< (call abs (- (as (call (. bright-exp ev100) 8.0) F64) (- expected-sunny16 1.0))) 1e-12))
+  (call (. t check) "+1 stop compensation doubles exposure scale" (< (call abs (- (call (. bright-exp exposure-scale) 8.0) (* (call (. default-exp exposure-scale) 8.0) 2.0))) 1e-16))
 
   (let fixed-exp (call Exposure (:metering 15ev)))
   (call (. t check) "manual ExposureValue metering returns fixed EV" (< (call abs (- (as (call (. fixed-exp ev100) 2.8) F64) 15.0)) 1e-12))
@@ -64,9 +65,9 @@
 
   (let auto-exp (call Exposure (:metering (. Metering automatic))))
   (call (. t check) "automatic metering is automatic variant" (is (. auto-exp metering) .automatic))
-  (call (. t check) "automatic metering falls back to physical EV on CPU" (< (call abs (- (as (call (. auto-exp ev100) 16.0) F64) expected-sunny16)) 1e-12))
+  (call (. t check) "automatic metering falls back to physical EV on CPU" (< (call abs (- (as (call (. auto-exp ev100) 8.0) F64) expected-sunny16)) 1e-12))
 
-  (let cam (call Camera (:lens (call Lens (:f-stop 16.0))) (:exposure default-exp)))
+  (let cam (call Camera (:lens (call Lens (:f-stop 16.0))) (:exposure (call Exposure (:shutter 8ms)))))
   (call (. t check) "Camera.ev100 combines lens f-stop and exposure" (< (call abs (- (as (. cam ev100) F64) expected-sunny16)) 1e-12))
   (call (. t check) "Camera.exposure-scale matches 1/(1.2*2^ev100)" (< (call abs (- (. cam exposure-scale) (call exposure-scale (. cam ev100)))) 1e-16))
   (return t)

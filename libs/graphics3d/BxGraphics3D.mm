@@ -868,6 +868,16 @@ static bool unpackPixelsToRGBA32F(
                 d[2] = static_cast<float>(h[2]);
                 d[3] = static_cast<float>(h[3]);
             }
+        } else if (pixelFormat == kBxG3DFormatRG16Float) {
+            for (uint32_t col = 0; col < width; ++col) {
+                _Float16 h[2];
+                memcpy(h, rowPtr + col * 4, sizeof(h));
+                float* d = dstRow + col * 4;
+                d[0] = static_cast<float>(h[0]);
+                d[1] = static_cast<float>(h[1]);
+                d[2] = 0.0f;
+                d[3] = 1.0f;
+            }
         } else {
             return false;
         }
