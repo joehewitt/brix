@@ -50,6 +50,46 @@
   (as (if-expr (== value 0.0f32) 0u32 (call (of bits U32) value)) U64)
 )
 
+(type + MeshPartKind (is Union)
+  (variant surface)
+  (variant wood)
+  (variant leaf-front)
+  (variant leaf-back)
+)
+
+(type + MeshPart (is Tuple)
+  (prop + kind MeshPartKind)
+  (prop + index-offset Size)
+  (prop + index-count Size)
+)
+
+(fn-expr _ mesh-part-kind-code U64 @inline
+  (param kind MeshPartKind)
+  (match kind
+    (case .surface
+      0u64
+    )
+    (case .wood
+      1u64
+    )
+    (case .leaf-front
+      2u64
+    )
+    (case .leaf-back
+      3u64
+    )
+  )
+)
+
+(fn-do _ default-mesh-parts (of ImmutableArray MeshPart)
+  (param index-count Size)
+  (let pb (call (of ArrayBuilder MeshPart)))
+  (if (> index-count 0)
+    (call (. pb append) (call MeshPart (. MeshPartKind surface) 0 index-count))
+  )
+  (return (call (. pb finish-immutable)))
+)
+
 (type + Mesh
   (implements Closable)
   (prop + vertices (of ImmutableTable MeshVertex))
@@ -58,6 +98,9 @@
   (prop + handle MeshHandle)
   (prop + has-pinned-storage Bool)
   (prop _ owned-arena (? Arena) (= null))
+  (prop + parts (of ImmutableArray MeshPart))
+  (prop + leaf-normal-center Vec3 (= (call (. Vec3 zero))))
+  (prop + leaf-normal-bend F32 (= 0.0f32))
   (fn-do + This _
     (param vertices (of ImmutableTable MeshVertex))
     (param indices (of ImmutableArray U32))
@@ -65,6 +108,10 @@
     (param handle MeshHandle)
     (param has-pinned-storage Bool (= true))
     (param owned-arena (? Arena) (= null))
+    (param mesh-parts (? (of ImmutableArray MeshPart)) (= null))
+    (param leaf-normal-center Vec3 (= (call (. Vec3 zero))))
+    (param leaf-normal-bend F32 (= 0.0f32))
+    (= parts (?? mesh-parts (call default-mesh-parts (. indices length))))
   )
   (fn-expr + vertex-count Size :get @inline
     (. vertices length)
@@ -74,6 +121,9 @@
   )
   (fn-expr + triangle-count Size :get @inline
     (/ (. indices length) 3)
+  )
+  (fn-expr + part-count Size :get @inline
+    (. parts length)
   )
   (fn-expr + is-empty Bool :get @inline
     (or (== (. vertices length) 0) (== (. indices length) 0))
@@ -107,6 +157,12 @@
     (for (in i (..< 0 (. indices length)))
       (= h (call mix-checksum-u64 h (as ([] indices i) U64)))
     )
+    (= h (call mix-checksum-u64 h (as (. parts length) U64)))
+    (for (in p parts)
+      (= h (call mix-checksum-u64 h (call mesh-part-kind-code (. p kind))))
+      (= h (call mix-checksum-u64 h (as (. p index-offset) U64)))
+      (= h (call mix-checksum-u64 h (as (. p index-count) U64)))
+    )
     (return h)
   )
   (fn-do + with-smooth-normals Mesh
@@ -122,6 +178,10 @@
     (for (in i (..< 0 (. indices length)))
       (call (. builder add-index) ([] indices i))
     )
+    (for (in p parts)
+      (call (. builder add-part) (. p kind) (. p index-offset) (. p index-count))
+    )
+    (call (. builder set-leaf-normal-bending) leaf-normal-center leaf-normal-bend)
     (call (. builder compute-smooth-normals))
     (return (call (. builder finish-replacing) handle))
   )
@@ -138,6 +198,10 @@
     (for (in i (..< 0 (. indices length)))
       (call (. builder add-index) ([] indices i))
     )
+    (for (in p parts)
+      (call (. builder add-part) (. p kind) (. p index-offset) (. p index-count))
+    )
+    (call (. builder set-leaf-normal-bending) leaf-normal-center leaf-normal-bend)
     (call (. builder compute-flat-normals))
     (return (call (. builder finish-replacing) handle))
   )
@@ -263,6 +327,11 @@
   (prop _ owns-arena Bool)
   (prop _ vertices (of Table MeshVertex))
   (prop _ indices (of ArrayBuilder U32) (= (call (of ArrayBuilder U32))))
+  (prop _ parts (of ArrayBuilder MeshPart) (= (call (of ArrayBuilder MeshPart))))
+  (prop _ active-part-kind (? MeshPartKind) (= null))
+  (prop _ active-part-start Size (= 0))
+  (prop _ leaf-normal-center Vec3 (= (call (. Vec3 zero))))
+  (prop _ leaf-normal-bend F32 (= 0.0f32))
   (fn-do + This _
     (param external-arena (? Arena) (= null))
     (param initial-vertex-capacity Size (= 0))
@@ -333,6 +402,39 @@
     (call add-triangle a b c)
     (call add-triangle a c d)
   )
+  (fn-do _ flush-active-part _
+    (let kind active-part-kind)
+    (if (not kind)
+      (return)
+    )
+    (let count (- (. indices length) active-part-start))
+    (if (> count 0)
+      (call (. parts append) (call MeshPart kind active-part-start count))
+    )
+    (= active-part-kind null)
+    (= active-part-start (. indices length))
+  )
+  (fn-do + begin-part _
+    (param kind MeshPartKind)
+    (call flush-active-part)
+    (= active-part-kind kind)
+    (= active-part-start (. indices length))
+  )
+  (fn-do + add-part _
+    (param kind MeshPartKind)
+    (param index-offset Size)
+    (param index-count Size)
+    (call flush-active-part)
+    (if (> index-count 0)
+      (call (. parts append) (call MeshPart kind index-offset index-count))
+    )
+  )
+  (fn-do + set-leaf-normal-bending _
+    (param center Vec3)
+    (param bend F32)
+    (= leaf-normal-center center)
+    (= leaf-normal-bend (call clamp bend 0.0f32 1.0f32))
+  )
   (fn-do + compute-smooth-normals _
     (let count (. vertices length))
     (if (== count 0)
@@ -400,12 +502,17 @@
   )
   (fn-do _ build-mesh Mesh
     (param handle MeshHandle)
+    (call flush-active-part)
     (let bounds (call bounds-from-position-column (. vertices position)))
     (let fixed-verts (call (. vertices finish)))
     (let fixed-indices (call (. indices finish-immutable)))
+    (if (and (== (. parts length) 0) (> (. fixed-indices length) 0))
+      (call (. parts append) (call MeshPart (. MeshPartKind surface) 0 (. fixed-indices length)))
+    )
+    (let fixed-parts (call (. parts finish-immutable)))
     (let owned (only-if arena (if owns-arena)))
     (= owns-arena false)
-    (return (call Mesh fixed-verts fixed-indices bounds handle true owned))
+    (return (call Mesh fixed-verts fixed-indices bounds handle true owned fixed-parts leaf-normal-center leaf-normal-bend))
   )
 )
 
