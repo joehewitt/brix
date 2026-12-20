@@ -49,6 +49,8 @@ enum BxG3DDepthCompare {
     kBxG3DDepthAlways = 0,
     kBxG3DDepthLess = 1,
     kBxG3DDepthLessEqual = 2,
+    kBxG3DDepthGreater = 3,
+    kBxG3DDepthGreaterEqual = 4,
 };
 
 enum BxG3DPixelFormat {

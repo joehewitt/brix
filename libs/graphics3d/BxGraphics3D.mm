@@ -706,6 +706,10 @@ static MTLCompareFunction mapDepthCompare(uint8_t compare) {
             return MTLCompareFunctionLess;
         case kBxG3DDepthLessEqual:
             return MTLCompareFunctionLessEqual;
+        case kBxG3DDepthGreater:
+            return MTLCompareFunctionGreater;
+        case kBxG3DDepthGreaterEqual:
+            return MTLCompareFunctionGreaterEqual;
         default:
             return MTLCompareFunctionAlways;
     }
@@ -890,7 +894,7 @@ static bool unpackPixelsToRGBA32F(
                 d[2] = 0.0f;
                 d[3] = 1.0f;
             }
-        } else if (pixelFormat == kBxG3DFormatR32Float) {
+        } else if (pixelFormat == kBxG3DFormatR32Float || pixelFormat == kBxG3DFormatDepth32Float) {
             for (uint32_t col = 0; col < width; ++col) {
                 float v = 0.0f;
                 memcpy(&v, rowPtr + col * 4, sizeof(v));
@@ -1520,7 +1524,7 @@ extern "C" uint64_t brixG3DShadowPipelineCreate(
     opts.cullMode = cullMode;
     opts.frontWinding = frontWinding;
     opts.depthWrite = 1;
-    opts.depthCompare = kBxG3DDepthLess;
+    opts.depthCompare = kBxG3DDepthGreater;
     return brixG3DRenderPipelineCreate(pointer, source, vertexFunction, nullptr, &opts);
 }
 
@@ -3166,7 +3170,7 @@ extern "C" uint64_t brixG3DExecute(
                     pass.depthAttachment.slice = cmd.flags;
                     pass.depthAttachment.loadAction = MTLLoadActionClear;
                     pass.depthAttachment.storeAction = MTLStoreActionStore;
-                    pass.depthAttachment.clearDepth = 1.0;
+                    pass.depthAttachment.clearDepth = 0.0;
                     encodedSectionMask |= (1ull << kBxG3DSectionShadow);
                     attachRenderCounters(pass, kBxG3DSectionShadow);
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
