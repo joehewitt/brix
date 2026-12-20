@@ -153,6 +153,8 @@ enum BxG3DStatField {
     kBxG3DStatLiveComputePipelines = 19,
     kBxG3DStatSupportsCounterSampling = 20,
     kBxG3DStatSupportsDepthResolveMin = 21,
+    kBxG3DStatShaderLibraries = 22,
+    kBxG3DStatCounterSamplingEnabled = 23,
 };
 
 typedef struct BxG3DCompletedFrame {
@@ -168,6 +170,7 @@ typedef struct BxG3DCompletedFrame {
     int64_t depthOfFieldGpuNanos;
     int64_t bloomGpuNanos;
     int64_t displayGpuNanos;
+    uint64_t sectionMask;
 } BxG3DCompletedFrame;
 
 typedef struct BxG3DLastTimings {
@@ -268,6 +271,8 @@ extern "C" const char* brixG3DDeviceLastError(void* device);
 extern "C" BRIX_WITHOUT_GC int64_t brixG3DDeviceStat(void* device, int32_t field);
 extern "C" BRIX_WITHOUT_GC uint64_t brixG3DPageSize(void);
 extern "C" BRIX_WITHOUT_GC bool brixG3DDeviceSupportsSampleCount(void* device, uint8_t sampleCount);
+extern "C" void brixG3DDeviceSetCounterSamplingEnabled(void* device, bool enabled);
+extern "C" BRIX_WITHOUT_GC bool brixG3DDeviceCounterSamplingEnabled(void* device);
 
 extern "C" uint64_t brixG3DPipelineCreate(
     void* device,

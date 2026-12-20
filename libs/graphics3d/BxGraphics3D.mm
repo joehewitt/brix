@@ -20,7 +20,7 @@
 #include <vector>
 
 static_assert(sizeof(BxG3DCommand) == 64, "BxG3DCommand must stay 64 bytes");
-static_assert(sizeof(BxG3DCompletedFrame) == 96, "BxG3DCompletedFrame must stay 96 bytes");
+static_assert(sizeof(BxG3DCompletedFrame) == 104, "BxG3DCompletedFrame must stay 104 bytes");
 static_assert(sizeof(BxG3DLastTimings) == 72, "BxG3DLastTimings must stay 72 bytes");
 static_assert(sizeof(BxG3DRenderPipelineOptions) == 16, "BxG3DRenderPipelineOptions must stay 16 bytes");
 static_assert(sizeof(BxG3DColorAttachmentDesc) == 56, "BxG3DColorAttachmentDesc must stay 56 bytes");
@@ -177,6 +177,7 @@ struct FrameCompletion {
     uint64_t calGpuTs0 = 0;
     uint32_t sampleCount = 0;
     std::vector<PassSampleRecord> passSamples;
+    uint64_t sectionMask = 0;
     uint64_t frameId = 0;
     uint32_t slotIndex = 0;
     std::atomic<int32_t> remaining;
@@ -320,10 +321,12 @@ struct BxG3DDevice {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLEvent> frameEvent = nil;
+    id<MTLCounterSet> timestampCounterSet = nil;
     id<MTLCounterSampleBuffer> counterBuffers[kBxG3DMaxFramesInFlight] = {};
     uint64_t calHostNs0 = 0;
     uint64_t calGpuTs0 = 0;
     bool supportsCounterSampling = false;
+    bool counterSamplingEnabled = false;
     bool supportsDepthResolveMin = false;
     uint64_t lastMainEventValue = 0;
     bool useSharedQueue = false;
@@ -402,6 +405,7 @@ static void recordCompletedFrameLocked(
     double splitEnd,
     bool hasSplit,
     const SectionTimings& counterSections,
+    uint64_t sectionMask,
     bool hadError,
     const std::string& errorMessage
 ) {
@@ -517,6 +521,7 @@ static void recordCompletedFrameLocked(
     entry.depthOfFieldGpuNanos = dofNanos;
     entry.bloomGpuNanos = bloomNanos;
     entry.displayGpuNanos = displayNanos;
+    entry.sectionMask = sectionMask;
 
     if (sync.ringCount == kCompletedRingCapacity) {
         sync.ringRead = (sync.ringRead + 1) % kCompletedRingCapacity;
@@ -602,6 +607,7 @@ static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
         splitEnd,
         hasSplit,
         counterSections,
+        fc->sectionMask,
         hadError,
         errorMessage
     );
@@ -1122,7 +1128,7 @@ static MTLStorageMode mapTextureStorageMode(id<MTLDevice> device, uint8_t mode) 
     }
 }
 
-static void initCounterSampling(BxG3DDevice* dev) {
+static void probeCounterSamplingSupport(BxG3DDevice* dev) {
     if (!dev || !dev->device) {
         return;
     }
@@ -1139,31 +1145,44 @@ static void initCounterSampling(BxG3DDevice* dev) {
     if (!timestampSet) {
         return;
     }
-    bool allCreated = true;
-    for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
-        MTLCounterSampleBufferDescriptor* desc = [[MTLCounterSampleBufferDescriptor alloc] init];
-        desc.counterSet = timestampSet;
-        desc.storageMode = MTLStorageModeShared;
-        desc.sampleCount = kMaxCounterSamplesPerFrame;
-        NSError* error = nil;
-        dev->counterBuffers[i] = [dev->device newCounterSampleBufferWithDescriptor:desc error:&error];
-        if (!dev->counterBuffers[i]) {
-            allCreated = false;
-            break;
-        }
-    }
-    if (!allCreated) {
-        for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
-            dev->counterBuffers[i] = nil;
-        }
-        return;
-    }
-    MTLTimestamp cpu0 = 0;
-    MTLTimestamp gpu0 = 0;
-    [dev->device sampleTimestamps:&cpu0 gpuTimestamp:&gpu0];
-    dev->calHostNs0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    dev->calGpuTs0 = gpu0;
+    dev->timestampCounterSet = timestampSet;
     dev->supportsCounterSampling = true;
+}
+
+static bool ensureCounterBuffers(BxG3DDevice* dev) {
+    if (!dev || !dev->device || !dev->supportsCounterSampling || dev->timestampCounterSet == nil) {
+        return false;
+    }
+    if (dev->counterBuffers[0] != nil) {
+        return true;
+    }
+    @autoreleasepool {
+        bool allCreated = true;
+        for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
+            MTLCounterSampleBufferDescriptor* desc = [[MTLCounterSampleBufferDescriptor alloc] init];
+            desc.counterSet = dev->timestampCounterSet;
+            desc.storageMode = MTLStorageModeShared;
+            desc.sampleCount = kMaxCounterSamplesPerFrame;
+            NSError* error = nil;
+            dev->counterBuffers[i] = [dev->device newCounterSampleBufferWithDescriptor:desc error:&error];
+            if (!dev->counterBuffers[i]) {
+                allCreated = false;
+                break;
+            }
+        }
+        if (!allCreated) {
+            for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
+                dev->counterBuffers[i] = nil;
+            }
+            return false;
+        }
+        MTLTimestamp cpu0 = 0;
+        MTLTimestamp gpu0 = 0;
+        [dev->device sampleTimestamps:&cpu0 gpuTimestamp:&gpu0];
+        dev->calHostNs0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        dev->calGpuTs0 = gpu0;
+        return true;
+    }
 }
 
 }
@@ -1191,7 +1210,7 @@ extern "C" void* brixG3DDeviceCreate(void) {
         dev->frameEvent = [mtlDevice newEvent];
         dev->useSharedQueue = useShared;
         dev->supportsDepthResolveMin = [mtlDevice supportsFamily:MTLGPUFamilyApple3];
-        initCounterSampling(dev);
+        probeCounterSamplingSupport(dev);
         return dev;
     }
 }
@@ -1242,6 +1261,8 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
         for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
             dev->counterBuffers[i] = nil;
         }
+        dev->timestampCounterSet = nil;
+        dev->counterSamplingEnabled = false;
         dev->shaderLibraries.clear();
         dev->frameEvent = nil;
         dev->queue = nil;
@@ -1312,6 +1333,10 @@ extern "C" int64_t brixG3DDeviceStat(void* pointer, int32_t field) {
             return dev->supportsCounterSampling ? 1 : 0;
         case kBxG3DStatSupportsDepthResolveMin:
             return dev->supportsDepthResolveMin ? 1 : 0;
+        case kBxG3DStatShaderLibraries:
+            return static_cast<int64_t>(dev->shaderLibraries.size());
+        case kBxG3DStatCounterSamplingEnabled:
+            return dev->counterSamplingEnabled ? 1 : 0;
         default:
             return 0;
     }
@@ -1331,6 +1356,23 @@ extern "C" bool brixG3DDeviceSupportsSampleCount(void* pointer, uint8_t sampleCo
         return true;
     }
     return [dev->device supportsTextureSampleCount:static_cast<NSUInteger>(sampleCount)];
+}
+
+extern "C" void brixG3DDeviceSetCounterSamplingEnabled(void* pointer, bool enabled) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev) {
+        return;
+    }
+    if (enabled) {
+        dev->counterSamplingEnabled = dev->supportsCounterSampling && ensureCounterBuffers(dev);
+    } else {
+        dev->counterSamplingEnabled = false;
+    }
+}
+
+extern "C" bool brixG3DDeviceCounterSamplingEnabled(void* pointer) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    return dev != nullptr && dev->counterSamplingEnabled;
 }
 
 extern "C" uint64_t brixG3DPipelineCreate(
@@ -2454,13 +2496,17 @@ extern "C" uint64_t brixG3DExecute(
     if (commandCount == 0 || !commandsPointer) {
         SectionTimings emptySections;
         std::lock_guard<std::mutex> lock(dev->sync->mutex);
-        recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, emptySections, false, "");
+        recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, emptySections, 0ull, false, "");
         return frameId;
     }
 
-    id<MTLCounterSampleBuffer> slotCounters = dev->supportsCounterSampling ? dev->counterBuffers[slot] : nil;
+    id<MTLCounterSampleBuffer> slotCounters =
+        (dev->supportsCounterSampling && dev->counterSamplingEnabled)
+            ? dev->counterBuffers[slot]
+            : nil;
     uint32_t sampleCursor = 0;
     std::vector<PassSampleRecord> passSamples;
+    uint64_t encodedSectionMask = 0;
 
     std::shared_ptr<FrameCompletion> fc;
     if (!waitUntilCompleted) {
@@ -2659,6 +2705,7 @@ extern "C" uint64_t brixG3DExecute(
                         0.0,
                         false,
                         emptySections,
+                        0ull,
                         true,
                         dev->lastError
                     );
@@ -2678,6 +2725,7 @@ extern "C" uint64_t brixG3DExecute(
                     0.0,
                     false,
                     emptySections,
+                    0ull,
                     true,
                     dev->lastError
                 );
@@ -2745,6 +2793,7 @@ extern "C" uint64_t brixG3DExecute(
                     pass.depthAttachment.loadAction = (target->sampleCount > 1 || !(cmd.flags & 2u)) ? MTLLoadActionClear : MTLLoadActionLoad;
                     pass.depthAttachment.storeAction = MTLStoreActionDontCare;
                     pass.depthAttachment.clearDepth = 1.0;
+                    encodedSectionMask |= (1ull << kBxG3DSectionScene);
                     attachRenderCounters(pass, kBxG3DSectionScene);
 
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -2892,6 +2941,7 @@ extern "C" uint64_t brixG3DExecute(
                     const uint8_t section = desc->section < kBxG3DSectionCount
                         ? static_cast<uint8_t>(desc->section)
                         : static_cast<uint8_t>(kBxG3DSectionScene);
+                    encodedSectionMask |= (1ull << section);
                     attachRenderCounters(pass, section);
 
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -3099,6 +3149,7 @@ extern "C" uint64_t brixG3DExecute(
                     const uint8_t section = cmd.flags < kBxG3DSectionCount
                         ? static_cast<uint8_t>(cmd.flags)
                         : static_cast<uint8_t>(kBxG3DSectionScene);
+                    encodedSectionMask |= (1ull << section);
                     attachComputeCounters(pass, section);
                     computeEncoder = [commandBuffer computeCommandEncoderWithDescriptor:pass];
                     if (!computeEncoder) {
@@ -3220,6 +3271,7 @@ extern "C" uint64_t brixG3DExecute(
                     pass.depthAttachment.loadAction = MTLLoadActionClear;
                     pass.depthAttachment.storeAction = MTLStoreActionStore;
                     pass.depthAttachment.clearDepth = 1.0;
+                    encodedSectionMask |= (1ull << kBxG3DSectionShadow);
                     attachRenderCounters(pass, kBxG3DSectionShadow);
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
                     if (!encoder) {
@@ -3295,6 +3347,7 @@ extern "C" uint64_t brixG3DExecute(
         if (fc) {
             fc->sampleCount = sampleCursor;
             fc->passSamples = std::move(passSamples);
+            fc->sectionMask = encodedSectionMask;
         }
 
         if (commandBuffer) {
@@ -3348,7 +3401,7 @@ extern "C" uint64_t brixG3DExecute(
             dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
             SectionTimings emptySections;
             std::lock_guard<std::mutex> lock(dev->sync->mutex);
-            recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, emptySections, false, "");
+            recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, emptySections, 0ull, false, "");
             dev->statFrames += 1;
             return frameId;
         }
@@ -3407,6 +3460,7 @@ extern "C" uint64_t brixG3DExecute(
                     splitEnd,
                     splitBuffer != nil,
                     counterSections,
+                    encodedSectionMask,
                     hadError,
                     errorMessage
                 );

@@ -453,6 +453,28 @@
       (if-expr uses-velocity 16u32 0u32)
     )
   )
+  (fn-expr + sky-mask U32 :get @inline
+    (+
+      (if-expr uses-hdr-pipeline 2u32 0u32)
+      (if-expr atmosphere 4u32 0u32)
+      (if-expr uses-velocity 16u32 0u32)
+    )
+  )
+  (fn-expr + display-mask U32 :get @inline
+    0u32
+  )
+  (fn-expr + ambient-occlusion-mask U32 :get @inline
+    0u32
+  )
+  (fn-expr + antialiasing-mask U32 :get @inline
+    0u32
+  )
+  (fn-expr + depth-of-field-mask U32 :get @inline
+    0u32
+  )
+  (fn-expr + bloom-mask U32 :get @inline
+    0u32
+  )
   (fn-expr + full-mask U32 :get @inline
     (+
       forward-mask
@@ -469,40 +491,48 @@
   )
 )
 
-(fn-do + shader-feature-defines String
-  (param features ShaderFeatures)
+(fn-do + shader-defines-for-mask String
+  (param mask U32)
+  (if (== mask 0u32)
+    (return "")
+  )
   (let prefix "")
-  (if (. features shadows)
+  (if (!= (/and/ mask 1u32) 0u32)
     (+= prefix "#define G3D_SHADOWS 1\n")
   )
-  (if (. features uses-hdr-pipeline)
+  (if (!= (/and/ mask 2u32) 0u32)
     (+= prefix "#define G3D_HDR 1\n")
   )
-  (if (. features atmosphere)
+  (if (!= (/and/ mask 4u32) 0u32)
     (+= prefix "#define G3D_ATMOSPHERE 1\n")
   )
-  (if (. features leaf-optics)
+  (if (!= (/and/ mask 8u32) 0u32)
     (+= prefix "#define G3D_LEAF_OPTICS 1\n")
   )
-  (if (. features uses-velocity)
+  (if (!= (/and/ mask 16u32) 0u32)
     (+= prefix "#define G3D_VELOCITY 1\n")
   )
-  (if (. features ambient-occlusion)
+  (if (!= (/and/ mask 32u32) 0u32)
     (+= prefix "#define G3D_AMBIENT_OCCLUSION 1\n")
   )
-  (if (. features antialiasing)
+  (if (!= (/and/ mask 64u32) 0u32)
     (+= prefix "#define G3D_ANTIALIASING 1\n")
   )
-  (if (. features depth-of-field)
+  (if (!= (/and/ mask 128u32) 0u32)
     (+= prefix "#define G3D_DEPTH_OF_FIELD 1\n")
   )
-  (if (. features bloom)
+  (if (!= (/and/ mask 256u32) 0u32)
     (+= prefix "#define G3D_BLOOM 1\n")
   )
-  (if (. features vignette)
+  (if (!= (/and/ mask 512u32) 0u32)
     (+= prefix "#define G3D_VIGNETTE 1\n")
   )
   (return prefix)
+)
+
+(fn-do + shader-feature-defines String
+  (param features ShaderFeatures)
+  (return (call shader-defines-for-mask (. features full-mask)))
 )
 
 (fn-expr + atmosphere-feature-metal-source String :get
@@ -979,7 +1009,7 @@
     )
     (return forward-pbr-metal-source)
   )
-  (let src (+ (call shader-feature-defines features) forward-pbr-metal-source))
+  (let src (+ (call shader-defines-for-mask (. features forward-mask)) forward-pbr-metal-source))
   (if (. features atmosphere)
     (+= src atmosphere-feature-metal-source)
   )
@@ -993,13 +1023,29 @@
   (return src)
 )
 
+(fn-do + assemble-sky-shader String
+  (param features ShaderFeatures)
+  (if (. features is-legacy)
+    (return forward-pbr-metal-source)
+  )
+  (let src (+ (call shader-defines-for-mask (. features sky-mask)) forward-pbr-metal-source))
+  (if (. features atmosphere)
+    (+= src atmosphere-feature-metal-source)
+  )
+  (if (. features uses-velocity)
+    (+= src velocity-feature-metal-source)
+  )
+  (+= src hdr-feature-metal-source)
+  (return src)
+)
+
 (fn-do + assemble-display-shader String
   (param features ShaderFeatures)
-  (return (+ (call shader-feature-defines features) post-fullscreen-metal-source display-post-metal-source))
+  (return (+ (call shader-defines-for-mask (. features display-mask)) post-fullscreen-metal-source display-post-metal-source))
 )
 
 (fn-do + assemble-compute-post-shader String
-  (param features ShaderFeatures)
+  (param stage-mask U32)
   (param stage-source String)
-  (return (+ (call shader-feature-defines features) stage-source))
+  (return (+ (call shader-defines-for-mask stage-mask) stage-source))
 )
