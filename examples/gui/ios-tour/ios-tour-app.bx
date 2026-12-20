@@ -1,0 +1,58 @@
+(import ./explore-screens)
+(import ./form-screen)
+(import ./tour-model)
+(import /gui)
+(import /lang/product/ios-app)
+(blank)
+
+(main
+  (<> IOSApp (id: product)
+    (= id "com.brix-lang.ios-tour")
+    (= name "iOS Tour")
+    (= orientations (list "portrait"))
+    (= status-bar-hidden false)
+  )
+  (blank)
+  (let tour (call Tour))
+  (<> App
+    (<> SummitSheet (id: sheet)
+      (= tour tour)
+    )
+    (<> ScreenTabs
+      (<> ScreenStack
+        (= title "Explore")
+        (= symbol "mountain.2")
+        (<> SummitsScreen
+          (= tour tour)
+          (= sheet sheet)
+        )
+        (for (in page (. tour #pages) (keyed-by (. page key)))
+          (if (. page is-ridge)
+            (<> RidgeScreen
+              (= tour tour)
+              (= page page)
+              (for (on _ popped)
+                (call (. tour close-page) (. page key))
+              )
+            )
+            (else
+              (<> SummitScreen
+                (= tour tour)
+                (= page page)
+                (= sheet sheet)
+                (for (on _ popped)
+                  (call (. tour close-page) (. page key))
+                )
+              )
+            )
+          )
+        )
+      )
+      (<> ScreenStack
+        (= title "Form")
+        (= symbol "square.and.pencil")
+        (<> FormScreen)
+      )
+    )
+  )
+)
