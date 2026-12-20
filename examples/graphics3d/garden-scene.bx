@@ -89,15 +89,15 @@
   (fn-expr + leaf-optics LeafOptics :get
     (. profile leaf-optics)
   )
-  (fn-do + levels MeshLevels
+  (fn-do + grow-model PlantModel
     (param arena Arena)
-    (let res (catch (call (. profile levels) seed arena)))
+    (let res (catch (call (. PlantModel grow) profile seed 0 arena)))
     (match res
       (case (: err PlantProfileError)
         (throw (call Panic (str "Invalid plant profile for " name ": " (. err message))))
       )
-      (case (: lvls MeshLevels)
-        (return lvls)
+      (case (: mdl PlantModel)
+        (return mdl)
       )
     )
   )
@@ -107,13 +107,13 @@
   (prop + species PlantSpecies)
   (prop + slot Index)
   (prop + slots Index)
-  (prop + levels MeshLevels)
+  (prop + model PlantModel)
   (prop + rows (of Table Instance))
   (fn-do + This _
     (param species PlantSpecies)
     (param slot Index)
     (param slots Index)
-    (param levels MeshLevels)
+    (param model PlantModel)
     (param rows (of Table Instance))
   )
 )
@@ -798,7 +798,7 @@
         (+= slots 1)
       )
     )
-    (+= plantings (call Planting species slot slots (call (. species levels) arena) (call plant-rows terrain species slot slots density)))
+    (+= plantings (call Planting species slot slots (call (. species grow-model) arena) (call plant-rows terrain species slot slots density)))
   )
   (return plantings)
 )
@@ -1004,6 +1004,33 @@
   (return total)
 )
 
+(fn-do + model-leaves-total Size
+  (param plantings (list Planting))
+  (let total Size 0)
+  (for (in planting plantings)
+    (+= total (. (. (. planting model) metrics) leaf-count))
+  )
+  (return total)
+)
+
+(fn-do + model-memory-total Size
+  (param plantings (list Planting))
+  (let total Size 0)
+  (for (in planting plantings)
+    (+= total (. (. planting model) memory-bytes))
+  )
+  (return total)
+)
+
+(fn-do + planted-leaves-total U64
+  (param plantings (list Planting))
+  (let total U64 0u64)
+  (for (in planting plantings)
+    (+= total (* (as (. planting rows length) U64) (as (. (. (. planting model) metrics) leaf-count) U64)))
+  )
+  (return total)
+)
+
 (style GardenSurfaceStyle
   (using SurfaceStyle)
   (rule ground
@@ -1047,7 +1074,10 @@
   (prop + use-shadows Bool (= true))
   (prop + terrain-display TerrainDisplayMode (= (. TerrainDisplayMode shaded)))
   (prop + planted Size (= 0))
-  (prop _ mesh-arena Arena (= (call Arena 8388608)))
+  (prop + model-leaves Size (= 0))
+  (prop + model-bytes Size (= 0))
+  (prop + planted-leaves U64 (= 0u64))
+  (prop _ mesh-arena Arena (= (call Arena 2097152)))
   (prop + terrain-field TerrainField (= (call garden-terrain-field (call TerrainFieldConfig (:window-size 512) (:level-count 4) (:base-cell-size 0.25) (:snap-step 16) (:worker-threads 4)) true)))
   (prop + terrain Terrain (= (call (. terrain-field bake-terrain) 164meters 164meters 0.3meters)))
   (prop + plantings (list Planting) (= (call plant-garden terrain mesh-arena 1.0)))
@@ -1073,7 +1103,7 @@
         (for (in planting #grass-plantings)
           (<> Instances
             (= name (. planting species name))
-            (= mesh (. planting levels))
+            (= mesh (. planting model))
             (= rows (. planting #rows))
             (= leaf (. planting species leaf-optics))
           )
@@ -1083,7 +1113,7 @@
         (for (in planting #perennial-plantings)
           (<> Instances
             (= name (. planting species name))
-            (= mesh (. planting levels))
+            (= mesh (. planting model))
             (= rows (. planting #rows))
             (= leaf (. planting species leaf-optics))
           )
@@ -1093,7 +1123,7 @@
         (for (in planting #bloom-plantings)
           (<> Instances
             (= name (. planting species name))
-            (= mesh (. planting levels))
+            (= mesh (. planting model))
             (= rows (. planting #rows))
             (= leaf (. planting species leaf-optics))
           )
@@ -1103,7 +1133,7 @@
         (for (in planting #woody-plantings)
           (<> Instances
             (= name (. planting species name))
-            (= mesh (. planting levels))
+            (= mesh (. planting model))
             (= rows (. planting #rows))
             (= leaf (. planting species leaf-optics))
           )
@@ -1114,6 +1144,9 @@
   (fn-do + mounted _
     (call (. super mounted))
     (= planted (call planted-total plantings))
+    (= model-leaves (call model-leaves-total plantings))
+    (= model-bytes (call model-memory-total plantings))
+    (= planted-leaves (call planted-leaves-total plantings))
   )
   (fn-do _ replant _
     (for (in planting plantings)
@@ -1123,9 +1156,13 @@
       )
     )
     (= planted (call planted-total plantings))
+    (= planted-leaves (call planted-leaves-total plantings))
   )
   (fn-do + close _
     (call (. super close))
+    (for (in planting plantings)
+      (call (. (. planting model) close))
+    )
     (call (. terrain-field close))
     (call (. mesh-arena release))
   )

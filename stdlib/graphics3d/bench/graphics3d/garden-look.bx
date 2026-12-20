@@ -184,6 +184,11 @@
     (call (. arena release))
   )
   (let plantings (call plant-garden small arena 1.0))
+  (finally
+    (for (in planting plantings)
+      (call (. (. planting model) close))
+    )
+  )
   (let big (call tiled-terrain tiles))
   (let ground-field (call (. TerrainField from-terrain) big null null (call TerrainFieldConfig (:window-size 256) (:level-count 3) (:base-cell-size (as (. big cell-size) F64)) (:snap-step 32) (:worker-threads 4)) null))
   (call (. ground-field update-sync) 0.0 0.0)
@@ -209,7 +214,7 @@
     (for (in k (..< 0 (. plantings length)))
       (<> Instances
         (= name (. ([] plantings k) species name))
-        (= mesh (. ([] plantings k) levels))
+        (= mesh (. ([] plantings k) model))
         (= rows ([] tiled k))
         (= leaf (. ([] plantings k) species leaf-optics))
         (= roughness (call layer-roughness (. ([] plantings k) species layer)))
