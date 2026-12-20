@@ -4,6 +4,8 @@
 (import ./mesh)
 (import ./shadows)
 (import ./space)
+(import ./terrain-field)
+(import ./terrain-patches)
 (import ./vec)
 (import /core/arena)
 (import /core/markup)
@@ -112,7 +114,7 @@
   (for (in child (. parent children))
     (if (is child SceneGroup)
       (call (. (as child SceneGroup) mark-ancestor-visible-dirty))
-      (else-if (and (is-not child MeshNode) (is-not child Instances))
+      (else-if (and (is-not child MeshNode) (is-not child Instances) (is-not child TerrainPatches))
         (call mark-children-visible-dirty child)
       )
     )
@@ -571,6 +573,62 @@
   )
 )
 
+(type + TerrainPatches (is MarkupNode)
+  (using SurfaceStyle)
+  (prop + name String (= ""))
+  (prop + field (? TerrainField) (= null))
+  (prop + bounds (? TerrainBounds) (= null))
+  (prop + visible Bool (= true))
+  (prop + target-quad-pixels F32 (= 5.0f32))
+  (prop + display-mode TerrainDisplayMode (= (. TerrainDisplayMode shaded)))
+  (prop + auto-stream Bool (= true))
+  (prop + draw-id U32 (= (call allocate-draw-id)))
+  (prop _ scene-owner (? Scene) (= null))
+  (prop _ scene-parent-group (? SceneGroup) (= null))
+  (depends scene-terrain-prop-changed field bounds visible target-quad-pixels display-mode auto-stream)
+  (fn-expr + is-effectively-visible Bool :get
+    (and visible (if-expr scene-parent-group (. scene-parent-group is-effectively-visible) true))
+  )
+  (fn-do + mounted _
+    (let root markup-batch-root)
+    (if (= (| (: scene Scene)) root)
+      (= scene-parent-group (call enclosing-group this))
+      (if (or (not scene-owner) (!= (as scene-owner Pointer) (as scene Pointer)))
+        (if scene-owner
+          (call (. scene-owner scene-detach-terrain) this)
+        )
+        (= scene-owner scene)
+        (call (. scene scene-attach-terrain) this)
+      )
+    )
+  )
+  (fn-do + unmounted _
+    (let scene scene-owner)
+    (= scene-owner null)
+    (= scene-parent-group null)
+    (if scene
+      (call (. scene scene-detach-terrain) this)
+    )
+  )
+  (fn-do + close _
+    (let scene scene-owner)
+    (= scene-owner null)
+    (= scene-parent-group null)
+    (= field null)
+    (if scene
+      (call (. scene scene-detach-terrain) this)
+    )
+    (call (. super close))
+  )
+  (fn-do + markup-style-domains-changed _
+    (param mask U32)
+    (call (?. scene-owner scene-mark-surface-changed))
+  )
+  (fn-do _ scene-terrain-prop-changed _
+    (call (?. scene-owner scene-mark-structure-changed))
+  )
+)
+
 (type + Scene (is MarkupRoot)
   (using SurfaceStyle)
   (prop + scene-id U32 (= (call allocate-scene-id)))
@@ -589,6 +647,7 @@
   (prop _ scene-shared-mesh-instances (of Table Instance) (:= (call (of Table Instance) scene-mesh-arena 16)))
   (prop _ scene-mesh-nodes-list (list MeshNode))
   (prop _ scene-instances-list (list Instances))
+  (prop _ scene-terrain-list (list TerrainPatches))
   (prop _ scene-dirty-mesh-nodes (list MeshNode))
   (prop _ scene-dirty-groups (list SceneGroup))
   (prop _ scene-last-flushed-row-rewrites U64 (= 0u64))
@@ -602,11 +661,17 @@
   (fn-expr + instances-count Size :get
     (. scene-instances-list length)
   )
+  (fn-expr + terrain-count Size :get
+    (. scene-terrain-list length)
+  )
   (fn-expr + mesh-nodes (list MeshNode) :get
     scene-mesh-nodes-list
   )
   (fn-expr + instances-nodes (list Instances) :get
     scene-instances-list
+  )
+  (fn-expr + terrain-nodes (list TerrainPatches) :get
+    scene-terrain-list
   )
   (fn-expr + mesh-instances (of Table Instance) :get
     scene-shared-mesh-instances
@@ -655,6 +720,7 @@
     (= scene-is-closed true)
     (call (. scene-mesh-nodes-list clear))
     (call (. scene-instances-list clear))
+    (call (. scene-terrain-list clear))
     (call (. scene-dirty-mesh-nodes clear))
     (call (. scene-dirty-groups clear))
     (call markup-release this)
@@ -731,6 +797,27 @@
     (for (in i (..< 0 (. scene-instances-list length)))
       (if (== (as ([] scene-instances-list i) Pointer) (as node Pointer))
         (call (. scene-instances-list remove) i)
+        (call scene-bump-revision)
+        (return)
+      )
+    )
+  )
+  (fn-do _ scene-attach-terrain _
+    (param node TerrainPatches)
+    (if scene-is-closed
+      (return)
+    )
+    (+= scene-terrain-list node)
+    (call scene-bump-revision)
+  )
+  (fn-do _ scene-detach-terrain _
+    (param node TerrainPatches)
+    (if scene-is-closed
+      (return)
+    )
+    (for (in i (..< 0 (. scene-terrain-list length)))
+      (if (== (as ([] scene-terrain-list i) Pointer) (as node Pointer))
+        (call (. scene-terrain-list remove) i)
         (call scene-bump-revision)
         (return)
       )
