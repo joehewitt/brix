@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -71,6 +72,7 @@ struct alignas(128) ArenaSlot {
     ArenaTracedReservation* traced;
     size_t tracedCount;
     size_t tracedCapacity;
+    std::atomic<uint32_t> externalPinCount;
 };
 
 static_assert(offsetof(ArenaSlot, incarnation) == BrixArenaIncarnationOffset, "Arena incarnation ABI");
@@ -96,6 +98,8 @@ static std::atomic<size_t> gArenaManagedAllocationCount {0};
 static std::atomic<size_t> gArenaSlotCount {0};
 static std::atomic<size_t> gArenaLiveSlotCount {0};
 static std::mutex gArenaSlotMutex;
+static std::mutex gArenaPinMutex;
+static std::condition_variable gArenaPinCv;
 static ArenaSlotPage* gArenaSlotPages = nullptr;
 static ArenaSlot* gArenaFreeSlots = nullptr;
 
@@ -488,6 +492,7 @@ takeArenaSlot() {
             fresh.traced = nullptr;
             fresh.tracedCount = 0;
             fresh.tracedCapacity = 0;
+            fresh.externalPinCount.store(0, std::memory_order_relaxed);
             fresh.nextFree = gArenaFreeSlots;
             gArenaFreeSlots = &fresh;
         }
@@ -518,6 +523,15 @@ initializeArenaSlot(ArenaSlot* arena) {
     arena->systemBlockAllocationCount = 0;
     arena->resetCount = 0;
     arena->rewindCount = 0;
+    arena->externalPinCount.store(0, std::memory_order_relaxed);
+}
+
+static void
+waitArenaUnpinned(ArenaSlot* arena) {
+    std::unique_lock<std::mutex> lock(gArenaPinMutex);
+    gArenaPinCv.wait(lock, [&]() {
+        return arena->externalPinCount.load(std::memory_order_acquire) == 0;
+    });
 }
 
 static void
@@ -845,6 +859,9 @@ brixArenaRewind(
     if (markActiveBytes > activeBytes) {
         return 3;
     }
+    if (__builtin_expect(arena->externalPinCount.load(std::memory_order_acquire) != 0, 0)) {
+        waitArenaUnpinned(arena);
+    }
 
     ArenaBlock* selected = nullptr;
     size_t markBlockUsed = 0;
@@ -906,6 +923,9 @@ brixArenaReset(void* opaque, size_t incarnation) {
     ArenaSlot* arena = slot(opaque, incarnation);
     if (!arena) {
         return;
+    }
+    if (__builtin_expect(arena->externalPinCount.load(std::memory_order_acquire) != 0, 0)) {
+        waitArenaUnpinned(arena);
     }
     const size_t removedBytes = activeBytesOf(arena);
     dropTracedAfter(arena, 0);
@@ -979,14 +999,26 @@ brixArenaRelease(void* opaque, size_t incarnation) {
     if (!arena) {
         return;
     }
-    freeTraced(arena);
-    measureRemoved(activeBytesOf(arena));
-    gArenaRetainedBytes.fetch_sub(arena->retainedBytes, std::memory_order_relaxed);
-    gArenaReservedBytes.fetch_sub(arena->reservedBytes, std::memory_order_relaxed);
-    ArenaBlock* active = arena->activeFirst;
-    ArenaBlock* retained = arena->retainedFirst;
-    {
+    ArenaBlock* active = nullptr;
+    ArenaBlock* retained = nullptr;
+    for (;;) {
+        if (__builtin_expect(arena->externalPinCount.load(std::memory_order_acquire) != 0, 0)) {
+            waitArenaUnpinned(arena);
+        }
         std::lock_guard<std::mutex> lock(gArenaSlotMutex);
+        arena = slot(opaque, incarnation);
+        if (!arena) {
+            return;
+        }
+        if (__builtin_expect(arena->externalPinCount.load(std::memory_order_acquire) != 0, 0)) {
+            continue;
+        }
+        freeTraced(arena);
+        measureRemoved(activeBytesOf(arena));
+        gArenaRetainedBytes.fetch_sub(arena->retainedBytes, std::memory_order_relaxed);
+        gArenaReservedBytes.fetch_sub(arena->reservedBytes, std::memory_order_relaxed);
+        active = arena->activeFirst;
+        retained = arena->retainedFirst;
         arena->allocatedFirst.store(nullptr, std::memory_order_relaxed);
         arena->activeFirst = nullptr;
         arena->activeLast = nullptr;
@@ -999,6 +1031,7 @@ brixArenaRelease(void* opaque, size_t incarnation) {
         arena->reservedBytes = 0;
         arena->retainedBytes = 0;
         recycleArenaSlotLocked(arena);
+        break;
     }
     freeBlockList(active);
     freeBlockList(retained);
@@ -1016,6 +1049,9 @@ brixArenaReclaimDedicated(
     ArenaSlot* arena = slot(opaque, incarnation);
     if (!arena || arena->hasMark || !arena->dedicatedFirst || arena->tracedCount != 0) {
         return;
+    }
+    if (__builtin_expect(arena->externalPinCount.load(std::memory_order_acquire) != 0, 0)) {
+        waitArenaUnpinned(arena);
     }
     ArenaBlock** link = &arena->dedicatedFirst;
     ArenaBlock* target = nullptr;
@@ -1194,4 +1230,27 @@ brixArenaFindOwner(const void* data, size_t* incarnation, size_t* generation) {
         }
     }
     return nullptr;
+}
+
+extern "C" BRIX_WITHOUT_GC bool
+brixArenaPin(void* opaque, size_t incarnation) {
+    std::lock_guard<std::mutex> lock(gArenaSlotMutex);
+    ArenaSlot* arena = slot(opaque, incarnation);
+    if (!arena) {
+        return false;
+    }
+    arena->externalPinCount.fetch_add(1, std::memory_order_acq_rel);
+    return true;
+}
+
+extern "C" BRIX_WITHOUT_GC void
+brixArenaUnpin(void* opaque, size_t incarnation) {
+    ArenaSlot* arena = static_cast<ArenaSlot*>(opaque);
+    if (!arena) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(gArenaPinMutex);
+    if (arena->externalPinCount.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+        gArenaPinCv.notify_all();
+    }
 }
