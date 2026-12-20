@@ -2649,3 +2649,52 @@ Exception: Expected Weeks here, but this is Months, and there is no conversion b
       (print (as (+ 1weeks 1months) UnitString))
                            ^^^^^^^
 ```
+
+### Light units from `/units` hold illuminance, luminance and exposure value with their literal suffixes.
+
+```brix
+(import /units)
+
+(main
+  (print (as 128000lux UnitString))
+  (print (as 1.28e5lux UnitString))
+  (print (as 5000nits UnitString))
+  (print (as 15ev UnitString))
+  (print (as -1.5ev UnitString))
+  (print (as (+ 100000lux 28000lux) UnitString))
+  (print (as (* 5000nits 0.5) UnitString))
+  (print (as (+ 15ev -1.5ev) UnitString))
+  (print (/ 100000lux 25000lux))
+  (print (< 14ev 15ev))
+)
+```
+
+```output
+128000lux
+128000lux
+5000nits
+15ev
+-1.5ev
+128000lux
+2500nits
+13.5ev
+4
+true
+```
+
+### Adding light units of different kinds is rejected.
+
+```brix compile-error
+(import /units)
+
+(main
+  (print (as (+ 100lux 10nits) UnitString))
+)
+```
+
+```output
+Exception: Expected Lux here, but this is Nits, and there is no conversion between them
+<no file:5>
+      (print (as (+ 100lux 10nits) UnitString))
+                           ^^^^^^
+```
