@@ -64,6 +64,7 @@ enum BxG3DPixelFormat {
     kBxG3DFormatR16Float = 8,
     kBxG3DFormatR32Float = 9,
     kBxG3DFormatBGR10A2Unorm = 10,
+    kBxG3DFormatRGBA32Float = 11,
 };
 
 enum BxG3DColorSpace {
@@ -318,6 +319,14 @@ extern "C" uint64_t brixG3DBufferCreateWithData(
 );
 extern "C" BRIX_WITHOUT_GC bool brixG3DBufferIsNoCopy(void* device, uint32_t index, uint32_t generation);
 extern "C" BRIX_WITHOUT_GC bool brixG3DBufferOwnerValid(void* device, uint32_t index, uint32_t generation);
+extern "C" bool brixG3DBufferRead(
+    void* device,
+    uint32_t index,
+    uint32_t generation,
+    uint64_t offset,
+    void* outData,
+    uint64_t byteLength
+);
 extern "C" void brixG3DBufferRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" uint64_t brixG3DTextureCreate(

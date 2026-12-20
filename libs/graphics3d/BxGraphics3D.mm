@@ -735,6 +735,8 @@ static MTLPixelFormat mapPixelFormat(uint8_t format) {
             return MTLPixelFormatR32Float;
         case kBxG3DFormatBGR10A2Unorm:
             return MTLPixelFormatBGR10A2Unorm;
+        case kBxG3DFormatRGBA32Float:
+            return MTLPixelFormatRGBA32Float;
         default:
             return MTLPixelFormatInvalid;
     }
@@ -756,6 +758,8 @@ static uint32_t bytesPerPixelForFormat(uint8_t format) {
             return 4;
         case kBxG3DFormatRGBA16Float:
             return 8;
+        case kBxG3DFormatRGBA32Float:
+            return 16;
         default:
             return 0;
     }
@@ -878,6 +882,28 @@ static bool unpackPixelsToRGBA32F(
                 d[2] = 0.0f;
                 d[3] = 1.0f;
             }
+        } else if (pixelFormat == kBxG3DFormatR16Float) {
+            for (uint32_t col = 0; col < width; ++col) {
+                _Float16 h = 0;
+                memcpy(&h, rowPtr + col * 2, sizeof(h));
+                float* d = dstRow + col * 4;
+                d[0] = static_cast<float>(h);
+                d[1] = 0.0f;
+                d[2] = 0.0f;
+                d[3] = 1.0f;
+            }
+        } else if (pixelFormat == kBxG3DFormatR32Float) {
+            for (uint32_t col = 0; col < width; ++col) {
+                float v = 0.0f;
+                memcpy(&v, rowPtr + col * 4, sizeof(v));
+                float* d = dstRow + col * 4;
+                d[0] = v;
+                d[1] = 0.0f;
+                d[2] = 0.0f;
+                d[3] = 1.0f;
+            }
+        } else if (pixelFormat == kBxG3DFormatRGBA32Float) {
+            memcpy(dstRow, rowPtr, static_cast<size_t>(width) * 16);
         } else {
             return false;
         }
@@ -1726,6 +1752,27 @@ extern "C" bool brixG3DBufferOwnerValid(void* pointer, uint32_t index, uint32_t 
     size_t inc = 0;
     size_t gen = 0;
     return brixArenaFindOwner(slot->sourceData, &inc, &gen) == nullptr;
+}
+
+extern "C" bool brixG3DBufferRead(
+    void* pointer,
+    uint32_t index,
+    uint32_t generation,
+    uint64_t offset,
+    void* outData,
+    uint64_t byteLength
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    BufferSlot* slot = lookupBuffer(dev, index, generation);
+    if (!slot || !outData || byteLength == 0 || offset > slot->byteLength || byteLength > slot->byteLength - offset) {
+        return false;
+    }
+    const uint8_t* contents = static_cast<const uint8_t*>(slot->buffer.contents);
+    if (!contents) {
+        return false;
+    }
+    memcpy(outData, contents + offset, static_cast<size_t>(byteLength));
+    return true;
 }
 
 extern "C" void brixG3DBufferRelease(void* pointer, uint32_t index, uint32_t generation) {
