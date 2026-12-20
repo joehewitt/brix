@@ -348,6 +348,11 @@ extern "C" BRIX_WITHOUT_GC bool brixArrayViewValid(char* owner);
 extern "C" BRIX_WITHOUT_BLOCKING void brixArrayViewsInvalidate(char* data, size_t byteSize);
 extern "C" BRIX_WITHOUT_GC void* brixArenaFindOwner(
     const void* data, size_t* incarnation, size_t* generation);
+// External pins keep an arena's backing blocks intact for asynchronous readers without blocking
+// leaf calls. While pinned, brixArenaRelease marks the slot dead and defers freeing blocks and
+// recycling the slot until the last brixArenaUnpin; brixArenaReset, brixArenaRewind (for the
+// rewound suffix and sealed tail), and brixArenaReclaimDedicated detach blocks for deferred free.
+// brixArenaUnpin checks incarnation and aborts on mismatch or underflow.
 extern "C" BRIX_WITHOUT_GC bool brixArenaPin(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_GC void brixArenaUnpin(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_BLOCKING void brixArrayViewsReplace(
