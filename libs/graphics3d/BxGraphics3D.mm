@@ -1,4 +1,5 @@
 #include "BxGraphics3D/BxGraphics3D.h"
+#include "BxCore/BxCore.h"
 #include "BxGraphics/BxGraphics.h"
 
 #import <Foundation/Foundation.h>
@@ -19,6 +20,7 @@
 
 static_assert(sizeof(BxG3DCommand) == 64, "BxG3DCommand must stay 64 bytes");
 static_assert(sizeof(BxG3DCompletedFrame) == 48, "BxG3DCompletedFrame must stay 48 bytes");
+static_assert(sizeof(BxG3DLastTimings) == 24, "BxG3DLastTimings must stay 24 bytes");
 
 namespace {
 
@@ -34,6 +36,8 @@ inline uint32_t nextGeneration(uint32_t generation) {
 struct BufferSlot {
     id<MTLBuffer> buffer = nil;
     uint64_t byteLength = 0;
+    void* arenaOpaque = nullptr;
+    size_t arenaIncarnation = 0;
     uint32_t generation = 1;
     bool live = false;
     bool isNoCopy = false;
@@ -83,6 +87,9 @@ struct BxG3DSyncState {
     std::vector<uint64_t> outOfOrderCompleted;
     uint64_t lastGPUEndNanos = 0;
     uint64_t lastCompletedHostNanos = 0;
+    int64_t lastGPUNanos = 0;
+    int64_t lastSplitGPUNanos = 0;
+    int64_t lastGPUPacingNanos = 0;
     bool hadAsyncError = false;
     std::string asyncError;
     BxG3DCompletedFrame completedRing[kCompletedRingCapacity] = {};
@@ -124,9 +131,17 @@ struct FrameCompletion {
     double mainEnd = 0.0;
     bool hadError = false;
     std::string errorMessage;
+    std::vector<std::pair<void*, size_t>> pinnedArenas;
 
     FrameCompletion() : remaining(1) {}
 };
+
+static void unpinFrameArenas(std::vector<std::pair<void*, size_t>>& arenas) {
+    for (const auto& entry : arenas) {
+        brixArenaUnpin(entry.first, entry.second);
+    }
+    arenas.clear();
+}
 
 struct BxG3DDevice {
     id<MTLDevice> device = nil;
@@ -254,10 +269,8 @@ static void recordCompletedFrameLocked(
 
     if (gpuEndNanos > 0) {
         if (sync.lastGPUEndNanos > 0 && gpuEndNanos > sync.lastGPUEndNanos) {
-            sync.lastGPUPacingAtomic.store(
-                static_cast<int64_t>(gpuEndNanos - sync.lastGPUEndNanos),
-                std::memory_order_release
-            );
+            sync.lastGPUPacingNanos = static_cast<int64_t>(gpuEndNanos - sync.lastGPUEndNanos);
+            sync.lastGPUPacingAtomic.store(sync.lastGPUPacingNanos, std::memory_order_release);
         }
         if (gpuEndNanos > sync.lastGPUEndNanos) {
             sync.lastGPUEndNanos = gpuEndNanos;
@@ -272,6 +285,8 @@ static void recordCompletedFrameLocked(
     }
     sync.lastCompletedHostNanos = hostNanos;
     sync.lastCompletedHostAtomic.store(static_cast<int64_t>(hostNanos), std::memory_order_release);
+    sync.lastGPUNanos = gpuNanos;
+    sync.lastSplitGPUNanos = splitNanos;
     sync.lastGPUNanosAtomic.store(gpuNanos, std::memory_order_release);
     sync.lastSplitGPUNanosAtomic.store(splitNanos, std::memory_order_release);
 
@@ -304,6 +319,7 @@ static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
     double mainEnd = 0.0;
     bool hadError = false;
     std::string errorMessage;
+    std::vector<std::pair<void*, size_t>> arenasToUnpin;
     {
         std::lock_guard<std::mutex> lock(fc->dataMutex);
         splitStart = fc->splitStart;
@@ -313,7 +329,9 @@ static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
         mainEnd = fc->mainEnd;
         hadError = fc->hadError;
         errorMessage = fc->errorMessage;
+        arenasToUnpin.swap(fc->pinnedArenas);
     }
+    unpinFrameArenas(arenasToUnpin);
     double totalStart = mainStart;
     double totalEnd = mainEnd;
     if (hasSplit && splitStart > 0.0) {
@@ -778,6 +796,8 @@ extern "C" uint64_t brixG3DBufferCreate(void* pointer, uint64_t byteLength) {
         BufferSlot& slot = dev->buffers[index];
         slot.buffer = buffer;
         slot.byteLength = allocLength;
+        slot.arenaOpaque = nullptr;
+        slot.arenaIncarnation = 0;
         slot.isNoCopy = false;
         slot.live = true;
         dev->statLiveBuffers += 1;
@@ -835,9 +855,17 @@ extern "C" uint64_t brixG3DBufferCreateWithData(
             index = static_cast<uint32_t>(dev->buffers.size());
             dev->buffers.emplace_back();
         }
+        void* arenaOpaque = nullptr;
+        size_t arenaIncarnation = 0;
+        if (isNoCopy) {
+            size_t arenaGeneration = 0;
+            arenaOpaque = brixArenaFindOwner(data, &arenaIncarnation, &arenaGeneration);
+        }
         BufferSlot& slot = dev->buffers[index];
         slot.buffer = buffer;
         slot.byteLength = allocLength;
+        slot.arenaOpaque = arenaOpaque;
+        slot.arenaIncarnation = arenaIncarnation;
         slot.isNoCopy = isNoCopy;
         slot.live = true;
         dev->statLiveBuffers += 1;
@@ -863,6 +891,8 @@ extern "C" void brixG3DBufferRelease(void* pointer, uint32_t index, uint32_t gen
         }
         slot->buffer = nil;
         slot->byteLength = 0;
+        slot->arenaOpaque = nullptr;
+        slot->arenaIncarnation = 0;
         slot->isNoCopy = false;
         slot->live = false;
         slot->generation = nextGeneration(slot->generation);
@@ -1090,6 +1120,36 @@ extern "C" void brixG3DWaitIdle(void* pointer) {
     pullAsyncErrorLocked(dev);
 }
 
+extern "C" void brixG3DWaitForFrame(void* pointer, uint64_t frameId) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->sync || frameId == 0) {
+        return;
+    }
+    std::unique_lock<std::mutex> lock(dev->sync->mutex);
+    dev->sync->cv.wait(lock, [&]() {
+        return dev->sync->completedFrameId >= frameId || dev->sync->pendingCount == 0;
+    });
+    pullAsyncErrorLocked(dev);
+}
+
+extern "C" void brixG3DLastTimings(void* pointer, void* outPointer) {
+    BxG3DLastTimings* out = static_cast<BxG3DLastTimings*>(outPointer);
+    if (!out) {
+        return;
+    }
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->sync) {
+        out->gpuNanos = 0;
+        out->splitGpuNanos = 0;
+        out->gpuPacingNanos = 0;
+        return;
+    }
+    std::lock_guard<std::mutex> lock(dev->sync->mutex);
+    out->gpuNanos = dev->sync->lastGPUNanos;
+    out->splitGpuNanos = dev->sync->lastSplitGPUNanos;
+    out->gpuPacingNanos = dev->sync->lastGPUPacingNanos;
+}
+
 extern "C" uint64_t brixG3DDrainCompletedFrames(
     void* pointer,
     void* outPointer,
@@ -1159,7 +1219,23 @@ extern "C" uint64_t brixG3DExecute(
         id<MTLCommandBuffer> commandBuffer = nil;
         id<MTLCommandBuffer> splitBuffer = nil;
         id<MTLRenderCommandEncoder> encoder = nil;
+        bool frameEventWaited = false;
         bool mainPassEncoded = false;
+
+        auto pinBufferArena = [&](const BufferSlot* s) {
+            if (waitUntilCompleted || !fc || !s || !s->arenaOpaque) {
+                return;
+            }
+            for (const auto& existing : fc->pinnedArenas) {
+                if (existing.first == s->arenaOpaque && existing.second == s->arenaIncarnation) {
+                    return;
+                }
+            }
+            if (brixArenaPin(s->arenaOpaque, s->arenaIncarnation)) {
+                std::lock_guard<std::mutex> dataLock(fc->dataMutex);
+                fc->pinnedArenas.emplace_back(s->arenaOpaque, s->arenaIncarnation);
+            }
+        };
 
         auto failEncode = [&]() -> uint64_t {
             if (encoder) {
@@ -1168,6 +1244,7 @@ extern "C" uint64_t brixG3DExecute(
             }
             if (!waitUntilCompleted) {
                 if (splitBuffer) {
+                    [splitBuffer waitUntilCompleted];
                     {
                         std::lock_guard<std::mutex> dataLock(fc->dataMutex);
                         fc->hadError = true;
@@ -1176,7 +1253,17 @@ extern "C" uint64_t brixG3DExecute(
                     if (fc->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
                         finishAsyncFrame(fc);
                     }
+                    std::unique_lock<std::mutex> lock(dev->sync->mutex);
+                    dev->sync->cv.wait(lock, [&]() {
+                        return dev->sync->slotPendingFrame[slot] != frameId;
+                    });
                 } else {
+                    std::vector<std::pair<void*, size_t>> arenasToUnpin;
+                    {
+                        std::lock_guard<std::mutex> dataLock(fc->dataMutex);
+                        arenasToUnpin.swap(fc->pinnedArenas);
+                    }
+                    unpinFrameArenas(arenasToUnpin);
                     std::lock_guard<std::mutex> lock(dev->sync->mutex);
                     recordCompletedFrameLocked(
                         *dev->sync,
@@ -1254,8 +1341,9 @@ extern "C" uint64_t brixG3DExecute(
                             dev->lastError = "Unable to allocate Metal command buffer";
                             return failEncode();
                         }
-                        if (!waitUntilCompleted && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
+                        if (!waitUntilCompleted && !frameEventWaited && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
                             [commandBuffer encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
+                            frameEventWaited = true;
                         }
                     }
                     mainPassEncoded = true;
@@ -1327,6 +1415,7 @@ extern "C" uint64_t brixG3DExecute(
                         dev->lastError = "Invalid vertex buffer handle";
                         return failEncode();
                     }
+                    pinBufferArena(bufSlot);
                     [encoder setVertexBuffer:bufSlot->buffer
                                       offset:static_cast<NSUInteger>(cmd.offset0)
                                      atIndex:static_cast<NSUInteger>(cmd.flags)];
@@ -1341,6 +1430,7 @@ extern "C" uint64_t brixG3DExecute(
                         dev->lastError = "Invalid fragment buffer handle";
                         return failEncode();
                     }
+                    pinBufferArena(bufSlot);
                     [encoder setFragmentBuffer:bufSlot->buffer
                                         offset:static_cast<NSUInteger>(cmd.offset0)
                                        atIndex:static_cast<NSUInteger>(cmd.flags)];
@@ -1355,6 +1445,7 @@ extern "C" uint64_t brixG3DExecute(
                         dev->lastError = "Invalid index buffer handle";
                         return failEncode();
                     }
+                    pinBufferArena(idxBuf);
                     const uint32_t rawInstances = static_cast<uint32_t>(cmd.offset1 & 0xffffffffull);
                     const NSUInteger instanceCount = rawInstances == 0 ? 1 : rawInstances;
                     const NSUInteger baseInstance = static_cast<NSUInteger>(cmd.offset1 >> 32);
@@ -1408,8 +1499,9 @@ extern "C" uint64_t brixG3DExecute(
                             dev->lastError = "Unable to allocate Metal command buffer";
                             return failEncode();
                         }
-                        if (!waitUntilCompleted && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
+                        if (!waitUntilCompleted && !frameEventWaited && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
                             [commandBuffer encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
+                            frameEventWaited = true;
                         }
                     }
                     mainPassEncoded = true;
@@ -1531,6 +1623,14 @@ extern "C" uint64_t brixG3DExecute(
                 }
             }
         } else {
+            if (fc) {
+                std::vector<std::pair<void*, size_t>> arenasToUnpin;
+                {
+                    std::lock_guard<std::mutex> dataLock(fc->dataMutex);
+                    arenasToUnpin.swap(fc->pinnedArenas);
+                }
+                unpinFrameArenas(arenasToUnpin);
+            }
             dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
             std::lock_guard<std::mutex> lock(dev->sync->mutex);
             recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, false, "");

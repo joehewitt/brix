@@ -100,7 +100,9 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
 - The `graphics3d/garden-scale` benchmark tiles the garden example ten times over one terrain,
   about 2M plants in one `Instances` node per species, and renders 32 hero and eye-level orbit
   frames at 1600x900 with 4x MSAA and sun shadows, where per-instance culling and far LOD2
-  geometry dominate the frame.
+  geometry dominate the frame. A fresh process pays a one-off first-frame warm-up cost (~40–60 ms
+  first GPU frame plus a ~20 ms Metal startup gap on the first frame submitted after it completes)
+  before settling to steady-state GPU pacing (~7.7 ms per frame).
 
 ## Spatial Clusters
 
@@ -169,43 +171,53 @@ deterministic synchronous rendering, tests, headless shots and pixel readback). 
 overlaps CPU preparation of frame N+1 (settle, cull, gather, encode) with GPU execution of frame N
 so steady-state frame time approaches `max(CPU, GPU)` rather than `CPU + GPU`.
 
-- **Bounded frames in flight**: `ForwardRenderer.max-frames-in-flight` defaults to `3` (capped at
-  `max-frames-in-flight-limit = 3`), matching `Graphics3DView`'s 3-target `SharedSurface` ring.
-  `brixG3DBeginFrame` blocks only when the next ring slot is still busy or pending frames reach the
-  limit. `Graphics3DView` renders pipelined when painting to a live display `SceneCanvas` and
-  synchronously when painting to an offscreen `RasterCanvas`.
+- **Bounded frames in flight**: `ForwardRenderer.max-frames-in-flight` defaults to `2` (capped at
+  `max-frames-in-flight-limit = 3`). `Graphics3DView` renders pipelined at depth `2` when painting
+  to a live display `SceneCanvas` (over its 3-target `SharedSurface` swapchain ring) and
+  synchronously when painting to an offscreen `RasterCanvas`. `brixG3DBeginFrame` blocks only when
+  the next ring slot is still busy or pending frames reach the limit.
 - **Command queue and GPU ordering**: `BxGraphics3D` submits onto the shared Metal command queue
   when available so `IOSurface` writes complete before the GUI compositor samples them without CPU
-  stalls. Pipelined main passes are ordered on the GPU with an `MTLEvent` so consecutive main passes
-  never contend for TBDR parameter memory or complete out of order.
-- **Per-frame rings and GC safety**: Frame uniforms, draw uniforms, main and shadow visible index
-  lists, shadow maps and copy-backed instance columns ring per in-flight slot and only write into
-  slots whose `last-used-frame <= completed-frame` (preserving cull-skip reuse). Each in-flight slot
-  pins every `Table Instance`, `Array U32` and `Mesh` it bound, and retired GPU buffers and shadow
-  maps defer release until their stamped frame completes. `wait-idle`, `release-target` and `close`
-  drain in-flight work before releasing resources.
+  stalls. Pipelined frames are ordered on the GPU with a single `MTLEvent` so consecutive frames
+  never contend for TBDR parameter memory or complete out of order, and share a single GPU-private
+  shadow map texture array.
+- **Per-frame rings, GC safety and Arena pinning**: Frame uniforms, draw uniforms, main and shadow
+  visible index lists, and copy-backed instance columns ring per in-flight slot and only write into
+  slots whose `last-used-frame <= completed-frame` (preserving cull-skip reuse). Metal command
+  buffers retain bound `MTLBuffer` and `MTLTexture` wrappers until completion. Each in-flight slot
+  pins its bound GC objects (`Table Instance`, `Array U32`, `Mesh`) until completion, and
+  `BxGraphics3D` pins every `Arena` backing a no-copy buffer bound by an in-flight frame
+  (`brixArenaPin` / `brixArenaUnpin`). `Arena.release`, `Arena.reset`, `Arena.rewind` and
+  `Arena.reclaim-dedicated` automatically wait for any pinned GPU frames to finish before freeing
+  or reusing storage, so closing a `Scene`, closing a `Mesh`, or releasing/rewinding an `Arena`
+  while frames are in flight is safe by construction. `Graphics3DView` also waits idle when its
+  scene is replaced or closed, and `wait-idle`, `release-target` and `close` drain pending work.
 - **Timings**: `FrameTimings` keeps CPU stage timings for the submitted frame, adds `wait-ns` and
-  `gpu-pacing-ns`, and reports `gpu-ns` and `shadow-gpu-ns` from Metal completion handlers (delayed
-  by in-flight frames when pipelined). `drain-completed-frames` returns exact per-frame
-  `CompletedFrameInfo` records (`frame-id`, `gpu-ns`, `shadow-gpu-ns`, `gpu-start-ns`,
-  `gpu-end-ns`, `completed-host-ns`).
+  `gpu-pacing-ns`, and snapshots `gpu-ns`, `shadow-gpu-ns` and `gpu-pacing-ns` atomically from the
+  same completed frame under lock (delayed by in-flight frames when pipelined).
+  `drain-completed-frames` returns exact per-frame `CompletedFrameInfo` records (`frame-id`,
+  `gpu-ns`, `shadow-gpu-ns`, `gpu-start-ns`, `gpu-end-ns`, `completed-host-ns`).
 - **Instance `Table` zero-copy mutation contract**:
   - Static page-aligned (`>= 16 KB`) tables stay zero-copy across pipelined frames with zero uploads.
   - Swapping tables (`batch.rows = next-table`) or growing an `Arena` table stays zero-copy and
-    race-free because in-flight slots keep the prior table and `MTLBuffer` pinned until completion.
-  - Sub-page tables (`< 16 KB`) and `Scene.mesh-instances` use ringed copy buffers, uploading only
-    on revision change.
+    race-free: GC pins keep collector-backed tables alive until completion, and Arena pins keep
+    prior arena storage intact even if the old arena is released, reset, rewound or reclaims a
+    dedicated block while a frame is in flight.
+  - Sub-page tables (`< 16 KB`) and small `Scene.mesh-instances` tables use ringed copy buffers,
+    uploading only on revision change. Large (`>= 16 KB`) `Scene.mesh-instances` tables are wrapped
+    zero-copy and guarded by `ForwardRenderer.prepare-settle`, which fences before `Scene.settle()`
+    writes to them while frames are in flight.
   - In-place mutations to a large zero-copy table become visible on the next frame. Callers that
     require strict isolation before the first in-place mutation should call `wait-idle` or swap
-    tables; once `ForwardRenderer` observes `Table.revision` changing at the same backing address
-    in pipelined mode, it promotes that draw's columns to ringed copy buffers for tear-free updates
-    without stalling, and demotes back to zero-copy after `max-frames-in-flight + 1` unchanged
-    frames.
-  - `ForwardRenderer.prepare-settle` fences before `Scene.settle()` only when pending scene-owned
-    writes would overwrite a zero-copy buffer read by an in-flight frame.
+    tables. A lone edit in pipelined mode keeps the table zero-copy and fences only on the in-flight
+    frame that read that table (avoiding large copy allocations on occasional edits). Only when a
+    table of at most 16 MiB total column bytes changes on consecutive frames does `ForwardRenderer`
+    promote it to ringed copy buffers for tear-free updates without stalling, demoting back to
+    zero-copy after `max-frames-in-flight + 1` unchanged frames. Tables above 16 MiB never promote
+    to copies and should swap tables or fence with `wait-idle` if updated continuously.
   - Synchronous mode (`wait-for-gpu = true`) completes before `render` returns, keeping in-place
     mutations zero-copy and race-free.
 - `brix/stdlib/graphics3d/tests/pipelined-frames.bx` checks pixel equality between synchronous and
   pipelined renders across orbits, cull skips, edits and shadow toggles, bounded in-flight counts
-  and completion timestamps, table swaps and in-place mutation promotion/demotion, and in-flight GC
-  pinning with deferred retirement.
+  and completion timestamps, lone-edit fencing vs consecutive-edit copy promotion/demotion, table
+  swaps, closing scenes/meshes/arenas with frames in flight, and in-flight GC pinning.

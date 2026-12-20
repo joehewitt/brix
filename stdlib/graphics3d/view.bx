@@ -15,6 +15,7 @@
 (import /units)
 
 (prop _ view-ring-size Size (= 3))
+(prop _ view-max-frames-in-flight Size (= 2))
 (prop _ view-wheel-line F64 (= 12.0))
 (prop _ view-zoom-precise-rate F64 (= 0.008))
 (prop _ view-zoom-line-rate F64 (= 0.08))
@@ -182,6 +183,13 @@
     (call (. super close))
   )
   (fn-do _ mark-dirty _
+    (let current-renderer renderer)
+    (if (and current-renderer (> (. current-renderer pending-frames) 0))
+      (let active-scene scene)
+      (if (and (!= rendered-scene-id 0u32) (or (not active-scene) (!= (. active-scene scene-id) rendered-scene-id)))
+        (call (. current-renderer wait-idle))
+      )
+    )
     (= needs-render true)
     (call invalidate-paint)
   )
@@ -277,7 +285,7 @@
     (= (. active sample-count) samples)
     (= (. active lod0-threshold) lod0-threshold)
     (= (. active lod1-threshold) lod1-threshold)
-    (= (. active max-frames-in-flight) view-ring-size)
+    (= (. active max-frames-in-flight) view-max-frames-in-flight)
     (let ok (call (. active render) active-scene camera (. slot target) pixel-w pixel-h wait-for-gpu))
     (if ok
       (call (. slot canvas surface-changed))

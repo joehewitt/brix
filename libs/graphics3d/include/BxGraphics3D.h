@@ -75,6 +75,12 @@ typedef struct BxG3DCompletedFrame {
     uint64_t completedHostNanos;
 } BxG3DCompletedFrame;
 
+typedef struct BxG3DLastTimings {
+    int64_t gpuNanos;
+    int64_t splitGpuNanos;
+    int64_t gpuPacingNanos;
+} BxG3DLastTimings;
+
 typedef struct BxG3DCommand {
     uint32_t kind;
     uint32_t flags;
@@ -144,6 +150,8 @@ extern "C" uint64_t brixG3DBeginFrame(
 );
 extern "C" BRIX_WITHOUT_GC uint64_t brixG3DCompletedFrame(void* device);
 extern "C" void brixG3DWaitIdle(void* device);
+extern "C" void brixG3DWaitForFrame(void* device, uint64_t frameId);
+extern "C" void brixG3DLastTimings(void* device, void* outTimings);
 extern "C" uint64_t brixG3DDrainCompletedFrames(
     void* device,
     void* outFrames,
