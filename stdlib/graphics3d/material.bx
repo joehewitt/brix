@@ -57,17 +57,19 @@
   (variant haze)
   (variant unlimited)
   (variant Meters)
-  (fn-expr + fade-range (tuple F32 F32)
+  (fn-do + fade-range (tuple F32 F32)
     (param sky (? Sky))
     (match this
       (case .unlimited
-        (tuple 0.0f32 0.0f32)
+        (return (tuple 0.0f32 0.0f32))
       )
       (case .haze
-        (if-expr sky (. sky haze-fade-range) (tuple 0.0f32 0.0f32))
+        (return (if-expr sky (. sky haze-fade-range) (tuple 0.0f32 0.0f32)))
       )
       (case (: limit Meters)
-        (tuple (as (* (call max (as limit F64) 1.0e-3) fixed-fade-start) F32) (as (call max (as limit F64) 1.0e-3) F32))
+        (let end (as (as limit F64) F32))
+        (throw (call Panic (str "draw-distance needs a positive, finite distance, not " (as limit F64) " m; use DrawDistance.unlimited to draw at any distance")) (if (not (and (> end 0.0f32) (<= end (. F32 max))))))
+        (return (tuple (as (* (as limit F64) fixed-fade-start) F32) end))
       )
     )
   )

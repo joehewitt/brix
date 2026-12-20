@@ -82,12 +82,14 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
   `sun-glow`). With a sky the renderer draws a gradient behind the scene, with a glow around the
   sun, and fades geometry beyond `haze-start` into the horizon color.
 - The `draw-distance` style prop is a `DrawDistance`: `.haze` (the default), `.unlimited`, or a
-  `Meters` value. `.haze` stops drawing instances where the sky's haze hides them: they shrink
-  away between 96% and 99% haze (`Sky.haze-distance` gives the distance for a haze amount), about
-  380 to 447 m for the garden sky, and leave the pixels within a few levels of an uncut frame. A
-  `Meters` value shrinks instances away over its last 15%. `.unlimited`, or a scene with no sky,
-  draws every instance the frustum keeps. Set it on the `Scene` or a `SceneGroup` to cover
-  everything below, or on one `Instances` node. Culling applies it to whole clusters and to
+  `Meters` value. It applies to `Instances` only; a `MeshNode` ignores it. `.haze` stops drawing
+  instances where the sky's haze hides them: they shrink away between 96% and 99% haze
+  (`Sky.haze-distance` gives the distance for a haze amount), about 380 to 447 m for the garden
+  sky, and leave the pixels within a few levels of an uncut frame. A `Meters` value shrinks
+  instances away over its last 15% and must be positive and finite; anything else panics at
+  render, so use `.unlimited` to draw at any distance. `.unlimited`, or a scene with no sky, draws
+  every instance the frustum keeps. Set it on the `Scene` or a `SceneGroup` to cover every
+  `Instances` below, or on one `Instances` node. Culling applies it to whole clusters and to
   single rows, and the vertex shaders apply the same fade to the main and shadow passes.
 - `ForwardRenderer.last-timings` and `Graphics3DView.last-timings` are `FrameTimings`: `settle-ns`,
   `cull-ns` (classify and gather), `shadow-cull-ns` (the same for every shadow cascade),
