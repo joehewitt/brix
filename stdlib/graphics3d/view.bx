@@ -69,6 +69,7 @@
   (event + camera-changed Camera)
   (prop _ scene-revision _ (= (?? (?. #scene #revision) 0u)))
   (prop _ renderer (? ForwardRenderer) (= null))
+  (prop _ view-state (? RenderView) (= null))
   (prop _ ring (list RenderSurfaceSlot))
   (prop _ ring-index Index (= 0))
   (prop _ shown (? RasterCanvas) (= null))
@@ -150,6 +151,10 @@
     (if (or needs-render size-changed scene-changed revision-changed (not shown))
       (if scene-changed
         (= last-seen-row-rewrites 0u64)
+        (let vs view-state)
+        (if vs
+          (call (. vs reset-history))
+        )
       )
       (call render-frame active-scene pixel-w pixel-h effective-scale requested-samples wait-for-gpu)
       (else-if wait-for-gpu
@@ -176,7 +181,12 @@
   (fn-do + close _
     (call release-ring)
     (let current-renderer renderer)
+    (let current-view view-state)
+    (= view-state null)
     (= renderer null)
+    (if (and current-renderer current-view)
+      (call (. current-renderer release-view) current-view)
+    )
     (if current-renderer
       (call (. current-renderer close))
     )
@@ -204,6 +214,7 @@
       (return null)
     )
     (= renderer created)
+    (= view-state (call (. created create-view)))
     (return created)
   )
   (fn-do _ ensure-ring Bool
@@ -286,7 +297,7 @@
     (= (. active lod0-threshold) lod0-threshold)
     (= (. active lod1-threshold) lod1-threshold)
     (= (. active max-frames-in-flight) view-max-frames-in-flight)
-    (let ok (call (. active render) active-scene camera (. slot target) pixel-w pixel-h wait-for-gpu))
+    (let ok (call (. active render) active-scene camera (. slot target) pixel-w pixel-h wait-for-gpu view-state))
     (if ok
       (call (. slot canvas surface-changed))
       (= shown (. slot canvas))

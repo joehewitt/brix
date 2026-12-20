@@ -19,10 +19,17 @@
 #include <vector>
 
 static_assert(sizeof(BxG3DCommand) == 64, "BxG3DCommand must stay 64 bytes");
-static_assert(sizeof(BxG3DCompletedFrame) == 48, "BxG3DCompletedFrame must stay 48 bytes");
-static_assert(sizeof(BxG3DLastTimings) == 24, "BxG3DLastTimings must stay 24 bytes");
+static_assert(sizeof(BxG3DCompletedFrame) == 96, "BxG3DCompletedFrame must stay 96 bytes");
+static_assert(sizeof(BxG3DLastTimings) == 72, "BxG3DLastTimings must stay 72 bytes");
+static_assert(sizeof(BxG3DRenderPipelineOptions) == 16, "BxG3DRenderPipelineOptions must stay 16 bytes");
+static_assert(sizeof(BxG3DColorAttachmentDesc) == 56, "BxG3DColorAttachmentDesc must stay 56 bytes");
+static_assert(sizeof(BxG3DDepthAttachmentDesc) == 40, "BxG3DDepthAttachmentDesc must stay 40 bytes");
+static_assert(sizeof(BxG3DRenderPassDesc) == 288, "BxG3DRenderPassDesc must stay 288 bytes");
 
 namespace {
+
+static const uint32_t kMaxCounterSamplesPerFrame = 128;
+static const size_t kCompletedRingCapacity = 64;
 
 inline uint64_t packHandle(uint32_t index, uint32_t generation) {
     return (static_cast<uint64_t>(generation) << 32) | static_cast<uint64_t>(index);
@@ -56,6 +63,27 @@ struct PipelineSlot {
     bool live = false;
 };
 
+struct ComputePipelineSlot {
+    id<MTLComputePipelineState> pipeline = nil;
+    uint32_t generation = 1;
+    bool live = false;
+};
+
+struct TextureSlot {
+    IOSurfaceRef surface = nullptr;
+    id<MTLTexture> texture = nil;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t arrayLength = 1;
+    uint32_t mipLevels = 1;
+    uint8_t pixelFormat = kBxG3DFormatNone;
+    uint8_t sampleCount = 1;
+    uint8_t storageMode = kBxG3DTexturePrivate;
+    uint64_t lastSubmittedFrameId = 0;
+    uint32_t generation = 1;
+    bool live = false;
+};
+
 struct TargetSlot {
     IOSurfaceRef surface = nullptr;
     id<MTLTexture> colorTexture = nil;
@@ -64,6 +92,8 @@ struct TargetSlot {
     uint32_t width = 0;
     uint32_t height = 0;
     uint8_t sampleCount = 1;
+    uint8_t pixelFormat = kBxG3DFormatBGRA8Unorm;
+    uint64_t lastSubmittedFrameId = 0;
     uint32_t generation = 1;
     bool live = false;
 };
@@ -76,7 +106,18 @@ struct ShadowMapSlot {
     bool live = false;
 };
 
-static const size_t kCompletedRingCapacity = 64;
+struct PassSampleRecord {
+    uint8_t section;
+    uint16_t startIndex;
+    uint16_t count;
+
+    PassSampleRecord(uint8_t s, uint16_t idx, uint16_t c)
+        : section(s), startIndex(idx), count(c) {}
+};
+
+struct SectionTimings {
+    int64_t nanos[kBxG3DSectionCount] = {};
+};
 
 struct BxG3DSyncState {
     std::mutex mutex;
@@ -93,12 +134,17 @@ struct BxG3DSyncState {
     int64_t lastGPUNanos = 0;
     int64_t lastSplitGPUNanos = 0;
     int64_t lastGPUPacingNanos = 0;
+    int64_t lastSectionNanos[kBxG3DSectionCount] = {};
     bool hadAsyncError = false;
     std::string asyncError;
     BxG3DCompletedFrame completedRing[kCompletedRingCapacity] = {};
     size_t ringRead = 0;
     size_t ringWrite = 0;
     size_t ringCount = 0;
+    BxG3DCompletedFrame probeRing[kCompletedRingCapacity] = {};
+    size_t probeRingRead = 0;
+    size_t probeRingWrite = 0;
+    size_t probeRingCount = 0;
     std::atomic<uint64_t> completedFrameAtomic;
     std::atomic<int64_t> pendingAtomic;
     std::atomic<int64_t> completedCountAtomic;
@@ -123,6 +169,12 @@ struct BxG3DSyncState {
 
 struct FrameCompletion {
     std::shared_ptr<BxG3DSyncState> sync;
+    id<MTLDevice> device = nil;
+    id<MTLCounterSampleBuffer> counterBuffer = nil;
+    uint64_t calHostNs0 = 0;
+    uint64_t calGpuTs0 = 0;
+    uint32_t sampleCount = 0;
+    std::vector<PassSampleRecord> passSamples;
     uint64_t frameId = 0;
     uint32_t slotIndex = 0;
     std::atomic<int32_t> remaining;
@@ -135,6 +187,8 @@ struct FrameCompletion {
     bool hadError = false;
     std::string errorMessage;
     std::vector<std::pair<void*, size_t>> pinnedArenas;
+    std::vector<id<MTLTexture>> retainedTextures;
+    std::vector<IOSurfaceRef> retainedSurfaces;
 
     FrameCompletion() : remaining(1) {}
 };
@@ -146,10 +200,129 @@ static void unpinFrameArenas(std::vector<std::pair<void*, size_t>>& arenas) {
     arenas.clear();
 }
 
+static void releaseRetainedResources(
+    std::vector<id<MTLTexture>>& textures,
+    std::vector<IOSurfaceRef>& surfaces
+) {
+    textures.clear();
+    for (IOSurfaceRef surface : surfaces) {
+        if (surface) {
+            CFRelease(surface);
+        }
+    }
+    surfaces.clear();
+}
+
+static SectionTimings resolveCounterSectionTimings(
+    id<MTLDevice> device,
+    id<MTLCounterSampleBuffer> counterBuffer,
+    uint32_t sampleCount,
+    const std::vector<PassSampleRecord>& passSamples,
+    uint64_t calHostNs0,
+    uint64_t calGpuTs0,
+    int64_t totalGpuNanos
+) {
+    SectionTimings out;
+    if (!device || !counterBuffer || sampleCount == 0 || passSamples.empty()) {
+        return out;
+    }
+    @autoreleasepool {
+        NSData* resolved = [counterBuffer resolveCounterRange:NSMakeRange(0, sampleCount)];
+        if (!resolved || resolved.length < sampleCount * sizeof(MTLCounterResultTimestamp)) {
+            return out;
+        }
+        const MTLCounterResultTimestamp* samples =
+            static_cast<const MTLCounterResultTimestamp*>(resolved.bytes);
+
+        MTLTimestamp cpuNow = 0;
+        MTLTimestamp gpuNow = 0;
+        [device sampleTimestamps:&cpuNow gpuTimestamp:&gpuNow];
+        const uint64_t hostNow = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+        double nanosPerTick = 0.0;
+        if (gpuNow > calGpuTs0 && hostNow > calHostNs0 && (hostNow - calHostNs0) >= 500000ull) {
+            nanosPerTick = static_cast<double>(hostNow - calHostNs0) / static_cast<double>(gpuNow - calGpuTs0);
+        }
+
+        std::vector<std::pair<uint64_t, uint64_t>> intervals[kBxG3DSectionCount];
+        uint64_t allMin = UINT64_MAX;
+        uint64_t allMax = 0;
+        auto pushValidSpan = [&](uint8_t section, uint64_t s0, uint64_t s1) {
+            if (s0 != MTLCounterErrorValue && s1 != MTLCounterErrorValue && s0 != 0 && s1 > s0) {
+                intervals[section].emplace_back(s0, s1);
+                if (s0 < allMin) {
+                    allMin = s0;
+                }
+                if (s1 > allMax) {
+                    allMax = s1;
+                }
+            }
+        };
+
+        for (const PassSampleRecord& rec : passSamples) {
+            if (rec.section >= kBxG3DSectionCount || rec.count == 0) {
+                continue;
+            }
+            const uint32_t base = rec.startIndex;
+            if (rec.count == 4 && base + 4 <= sampleCount) {
+                pushValidSpan(rec.section, samples[base].timestamp, samples[base + 1].timestamp);
+                pushValidSpan(rec.section, samples[base + 2].timestamp, samples[base + 3].timestamp);
+            } else if (rec.count == 2 && base + 2 <= sampleCount) {
+                pushValidSpan(rec.section, samples[base].timestamp, samples[base + 1].timestamp);
+            }
+        }
+
+        if (nanosPerTick <= 0.0) {
+            if (allMin < allMax && allMin != UINT64_MAX && totalGpuNanos > 0) {
+                nanosPerTick = static_cast<double>(totalGpuNanos) / static_cast<double>(allMax - allMin);
+            } else {
+                nanosPerTick = 1.0;
+            }
+        }
+
+        for (uint32_t s = 0; s < kBxG3DSectionCount; ++s) {
+            auto& spans = intervals[s];
+            if (spans.empty()) {
+                continue;
+            }
+            std::sort(spans.begin(), spans.end());
+            uint64_t totalTicks = 0;
+            uint64_t curStart = spans[0].first;
+            uint64_t curEnd = spans[0].second;
+            for (size_t i = 1; i < spans.size(); ++i) {
+                if (spans[i].first <= curEnd) {
+                    if (spans[i].second > curEnd) {
+                        curEnd = spans[i].second;
+                    }
+                } else {
+                    totalTicks += (curEnd - curStart);
+                    curStart = spans[i].first;
+                    curEnd = spans[i].second;
+                }
+            }
+            totalTicks += (curEnd - curStart);
+            int64_t ns = static_cast<int64_t>(static_cast<double>(totalTicks) * nanosPerTick);
+            if (ns < 0) {
+                ns = 0;
+            }
+            if (totalGpuNanos > 0 && ns > totalGpuNanos) {
+                ns = totalGpuNanos;
+            }
+            out.nanos[s] = ns;
+        }
+    }
+    return out;
+}
+
 struct BxG3DDevice {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
     id<MTLEvent> frameEvent = nil;
+    id<MTLCounterSampleBuffer> counterBuffers[kBxG3DMaxFramesInFlight] = {};
+    uint64_t calHostNs0 = 0;
+    uint64_t calGpuTs0 = 0;
+    bool supportsCounterSampling = false;
+    bool supportsDepthResolveMin = false;
     uint64_t lastMainEventValue = 0;
     bool useSharedQueue = false;
     std::shared_ptr<BxG3DSyncState> sync;
@@ -158,6 +331,10 @@ struct BxG3DDevice {
     std::vector<uint32_t> freeBuffers;
     std::vector<PipelineSlot> pipelines;
     std::vector<uint32_t> freePipelines;
+    std::vector<ComputePipelineSlot> computePipelines;
+    std::vector<uint32_t> freeComputePipelines;
+    std::vector<TextureSlot> textures;
+    std::vector<uint32_t> freeTextures;
     std::vector<TargetSlot> targets;
     std::vector<uint32_t> freeTargets;
     std::vector<ShadowMapSlot> shadowMaps;
@@ -169,6 +346,8 @@ struct BxG3DDevice {
     int64_t statNoCopyBuffers = 0;
     int64_t statLiveBuffers = 0;
     int64_t statLivePipelines = 0;
+    int64_t statLiveComputePipelines = 0;
+    int64_t statLiveTextures = 0;
     int64_t statLiveTargets = 0;
     int64_t statLastEncodeNanos = 0;
     int64_t statLastWaitNanos = 0;
@@ -177,6 +356,8 @@ struct BxG3DDevice {
     BxG3DDevice() : sync(std::make_shared<BxG3DSyncState>()) {
         buffers.emplace_back();
         pipelines.emplace_back();
+        computePipelines.emplace_back();
+        textures.emplace_back();
         targets.emplace_back();
         shadowMaps.emplace_back();
     }
@@ -218,6 +399,7 @@ static void recordCompletedFrameLocked(
     double splitStart,
     double splitEnd,
     bool hasSplit,
+    const SectionTimings& counterSections,
     bool hadError,
     const std::string& errorMessage
 ) {
@@ -270,6 +452,26 @@ static void recordCompletedFrameLocked(
         splitNanos = gpuNanos;
     }
 
+    int64_t resolvedShadowNanos = counterSections.nanos[kBxG3DSectionShadow] > 0
+        ? counterSections.nanos[kBxG3DSectionShadow]
+        : splitNanos;
+    if (gpuNanos > 0 && resolvedShadowNanos > gpuNanos) {
+        resolvedShadowNanos = gpuNanos;
+    }
+
+    int64_t resolvedSceneNanos = counterSections.nanos[kBxG3DSectionScene] > 0
+        ? counterSections.nanos[kBxG3DSectionScene]
+        : (gpuNanos > resolvedShadowNanos ? gpuNanos - resolvedShadowNanos : 0);
+    if (gpuNanos > 0 && resolvedSceneNanos > gpuNanos) {
+        resolvedSceneNanos = gpuNanos;
+    }
+
+    int64_t aoNanos = counterSections.nanos[kBxG3DSectionAmbientOcclusion];
+    int64_t aaNanos = counterSections.nanos[kBxG3DSectionAntialiasing];
+    int64_t dofNanos = counterSections.nanos[kBxG3DSectionDepthOfField];
+    int64_t bloomNanos = counterSections.nanos[kBxG3DSectionBloom];
+    int64_t displayNanos = counterSections.nanos[kBxG3DSectionDisplay];
+
     if (gpuEndNanos > 0) {
         if (sync.lastGPUEndNanos > 0 && gpuEndNanos > sync.lastGPUEndNanos) {
             sync.lastGPUPacingNanos = static_cast<int64_t>(gpuEndNanos - sync.lastGPUEndNanos);
@@ -289,17 +491,31 @@ static void recordCompletedFrameLocked(
     sync.lastCompletedHostNanos = hostNanos;
     sync.lastCompletedHostAtomic.store(static_cast<int64_t>(hostNanos), std::memory_order_release);
     sync.lastGPUNanos = gpuNanos;
-    sync.lastSplitGPUNanos = splitNanos;
+    sync.lastSplitGPUNanos = resolvedShadowNanos;
+    sync.lastSectionNanos[kBxG3DSectionShadow] = resolvedShadowNanos;
+    sync.lastSectionNanos[kBxG3DSectionScene] = resolvedSceneNanos;
+    sync.lastSectionNanos[kBxG3DSectionAmbientOcclusion] = aoNanos;
+    sync.lastSectionNanos[kBxG3DSectionAntialiasing] = aaNanos;
+    sync.lastSectionNanos[kBxG3DSectionDepthOfField] = dofNanos;
+    sync.lastSectionNanos[kBxG3DSectionBloom] = bloomNanos;
+    sync.lastSectionNanos[kBxG3DSectionDisplay] = displayNanos;
     sync.lastGPUNanosAtomic.store(gpuNanos, std::memory_order_release);
-    sync.lastSplitGPUNanosAtomic.store(splitNanos, std::memory_order_release);
+    sync.lastSplitGPUNanosAtomic.store(resolvedShadowNanos, std::memory_order_release);
 
     BxG3DCompletedFrame entry;
     entry.frameId = frameId;
     entry.gpuNanos = gpuNanos;
-    entry.splitGpuNanos = splitNanos;
+    entry.splitGpuNanos = resolvedShadowNanos;
     entry.gpuStartNanos = gpuStartNanos;
     entry.gpuEndNanos = gpuEndNanos;
     entry.completedHostNanos = hostNanos;
+    entry.sceneGpuNanos = resolvedSceneNanos;
+    entry.ambientOcclusionGpuNanos = aoNanos;
+    entry.antialiasingGpuNanos = aaNanos;
+    entry.depthOfFieldGpuNanos = dofNanos;
+    entry.bloomGpuNanos = bloomNanos;
+    entry.displayGpuNanos = displayNanos;
+
     if (sync.ringCount == kCompletedRingCapacity) {
         sync.ringRead = (sync.ringRead + 1) % kCompletedRingCapacity;
         sync.ringCount -= 1;
@@ -307,6 +523,14 @@ static void recordCompletedFrameLocked(
     sync.completedRing[sync.ringWrite] = entry;
     sync.ringWrite = (sync.ringWrite + 1) % kCompletedRingCapacity;
     sync.ringCount += 1;
+
+    if (sync.probeRingCount == kCompletedRingCapacity) {
+        sync.probeRingRead = (sync.probeRingRead + 1) % kCompletedRingCapacity;
+        sync.probeRingCount -= 1;
+    }
+    sync.probeRing[sync.probeRingWrite] = entry;
+    sync.probeRingWrite = (sync.probeRingWrite + 1) % kCompletedRingCapacity;
+    sync.probeRingCount += 1;
 
     sync.cv.notify_all();
 }
@@ -323,6 +547,8 @@ static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
     bool hadError = false;
     std::string errorMessage;
     std::vector<std::pair<void*, size_t>> arenasToUnpin;
+    std::vector<id<MTLTexture>> texturesToRelease;
+    std::vector<IOSurfaceRef> surfacesToRelease;
     {
         std::lock_guard<std::mutex> lock(fc->dataMutex);
         splitStart = fc->splitStart;
@@ -333,8 +559,9 @@ static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
         hadError = fc->hadError;
         errorMessage = fc->errorMessage;
         arenasToUnpin.swap(fc->pinnedArenas);
+        texturesToRelease.swap(fc->retainedTextures);
+        surfacesToRelease.swap(fc->retainedSurfaces);
     }
-    unpinFrameArenas(arenasToUnpin);
     double totalStart = mainStart;
     double totalEnd = mainEnd;
     if (hasSplit && splitStart > 0.0) {
@@ -345,6 +572,23 @@ static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
             totalEnd = splitEnd;
         }
     }
+    const int64_t totalGpuNanos = (totalEnd > totalStart && totalStart > 0.0)
+        ? static_cast<int64_t>((totalEnd - totalStart) * 1e9)
+        : 0;
+    SectionTimings counterSections;
+    if (!hadError && fc->counterBuffer != nil && fc->sampleCount > 0) {
+        counterSections = resolveCounterSectionTimings(
+            fc->device,
+            fc->counterBuffer,
+            fc->sampleCount,
+            fc->passSamples,
+            fc->calHostNs0,
+            fc->calGpuTs0,
+            totalGpuNanos
+        );
+    }
+    unpinFrameArenas(arenasToUnpin);
+    releaseRetainedResources(texturesToRelease, surfacesToRelease);
     std::lock_guard<std::mutex> syncLock(fc->sync->mutex);
     recordCompletedFrameLocked(
         *fc->sync,
@@ -355,6 +599,7 @@ static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
         splitStart,
         splitEnd,
         hasSplit,
+        counterSections,
         hadError,
         errorMessage
     );
@@ -385,6 +630,28 @@ static PipelineSlot* lookupPipeline(BxG3DDevice* dev, uint32_t index, uint32_t g
     }
     PipelineSlot& slot = dev->pipelines[index];
     if (!slot.live || slot.generation != generation || slot.pipeline == nil) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+static ComputePipelineSlot* lookupComputePipeline(BxG3DDevice* dev, uint32_t index, uint32_t generation) {
+    if (!dev || index == 0 || index >= dev->computePipelines.size()) {
+        return nullptr;
+    }
+    ComputePipelineSlot& slot = dev->computePipelines[index];
+    if (!slot.live || slot.generation != generation || slot.pipeline == nil) {
+        return nullptr;
+    }
+    return &slot;
+}
+
+static TextureSlot* lookupTexture(BxG3DDevice* dev, uint32_t index, uint32_t generation) {
+    if (!dev || index == 0 || index >= dev->textures.size()) {
+        return nullptr;
+    }
+    TextureSlot& slot = dev->textures[index];
+    if (!slot.live || slot.generation != generation || slot.texture == nil) {
         return nullptr;
     }
     return &slot;
@@ -438,6 +705,129 @@ static MTLCompareFunction mapDepthCompare(uint8_t compare) {
     }
 }
 
+static MTLPixelFormat mapPixelFormat(uint8_t format) {
+    switch (format) {
+        case kBxG3DFormatBGRA8Unorm:
+            return MTLPixelFormatBGRA8Unorm;
+        case kBxG3DFormatRGBA16Float:
+            return MTLPixelFormatRGBA16Float;
+        case kBxG3DFormatRG16Float:
+            return MTLPixelFormatRG16Float;
+        case kBxG3DFormatDepth32Float:
+            return MTLPixelFormatDepth32Float;
+        case kBxG3DFormatRG11B10Float:
+            return MTLPixelFormatRG11B10Float;
+        case kBxG3DFormatR8Unorm:
+            return MTLPixelFormatR8Unorm;
+        case kBxG3DFormatRGBA8Unorm:
+            return MTLPixelFormatRGBA8Unorm;
+        case kBxG3DFormatR16Float:
+            return MTLPixelFormatR16Float;
+        case kBxG3DFormatR32Float:
+            return MTLPixelFormatR32Float;
+        case kBxG3DFormatBGR10A2Unorm:
+            return MTLPixelFormatBGR10A2Unorm;
+        default:
+            return MTLPixelFormatInvalid;
+    }
+}
+
+static uint32_t bytesPerPixelForFormat(uint8_t format) {
+    switch (format) {
+        case kBxG3DFormatR8Unorm:
+            return 1;
+        case kBxG3DFormatR16Float:
+            return 2;
+        case kBxG3DFormatBGRA8Unorm:
+        case kBxG3DFormatRG16Float:
+        case kBxG3DFormatDepth32Float:
+        case kBxG3DFormatRG11B10Float:
+        case kBxG3DFormatRGBA8Unorm:
+        case kBxG3DFormatR32Float:
+        case kBxG3DFormatBGR10A2Unorm:
+            return 4;
+        case kBxG3DFormatRGBA16Float:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+static bool pixelFormatForIOSurface(IOSurfaceRef surface, MTLPixelFormat* outMtl, uint8_t* outBx) {
+    if (!surface) {
+        return false;
+    }
+    const OSType pf = IOSurfaceGetPixelFormat(surface);
+    if (pf == 'BGRA') {
+        if (outMtl) *outMtl = MTLPixelFormatBGRA8Unorm;
+        if (outBx) *outBx = kBxG3DFormatBGRA8Unorm;
+        return true;
+    }
+    if (pf == 'l10r') {
+        if (outMtl) *outMtl = MTLPixelFormatBGR10A2Unorm;
+        if (outBx) *outBx = kBxG3DFormatBGR10A2Unorm;
+        return true;
+    }
+    if (pf == 'RGhA') {
+        if (outMtl) *outMtl = MTLPixelFormatRGBA16Float;
+        if (outBx) *outBx = kBxG3DFormatRGBA16Float;
+        return true;
+    }
+    return false;
+}
+
+static MTLLoadAction mapLoadAction(uint32_t action) {
+    switch (action) {
+        case kBxG3DLoadLoad:
+            return MTLLoadActionLoad;
+        case kBxG3DLoadClear:
+            return MTLLoadActionClear;
+        default:
+            return MTLLoadActionDontCare;
+    }
+}
+
+static MTLStoreAction mapStoreAction(uint32_t action) {
+    switch (action) {
+        case kBxG3DStoreStore:
+            return MTLStoreActionStore;
+        case kBxG3DStoreMultisampleResolve:
+            return MTLStoreActionMultisampleResolve;
+        case kBxG3DStoreStoreAndMultisampleResolve:
+            return MTLStoreActionStoreAndMultisampleResolve;
+        default:
+            return MTLStoreActionDontCare;
+    }
+}
+
+static MTLMultisampleDepthResolveFilter mapDepthResolveFilter(BxG3DDevice* dev, uint32_t filter) {
+    if (!dev || !dev->supportsDepthResolveMin) {
+        return MTLMultisampleDepthResolveFilterSample0;
+    }
+    switch (filter) {
+        case kBxG3DDepthResolveMin:
+            return MTLMultisampleDepthResolveFilterMin;
+        case kBxG3DDepthResolveMax:
+            return MTLMultisampleDepthResolveFilterMax;
+        default:
+            return MTLMultisampleDepthResolveFilterSample0;
+    }
+}
+
+static MTLTextureUsage mapTextureUsage(uint8_t usage) {
+    MTLTextureUsage out = MTLTextureUsageUnknown;
+    if ((usage & kBxG3DTextureShaderRead) != 0) {
+        out |= MTLTextureUsageShaderRead;
+    }
+    if ((usage & kBxG3DTextureShaderWrite) != 0) {
+        out |= MTLTextureUsageShaderWrite;
+    }
+    if ((usage & kBxG3DTextureRenderTarget) != 0) {
+        out |= MTLTextureUsageRenderTarget;
+    }
+    return out;
+}
+
 static id<MTLLibrary> libraryForSource(BxG3DDevice* dev, const char* source) {
     for (const auto& entry : dev->shaderLibraries) {
         if (entry.first == source) {
@@ -487,6 +877,46 @@ static uint64_t storePipeline(
     return packHandle(index, slot.generation);
 }
 
+static uint64_t storeTextureSlot(
+    BxG3DDevice* dev,
+    id<MTLTexture> texture,
+    IOSurfaceRef surface,
+    uint32_t width,
+    uint32_t height,
+    uint32_t arrayLength,
+    uint32_t mipLevels,
+    uint8_t pixelFormat,
+    uint8_t sampleCount,
+    uint8_t storageMode
+) {
+    uint32_t index = 0;
+    if (!dev->freeTextures.empty()) {
+        index = dev->freeTextures.back();
+        dev->freeTextures.pop_back();
+    } else {
+        index = static_cast<uint32_t>(dev->textures.size());
+        dev->textures.emplace_back();
+    }
+    TextureSlot& slot = dev->textures[index];
+    if (surface) {
+        CFRetain(surface);
+    }
+    slot.surface = surface;
+    slot.texture = texture;
+    slot.width = width;
+    slot.height = height;
+    slot.arrayLength = arrayLength;
+    slot.mipLevels = mipLevels;
+    slot.pixelFormat = pixelFormat;
+    slot.sampleCount = sampleCount;
+    slot.storageMode = storageMode;
+    slot.lastSubmittedFrameId = 0;
+    slot.live = true;
+    dev->statLiveTextures += 1;
+    dev->lastError.clear();
+    return packHandle(index, slot.generation);
+}
+
 static uint8_t resolveSampleCount(id<MTLDevice> device, uint8_t requested) {
     if (!device || requested <= 1) {
         return 1;
@@ -505,6 +935,61 @@ static MTLStorageMode transientAttachmentStorageMode(id<MTLDevice> device) {
         return MTLStorageModeMemoryless;
     }
     return MTLStorageModePrivate;
+}
+
+static MTLStorageMode mapTextureStorageMode(id<MTLDevice> device, uint8_t mode) {
+    switch (mode) {
+        case kBxG3DTextureShared:
+            return MTLStorageModeShared;
+        case kBxG3DTextureMemoryless:
+            return transientAttachmentStorageMode(device);
+        default:
+            return MTLStorageModePrivate;
+    }
+}
+
+static void initCounterSampling(BxG3DDevice* dev) {
+    if (!dev || !dev->device) {
+        return;
+    }
+    if (![dev->device supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]) {
+        return;
+    }
+    id<MTLCounterSet> timestampSet = nil;
+    for (id<MTLCounterSet> cs in dev->device.counterSets) {
+        if ([cs.name isEqualToString:MTLCommonCounterSetTimestamp]) {
+            timestampSet = cs;
+            break;
+        }
+    }
+    if (!timestampSet) {
+        return;
+    }
+    bool allCreated = true;
+    for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
+        MTLCounterSampleBufferDescriptor* desc = [[MTLCounterSampleBufferDescriptor alloc] init];
+        desc.counterSet = timestampSet;
+        desc.storageMode = MTLStorageModeShared;
+        desc.sampleCount = kMaxCounterSamplesPerFrame;
+        NSError* error = nil;
+        dev->counterBuffers[i] = [dev->device newCounterSampleBufferWithDescriptor:desc error:&error];
+        if (!dev->counterBuffers[i]) {
+            allCreated = false;
+            break;
+        }
+    }
+    if (!allCreated) {
+        for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
+            dev->counterBuffers[i] = nil;
+        }
+        return;
+    }
+    MTLTimestamp cpu0 = 0;
+    MTLTimestamp gpu0 = 0;
+    [dev->device sampleTimestamps:&cpu0 gpuTimestamp:&gpu0];
+    dev->calHostNs0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    dev->calGpuTs0 = gpu0;
+    dev->supportsCounterSampling = true;
 }
 
 }
@@ -531,6 +1016,8 @@ extern "C" void* brixG3DDeviceCreate(void) {
         dev->queue = queue;
         dev->frameEvent = [mtlDevice newEvent];
         dev->useSharedQueue = useShared;
+        dev->supportsDepthResolveMin = [mtlDevice supportsFamily:MTLGPUFamilyApple3];
+        initCounterSampling(dev);
         return dev;
     }
 }
@@ -553,6 +1040,14 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
             slot.sampleCount = 1;
             slot.live = false;
         }
+        for (TextureSlot& slot : dev->textures) {
+            if (slot.surface) {
+                CFRelease(slot.surface);
+                slot.surface = nullptr;
+            }
+            slot.texture = nil;
+            slot.live = false;
+        }
         for (BufferSlot& slot : dev->buffers) {
             slot.buffer = nil;
             slot.live = false;
@@ -565,6 +1060,13 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
             slot.pipeline = nil;
             slot.depthStencil = nil;
             slot.live = false;
+        }
+        for (ComputePipelineSlot& slot : dev->computePipelines) {
+            slot.pipeline = nil;
+            slot.live = false;
+        }
+        for (uint32_t i = 0; i < kBxG3DMaxFramesInFlight; ++i) {
+            dev->counterBuffers[i] = nil;
         }
         dev->shaderLibraries.clear();
         dev->frameEvent = nil;
@@ -628,6 +1130,14 @@ extern "C" int64_t brixG3DDeviceStat(void* pointer, int32_t field) {
             return dev->sync ? dev->sync->lastCompletedHostAtomic.load(std::memory_order_acquire) : 0;
         case kBxG3DStatLastHostPacingNanos:
             return dev->sync ? dev->sync->lastHostPacingAtomic.load(std::memory_order_acquire) : 0;
+        case kBxG3DStatLiveTextures:
+            return dev->statLiveTextures;
+        case kBxG3DStatLiveComputePipelines:
+            return dev->statLiveComputePipelines;
+        case kBxG3DStatSupportsCounterSampling:
+            return dev->supportsCounterSampling ? 1 : 0;
+        case kBxG3DStatSupportsDepthResolveMin:
+            return dev->supportsDepthResolveMin ? 1 : 0;
         default:
             return 0;
     }
@@ -661,10 +1171,31 @@ extern "C" uint64_t brixG3DPipelineCreate(
     uint8_t blendEnabled,
     uint8_t sampleCount
 ) {
+    BxG3DRenderPipelineOptions opts = {};
+    opts.colorAttachmentCount = 1;
+    opts.colorFormat0 = kBxG3DFormatBGRA8Unorm;
+    opts.blendEnabled0 = blendEnabled;
+    opts.depthFormat = kBxG3DFormatDepth32Float;
+    opts.sampleCount = sampleCount;
+    opts.cullMode = cullMode;
+    opts.frontWinding = frontWinding;
+    opts.depthWrite = depthWrite;
+    opts.depthCompare = depthCompare;
+    return brixG3DRenderPipelineCreate(pointer, source, vertexFunction, fragmentFunction, &opts);
+}
+
+extern "C" uint64_t brixG3DRenderPipelineCreate(
+    void* pointer,
+    const char* source,
+    const char* vertexFunction,
+    const char* fragmentFunction,
+    const void* optionsPointer
+) {
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
-    if (!dev || !dev->device || !source || !vertexFunction || !fragmentFunction) {
+    if (!dev || !dev->device || !source || !vertexFunction || !optionsPointer) {
         return 0;
     }
+    const BxG3DRenderPipelineOptions* opts = static_cast<const BxG3DRenderPipelineOptions*>(optionsPointer);
     @autoreleasepool {
         NSError* error = nil;
         id<MTLLibrary> library = libraryForSource(dev, source);
@@ -672,28 +1203,63 @@ extern "C" uint64_t brixG3DPipelineCreate(
             return 0;
         }
         id<MTLFunction> vertFn = [library newFunctionWithName:[NSString stringWithUTF8String:vertexFunction]];
-        id<MTLFunction> fragFn = [library newFunctionWithName:[NSString stringWithUTF8String:fragmentFunction]];
-        if (!vertFn || !fragFn) {
-            dev->lastError = "Missing vertex or fragment shader function";
+        if (!vertFn) {
+            dev->lastError = "Missing vertex shader function";
             return 0;
         }
+        id<MTLFunction> fragFn = nil;
+        if (fragmentFunction && fragmentFunction[0] != '\0') {
+            fragFn = [library newFunctionWithName:[NSString stringWithUTF8String:fragmentFunction]];
+            if (!fragFn) {
+                dev->lastError = "Missing fragment shader function";
+                return 0;
+            }
+        }
 
-        const uint8_t resolvedSamples = resolveSampleCount(dev->device, sampleCount);
+        const uint8_t resolvedSamples = resolveSampleCount(dev->device, opts->sampleCount);
+        const uint8_t colorFormats[4] = {
+            opts->colorFormat0,
+            opts->colorFormat1,
+            opts->colorFormat2,
+            opts->colorFormat3,
+        };
+        const uint8_t blendFlags[4] = {
+            opts->blendEnabled0,
+            opts->blendEnabled1,
+            opts->blendEnabled2,
+            opts->blendEnabled3,
+        };
 
         MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
         desc.vertexFunction = vertFn;
         desc.fragmentFunction = fragFn;
         desc.rasterSampleCount = static_cast<NSUInteger>(resolvedSamples);
-        desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
-        desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-        if (blendEnabled) {
-            desc.colorAttachments[0].blendingEnabled = YES;
-            desc.colorAttachments[0].rgbBlendOperation = MTLBlendOperationAdd;
-            desc.colorAttachments[0].alphaBlendOperation = MTLBlendOperationAdd;
-            desc.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
-            desc.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-            desc.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
-            desc.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+
+        const uint8_t count = std::min<uint8_t>(opts->colorAttachmentCount, kBxG3DMaxColorAttachments);
+        for (uint8_t i = 0; i < count; ++i) {
+            const MTLPixelFormat pf = mapPixelFormat(colorFormats[i]);
+            if (pf == MTLPixelFormatInvalid) {
+                dev->lastError = "Invalid color attachment pixel format in pipeline descriptor";
+                return 0;
+            }
+            desc.colorAttachments[i].pixelFormat = pf;
+            if (blendFlags[i]) {
+                desc.colorAttachments[i].blendingEnabled = YES;
+                desc.colorAttachments[i].rgbBlendOperation = MTLBlendOperationAdd;
+                desc.colorAttachments[i].alphaBlendOperation = MTLBlendOperationAdd;
+                desc.colorAttachments[i].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+                desc.colorAttachments[i].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+                desc.colorAttachments[i].sourceAlphaBlendFactor = MTLBlendFactorOne;
+                desc.colorAttachments[i].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            }
+        }
+        if (opts->depthFormat != kBxG3DFormatNone) {
+            const MTLPixelFormat dpf = mapPixelFormat(opts->depthFormat);
+            if (dpf == MTLPixelFormatInvalid) {
+                dev->lastError = "Invalid depth attachment pixel format in pipeline descriptor";
+                return 0;
+            }
+            desc.depthAttachmentPixelFormat = dpf;
         }
 
         id<MTLRenderPipelineState> pipeline = [dev->device newRenderPipelineStateWithDescriptor:desc error:&error];
@@ -703,15 +1269,17 @@ extern "C" uint64_t brixG3DPipelineCreate(
         }
 
         MTLDepthStencilDescriptor* depthDesc = [[MTLDepthStencilDescriptor alloc] init];
-        depthDesc.depthWriteEnabled = depthWrite != 0;
-        depthDesc.depthCompareFunction = mapDepthCompare(depthCompare);
+        depthDesc.depthWriteEnabled = (opts->depthFormat != kBxG3DFormatNone) && (opts->depthWrite != 0);
+        depthDesc.depthCompareFunction = (opts->depthFormat != kBxG3DFormatNone)
+            ? mapDepthCompare(opts->depthCompare)
+            : MTLCompareFunctionAlways;
         id<MTLDepthStencilState> depthStencil = [dev->device newDepthStencilStateWithDescriptor:depthDesc];
         if (!depthStencil) {
             dev->lastError = "Metal depth stencil state creation failed";
             return 0;
         }
 
-        return storePipeline(dev, pipeline, depthStencil, cullMode, frontWinding, resolvedSamples);
+        return storePipeline(dev, pipeline, depthStencil, opts->cullMode, opts->frontWinding, resolvedSamples);
     }
 }
 
@@ -722,41 +1290,15 @@ extern "C" uint64_t brixG3DShadowPipelineCreate(
     uint8_t cullMode,
     uint8_t frontWinding
 ) {
-    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
-    if (!dev || !dev->device || !source || !vertexFunction) {
-        return 0;
-    }
-    @autoreleasepool {
-        NSError* error = nil;
-        id<MTLLibrary> library = libraryForSource(dev, source);
-        if (!library) {
-            return 0;
-        }
-        id<MTLFunction> vertFn = [library newFunctionWithName:[NSString stringWithUTF8String:vertexFunction]];
-        if (!vertFn) {
-            dev->lastError = "Missing shadow vertex shader function";
-            return 0;
-        }
-        MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
-        desc.vertexFunction = vertFn;
-        desc.fragmentFunction = nil;
-        desc.rasterSampleCount = 1;
-        desc.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
-        id<MTLRenderPipelineState> pipeline = [dev->device newRenderPipelineStateWithDescriptor:desc error:&error];
-        if (!pipeline) {
-            dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal shadow pipeline creation failed";
-            return 0;
-        }
-        MTLDepthStencilDescriptor* depthDesc = [[MTLDepthStencilDescriptor alloc] init];
-        depthDesc.depthWriteEnabled = YES;
-        depthDesc.depthCompareFunction = MTLCompareFunctionLess;
-        id<MTLDepthStencilState> depthStencil = [dev->device newDepthStencilStateWithDescriptor:depthDesc];
-        if (!depthStencil) {
-            dev->lastError = "Metal depth stencil state creation failed";
-            return 0;
-        }
-        return storePipeline(dev, pipeline, depthStencil, cullMode, frontWinding, 1);
-    }
+    BxG3DRenderPipelineOptions opts = {};
+    opts.colorAttachmentCount = 0;
+    opts.depthFormat = kBxG3DFormatDepth32Float;
+    opts.sampleCount = 1;
+    opts.cullMode = cullMode;
+    opts.frontWinding = frontWinding;
+    opts.depthWrite = 1;
+    opts.depthCompare = kBxG3DDepthLess;
+    return brixG3DRenderPipelineCreate(pointer, source, vertexFunction, nullptr, &opts);
 }
 
 extern "C" void brixG3DPipelineRelease(void* pointer, uint32_t index, uint32_t generation) {
@@ -772,6 +1314,63 @@ extern "C" void brixG3DPipelineRelease(void* pointer, uint32_t index, uint32_t g
         slot->generation = nextGeneration(slot->generation);
         dev->freePipelines.push_back(index);
         dev->statLivePipelines -= 1;
+    }
+}
+
+extern "C" uint64_t brixG3DComputePipelineCreate(
+    void* pointer,
+    const char* source,
+    const char* computeFunction
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device || !source || !computeFunction) {
+        return 0;
+    }
+    @autoreleasepool {
+        NSError* error = nil;
+        id<MTLLibrary> library = libraryForSource(dev, source);
+        if (!library) {
+            return 0;
+        }
+        id<MTLFunction> fn = [library newFunctionWithName:[NSString stringWithUTF8String:computeFunction]];
+        if (!fn) {
+            dev->lastError = "Missing compute shader function";
+            return 0;
+        }
+        id<MTLComputePipelineState> pipeline = [dev->device newComputePipelineStateWithFunction:fn error:&error];
+        if (!pipeline) {
+            dev->lastError = error ? std::string(error.localizedDescription.UTF8String) : "Metal compute pipeline creation failed";
+            return 0;
+        }
+        uint32_t index = 0;
+        if (!dev->freeComputePipelines.empty()) {
+            index = dev->freeComputePipelines.back();
+            dev->freeComputePipelines.pop_back();
+        } else {
+            index = static_cast<uint32_t>(dev->computePipelines.size());
+            dev->computePipelines.emplace_back();
+        }
+        ComputePipelineSlot& slot = dev->computePipelines[index];
+        slot.pipeline = pipeline;
+        slot.live = true;
+        dev->statLiveComputePipelines += 1;
+        dev->lastError.clear();
+        return packHandle(index, slot.generation);
+    }
+}
+
+extern "C" void brixG3DComputePipelineRelease(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    ComputePipelineSlot* slot = lookupComputePipeline(dev, index, generation);
+    if (!slot) {
+        return;
+    }
+    @autoreleasepool {
+        slot->pipeline = nil;
+        slot->live = false;
+        slot->generation = nextGeneration(slot->generation);
+        dev->freeComputePipelines.push_back(index);
+        dev->statLiveComputePipelines -= 1;
     }
 }
 
@@ -928,6 +1527,263 @@ extern "C" void brixG3DBufferRelease(void* pointer, uint32_t index, uint32_t gen
     }
 }
 
+extern "C" uint64_t brixG3DTextureCreate(
+    void* pointer,
+    uint32_t width,
+    uint32_t height,
+    uint32_t arrayLength,
+    uint32_t mipLevels,
+    uint8_t pixelFormat,
+    uint8_t sampleCount,
+    uint8_t usage,
+    uint8_t storageMode
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device || width == 0 || height == 0) {
+        return 0;
+    }
+    const MTLPixelFormat mtlFormat = mapPixelFormat(pixelFormat);
+    if (mtlFormat == MTLPixelFormatInvalid) {
+        dev->lastError = "Invalid texture pixel format";
+        return 0;
+    }
+    const uint32_t layers = arrayLength == 0 ? 1u : arrayLength;
+    const uint8_t resolvedSamples = resolveSampleCount(dev->device, sampleCount);
+    uint32_t maxMipDim = std::max(width, height);
+    uint32_t maxMips = 1;
+    while (maxMipDim > 1) {
+        maxMipDim >>= 1;
+        maxMips += 1;
+    }
+    uint32_t resolvedMips = mipLevels == 0 ? 1u : std::min(mipLevels, maxMips);
+    if (resolvedSamples > 1) {
+        resolvedMips = 1;
+    }
+    @autoreleasepool {
+        MTLTextureDescriptor* desc = [[MTLTextureDescriptor alloc] init];
+        if (resolvedSamples > 1) {
+            desc.textureType = layers > 1 ? MTLTextureType2DMultisampleArray : MTLTextureType2DMultisample;
+        } else {
+            desc.textureType = layers > 1 ? MTLTextureType2DArray : MTLTextureType2D;
+        }
+        desc.pixelFormat = mtlFormat;
+        desc.width = width;
+        desc.height = height;
+        desc.arrayLength = layers;
+        desc.mipmapLevelCount = resolvedMips;
+        desc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
+        const MTLStorageMode resolvedStorage = mapTextureStorageMode(dev->device, storageMode);
+        desc.storageMode = resolvedStorage;
+        MTLTextureUsage resolvedUsage = mapTextureUsage(usage);
+        if (resolvedStorage == MTLStorageModeMemoryless) {
+            resolvedUsage = MTLTextureUsageRenderTarget;
+        } else if (resolvedUsage == MTLTextureUsageUnknown) {
+            resolvedUsage = MTLTextureUsageShaderRead;
+        }
+        desc.usage = resolvedUsage;
+
+        id<MTLTexture> texture = [dev->device newTextureWithDescriptor:desc];
+        if (!texture) {
+            dev->lastError = "Unable to allocate Metal texture";
+            return 0;
+        }
+        const uint8_t actualStorage = resolvedStorage == MTLStorageModeMemoryless
+            ? kBxG3DTextureMemoryless
+            : (resolvedStorage == MTLStorageModeShared ? kBxG3DTextureShared : kBxG3DTexturePrivate);
+        return storeTextureSlot(
+            dev,
+            texture,
+            nullptr,
+            width,
+            height,
+            layers,
+            resolvedMips,
+            pixelFormat,
+            resolvedSamples,
+            actualStorage
+        );
+    }
+}
+
+extern "C" uint64_t brixG3DTextureCreateWithSurface(void* pointer, void* ioSurface) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    IOSurfaceRef surface = static_cast<IOSurfaceRef>(ioSurface);
+    if (!dev || !dev->device || !surface) {
+        return 0;
+    }
+    @autoreleasepool {
+        MTLPixelFormat mtlFormat = MTLPixelFormatInvalid;
+        uint8_t bxFormat = kBxG3DFormatNone;
+        if (!pixelFormatForIOSurface(surface, &mtlFormat, &bxFormat)) {
+            dev->lastError = "Unsupported IOSurface pixel format";
+            return 0;
+        }
+        const NSUInteger width = IOSurfaceGetWidth(surface);
+        const NSUInteger height = IOSurfaceGetHeight(surface);
+        if (width == 0 || height == 0) {
+            dev->lastError = "IOSurface has zero extent";
+            return 0;
+        }
+        MTLTextureDescriptor* desc = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:mtlFormat
+                                         width:width
+                                        height:height
+                                     mipmapped:NO];
+        desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        desc.storageMode = MTLStorageModeShared;
+        id<MTLTexture> texture = [dev->device newTextureWithDescriptor:desc iosurface:surface plane:0];
+        if (!texture) {
+            dev->lastError = "Unable to wrap IOSurface as Metal texture";
+            return 0;
+        }
+        return storeTextureSlot(
+            dev,
+            texture,
+            surface,
+            static_cast<uint32_t>(width),
+            static_cast<uint32_t>(height),
+            1,
+            1,
+            bxFormat,
+            1,
+            kBxG3DTextureShared
+        );
+    }
+}
+
+extern "C" bool brixG3DTextureUpload(
+    void* pointer,
+    uint32_t index,
+    uint32_t generation,
+    uint32_t mipLevel,
+    uint32_t slice,
+    const void* data,
+    uint64_t bytesPerRow
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TextureSlot* slot = lookupTexture(dev, index, generation);
+    if (!slot || !data) {
+        return false;
+    }
+    if (slot->storageMode == kBxG3DTextureMemoryless || slot->sampleCount > 1) {
+        dev->lastError = "Cannot upload CPU data to memoryless or multisample texture";
+        return false;
+    }
+    if (mipLevel >= slot->mipLevels || slice >= slot->arrayLength) {
+        dev->lastError = "Texture upload mip level or slice out of range";
+        return false;
+    }
+    const uint32_t bpp = bytesPerPixelForFormat(slot->pixelFormat);
+    if (bpp == 0) {
+        dev->lastError = "Unsupported pixel format for texture upload";
+        return false;
+    }
+    const uint32_t mipW = std::max<uint32_t>(1u, slot->width >> mipLevel);
+    const uint32_t mipH = std::max<uint32_t>(1u, slot->height >> mipLevel);
+    const uint64_t rowBytes = bytesPerRow > 0 ? bytesPerRow : static_cast<uint64_t>(mipW) * bpp;
+    const uint64_t imageBytes = rowBytes * mipH;
+
+    if (dev->sync && slot->lastSubmittedFrameId > dev->sync->completedFrameAtomic.load(std::memory_order_acquire)) {
+        brixG3DWaitForFrame(pointer, slot->lastSubmittedFrameId);
+    }
+
+    @autoreleasepool {
+        if (slot->storageMode == kBxG3DTextureShared) {
+            const MTLRegion region = MTLRegionMake2D(0, 0, mipW, mipH);
+            [slot->texture replaceRegion:region
+                             mipmapLevel:mipLevel
+                                   slice:slice
+                               withBytes:data
+                             bytesPerRow:static_cast<NSUInteger>(rowBytes)
+                           bytesPerImage:static_cast<NSUInteger>(imageBytes)];
+            dev->statUploadBytes += static_cast<int64_t>(imageBytes);
+            return true;
+        }
+        id<MTLBuffer> staging = [dev->device newBufferWithBytes:data
+                                                         length:static_cast<NSUInteger>(imageBytes)
+                                                        options:MTLResourceStorageModeShared];
+        if (!staging) {
+            dev->lastError = "Unable to allocate texture upload staging buffer";
+            return false;
+        }
+        id<MTLCommandBuffer> cb = nextCommandBuffer(dev);
+        if (!cb) {
+            dev->lastError = "Unable to allocate command buffer for texture upload";
+            return false;
+        }
+        if (dev->frameEvent != nil && dev->lastMainEventValue > 0) {
+            [cb encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
+        }
+        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        if (!blit) {
+            dev->lastError = "Unable to create blit encoder for texture upload";
+            return false;
+        }
+        [blit copyFromBuffer:staging
+                sourceOffset:0
+           sourceBytesPerRow:static_cast<NSUInteger>(rowBytes)
+         sourceBytesPerImage:static_cast<NSUInteger>(imageBytes)
+                  sourceSize:MTLSizeMake(mipW, mipH, 1)
+                   toTexture:slot->texture
+            destinationSlice:slice
+            destinationLevel:mipLevel
+           destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+        if (dev->frameEvent != nil) {
+            dev->lastMainEventValue += 1;
+            [cb encodeSignalEvent:dev->frameEvent value:dev->lastMainEventValue];
+        }
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status == MTLCommandBufferStatusError) {
+            NSError* err = cb.error;
+            dev->lastError = err ? std::string(err.localizedDescription.UTF8String) : "Metal texture upload blit failed";
+            return false;
+        }
+        dev->statUploadBytes += static_cast<int64_t>(imageBytes);
+        return true;
+    }
+}
+
+extern "C" uint8_t brixG3DTexturePixelFormat(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TextureSlot* slot = lookupTexture(dev, index, generation);
+    return slot ? slot->pixelFormat : kBxG3DFormatNone;
+}
+
+extern "C" uint8_t brixG3DTextureSampleCount(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TextureSlot* slot = lookupTexture(dev, index, generation);
+    return slot ? slot->sampleCount : 0;
+}
+
+extern "C" void brixG3DTextureRelease(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TextureSlot* slot = lookupTexture(dev, index, generation);
+    if (!slot) {
+        return;
+    }
+    @autoreleasepool {
+        if (slot->surface) {
+            CFRelease(slot->surface);
+            slot->surface = nullptr;
+        }
+        slot->texture = nil;
+        slot->width = 0;
+        slot->height = 0;
+        slot->arrayLength = 1;
+        slot->mipLevels = 1;
+        slot->pixelFormat = kBxG3DFormatNone;
+        slot->sampleCount = 1;
+        slot->storageMode = kBxG3DTexturePrivate;
+        slot->lastSubmittedFrameId = 0;
+        slot->live = false;
+        slot->generation = nextGeneration(slot->generation);
+        dev->freeTextures.push_back(index);
+        dev->statLiveTextures -= 1;
+    }
+}
+
 extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurface, uint8_t sampleCount) {
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     IOSurfaceRef surface = static_cast<IOSurfaceRef>(ioSurface);
@@ -935,8 +1791,10 @@ extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurfac
         return 0;
     }
     @autoreleasepool {
-        if (IOSurfaceGetPixelFormat(surface) != 'BGRA') {
-            dev->lastError = "Target IOSurface must use BGRA pixel format";
+        MTLPixelFormat mtlFormat = MTLPixelFormatInvalid;
+        uint8_t bxFormat = kBxG3DFormatNone;
+        if (!pixelFormatForIOSurface(surface, &mtlFormat, &bxFormat)) {
+            dev->lastError = "Target IOSurface pixel format is not supported";
             return 0;
         }
         const NSUInteger width = IOSurfaceGetWidth(surface);
@@ -947,7 +1805,7 @@ extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurfac
         }
         const uint8_t resolvedSamples = resolveSampleCount(dev->device, sampleCount);
         MTLTextureDescriptor* colorDesc = [MTLTextureDescriptor
-            texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+            texture2DDescriptorWithPixelFormat:mtlFormat
                                          width:width
                                         height:height
                                      mipmapped:NO];
@@ -963,7 +1821,7 @@ extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurfac
         if (resolvedSamples > 1) {
             MTLTextureDescriptor* msaaDesc = [[MTLTextureDescriptor alloc] init];
             msaaDesc.textureType = MTLTextureType2DMultisample;
-            msaaDesc.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            msaaDesc.pixelFormat = mtlFormat;
             msaaDesc.width = width;
             msaaDesc.height = height;
             msaaDesc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
@@ -1006,6 +1864,8 @@ extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurfac
         slot.width = static_cast<uint32_t>(width);
         slot.height = static_cast<uint32_t>(height);
         slot.sampleCount = resolvedSamples;
+        slot.pixelFormat = bxFormat;
+        slot.lastSubmittedFrameId = 0;
         slot.live = true;
         dev->statLiveTargets += 1;
         return packHandle(index, slot.generation);
@@ -1016,6 +1876,12 @@ extern "C" uint8_t brixG3DTargetSampleCount(void* pointer, uint32_t index, uint3
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     TargetSlot* slot = lookupTarget(dev, index, generation);
     return slot ? slot->sampleCount : 0;
+}
+
+extern "C" uint8_t brixG3DTargetPixelFormat(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TargetSlot* slot = lookupTarget(dev, index, generation);
+    return slot ? slot->pixelFormat : kBxG3DFormatNone;
 }
 
 extern "C" void brixG3DTargetRelease(void* pointer, uint32_t index, uint32_t generation) {
@@ -1035,6 +1901,8 @@ extern "C" void brixG3DTargetRelease(void* pointer, uint32_t index, uint32_t gen
         slot->width = 0;
         slot->height = 0;
         slot->sampleCount = 1;
+        slot->pixelFormat = kBxG3DFormatBGRA8Unorm;
+        slot->lastSubmittedFrameId = 0;
         slot->live = false;
         slot->generation = nextGeneration(slot->generation);
         dev->freeTargets.push_back(index);
@@ -1166,15 +2034,19 @@ extern "C" void brixG3DLastTimings(void* pointer, void* outPointer) {
     }
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     if (!dev || !dev->sync) {
-        out->gpuNanos = 0;
-        out->splitGpuNanos = 0;
-        out->gpuPacingNanos = 0;
+        std::memset(out, 0, sizeof(BxG3DLastTimings));
         return;
     }
     std::lock_guard<std::mutex> lock(dev->sync->mutex);
     out->gpuNanos = dev->sync->lastGPUNanos;
     out->splitGpuNanos = dev->sync->lastSplitGPUNanos;
     out->gpuPacingNanos = dev->sync->lastGPUPacingNanos;
+    out->sceneGpuNanos = dev->sync->lastSectionNanos[kBxG3DSectionScene];
+    out->ambientOcclusionGpuNanos = dev->sync->lastSectionNanos[kBxG3DSectionAmbientOcclusion];
+    out->antialiasingGpuNanos = dev->sync->lastSectionNanos[kBxG3DSectionAntialiasing];
+    out->depthOfFieldGpuNanos = dev->sync->lastSectionNanos[kBxG3DSectionDepthOfField];
+    out->bloomGpuNanos = dev->sync->lastSectionNanos[kBxG3DSectionBloom];
+    out->displayGpuNanos = dev->sync->lastSectionNanos[kBxG3DSectionDisplay];
 }
 
 extern "C" uint64_t brixG3DDrainCompletedFrames(
@@ -1193,6 +2065,26 @@ extern "C" uint64_t brixG3DDrainCompletedFrames(
         out[i] = dev->sync->completedRing[dev->sync->ringRead];
         dev->sync->ringRead = (dev->sync->ringRead + 1) % kCompletedRingCapacity;
         dev->sync->ringCount -= 1;
+    }
+    return count;
+}
+
+extern "C" uint64_t brixG3DDrainProbeFrames(
+    void* pointer,
+    void* outPointer,
+    uint64_t maxCount
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->sync || !outPointer || maxCount == 0) {
+        return 0;
+    }
+    BxG3DCompletedFrame* out = static_cast<BxG3DCompletedFrame*>(outPointer);
+    std::lock_guard<std::mutex> lock(dev->sync->mutex);
+    const uint64_t count = std::min<uint64_t>(maxCount, dev->sync->probeRingCount);
+    for (uint64_t i = 0; i < count; ++i) {
+        out[i] = dev->sync->probeRing[dev->sync->probeRingRead];
+        dev->sync->probeRingRead = (dev->sync->probeRingRead + 1) % kCompletedRingCapacity;
+        dev->sync->probeRingCount -= 1;
     }
     return count;
 }
@@ -1227,15 +2119,24 @@ extern "C" uint64_t brixG3DExecute(
     }
 
     if (commandCount == 0 || !commandsPointer) {
+        SectionTimings emptySections;
         std::lock_guard<std::mutex> lock(dev->sync->mutex);
-        recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, false, "");
+        recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, emptySections, false, "");
         return frameId;
     }
+
+    id<MTLCounterSampleBuffer> slotCounters = dev->supportsCounterSampling ? dev->counterBuffers[slot] : nil;
+    uint32_t sampleCursor = 0;
+    std::vector<PassSampleRecord> passSamples;
 
     std::shared_ptr<FrameCompletion> fc;
     if (!waitUntilCompleted) {
         fc = std::make_shared<FrameCompletion>();
         fc->sync = dev->sync;
+        fc->device = dev->device;
+        fc->counterBuffer = slotCounters;
+        fc->calHostNs0 = dev->calHostNs0;
+        fc->calGpuTs0 = dev->calGpuTs0;
         fc->frameId = frameId;
         fc->slotIndex = slot;
     }
@@ -1246,8 +2147,103 @@ extern "C" uint64_t brixG3DExecute(
         id<MTLCommandBuffer> commandBuffer = nil;
         id<MTLCommandBuffer> splitBuffer = nil;
         id<MTLRenderCommandEncoder> encoder = nil;
+        id<MTLComputeCommandEncoder> computeEncoder = nil;
+        id<MTLComputePipelineState> activeComputePipeline = nil;
         bool frameEventWaited = false;
         bool mainPassEncoded = false;
+
+        auto endActiveEncoders = [&]() {
+            if (encoder) {
+                [encoder endEncoding];
+                encoder = nil;
+            }
+            if (computeEncoder) {
+                [computeEncoder endEncoding];
+                computeEncoder = nil;
+                activeComputePipeline = nil;
+            }
+        };
+
+        auto ensureCommandBuffer = [&]() -> bool {
+            if (!commandBuffer) {
+                commandBuffer = nextCommandBuffer(dev);
+                if (!commandBuffer) {
+                    dev->lastError = "Unable to allocate Metal command buffer";
+                    return false;
+                }
+                if (!waitUntilCompleted && !frameEventWaited && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
+                    [commandBuffer encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
+                    frameEventWaited = true;
+                }
+            }
+            return true;
+        };
+
+        auto attachRenderCounters = [&](MTLRenderPassDescriptor* pass, uint8_t section) {
+            if (slotCounters != nil && sampleCursor + 4 <= kMaxCounterSamplesPerFrame) {
+                MTLRenderPassSampleBufferAttachmentDescriptor* sb = pass.sampleBufferAttachments[0];
+                sb.sampleBuffer = slotCounters;
+                sb.startOfVertexSampleIndex = sampleCursor;
+                sb.endOfVertexSampleIndex = sampleCursor + 1;
+                sb.startOfFragmentSampleIndex = sampleCursor + 2;
+                sb.endOfFragmentSampleIndex = sampleCursor + 3;
+                passSamples.emplace_back(section, static_cast<uint16_t>(sampleCursor), static_cast<uint16_t>(4));
+                sampleCursor += 4;
+            }
+        };
+
+        auto attachComputeCounters = [&](MTLComputePassDescriptor* pass, uint8_t section) {
+            if (slotCounters != nil && sampleCursor + 2 <= kMaxCounterSamplesPerFrame) {
+                MTLComputePassSampleBufferAttachmentDescriptor* sb = pass.sampleBufferAttachments[0];
+                sb.sampleBuffer = slotCounters;
+                sb.startOfEncoderSampleIndex = sampleCursor;
+                sb.endOfEncoderSampleIndex = sampleCursor + 1;
+                passSamples.emplace_back(section, static_cast<uint16_t>(sampleCursor), static_cast<uint16_t>(2));
+                sampleCursor += 2;
+            }
+        };
+
+        auto retainTextureInFlight = [&](TextureSlot* tex) {
+            if (!tex) {
+                return;
+            }
+            const bool firstUse = tex->lastSubmittedFrameId != frameId;
+            tex->lastSubmittedFrameId = frameId;
+            if (!waitUntilCompleted && fc && firstUse) {
+                std::lock_guard<std::mutex> dataLock(fc->dataMutex);
+                if (tex->texture != nil) {
+                    fc->retainedTextures.push_back(tex->texture);
+                }
+                if (tex->surface != nullptr) {
+                    CFRetain(tex->surface);
+                    fc->retainedSurfaces.push_back(tex->surface);
+                }
+            }
+        };
+
+        auto retainTargetInFlight = [&](TargetSlot* target) {
+            if (!target) {
+                return;
+            }
+            const bool firstUse = target->lastSubmittedFrameId != frameId;
+            target->lastSubmittedFrameId = frameId;
+            if (!waitUntilCompleted && fc && firstUse) {
+                std::lock_guard<std::mutex> dataLock(fc->dataMutex);
+                if (target->colorTexture != nil) {
+                    fc->retainedTextures.push_back(target->colorTexture);
+                }
+                if (target->msaaColorTexture != nil) {
+                    fc->retainedTextures.push_back(target->msaaColorTexture);
+                }
+                if (target->depthTexture != nil) {
+                    fc->retainedTextures.push_back(target->depthTexture);
+                }
+                if (target->surface != nullptr) {
+                    CFRetain(target->surface);
+                    fc->retainedSurfaces.push_back(target->surface);
+                }
+            }
+        };
 
         auto pinBufferArena = [&](BufferSlot* s) -> bool {
             if (!s || !s->arenaOpaque || s->lastPinnedFrameId == frameId) {
@@ -1290,10 +2286,8 @@ extern "C" uint64_t brixG3DExecute(
         };
 
         auto failEncode = [&]() -> uint64_t {
-            if (encoder) {
-                [encoder endEncoding];
-                encoder = nil;
-            }
+            endActiveEncoders();
+            SectionTimings emptySections;
             if (!waitUntilCompleted) {
                 if (splitBuffer) {
                     [splitBuffer waitUntilCompleted];
@@ -1311,11 +2305,16 @@ extern "C" uint64_t brixG3DExecute(
                     });
                 } else {
                     std::vector<std::pair<void*, size_t>> arenasToUnpin;
+                    std::vector<id<MTLTexture>> texturesToRelease;
+                    std::vector<IOSurfaceRef> surfacesToRelease;
                     {
                         std::lock_guard<std::mutex> dataLock(fc->dataMutex);
                         arenasToUnpin.swap(fc->pinnedArenas);
+                        texturesToRelease.swap(fc->retainedTextures);
+                        surfacesToRelease.swap(fc->retainedSurfaces);
                     }
                     unpinFrameArenas(arenasToUnpin);
+                    releaseRetainedResources(texturesToRelease, surfacesToRelease);
                     std::lock_guard<std::mutex> lock(dev->sync->mutex);
                     recordCompletedFrameLocked(
                         *dev->sync,
@@ -1326,6 +2325,7 @@ extern "C" uint64_t brixG3DExecute(
                         0.0,
                         0.0,
                         false,
+                        emptySections,
                         true,
                         dev->lastError
                     );
@@ -1344,6 +2344,7 @@ extern "C" uint64_t brixG3DExecute(
                     0.0,
                     0.0,
                     false,
+                    emptySections,
                     true,
                     dev->lastError
                 );
@@ -1378,26 +2379,16 @@ extern "C" uint64_t brixG3DExecute(
                     break;
                 }
                 case kBxG3DCmdBeginPass: {
-                    if (encoder) {
-                        [encoder endEncoding];
-                        encoder = nil;
-                    }
+                    endActiveEncoders();
                     TargetSlot* target = lookupTarget(dev, cmd.index0, cmd.gen0);
                     if (!target) {
                         dev->lastError = "Invalid render target handle";
                         return failEncode();
                     }
-                    if (!commandBuffer) {
-                        commandBuffer = nextCommandBuffer(dev);
-                        if (!commandBuffer) {
-                            dev->lastError = "Unable to allocate Metal command buffer";
-                            return failEncode();
-                        }
-                        if (!waitUntilCompleted && !frameEventWaited && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
-                            [commandBuffer encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
-                            frameEventWaited = true;
-                        }
+                    if (!ensureCommandBuffer()) {
+                        return failEncode();
                     }
+                    retainTargetInFlight(target);
                     mainPassEncoded = true;
                     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
                     if (target->sampleCount > 1 && target->msaaColorTexture != nil) {
@@ -1421,6 +2412,7 @@ extern "C" uint64_t brixG3DExecute(
                     pass.depthAttachment.loadAction = (target->sampleCount > 1 || !(cmd.flags & 2u)) ? MTLLoadActionClear : MTLLoadActionLoad;
                     pass.depthAttachment.storeAction = MTLStoreActionDontCare;
                     pass.depthAttachment.clearDepth = 1.0;
+                    attachRenderCounters(pass, kBxG3DSectionScene);
 
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
                     if (!encoder) {
@@ -1441,6 +2433,156 @@ extern "C" uint64_t brixG3DExecute(
                     scissor.width = target->width;
                     scissor.height = target->height;
                     [encoder setScissorRect:scissor];
+                    break;
+                }
+                case kBxG3DCmdBeginRenderPass: {
+                    endActiveEncoders();
+                    const BxG3DRenderPassDesc* desc =
+                        reinterpret_cast<const BxG3DRenderPassDesc*>(static_cast<uintptr_t>(cmd.offset0));
+                    if (!desc) {
+                        dev->lastError = "Null render pass descriptor";
+                        return failEncode();
+                    }
+                    if (!ensureCommandBuffer()) {
+                        return failEncode();
+                    }
+                    mainPassEncoded = true;
+                    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
+                    const BxG3DColorAttachmentDesc* colorDescs[4] = {
+                        &desc->color0,
+                        &desc->color1,
+                        &desc->color2,
+                        &desc->color3,
+                    };
+                    const uint32_t colorCount = std::min<uint32_t>(desc->colorAttachmentCount, kBxG3DMaxColorAttachments);
+                    uint32_t inferredW = 0;
+                    uint32_t inferredH = 0;
+                    for (uint32_t c = 0; c < colorCount; ++c) {
+                        const BxG3DColorAttachmentDesc& ca = *colorDescs[c];
+                        id<MTLTexture> mainTex = nil;
+                        uint32_t texW = 0;
+                        uint32_t texH = 0;
+                        if ((ca.flags & kBxG3DAttachmentUseTargetColor) != 0) {
+                            TargetSlot* target = lookupTarget(dev, ca.textureIndex, ca.textureGen);
+                            if (!target) {
+                                dev->lastError = "Invalid target handle in render pass color attachment";
+                                return failEncode();
+                            }
+                            retainTargetInFlight(target);
+                            mainTex = target->colorTexture;
+                            texW = target->width;
+                            texH = target->height;
+                        } else {
+                            TextureSlot* tex = lookupTexture(dev, ca.textureIndex, ca.textureGen);
+                            if (!tex) {
+                                dev->lastError = "Invalid texture handle in render pass color attachment";
+                                return failEncode();
+                            }
+                            retainTextureInFlight(tex);
+                            mainTex = tex->texture;
+                            texW = tex->width;
+                            texH = tex->height;
+                        }
+                        if (inferredW == 0 && texW > 0 && texH > 0) {
+                            inferredW = std::max<uint32_t>(1u, texW >> ca.mipLevel);
+                            inferredH = std::max<uint32_t>(1u, texH >> ca.mipLevel);
+                        }
+                        MTLRenderPassColorAttachmentDescriptor* dst = pass.colorAttachments[c];
+                        dst.texture = mainTex;
+                        dst.level = ca.mipLevel;
+                        dst.slice = ca.slice;
+                        dst.loadAction = mapLoadAction(ca.loadAction);
+                        dst.storeAction = mapStoreAction(ca.storeAction);
+                        dst.clearColor = MTLClearColorMake(
+                            static_cast<double>(ca.clearR),
+                            static_cast<double>(ca.clearG),
+                            static_cast<double>(ca.clearB),
+                            static_cast<double>(ca.clearA)
+                        );
+                        if (ca.resolveIndex != 0) {
+                            id<MTLTexture> resolveTex = nil;
+                            if ((ca.flags & kBxG3DAttachmentResolveToTargetColor) != 0) {
+                                TargetSlot* rtarget = lookupTarget(dev, ca.resolveIndex, ca.resolveGen);
+                                if (!rtarget) {
+                                    dev->lastError = "Invalid target handle in color resolve attachment";
+                                    return failEncode();
+                                }
+                                retainTargetInFlight(rtarget);
+                                resolveTex = rtarget->colorTexture;
+                            } else {
+                                TextureSlot* rtex = lookupTexture(dev, ca.resolveIndex, ca.resolveGen);
+                                if (!rtex) {
+                                    dev->lastError = "Invalid texture handle in color resolve attachment";
+                                    return failEncode();
+                                }
+                                retainTextureInFlight(rtex);
+                                resolveTex = rtex->texture;
+                            }
+                            dst.resolveTexture = resolveTex;
+                        }
+                    }
+                    if (desc->depth.textureIndex != 0) {
+                        const BxG3DDepthAttachmentDesc& da = desc->depth;
+                        TextureSlot* dtex = lookupTexture(dev, da.textureIndex, da.textureGen);
+                        if (!dtex) {
+                            dev->lastError = "Invalid texture handle in render pass depth attachment";
+                            return failEncode();
+                        }
+                        retainTextureInFlight(dtex);
+                        if (inferredW == 0 && dtex->width > 0 && dtex->height > 0) {
+                            inferredW = std::max<uint32_t>(1u, dtex->width >> da.mipLevel);
+                            inferredH = std::max<uint32_t>(1u, dtex->height >> da.mipLevel);
+                        }
+                        pass.depthAttachment.texture = dtex->texture;
+                        pass.depthAttachment.level = da.mipLevel;
+                        pass.depthAttachment.slice = da.slice;
+                        pass.depthAttachment.loadAction = mapLoadAction(da.loadAction);
+                        pass.depthAttachment.storeAction = mapStoreAction(da.storeAction);
+                        pass.depthAttachment.clearDepth = static_cast<double>(da.clearDepth);
+                        if (da.resolveIndex != 0) {
+                            TextureSlot* rtex = lookupTexture(dev, da.resolveIndex, da.resolveGen);
+                            if (!rtex) {
+                                dev->lastError = "Invalid texture handle in depth resolve attachment";
+                                return failEncode();
+                            }
+                            retainTextureInFlight(rtex);
+                            pass.depthAttachment.resolveTexture = rtex->texture;
+                            pass.depthAttachment.depthResolveFilter = mapDepthResolveFilter(dev, da.resolveFilter);
+                        }
+                    }
+                    const uint32_t passW = desc->width > 0 ? desc->width : inferredW;
+                    const uint32_t passH = desc->height > 0 ? desc->height : inferredH;
+                    if (passW == 0 || passH == 0) {
+                        dev->lastError = "Render pass has zero extent";
+                        return failEncode();
+                    }
+                    const uint8_t section = desc->section < kBxG3DSectionCount
+                        ? static_cast<uint8_t>(desc->section)
+                        : static_cast<uint8_t>(kBxG3DSectionScene);
+                    attachRenderCounters(pass, section);
+
+                    encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
+                    if (!encoder) {
+                        dev->lastError = "Unable to create Metal render command encoder";
+                        return failEncode();
+                    }
+                    MTLViewport viewport;
+                    viewport.originX = 0.0;
+                    viewport.originY = 0.0;
+                    viewport.width = static_cast<double>(passW);
+                    viewport.height = static_cast<double>(passH);
+                    viewport.znear = 0.0;
+                    viewport.zfar = 1.0;
+                    [encoder setViewport:viewport];
+                    MTLScissorRect scissor;
+                    scissor.x = 0;
+                    scissor.y = 0;
+                    scissor.width = passW;
+                    scissor.height = passH;
+                    [encoder setScissorRect:scissor];
+                    if ((desc->flags & 1u) != 0) {
+                        [encoder setDepthClipMode:MTLDepthClipModeClamp];
+                    }
                     break;
                 }
                 case kBxG3DCmdSetPipeline: {
@@ -1492,6 +2634,78 @@ extern "C" uint64_t brixG3DExecute(
                                        atIndex:static_cast<NSUInteger>(cmd.flags)];
                     break;
                 }
+                case kBxG3DCmdSetVertexTexture: {
+                    if (!encoder) {
+                        break;
+                    }
+                    if (cmd.index1 == kBxG3DTextureBindTargetColor) {
+                        TargetSlot* target = lookupTarget(dev, cmd.index0, cmd.gen0);
+                        if (!target) {
+                            dev->lastError = "Invalid target handle for vertex texture binding";
+                            return failEncode();
+                        }
+                        retainTargetInFlight(target);
+                        [encoder setVertexTexture:target->colorTexture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    } else {
+                        TextureSlot* tex = lookupTexture(dev, cmd.index0, cmd.gen0);
+                        if (!tex) {
+                            dev->lastError = "Invalid vertex texture handle";
+                            return failEncode();
+                        }
+                        retainTextureInFlight(tex);
+                        [encoder setVertexTexture:tex->texture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    }
+                    break;
+                }
+                case kBxG3DCmdSetFragmentTexture: {
+                    if (!encoder) {
+                        break;
+                    }
+                    if (cmd.index1 == kBxG3DTextureBindTargetColor) {
+                        TargetSlot* target = lookupTarget(dev, cmd.index0, cmd.gen0);
+                        if (!target) {
+                            dev->lastError = "Invalid target handle for fragment texture binding";
+                            return failEncode();
+                        }
+                        retainTargetInFlight(target);
+                        [encoder setFragmentTexture:target->colorTexture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    } else {
+                        TextureSlot* tex = lookupTexture(dev, cmd.index0, cmd.gen0);
+                        if (!tex) {
+                            dev->lastError = "Invalid fragment texture handle";
+                            return failEncode();
+                        }
+                        retainTextureInFlight(tex);
+                        [encoder setFragmentTexture:tex->texture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    }
+                    break;
+                }
+                case kBxG3DCmdSetViewport: {
+                    if (!encoder) {
+                        break;
+                    }
+                    MTLViewport viewport;
+                    viewport.originX = static_cast<double>(cmd.clear0);
+                    viewport.originY = static_cast<double>(cmd.clear1);
+                    viewport.width = static_cast<double>(cmd.clear2);
+                    viewport.height = static_cast<double>(cmd.clear3);
+                    viewport.znear = 0.0;
+                    viewport.zfar = 1.0;
+                    [encoder setViewport:viewport];
+                    break;
+                }
+                case kBxG3DCmdSetScissor: {
+                    if (!encoder) {
+                        break;
+                    }
+                    MTLScissorRect scissor;
+                    scissor.x = cmd.index0;
+                    scissor.y = cmd.gen0;
+                    scissor.width = cmd.index1;
+                    scissor.height = cmd.gen1;
+                    [encoder setScissorRect:scissor];
+                    break;
+                }
                 case kBxG3DCmdDrawIndexed: {
                     if (!encoder || cmd.count == 0) {
                         break;
@@ -1541,26 +2755,130 @@ extern "C" uint64_t brixG3DExecute(
                     }
                     break;
                 }
-                case kBxG3DCmdBeginShadowPass: {
-                    if (encoder) {
-                        [encoder endEncoding];
-                        encoder = nil;
+                case kBxG3DCmdBeginComputePass: {
+                    endActiveEncoders();
+                    if (!ensureCommandBuffer()) {
+                        return failEncode();
                     }
+                    mainPassEncoded = true;
+                    MTLComputePassDescriptor* pass = [MTLComputePassDescriptor computePassDescriptor];
+                    pass.dispatchType = MTLDispatchTypeSerial;
+                    const uint8_t section = cmd.flags < kBxG3DSectionCount
+                        ? static_cast<uint8_t>(cmd.flags)
+                        : static_cast<uint8_t>(kBxG3DSectionScene);
+                    attachComputeCounters(pass, section);
+                    computeEncoder = [commandBuffer computeCommandEncoderWithDescriptor:pass];
+                    if (!computeEncoder) {
+                        dev->lastError = "Unable to create Metal compute command encoder";
+                        return failEncode();
+                    }
+                    activeComputePipeline = nil;
+                    break;
+                }
+                case kBxG3DCmdSetComputePipeline: {
+                    if (!computeEncoder) {
+                        break;
+                    }
+                    ComputePipelineSlot* pipe = lookupComputePipeline(dev, cmd.index0, cmd.gen0);
+                    if (!pipe) {
+                        dev->lastError = "Invalid compute pipeline handle";
+                        return failEncode();
+                    }
+                    [computeEncoder setComputePipelineState:pipe->pipeline];
+                    activeComputePipeline = pipe->pipeline;
+                    break;
+                }
+                case kBxG3DCmdSetComputeBuffer: {
+                    if (!computeEncoder) {
+                        break;
+                    }
+                    BufferSlot* bufSlot = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    if (!bufSlot) {
+                        dev->lastError = "Invalid compute buffer handle";
+                        return failEncode();
+                    }
+                    if (!pinBufferArena(bufSlot)) {
+                        return failEncode();
+                    }
+                    [computeEncoder setBuffer:bufSlot->buffer
+                                       offset:static_cast<NSUInteger>(cmd.offset0)
+                                      atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    break;
+                }
+                case kBxG3DCmdSetComputeTexture: {
+                    if (!computeEncoder) {
+                        break;
+                    }
+                    if (cmd.index1 == kBxG3DTextureBindTargetColor) {
+                        TargetSlot* target = lookupTarget(dev, cmd.index0, cmd.gen0);
+                        if (!target) {
+                            dev->lastError = "Invalid target handle for compute texture binding";
+                            return failEncode();
+                        }
+                        retainTargetInFlight(target);
+                        [computeEncoder setTexture:target->colorTexture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    } else {
+                        TextureSlot* tex = lookupTexture(dev, cmd.index0, cmd.gen0);
+                        if (!tex) {
+                            dev->lastError = "Invalid compute texture handle";
+                            return failEncode();
+                        }
+                        retainTextureInFlight(tex);
+                        [computeEncoder setTexture:tex->texture atIndex:static_cast<NSUInteger>(cmd.flags)];
+                    }
+                    break;
+                }
+                case kBxG3DCmdDispatchThreads: {
+                    if (!computeEncoder || !activeComputePipeline || cmd.offset0 == 0 || cmd.offset1 == 0) {
+                        break;
+                    }
+                    const NSUInteger gridW = static_cast<NSUInteger>(cmd.offset0);
+                    const NSUInteger gridH = static_cast<NSUInteger>(cmd.offset1);
+                    const NSUInteger gridD = cmd.count > 0 ? static_cast<NSUInteger>(cmd.count) : 1;
+                    NSUInteger tgW = cmd.index0;
+                    NSUInteger tgH = cmd.gen0;
+                    NSUInteger tgD = cmd.index1;
+                    if (tgW == 0) {
+                        const NSUInteger execW = std::max<NSUInteger>(1, activeComputePipeline.threadExecutionWidth);
+                        const NSUInteger maxThreads = std::max<NSUInteger>(1, activeComputePipeline.maxTotalThreadsPerThreadgroup);
+                        if (gridH == 1 && gridD == 1) {
+                            tgW = std::min<NSUInteger>(maxThreads, gridW);
+                            tgH = 1;
+                            tgD = 1;
+                        } else {
+                            tgW = std::min<NSUInteger>(execW, 16);
+                            tgW = std::min<NSUInteger>(tgW, gridW);
+                            if (tgW == 0) tgW = 1;
+                            tgH = std::min<NSUInteger>(maxThreads / tgW, 16);
+                            tgH = std::min<NSUInteger>(tgH, gridH);
+                            if (tgH == 0) tgH = 1;
+                            tgD = 1;
+                        }
+                    } else {
+                        if (tgH == 0) tgH = 1;
+                        if (tgD == 0) tgD = 1;
+                    }
+                    [computeEncoder dispatchThreads:MTLSizeMake(gridW, gridH, gridD)
+                              threadsPerThreadgroup:MTLSizeMake(tgW, tgH, tgD)];
+                    break;
+                }
+                case kBxG3DCmdEndComputePass: {
+                    if (computeEncoder) {
+                        [computeEncoder endEncoding];
+                        computeEncoder = nil;
+                        activeComputePipeline = nil;
+                    }
+                    break;
+                }
+                case kBxG3DCmdBeginShadowPass: {
+                    endActiveEncoders();
                     ShadowMapSlot* map = lookupShadowMap(dev, cmd.index0, cmd.gen0);
                     if (!map || cmd.flags >= map->layers) {
                         dev->lastError = "Invalid shadow map handle or layer";
                         return failEncode();
                     }
-                    if (!commandBuffer) {
-                        commandBuffer = nextCommandBuffer(dev);
-                        if (!commandBuffer) {
-                            dev->lastError = "Unable to allocate Metal command buffer";
-                            return failEncode();
-                        }
-                        if (!waitUntilCompleted && !frameEventWaited && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
-                            [commandBuffer encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
-                            frameEventWaited = true;
-                        }
+                    if (!ensureCommandBuffer()) {
+                        return failEncode();
                     }
                     mainPassEncoded = true;
                     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -1569,6 +2887,7 @@ extern "C" uint64_t brixG3DExecute(
                     pass.depthAttachment.loadAction = MTLLoadActionClear;
                     pass.depthAttachment.storeAction = MTLStoreActionStore;
                     pass.depthAttachment.clearDepth = 1.0;
+                    attachRenderCounters(pass, kBxG3DSectionShadow);
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
                     if (!encoder) {
                         dev->lastError = "Unable to create Metal shadow command encoder";
@@ -1601,10 +2920,7 @@ extern "C" uint64_t brixG3DExecute(
                     break;
                 }
                 case kBxG3DCmdSplit: {
-                    if (encoder) {
-                        [encoder endEncoding];
-                        encoder = nil;
-                    }
+                    endActiveEncoders();
                     if (commandBuffer) {
                         if (!waitUntilCompleted) {
                             std::shared_ptr<FrameCompletion> splitCapture = fc;
@@ -1642,10 +2958,12 @@ extern "C" uint64_t brixG3DExecute(
             }
         }
 
-        if (encoder) {
-            [encoder endEncoding];
-            encoder = nil;
+        endActiveEncoders();
+        if (fc) {
+            fc->sampleCount = sampleCursor;
+            fc->passSamples = std::move(passSamples);
         }
+
         if (commandBuffer) {
             if (!waitUntilCompleted) {
                 if (mainPassEncoded && dev->frameEvent != nil) {
@@ -1683,15 +3001,21 @@ extern "C" uint64_t brixG3DExecute(
         } else {
             if (fc) {
                 std::vector<std::pair<void*, size_t>> arenasToUnpin;
+                std::vector<id<MTLTexture>> texturesToRelease;
+                std::vector<IOSurfaceRef> surfacesToRelease;
                 {
                     std::lock_guard<std::mutex> dataLock(fc->dataMutex);
                     arenasToUnpin.swap(fc->pinnedArenas);
+                    texturesToRelease.swap(fc->retainedTextures);
+                    surfacesToRelease.swap(fc->retainedSurfaces);
                 }
                 unpinFrameArenas(arenasToUnpin);
+                releaseRetainedResources(texturesToRelease, surfacesToRelease);
             }
             dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
+            SectionTimings emptySections;
             std::lock_guard<std::mutex> lock(dev->sync->mutex);
-            recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, false, "");
+            recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, emptySections, false, "");
             dev->statFrames += 1;
             return frameId;
         }
@@ -1723,6 +3047,21 @@ extern "C" uint64_t brixG3DExecute(
             if (splitBuffer && splitStart > 0.0 && (totalStart <= 0.0 || splitStart < totalStart)) {
                 totalStart = splitStart;
             }
+            const int64_t totalGpuNanos = (mainEnd > totalStart && totalStart > 0.0)
+                ? static_cast<int64_t>((mainEnd - totalStart) * 1e9)
+                : 0;
+            SectionTimings counterSections;
+            if (!hadError && slotCounters != nil && sampleCursor > 0) {
+                counterSections = resolveCounterSectionTimings(
+                    dev->device,
+                    slotCounters,
+                    sampleCursor,
+                    passSamples,
+                    dev->calHostNs0,
+                    dev->calGpuTs0,
+                    totalGpuNanos
+                );
+            }
             {
                 std::lock_guard<std::mutex> lock(dev->sync->mutex);
                 recordCompletedFrameLocked(
@@ -1734,6 +3073,7 @@ extern "C" uint64_t brixG3DExecute(
                     splitStart,
                     splitEnd,
                     splitBuffer != nil,
+                    counterSections,
                     hadError,
                     errorMessage
                 );

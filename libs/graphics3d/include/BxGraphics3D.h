@@ -18,6 +18,17 @@ enum BxG3DCommandKind {
     kBxG3DCmdBeginShadowPass = 9,
     kBxG3DCmdSetFragmentShadowMap = 10,
     kBxG3DCmdSplit = 11,
+    kBxG3DCmdBeginRenderPass = 12,
+    kBxG3DCmdSetVertexTexture = 13,
+    kBxG3DCmdSetFragmentTexture = 14,
+    kBxG3DCmdBeginComputePass = 15,
+    kBxG3DCmdSetComputePipeline = 16,
+    kBxG3DCmdSetComputeBuffer = 17,
+    kBxG3DCmdSetComputeTexture = 18,
+    kBxG3DCmdDispatchThreads = 19,
+    kBxG3DCmdEndComputePass = 20,
+    kBxG3DCmdSetViewport = 21,
+    kBxG3DCmdSetScissor = 22,
 };
 
 enum BxG3DUploadFlags {
@@ -41,8 +52,75 @@ enum BxG3DDepthCompare {
     kBxG3DDepthLessEqual = 2,
 };
 
+enum BxG3DPixelFormat {
+    kBxG3DFormatNone = 0,
+    kBxG3DFormatBGRA8Unorm = 1,
+    kBxG3DFormatRGBA16Float = 2,
+    kBxG3DFormatRG16Float = 3,
+    kBxG3DFormatDepth32Float = 4,
+    kBxG3DFormatRG11B10Float = 5,
+    kBxG3DFormatR8Unorm = 6,
+    kBxG3DFormatRGBA8Unorm = 7,
+    kBxG3DFormatR16Float = 8,
+    kBxG3DFormatR32Float = 9,
+    kBxG3DFormatBGR10A2Unorm = 10,
+};
+
+enum BxG3DTextureUsage {
+    kBxG3DTextureShaderRead = 1,
+    kBxG3DTextureShaderWrite = 2,
+    kBxG3DTextureRenderTarget = 4,
+};
+
+enum BxG3DTextureStorage {
+    kBxG3DTexturePrivate = 0,
+    kBxG3DTextureShared = 1,
+    kBxG3DTextureMemoryless = 2,
+};
+
+enum BxG3DLoadAction {
+    kBxG3DLoadDontCare = 0,
+    kBxG3DLoadLoad = 1,
+    kBxG3DLoadClear = 2,
+};
+
+enum BxG3DStoreAction {
+    kBxG3DStoreDontCare = 0,
+    kBxG3DStoreStore = 1,
+    kBxG3DStoreMultisampleResolve = 2,
+    kBxG3DStoreStoreAndMultisampleResolve = 3,
+};
+
+enum BxG3DDepthResolveFilter {
+    kBxG3DDepthResolveSample0 = 0,
+    kBxG3DDepthResolveMin = 1,
+    kBxG3DDepthResolveMax = 2,
+};
+
+enum BxG3DAttachmentFlags {
+    kBxG3DAttachmentUseTargetColor = 1,
+    kBxG3DAttachmentResolveToTargetColor = 2,
+};
+
+enum BxG3DTextureBindFlags {
+    kBxG3DTextureBindGeneral = 0,
+    kBxG3DTextureBindTargetColor = 1,
+};
+
+enum BxG3DTimingSection {
+    kBxG3DSectionShadow = 0,
+    kBxG3DSectionScene = 1,
+    kBxG3DSectionAmbientOcclusion = 2,
+    kBxG3DSectionAntialiasing = 3,
+    kBxG3DSectionDepthOfField = 4,
+    kBxG3DSectionBloom = 5,
+    kBxG3DSectionDisplay = 6,
+    kBxG3DSectionCount = 7,
+};
+
 enum BxG3DLimits {
     kBxG3DMaxFramesInFlight = 3,
+    kBxG3DMaxColorAttachments = 4,
 };
 
 enum BxG3DStatField {
@@ -64,6 +142,10 @@ enum BxG3DStatField {
     kBxG3DStatLastGPUPacingNanos = 15,
     kBxG3DStatLastCompletedHostNanos = 16,
     kBxG3DStatLastHostPacingNanos = 17,
+    kBxG3DStatLiveTextures = 18,
+    kBxG3DStatLiveComputePipelines = 19,
+    kBxG3DStatSupportsCounterSampling = 20,
+    kBxG3DStatSupportsDepthResolveMin = 21,
 };
 
 typedef struct BxG3DCompletedFrame {
@@ -73,13 +155,88 @@ typedef struct BxG3DCompletedFrame {
     uint64_t gpuStartNanos;
     uint64_t gpuEndNanos;
     uint64_t completedHostNanos;
+    int64_t sceneGpuNanos;
+    int64_t ambientOcclusionGpuNanos;
+    int64_t antialiasingGpuNanos;
+    int64_t depthOfFieldGpuNanos;
+    int64_t bloomGpuNanos;
+    int64_t displayGpuNanos;
 } BxG3DCompletedFrame;
 
 typedef struct BxG3DLastTimings {
     int64_t gpuNanos;
     int64_t splitGpuNanos;
     int64_t gpuPacingNanos;
+    int64_t sceneGpuNanos;
+    int64_t ambientOcclusionGpuNanos;
+    int64_t antialiasingGpuNanos;
+    int64_t depthOfFieldGpuNanos;
+    int64_t bloomGpuNanos;
+    int64_t displayGpuNanos;
 } BxG3DLastTimings;
+
+typedef struct BxG3DRenderPipelineOptions {
+    uint8_t colorAttachmentCount;
+    uint8_t colorFormat0;
+    uint8_t colorFormat1;
+    uint8_t colorFormat2;
+    uint8_t colorFormat3;
+    uint8_t blendEnabled0;
+    uint8_t blendEnabled1;
+    uint8_t blendEnabled2;
+    uint8_t blendEnabled3;
+    uint8_t depthFormat;
+    uint8_t sampleCount;
+    uint8_t cullMode;
+    uint8_t frontWinding;
+    uint8_t depthWrite;
+    uint8_t depthCompare;
+    uint8_t reserved0;
+} BxG3DRenderPipelineOptions;
+
+typedef struct BxG3DColorAttachmentDesc {
+    uint32_t textureIndex;
+    uint32_t textureGen;
+    uint32_t resolveIndex;
+    uint32_t resolveGen;
+    uint32_t mipLevel;
+    uint32_t slice;
+    uint32_t loadAction;
+    uint32_t storeAction;
+    uint32_t flags;
+    float clearR;
+    float clearG;
+    float clearB;
+    float clearA;
+    uint32_t reserved0;
+} BxG3DColorAttachmentDesc;
+
+typedef struct BxG3DDepthAttachmentDesc {
+    uint32_t textureIndex;
+    uint32_t textureGen;
+    uint32_t resolveIndex;
+    uint32_t resolveGen;
+    uint32_t mipLevel;
+    uint32_t slice;
+    uint32_t loadAction;
+    uint32_t storeAction;
+    uint32_t resolveFilter;
+    float clearDepth;
+} BxG3DDepthAttachmentDesc;
+
+typedef struct BxG3DRenderPassDesc {
+    uint32_t colorAttachmentCount;
+    uint32_t width;
+    uint32_t height;
+    uint32_t section;
+    uint32_t flags;
+    uint32_t reserved0;
+    BxG3DColorAttachmentDesc color0;
+    BxG3DColorAttachmentDesc color1;
+    BxG3DColorAttachmentDesc color2;
+    BxG3DColorAttachmentDesc color3;
+    BxG3DDepthAttachmentDesc depth;
+} BxG3DRenderPassDesc;
 
 typedef struct BxG3DCommand {
     uint32_t kind;
@@ -117,6 +274,13 @@ extern "C" uint64_t brixG3DPipelineCreate(
     uint8_t blendEnabled,
     uint8_t sampleCount
 );
+extern "C" uint64_t brixG3DRenderPipelineCreate(
+    void* device,
+    const char* source,
+    const char* vertexFunction,
+    const char* fragmentFunction,
+    const void* options
+);
 extern "C" uint64_t brixG3DShadowPipelineCreate(
     void* device,
     const char* source,
@@ -125,6 +289,13 @@ extern "C" uint64_t brixG3DShadowPipelineCreate(
     uint8_t frontWinding
 );
 extern "C" void brixG3DPipelineRelease(void* device, uint32_t index, uint32_t generation);
+
+extern "C" uint64_t brixG3DComputePipelineCreate(
+    void* device,
+    const char* source,
+    const char* computeFunction
+);
+extern "C" void brixG3DComputePipelineRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" uint64_t brixG3DBufferCreate(void* device, uint64_t byteLength);
 extern "C" uint64_t brixG3DBufferCreateWithData(
@@ -137,8 +308,34 @@ extern "C" BRIX_WITHOUT_GC bool brixG3DBufferIsNoCopy(void* device, uint32_t ind
 extern "C" BRIX_WITHOUT_GC bool brixG3DBufferOwnerValid(void* device, uint32_t index, uint32_t generation);
 extern "C" void brixG3DBufferRelease(void* device, uint32_t index, uint32_t generation);
 
+extern "C" uint64_t brixG3DTextureCreate(
+    void* device,
+    uint32_t width,
+    uint32_t height,
+    uint32_t arrayLength,
+    uint32_t mipLevels,
+    uint8_t pixelFormat,
+    uint8_t sampleCount,
+    uint8_t usage,
+    uint8_t storageMode
+);
+extern "C" uint64_t brixG3DTextureCreateWithSurface(void* device, void* ioSurface);
+extern "C" bool brixG3DTextureUpload(
+    void* device,
+    uint32_t index,
+    uint32_t generation,
+    uint32_t mipLevel,
+    uint32_t slice,
+    const void* data,
+    uint64_t bytesPerRow
+);
+extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTexturePixelFormat(void* device, uint32_t index, uint32_t generation);
+extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTextureSampleCount(void* device, uint32_t index, uint32_t generation);
+extern "C" void brixG3DTextureRelease(void* device, uint32_t index, uint32_t generation);
+
 extern "C" uint64_t brixG3DTargetCreateWithSurface(void* device, void* ioSurface, uint8_t sampleCount);
 extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTargetSampleCount(void* device, uint32_t index, uint32_t generation);
+extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTargetPixelFormat(void* device, uint32_t index, uint32_t generation);
 extern "C" void brixG3DTargetRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" uint64_t brixG3DShadowMapCreate(void* device, uint32_t size, uint32_t layers);
@@ -154,6 +351,11 @@ extern "C" void brixG3DWaitIdle(void* device);
 extern "C" void brixG3DWaitForFrame(void* device, uint64_t frameId);
 extern "C" void brixG3DLastTimings(void* device, void* outTimings);
 extern "C" uint64_t brixG3DDrainCompletedFrames(
+    void* device,
+    void* outFrames,
+    uint64_t maxCount
+);
+extern "C" uint64_t brixG3DDrainProbeFrames(
     void* device,
     void* outFrames,
     uint64_t maxCount

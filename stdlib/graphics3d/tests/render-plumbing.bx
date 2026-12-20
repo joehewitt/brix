@@ -1,0 +1,726 @@
+(import /BxGraphics3D/BxGraphics3D.h)
+(import /core/table)
+(import /graphics/canvas)
+(import /graphics/color)
+(import /graphics/point)
+(import /graphics/surface)
+(import /graphics3d)
+(import /graphics3d/renderer)
+(import /math)
+(import /test)
+(import /units)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "General Textures Upload And Bind In Scene And Post Passes"))
+  (call (. cases run) general-texture-and-compute-tests)
+  (= cases (call (. cases then) "Multi-Attachment Pass Resolves Memoryless MSAA Color Velocity And Depth" multi-attachment-msaa-resolve-tests))
+  (= cases (call (. cases then) "Toggling Features Keeps Legacy Pixels Identical And Restores Counts" feature-toggle-identity-and-counts-tests))
+  (= cases (call (. cases then) "Per-View Ownership And Pipelined Frames-In-Flight Texture Safety" pipelined-view-and-deferred-release-tests))
+  (return cases)
+)
+
+(fn-expr _ textured-scene-shader String :get
+  (paragraph
+    "#include <metal_stdlib>"
+    "using namespace metal;"
+    ""
+    "struct Out {"
+    "    float4 pos [[position]];"
+    "    float2 uv;"
+    "};"
+    ""
+    "vertex Out test_tri_vertex(uint vid [[vertex_id]]) {"
+    "    float2 p = float2(vid == 1u ? 3.0f : -1.0f, vid == 2u ? 3.0f : -1.0f);"
+    "    Out out;"
+    "    out.pos = float4(p, 0.25f, 1.0f);"
+    "    out.uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);"
+    "    return out;"
+    "}"
+    ""
+    "fragment float4 test_tri_fragment(Out in [[stage_in]], texture2d<float, access::sample> tex [[texture(1)]]) {"
+    "    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);"
+    "    return tex.sample(s, in.uv);"
+    "}"
+    ""
+    "kernel void test_invert_compute("
+    "    texture2d<float, access::read> srcTex [[texture(0)]],"
+    "    texture2d<float, access::write> dstTex [[texture(1)]],"
+    "    uint2 gid [[thread_position_in_grid]]"
+    ") {"
+    "    if (gid.x >= dstTex.get_width() || gid.y >= dstTex.get_height()) {"
+    "        return;"
+    "    }"
+    "    float4 c = srcTex.read(gid);"
+    "    dstTex.write(float4(1.0f - c.r, c.g, 1.0f - c.b, 1.0f), gid);"
+    "}"
+  )
+)
+
+(fn-expr _ mrt-resolve-shader String :get
+  (paragraph
+    "#include <metal_stdlib>"
+    "using namespace metal;"
+    ""
+    "struct QuadOut {"
+    "    float4 pos [[position]];"
+    "    float2 uv;"
+    "};"
+    ""
+    "struct MrtOut {"
+    "    float4 color [[color(0)]];"
+    "    float2 velocity [[color(1)]];"
+    "};"
+    ""
+    "vertex QuadOut mrt_quad_vertex(uint vid [[vertex_id]]) {"
+    "    float2 verts[6] = {"
+    "        float2(-0.5f, -0.5f), float2(0.5f, -0.5f), float2(0.5f, 0.5f),"
+    "        float2(-0.5f, -0.5f), float2(0.5f, 0.5f), float2(-0.5f, 0.5f)"
+    "    };"
+    "    QuadOut out;"
+    "    out.pos = float4(verts[vid], 0.35f, 1.0f);"
+    "    out.uv = verts[vid] * 0.5f + 0.5f;"
+    "    return out;"
+    "}"
+    ""
+    "fragment MrtOut mrt_quad_fragment(QuadOut in [[stage_in]]) {"
+    "    (void)in;"
+    "    MrtOut out;"
+    "    out.color = float4(0.8f, 0.2f, 0.1f, 1.0f);"
+    "    out.velocity = float2(0.25f, 0.75f);"
+    "    return out;"
+    "}"
+    ""
+    "vertex QuadOut mrt_verify_vertex(uint vid [[vertex_id]]) {"
+    "    float2 p = float2(vid == 1u ? 3.0f : -1.0f, vid == 2u ? 3.0f : -1.0f);"
+    "    QuadOut out;"
+    "    out.pos = float4(p, 0.0f, 1.0f);"
+    "    out.uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);"
+    "    return out;"
+    "}"
+    ""
+    "fragment float4 mrt_verify_fragment("
+    "    QuadOut in [[stage_in]],"
+    "    texture2d<float, access::sample> colorTex [[texture(0)]],"
+    "    texture2d<float, access::sample> velTex [[texture(1)]],"
+    "    depth2d<float, access::sample> depthTex [[texture(2)]]"
+    ") {"
+    "    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);"
+    "    float4 c = colorTex.sample(s, in.uv);"
+    "    float2 v = velTex.sample(s, in.uv).xy;"
+    "    float d = depthTex.sample(s, in.uv);"
+    "    return float4(c.r, v.y, d, 1.0f);"
+    "}"
+  )
+)
+
+(fn-do + general-texture-and-compute-tests TestCase
+  (param t TestCase)
+  (let renderer (use (call ForwardRenderer)))
+  (call (. t check) "Metal ForwardRenderer is available" (. renderer is-available))
+  (if (not (. renderer is-available))
+    (return t)
+  )
+  (let start-textures (. renderer live-textures))
+  (let start-pipelines (. renderer live-pipelines))
+  (call (. t expect) "starts with zero live general textures" 0 start-textures)
+  (call (. t check) "Apple Silicon supports stage-boundary counter sampling" (. renderer supports-counter-sampling))
+  (call (. t check) "Apple Silicon supports MSAA depth resolve min filter" (. renderer supports-depth-resolve-min))
+
+  (let surf (use (call SharedSurface 32 32)))
+  (let canvas (!! (call (. surf canvas) 1.0)))
+  (let target (call (. renderer create-target) surf 1))
+  (finally
+    (call (. renderer wait-idle))
+    (call (. renderer release-target) target)
+    (call (. canvas close))
+  )
+
+  (let shared-tex
+    (call (. renderer create-texture)
+      32
+      32
+      (as C:kBxG3DFormatRGBA8Unorm U8)
+      1
+      (as C:kBxG3DTextureShaderRead U8)
+      (as C:kBxG3DTextureShared U8)
+    )
+  )
+  (let private-tex
+    (call (. renderer create-texture)
+      32
+      32
+      (as C:kBxG3DFormatRGBA8Unorm U8)
+      1
+      (as C:kBxG3DTextureShaderRead U8)
+      (as C:kBxG3DTexturePrivate U8)
+    )
+  )
+  (let compute-out
+    (call (. renderer create-texture)
+      32
+      32
+      (as C:kBxG3DFormatRGBA16Float U8)
+      1
+      (as (/or/ C:kBxG3DTextureShaderRead C:kBxG3DTextureShaderWrite) U8)
+      (as C:kBxG3DTexturePrivate U8)
+    )
+  )
+  (call (. t check) "shared texture created" (. shared-tex is-valid))
+  (call (. t check) "private texture created" (. private-tex is-valid))
+  (call (. t check) "compute output texture created" (. compute-out is-valid))
+  (call (. t expect) "three live textures tracked" 3 (. renderer live-textures))
+  (call (. t expect) "texture pixel format matches creation" (as C:kBxG3DFormatRGBA8Unorm U8) (call (. renderer texture-pixel-format) shared-tex))
+  (call (. t expect) "texture sample count matches creation" 1 (call (. renderer texture-sample-count) shared-tex))
+
+  (let pixels (call (of Array U8) (* 32 32 4)))
+  (for (in i (..< 0 (* 32 32)))
+    (let base (* i 4))
+    (= ([] pixels base) 51u8)
+    (= ([] pixels (+ base 1)) 204u8)
+    (= ([] pixels (+ base 2)) 26u8)
+    (= ([] pixels (+ base 3)) 255u8)
+  )
+  (call (. t expect) "shared texture upload succeeds" true (call (. renderer upload-texture) shared-tex (. pixels data)))
+  (call (. t expect) "private texture upload succeeds" true (call (. renderer upload-texture) private-tex (. pixels data)))
+
+  (let render-opts
+    (call G3DRenderPipelineOptions
+      1u8
+      (as C:kBxG3DFormatBGRA8Unorm U8)
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      1u8
+      (as C:kBxG3DCullNone U8)
+      (as C:kBxG3DWindingCCW U8)
+      0u8
+      (as C:kBxG3DDepthAlways U8)
+      0u8
+    )
+  )
+  (let scene-pipe (call (. renderer create-render-pipeline) textured-scene-shader "test_tri_vertex" "test_tri_fragment" render-opts))
+  (let compute-pipe (call (. renderer create-compute-pipeline) textured-scene-shader "test_invert_compute"))
+  (let display-pipe (call (. renderer create-render-pipeline) (call assemble-display-shader (call ShaderFeatures (:hdr true))) "g3d_post_vertex" "g3d_display_fragment" render-opts))
+  (call (. t check) "custom render pipeline created" (. scene-pipe is-valid))
+  (call (. t check) "custom compute pipeline created" (. compute-pipe is-valid))
+  (call (. t check) "display pipeline created" (. display-pipe is-valid))
+  (call (. t expect) "live pipelines increased by 3" (+ start-pipelines 3) (. renderer live-pipelines))
+
+  (let descs (call (of Array G3DRenderPassDesc) 1))
+  (let target-att
+    (call G3DColorAttachmentDesc
+      (. target index)
+      (. target generation)
+      0u32
+      0u32
+      0u32
+      0u32
+      (as C:kBxG3DLoadClear U32)
+      (as C:kBxG3DStoreStore U32)
+      (as C:kBxG3DAttachmentUseTargetColor U32)
+      0.0f32
+      0.0f32
+      0.0f32
+      1.0f32
+      0u32
+    )
+  )
+  (= ([] descs 0)
+    (call G3DRenderPassDesc
+      1u32
+      32u32
+      32u32
+      (as C:kBxG3DSectionScene U32)
+      0u32
+      0u32
+      target-att
+      (call empty-color-attachment)
+      (call empty-color-attachment)
+      (call empty-color-attachment)
+      (call empty-depth-attachment)
+    )
+  )
+  (let cmds (call (of Array G3DCommand) 16))
+  (= ([] cmds 0) (call cmd-begin-render-pass-index 0u64))
+  (= ([] cmds 1) (call G3DCommand (as C:kBxG3DCmdSetPipeline U32) 0 (. scene-pipe index) (. scene-pipe generation) 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (= ([] cmds 2) (call cmd-set-fragment-texture 1u32 shared-tex))
+  (= ([] cmds 3) (call G3DCommand (as C:kBxG3DCmdDraw U32) 0 0 0 0 0 0 1u64 3u64 0.0 0.0 0.0 0.0))
+  (= ([] cmds 4) (call G3DCommand (as C:kBxG3DCmdEndPass U32) 0 0 0 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (let id1 (call (. renderer execute-commands) cmds 5 descs true))
+  (call (. t check) "scene draw with bound general texture succeeds" (!= id1 0u64))
+  (call (. canvas surface-changed))
+  (let px1 (call (. canvas pixel-color) (call Point 16 16)))
+  (call (. t check) "scene draw sampled uploaded texture color" (and (< (call abs (- (. px1 red) 0.2)) 0.03) (< (call abs (- (. px1 green) 0.8)) 0.03) (< (call abs (- (. px1 blue) 0.1)) 0.03)))
+
+  (= ([] descs 0)
+    (call G3DRenderPassDesc
+      1u32
+      32u32
+      32u32
+      (as C:kBxG3DSectionDisplay U32)
+      0u32
+      0u32
+      target-att
+      (call empty-color-attachment)
+      (call empty-color-attachment)
+      (call empty-color-attachment)
+      (call empty-depth-attachment)
+    )
+  )
+  (= ([] cmds 0) (call cmd-begin-compute-pass (as C:kBxG3DSectionBloom U32)))
+  (= ([] cmds 1) (call cmd-set-compute-pipeline compute-pipe))
+  (= ([] cmds 2) (call cmd-set-compute-texture 0u32 private-tex))
+  (= ([] cmds 3) (call cmd-set-compute-texture 1u32 compute-out))
+  (= ([] cmds 4) (call cmd-dispatch-threads 32u64 32u64))
+  (= ([] cmds 5) (call cmd-end-compute-pass))
+  (= ([] cmds 6) (call cmd-begin-render-pass-index 0u64))
+  (= ([] cmds 7) (call G3DCommand (as C:kBxG3DCmdSetPipeline U32) 0 (. display-pipe index) (. display-pipe generation) 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (= ([] cmds 8) (call cmd-set-fragment-texture 0u32 compute-out))
+  (= ([] cmds 9) (call G3DCommand (as C:kBxG3DCmdDraw U32) 0 0 0 0 0 0 1u64 3u64 0.0 0.0 0.0 0.0))
+  (= ([] cmds 10) (call G3DCommand (as C:kBxG3DCmdEndPass U32) 0 0 0 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (let id2 (call (. renderer execute-commands) cmds 11 descs true))
+  (call (. t check) "compute pass plus display pass succeeds" (!= id2 0u64))
+  (call (. canvas surface-changed))
+  (let px2 (call (. canvas pixel-color) (call Point 16 16)))
+  (call (. t check) "compute pass inverted private texture channels" (and (< (call abs (- (. px2 red) 0.8)) 0.03) (< (call abs (- (. px2 green) 0.8)) 0.03) (< (call abs (- (. px2 blue) 0.9)) 0.03)))
+
+  (call (. renderer release-texture) shared-tex)
+  (call (. renderer release-texture) private-tex)
+  (call (. renderer release-texture) compute-out)
+  (call (. renderer release-render-pipeline) scene-pipe)
+  (call (. renderer release-compute-pipeline) compute-pipe)
+  (call (. renderer release-render-pipeline) display-pipe)
+  (call (. renderer wait-idle))
+  (call (. t expect) "live textures return to start after release" start-textures (. renderer live-textures))
+  (call (. t expect) "live pipelines return to start after release" start-pipelines (. renderer live-pipelines))
+  (return t)
+)
+
+(fn-do + multi-attachment-msaa-resolve-tests TestCase
+  (param t TestCase)
+  (let renderer (use (call ForwardRenderer)))
+  (if (not (. renderer is-available))
+    (return t)
+  )
+  (let start-textures (. renderer live-textures))
+  (let start-pipelines (. renderer live-pipelines))
+  (let surf (use (call SharedSurface 64 64)))
+  (let canvas (!! (call (. surf canvas) 1.0)))
+  (let target (call (. renderer create-target) surf 1))
+  (finally
+    (call (. renderer wait-idle))
+    (call (. renderer release-target) target)
+    (call (. canvas close))
+  )
+
+  (let rt-only (as C:kBxG3DTextureRenderTarget U8))
+  (let rt-read (as (/or/ C:kBxG3DTextureRenderTarget C:kBxG3DTextureShaderRead) U8))
+  (let memless (as C:kBxG3DTextureMemoryless U8))
+  (let priv (as C:kBxG3DTexturePrivate U8))
+
+  (let msaa-color (call (. renderer create-texture) 64 64 (as C:kBxG3DFormatRGBA16Float U8) 4 rt-only memless))
+  (let msaa-vel (call (. renderer create-texture) 64 64 (as C:kBxG3DFormatRG16Float U8) 4 rt-only memless))
+  (let msaa-depth (call (. renderer create-texture) 64 64 (as C:kBxG3DFormatDepth32Float U8) 4 rt-only memless))
+  (let res-color (call (. renderer create-texture) 64 64 (as C:kBxG3DFormatRGBA16Float U8) 1 rt-read priv))
+  (let res-vel (call (. renderer create-texture) 64 64 (as C:kBxG3DFormatRG16Float U8) 1 rt-read priv))
+  (let res-depth (call (. renderer create-texture) 64 64 (as C:kBxG3DFormatDepth32Float U8) 1 rt-read priv))
+
+  (let mrt-opts
+    (call G3DRenderPipelineOptions
+      2u8
+      (as C:kBxG3DFormatRGBA16Float U8)
+      (as C:kBxG3DFormatRG16Float U8)
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      (as C:kBxG3DFormatDepth32Float U8)
+      4u8
+      (as C:kBxG3DCullNone U8)
+      (as C:kBxG3DWindingCCW U8)
+      1u8
+      (as C:kBxG3DDepthLess U8)
+      0u8
+    )
+  )
+  (let verify-opts
+    (call G3DRenderPipelineOptions
+      1u8
+      (as C:kBxG3DFormatBGRA8Unorm U8)
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      0u8
+      1u8
+      (as C:kBxG3DCullNone U8)
+      (as C:kBxG3DWindingCCW U8)
+      0u8
+      (as C:kBxG3DDepthAlways U8)
+      0u8
+    )
+  )
+  (let mrt-pipe (call (. renderer create-render-pipeline) mrt-resolve-shader "mrt_quad_vertex" "mrt_quad_fragment" mrt-opts))
+  (let verify-pipe (call (. renderer create-render-pipeline) mrt-resolve-shader "mrt_verify_vertex" "mrt_verify_fragment" verify-opts))
+  (call (. t check) "MRT 4x MSAA pipeline created" (. mrt-pipe is-valid))
+  (call (. t check) "verify display pipeline created" (. verify-pipe is-valid))
+
+  (let descs (call (of Array G3DRenderPassDesc) 2))
+  (let c0
+    (call G3DColorAttachmentDesc
+      (. msaa-color index)
+      (. msaa-color generation)
+      (. res-color index)
+      (. res-color generation)
+      0u32
+      0u32
+      (as C:kBxG3DLoadClear U32)
+      (as C:kBxG3DStoreMultisampleResolve U32)
+      0u32
+      0.0f32
+      0.0f32
+      0.0f32
+      1.0f32
+      0u32
+    )
+  )
+  (let c1
+    (call G3DColorAttachmentDesc
+      (. msaa-vel index)
+      (. msaa-vel generation)
+      (. res-vel index)
+      (. res-vel generation)
+      0u32
+      0u32
+      (as C:kBxG3DLoadClear U32)
+      (as C:kBxG3DStoreMultisampleResolve U32)
+      0u32
+      0.0f32
+      0.0f32
+      0.0f32
+      0.0f32
+      0u32
+    )
+  )
+  (let d0
+    (call G3DDepthAttachmentDesc
+      (. msaa-depth index)
+      (. msaa-depth generation)
+      (. res-depth index)
+      (. res-depth generation)
+      0u32
+      0u32
+      (as C:kBxG3DLoadClear U32)
+      (as C:kBxG3DStoreMultisampleResolve U32)
+      (as C:kBxG3DDepthResolveMin U32)
+      1.0f32
+    )
+  )
+  (= ([] descs 0)
+    (call G3DRenderPassDesc
+      2u32
+      64u32
+      64u32
+      (as C:kBxG3DSectionScene U32)
+      0u32
+      0u32
+      c0
+      c1
+      (call empty-color-attachment)
+      (call empty-color-attachment)
+      d0
+    )
+  )
+  (let disp-att
+    (call G3DColorAttachmentDesc
+      (. target index)
+      (. target generation)
+      0u32
+      0u32
+      0u32
+      0u32
+      (as C:kBxG3DLoadDontCare U32)
+      (as C:kBxG3DStoreStore U32)
+      (as C:kBxG3DAttachmentUseTargetColor U32)
+      0.0f32
+      0.0f32
+      0.0f32
+      1.0f32
+      0u32
+    )
+  )
+  (= ([] descs 1)
+    (call G3DRenderPassDesc
+      1u32
+      64u32
+      64u32
+      (as C:kBxG3DSectionDisplay U32)
+      0u32
+      0u32
+      disp-att
+      (call empty-color-attachment)
+      (call empty-color-attachment)
+      (call empty-color-attachment)
+      (call empty-depth-attachment)
+    )
+  )
+
+  (let cmds (call (of Array G3DCommand) 16))
+  (= ([] cmds 0) (call cmd-begin-render-pass-index 0u64))
+  (= ([] cmds 1) (call G3DCommand (as C:kBxG3DCmdSetPipeline U32) 0 (. mrt-pipe index) (. mrt-pipe generation) 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (= ([] cmds 2) (call G3DCommand (as C:kBxG3DCmdDraw U32) 0 0 0 0 0 0 1u64 6u64 0.0 0.0 0.0 0.0))
+  (= ([] cmds 3) (call G3DCommand (as C:kBxG3DCmdEndPass U32) 0 0 0 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (= ([] cmds 4) (call cmd-begin-render-pass-index 1u64))
+  (= ([] cmds 5) (call G3DCommand (as C:kBxG3DCmdSetPipeline U32) 0 (. verify-pipe index) (. verify-pipe generation) 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (= ([] cmds 6) (call cmd-set-fragment-texture 0u32 res-color))
+  (= ([] cmds 7) (call cmd-set-fragment-texture 1u32 res-vel))
+  (= ([] cmds 8) (call cmd-set-fragment-texture 2u32 res-depth))
+  (= ([] cmds 9) (call G3DCommand (as C:kBxG3DCmdDraw U32) 0 0 0 0 0 0 1u64 3u64 0.0 0.0 0.0 0.0))
+  (= ([] cmds 10) (call G3DCommand (as C:kBxG3DCmdEndPass U32) 0 0 0 0 0 0 0 0 0.0 0.0 0.0 0.0))
+  (let fid (call (. renderer execute-commands) cmds 11 descs true))
+  (call (. t check) "MRT pass with memoryless MSAA color velocity and depth resolve succeeds" (!= fid 0u64))
+  (call (. canvas surface-changed))
+  (let center (call (. canvas pixel-color) (call Point 32 32)))
+  (let corner (call (. canvas pixel-color) (call Point 4 4)))
+  (call (. t check) "center resolved HDR color red channel matches 0.8" (< (call abs (- (. center red) 0.8)) 0.03))
+  (call (. t check) "center resolved RG16Float velocity Y matches 0.75" (< (call abs (- (. center green) 0.75)) 0.03))
+  (call (. t check) "center resolved memoryless MSAA depth matches 0.35" (< (call abs (- (. center blue) 0.35)) 0.03))
+  (call (. t check) "background corner resolved depth equals 1.0" (< (call abs (- (. corner blue) 1.0)) 0.02))
+  (call (. t check) "background corner resolved color and velocity equal 0.0" (and (< (. corner red) 0.02) (< (. corner green) 0.02)))
+
+  (call (. renderer release-texture) msaa-color)
+  (call (. renderer release-texture) msaa-vel)
+  (call (. renderer release-texture) msaa-depth)
+  (call (. renderer release-texture) res-color)
+  (call (. renderer release-texture) res-vel)
+  (call (. renderer release-texture) res-depth)
+  (call (. renderer release-render-pipeline) mrt-pipe)
+  (call (. renderer release-render-pipeline) verify-pipe)
+  (call (. renderer wait-idle))
+  (call (. t expect) "live textures return to start after MRT test" start-textures (. renderer live-textures))
+  (call (. t expect) "live pipelines return to start after MRT test" start-pipelines (. renderer live-pipelines))
+  (return t)
+)
+
+(fn-do _ build-test-scene (tuple Scene Mesh Mesh)
+  (let floor-mesh (call box-mesh 30meters 30meters 0.2meters))
+  (let cube-mesh (call box-mesh 0.7meters 0.7meters 0.7meters))
+  (let rows (call (of Table Instance) 64))
+  (let q (call (. Quat identity)))
+  (for (in i (..< 0 64))
+    (let gx (% i 8))
+    (let gy (/ i 8))
+    (= ([] rows i)
+      (call Instance
+        (call Vec3 (- (* (as gx F32) 1.4f32) 4.9f32) (- (* (as gy F32) 1.4f32) 4.9f32) 0.5f32)
+        q
+        0.9f32
+        (call Vec3 0.35f32 0.78f32 0.28f32)
+      )
+    )
+  )
+  (<> Scene (id: scene)
+    (= background (call RGBA 0.12 0.18 0.28 1.0))
+    (= sky (call Sky (call RGBA 0.15 0.35 0.85 1.0) (call RGBA 0.82 0.78 0.70 1.0) 0.003 8meters 0.3))
+    (= light (call (. DirectionalLight from-sun) 140° 42°))
+    (= wind (call (. Wind breeze) 25° 0.4))
+    (= shadows (call SunShadows (:cascades 3) (:resolution 512) (:distance 40meters)))
+    (<> MeshNode
+      (= name "floor")
+      (= mesh floor-mesh)
+      (= position (call Point3 0meters 0meters -0.1meters))
+      (= base-color (call RGBA 0.34 0.38 0.28 1.0))
+      (= roughness 0.92)
+    )
+    (<> Instances
+      (= name "cubes")
+      (= mesh cube-mesh)
+      (= rows rows)
+      (= roughness 0.55)
+      (= foliage 0.85)
+      (= translucency 0.45)
+      (= wind-sway 0.8)
+    )
+  )
+  (return (tuple scene floor-mesh cube-mesh))
+)
+
+(fn-do + feature-toggle-identity-and-counts-tests TestCase
+  (param t TestCase)
+  (call (. t expect) "legacy shader assembly matches base source exactly" forward-pbr-metal-source (call assemble-forward-shader (call ShaderFeatures)))
+  (call (. t expect) "shadowed legacy shader assembly matches shadowed source exactly" forward-pbr-shadowed-metal-source (call assemble-forward-shader (call ShaderFeatures (:shadows true))))
+
+  (let renderer (use (call ForwardRenderer)))
+  (if (not (. renderer is-available))
+    (return t)
+  )
+  (= (. renderer sample-count) 4)
+  (let (tuple scene floor-mesh cube-mesh) (call build-test-scene))
+  (finally
+    (call (. renderer wait-idle))
+    (call (. scene close))
+    (call (. floor-mesh close))
+    (call (. cube-mesh close))
+  )
+
+  (let before-surf (use (call SharedSurface 160 96)))
+  (let before-canvas (!! (call (. before-surf canvas) 1.0)))
+  (let before-target (call (. renderer create-target) before-surf 4))
+  (let after-surf (use (call SharedSurface 160 96)))
+  (let after-canvas (!! (call (. after-surf canvas) 1.0)))
+  (let after-target (call (. renderer create-target) after-surf 4))
+  (let view (call (. renderer create-view)))
+  (finally
+    (call (. renderer wait-idle))
+    (call (. renderer release-view) view)
+    (call (. renderer release-target) before-target)
+    (call (. renderer release-target) after-target)
+    (call (. before-canvas close))
+    (call (. after-canvas close))
+  )
+
+  (let cam (call (. Camera orbit) (call Point3 0meters 0meters 0.5meters) 14meters 35° 24° 45°))
+  (= (. scene time) 1.5)
+  (call (. t expect) "legacy baseline render succeeds" true (call (. renderer render) scene cam before-target 160 96 true view))
+  (let start-textures (. renderer live-textures))
+  (let start-pipelines (. renderer live-pipelines))
+  (call (. t expect) "legacy render allocates zero general textures" 0 start-textures)
+  (call (. t check) "legacy render reports shadow and scene GPU times" (and (> (. renderer last-timings shadow-gpu-ns) 0) (> (. renderer last-timings scene-gpu-ns) 0)))
+  (call (. t expect) "legacy render reports zero post section GPU times" 0 (+ (. renderer last-timings ambient-occlusion-gpu-ns) (. renderer last-timings antialiasing-gpu-ns) (. renderer last-timings depth-of-field-gpu-ns) (. renderer last-timings bloom-gpu-ns) (. renderer last-timings display-gpu-ns)))
+
+  (let full-features
+    (call ShaderFeatures
+      (:hdr true)
+      (:atmosphere true)
+      (:leaf-optics true)
+      (:velocity true)
+      (:ambient-occlusion true)
+      (:antialiasing true)
+      (:depth-of-field true)
+      (:bloom true)
+      (:vignette true)
+    )
+  )
+  (= (. renderer features) full-features)
+  (call (. t expect) "full Phase 4 plumbing render succeeds" true (call (. renderer render) scene cam after-target 160 96 true view))
+  (call (. t check) "enabling all features allocates view textures" (> (. renderer live-textures) start-textures))
+  (call (. t check) "enabling all features allocates feature and post pipelines" (> (. renderer live-pipelines) start-pipelines))
+  (let ft (. renderer last-timings))
+  (call (. t check) "full plumbing frame reports shadow GPU time" (> (. ft shadow-gpu-ns) 0))
+  (call (. t check) "full plumbing frame reports scene GPU time" (> (. ft scene-gpu-ns) 0))
+  (call (. t check) "full plumbing frame reports AO GPU time" (> (. ft ambient-occlusion-gpu-ns) 0))
+  (call (. t check) "full plumbing frame reports AA GPU time" (> (. ft antialiasing-gpu-ns) 0))
+  (call (. t check) "full plumbing frame reports DoF GPU time" (> (. ft depth-of-field-gpu-ns) 0))
+  (call (. t check) "full plumbing frame reports bloom GPU time" (> (. ft bloom-gpu-ns) 0))
+  (call (. t check) "full plumbing frame reports display GPU time" (> (. ft display-gpu-ns) 0))
+
+  (= (. renderer features) (call ShaderFeatures))
+  (call (. t expect) "legacy render after toggling features off succeeds" true (call (. renderer render) scene cam after-target 160 96 true view))
+  (call (. renderer wait-idle))
+  (call (. t expect) "live texture count returns to start after features toggled off" start-textures (. renderer live-textures))
+  (call (. t expect) "live pipeline count returns to start after features toggled off" start-pipelines (. renderer live-pipelines))
+
+  (call (. before-canvas surface-changed))
+  (call (. after-canvas surface-changed))
+  (let diffs (call (. before-canvas pixel-difference-count) after-canvas))
+  (call (. t expect) "legacy pixels are byte-identical before and after feature toggle" 0u64 diffs)
+  (return t)
+)
+
+(fn-do + pipelined-view-and-deferred-release-tests TestCase
+  (param t TestCase)
+  (let renderer (use (call ForwardRenderer)))
+  (if (not (. renderer is-available))
+    (return t)
+  )
+  (= (. renderer max-frames-in-flight) 3)
+  (= (. renderer sample-count) 4)
+  (let (tuple scene floor-mesh cube-mesh) (call build-test-scene))
+  (finally
+    (call (. renderer wait-idle))
+    (call (. scene close))
+    (call (. floor-mesh close))
+    (call (. cube-mesh close))
+  )
+
+  (let surfs-a (call (of List SharedSurface)))
+  (let targets-a (call (of List G3DHandle)))
+  (let surfs-b (call (of List SharedSurface)))
+  (let targets-b (call (of List G3DHandle)))
+  (for (in _ (..< 0 3))
+    (let sa (call SharedSurface 96 64))
+    (+= surfs-a sa)
+    (+= targets-a (call (. renderer create-target) sa 4))
+    (let sb (call SharedSurface 128 96))
+    (+= surfs-b sb)
+    (+= targets-b (call (. renderer create-target) sb 4))
+  )
+  (let sync-surf (use (call SharedSurface 96 64)))
+  (let sync-canvas (!! (call (. sync-surf canvas) 1.0)))
+  (let sync-target (call (. renderer create-target) sync-surf 4))
+  (let pipe-canvas (!! (call (. ([] surfs-a 0) canvas) 1.0)))
+  (let view-a (call (. renderer create-view)))
+  (let view-b (call (. renderer create-view)))
+  (finally
+    (call (. renderer wait-idle))
+    (call (. renderer release-view) view-a)
+    (call (. renderer release-view) view-b)
+    (call (. renderer release-target) sync-target)
+    (call (. sync-canvas close))
+    (call (. pipe-canvas close))
+    (for (in i (..< 0 3))
+      (call (. renderer release-target) ([] targets-a i))
+      (call (. ([] surfs-a i) close))
+      (call (. renderer release-target) ([] targets-b i))
+      (call (. ([] surfs-b i) close))
+    )
+  )
+
+  (call (. t check) "distinct RenderViews receive distinct view IDs" (!= (. view-a view-id) (. view-b view-id)))
+  (let cam (call (. Camera orbit) (call Point3 0meters 0meters 0.5meters) 14meters 35° 24° 45°))
+  (= (. scene time) 2.0)
+
+  (call (. renderer render) scene cam sync-target 96 64 true view-a)
+  (let start-textures (. renderer live-textures))
+  (let start-pipelines (. renderer live-pipelines))
+
+  (= (. renderer features) (call ShaderFeatures (:hdr true) (:antialiasing true) (:ambient-occlusion true) (:bloom true)))
+  (for (in f (..< 0 4))
+    (let az (as (+ 35.0 (* (as f F64) 10.0)) Degrees))
+    (let c (call (. Camera orbit) (call Point3 0meters 0meters 0.5meters) 14meters az 24° 45°))
+    (call (. renderer render) scene c ([] targets-a (% f 3)) 96 64 false view-a)
+    (call (. renderer render) scene c ([] targets-b (% f 3)) 128 96 false view-b)
+  )
+  (call (. t expect) "view-a advanced TAA history independently" 4u64 (. view-a taa-frame-index))
+  (call (. t expect) "view-b advanced TAA history independently" 4u64 (. view-b taa-frame-index))
+
+  (call (. renderer render) scene cam ([] targets-b 0) 128 96 false view-a)
+  (call (. renderer release-view) view-b)
+
+  (= (. renderer features) (call ShaderFeatures))
+  (call (. renderer render) scene cam ([] targets-a 0) 96 64 false view-a)
+  (call (. renderer wait-idle))
+
+  (call (. t expect) "no async GPU errors across pipelined toggles and resizes" "" (. renderer last-error))
+  (call (. t expect) "deferred release restores live texture count to start" start-textures (. renderer live-textures))
+  (call (. t expect) "deferred release restores live pipeline count to start" start-pipelines (. renderer live-pipelines))
+
+  (call (. sync-canvas surface-changed))
+  (call (. pipe-canvas surface-changed))
+  (call (. t expect) "pipelined legacy frame after feature churn matches sync pixels" 0u64 (call (. sync-canvas pixel-difference-count) pipe-canvas))
+  (return t)
+)

@@ -423,3 +423,405 @@
 (fn-expr + forward-pbr-shadowed-metal-source String :get
   (+ "#define G3D_SHADOWS 1\n" forward-pbr-metal-source)
 )
+
+(type + ShaderFeatures (is Tuple)
+  (prop + shadows Bool (= false))
+  (prop + hdr Bool (= false))
+  (prop + atmosphere Bool (= false))
+  (prop + leaf-optics Bool (= false))
+  (prop + velocity Bool (= false))
+  (prop + ambient-occlusion Bool (= false))
+  (prop + antialiasing Bool (= false))
+  (prop + depth-of-field Bool (= false))
+  (prop + bloom Bool (= false))
+  (prop + vignette Bool (= false))
+  (fn-expr + uses-hdr-pipeline Bool :get @inline
+    (or hdr atmosphere leaf-optics velocity ambient-occlusion antialiasing depth-of-field bloom vignette)
+  )
+  (fn-expr + is-legacy Bool :get @inline
+    (not uses-hdr-pipeline)
+  )
+  (fn-expr + uses-velocity Bool :get @inline
+    (or velocity antialiasing)
+  )
+  (fn-expr + forward-mask U32 :get @inline
+    (+
+      (if-expr shadows 1u32 0u32)
+      (if-expr uses-hdr-pipeline 2u32 0u32)
+      (if-expr atmosphere 4u32 0u32)
+      (if-expr leaf-optics 8u32 0u32)
+      (if-expr uses-velocity 16u32 0u32)
+    )
+  )
+  (fn-expr + full-mask U32 :get @inline
+    (+
+      forward-mask
+      (if-expr ambient-occlusion 32u32 0u32)
+      (if-expr antialiasing 64u32 0u32)
+      (if-expr depth-of-field 128u32 0u32)
+      (if-expr bloom 256u32 0u32)
+      (if-expr vignette 512u32 0u32)
+    )
+  )
+  (fn-expr + with-shadows ShaderFeatures
+    (param enabled Bool)
+    (call ShaderFeatures enabled hdr atmosphere leaf-optics velocity ambient-occlusion antialiasing depth-of-field bloom vignette)
+  )
+)
+
+(fn-do + shader-feature-defines String
+  (param features ShaderFeatures)
+  (let prefix "")
+  (if (. features shadows)
+    (+= prefix "#define G3D_SHADOWS 1\n")
+  )
+  (if (. features uses-hdr-pipeline)
+    (+= prefix "#define G3D_HDR 1\n")
+  )
+  (if (. features atmosphere)
+    (+= prefix "#define G3D_ATMOSPHERE 1\n")
+  )
+  (if (. features leaf-optics)
+    (+= prefix "#define G3D_LEAF_OPTICS 1\n")
+  )
+  (if (. features uses-velocity)
+    (+= prefix "#define G3D_VELOCITY 1\n")
+  )
+  (if (. features ambient-occlusion)
+    (+= prefix "#define G3D_AMBIENT_OCCLUSION 1\n")
+  )
+  (if (. features antialiasing)
+    (+= prefix "#define G3D_ANTIALIASING 1\n")
+  )
+  (if (. features depth-of-field)
+    (+= prefix "#define G3D_DEPTH_OF_FIELD 1\n")
+  )
+  (if (. features bloom)
+    (+= prefix "#define G3D_BLOOM 1\n")
+  )
+  (if (. features vignette)
+    (+= prefix "#define G3D_VIGNETTE 1\n")
+  )
+  (return prefix)
+)
+
+(fn-expr + atmosphere-feature-metal-source String :get
+  (paragraph
+    ""
+    "#ifdef G3D_ATMOSPHERE"
+    "static inline float3 g3d_atmosphere_apply(float3 radiance, float3 worldPos, constant FrameUniforms& frame) {"
+    "    (void)worldPos;"
+    "    (void)frame;"
+    "    return radiance;"
+    "}"
+    "#endif"
+  )
+)
+
+(fn-expr + leaf-optics-feature-metal-source String :get
+  (paragraph
+    ""
+    "#ifdef G3D_LEAF_OPTICS"
+    "static inline float3 g3d_leaf_optics_shade(float3 baseRadiance) {"
+    "    return baseRadiance;"
+    "}"
+    "#endif"
+  )
+)
+
+(fn-expr + velocity-feature-metal-source String :get
+  (paragraph
+    ""
+    "#ifdef G3D_VELOCITY"
+    "static inline float2 g3d_fragment_velocity(float3 worldPos, constant FrameUniforms& frame) {"
+    "    (void)worldPos;"
+    "    (void)frame;"
+    "    return float2(0.0f, 0.0f);"
+    "}"
+    "#endif"
+  )
+)
+
+(fn-expr + hdr-feature-metal-source String :get
+  (paragraph
+    ""
+    "#ifdef G3D_HDR"
+    "struct G3DHDRFragmentOut {"
+    "    float4 color [[color(0)]];"
+    "#ifdef G3D_VELOCITY"
+    "    float2 velocity [[color(1)]];"
+    "#endif"
+    "};"
+    ""
+    "fragment G3DHDRFragmentOut g3d_hdr_fragment("
+    "    VertexOut in [[stage_in]],"
+    "    bool frontFacing [[front_facing]],"
+    "    constant FrameUniforms& frame [[buffer(3)]]"
+    "#ifdef G3D_SHADOWS"
+    "    , depth2d_array<float> shadowMap [[texture(0)]]"
+    "#endif"
+    ") {"
+    "    float3 N = normalize(in.worldNormal);"
+    "    if (!frontFacing) {"
+    "        N = -N;"
+    "    }"
+    "    float3 V = normalize(frame.cameraPosition.xyz - in.worldPosition);"
+    "    float3 L = normalize(-frame.lightDirection.xyz);"
+    "    float3 H = normalize(V + L);"
+    "    float3 albedo = in.baseColor.rgb;"
+    "    float roughness = clamp(in.materialParams.x, 0.04f, 1.0f);"
+    "    float metalness = clamp(in.materialParams.y, 0.0f, 1.0f);"
+    "    float translucency = clamp(in.materialParams.z, 0.0f, 1.0f);"
+    "    float foliage = clamp(in.materialParams.w, 0.0f, 1.0f);"
+    "    float alpha = roughness * roughness;"
+    "    float alpha2 = alpha * alpha;"
+    "    float rawNdotL = dot(N, L);"
+    "    float NdotL = max(rawNdotL, 0.0f);"
+    "    float NdotV = max(dot(N, V), 0.001f);"
+    "    float NdotH = max(dot(N, H), 0.0f);"
+    "    float HdotV = max(dot(H, V), 0.0f);"
+    "    float denom = NdotH * NdotH * (alpha2 - 1.0f) + 1.0f;"
+    "    float D = alpha2 / (M_PI_F * denom * denom + 1e-6f);"
+    "    float k = (roughness + 1.0f) * (roughness + 1.0f) * 0.125f;"
+    "    float gv = NdotV / (NdotV * (1.0f - k) + k);"
+    "    float gl = NdotL / (NdotL * (1.0f - k) + k);"
+    "    float G = gv * gl;"
+    "    float3 F0 = mix(float3(0.04f - 0.020f * foliage), albedo, metalness);"
+    "    float fresnelTerm = pow(1.0f - HdotV, 5.0f);"
+    "    float3 F = F0 + (1.0f - F0) * fresnelTerm;"
+    "    float3 specF = mix(F, F0, foliage * 0.65f);"
+    "    float3 specular = ((D * G * specF) / (4.0f * NdotV * NdotL + 1e-4f)) * (1.0f - foliage * 0.55f);"
+    "    float3 kD = (1.0f - F) * (1.0f - metalness);"
+    "    float3 diffuse = kD * albedo / M_PI_F;"
+    "    float wrap = foliage * 0.45f;"
+    "    float wrapDenom = 1.0f + wrap;"
+    "    float diffuseNdotL = clamp((rawNdotL + wrap) / (wrapDenom * (1.0f + 0.5f * wrap)), 0.0f, 1.0f);"
+    "    float3 lightRadiance = frame.lightColorIntensity.rgb * frame.lightColorIntensity.w;"
+    "    float3 direct = (diffuse * diffuseNdotL + specular * NdotL) * lightRadiance;"
+    "    if (translucency > 0.0f) {"
+    "        float backWrap = foliage * 0.35f;"
+    "        float backNdotL = clamp((dot(-N, L) + backWrap) / (1.0f + backWrap), 0.0f, 1.0f);"
+    "        float3 transDir = normalize(-L + N * 0.25f);"
+    "        float viewScatter = pow(clamp(dot(V, transDir), 0.0f, 1.0f), 4.0f);"
+    "        float3 foliageTransTint = albedo * float3(1.18f, 1.26f, 0.52f);"
+    "        float3 transAlbedo = mix(albedo, foliageTransTint, foliage * 0.65f);"
+    "        float transFactor = (backNdotL * 0.42f + viewScatter * (0.35f + 0.45f * backNdotL)) * translucency * (1.0f - metalness);"
+    "        direct += (transAlbedo / M_PI_F) * lightRadiance * transFactor;"
+    "    }"
+    "#ifdef G3D_SHADOWS"
+    "    if (rawNdotL > -wrap || translucency > 0.0f) {"
+    "        direct *= sun_shadow(frame, shadowMap, in.worldPosition, N, L);"
+    "    }"
+    "#endif"
+    "    float hemi = clamp(N.z * 0.5f + 0.5f, 0.0f, 1.0f);"
+    "    float3 skyColor = frame.ambientColorIntensity.rgb;"
+    "    float3 groundColor = frame.groundAmbientWind.rgb;"
+    "    float3 ambientDiffuse = mix(groundColor, skyColor, hemi) * (1.0f - metalness) * albedo * frame.ambientColorIntensity.w;"
+    "    float3 R = reflect(-V, N);"
+    "    float rHemi = smoothstep(-0.25f, 0.65f, R.z);"
+    "    float3 envColor = mix(groundColor * 0.8f, skyColor * 1.35f, rHemi);"
+    "    float3 envFresnel = F0 + (max(float3(1.0f - roughness), F0) - F0) * pow(1.0f - NdotV, 5.0f);"
+    "    float3 ambientSpec = envColor * envFresnel * frame.ambientColorIntensity.w * (1.0f - roughness * 0.65f) * (1.0f - foliage * 0.70f);"
+    "    float3 linearColor = direct + ambientDiffuse + ambientSpec;"
+    "    float3 mapped = aces_tonemap(linearColor);"
+    "    float hazeDensity = frame.skyHorizon.w;"
+    "    if (hazeDensity > 0.0f) {"
+    "        float3 toFragment = in.worldPosition - frame.cameraPosition.xyz;"
+    "        float distance = length(toFragment);"
+    "        float depth = max(distance - frame.viewRight.w, 0.0f) * hazeDensity;"
+    "        float haze = 1.0f - exp(-depth * depth);"
+    "        mapped = mix(mapped, sky_radiance(toFragment / max(distance, 1e-4f), frame), haze);"
+    "    }"
+    "    float3 radiance = linear_to_srgb(mapped);"
+    "#ifdef G3D_LEAF_OPTICS"
+    "    radiance = g3d_leaf_optics_shade(radiance);"
+    "#endif"
+    "#ifdef G3D_ATMOSPHERE"
+    "    radiance = g3d_atmosphere_apply(radiance, in.worldPosition, frame);"
+    "#endif"
+    "    float totalLum = max(dot(linearColor, float3(0.2126f, 0.7152f, 0.0722f)), 1e-5f);"
+    "    float ambientLum = dot(ambientDiffuse + ambientSpec, float3(0.2126f, 0.7152f, 0.0722f));"
+    "    G3DHDRFragmentOut out;"
+    "    out.color = float4(radiance, clamp(ambientLum / totalLum, 0.0f, 1.0f));"
+    "#ifdef G3D_VELOCITY"
+    "    out.velocity = g3d_fragment_velocity(in.worldPosition, frame);"
+    "#endif"
+    "    return out;"
+    "}"
+    ""
+    "fragment G3DHDRFragmentOut g3d_hdr_sky_fragment("
+    "    SkyOut in [[stage_in]],"
+    "    constant FrameUniforms& frame [[buffer(3)]]"
+    ") {"
+    "    G3DHDRFragmentOut out;"
+    "    out.color = float4(linear_to_srgb(sky_radiance(normalize(in.ray), frame)), 1.0f);"
+    "#ifdef G3D_VELOCITY"
+    "    out.velocity = float2(0.0f, 0.0f);"
+    "#endif"
+    "    return out;"
+    "}"
+    "#endif"
+  )
+)
+
+(fn-expr + post-fullscreen-metal-source String :get
+  (paragraph
+    "#include <metal_stdlib>"
+    "using namespace metal;"
+    ""
+    "struct G3DPostOut {"
+    "    float4 clipPosition [[position]];"
+    "    float2 uv;"
+    "};"
+    ""
+    "vertex G3DPostOut g3d_post_vertex(uint vid [[vertex_id]]) {"
+    "    float2 p = float2(vid == 1u ? 3.0f : -1.0f, vid == 2u ? 3.0f : -1.0f);"
+    "    G3DPostOut out;"
+    "    out.clipPosition = float4(p, 0.0f, 1.0f);"
+    "    out.uv = float2(p.x * 0.5f + 0.5f, 0.5f - p.y * 0.5f);"
+    "    return out;"
+    "}"
+  )
+)
+
+(fn-expr + ambient-occlusion-post-metal-source String :get
+  (paragraph
+    "#include <metal_stdlib>"
+    "using namespace metal;"
+    ""
+    "kernel void g3d_ao_pass("
+    "    depth2d<float, access::sample> depthTex [[texture(0)]],"
+    "    texture2d<float, access::write> aoOut [[texture(1)]],"
+    "    uint2 gid [[thread_position_in_grid]]"
+    ") {"
+    "    if (gid.x >= aoOut.get_width() || gid.y >= aoOut.get_height()) {"
+    "        return;"
+    "    }"
+    "    constexpr sampler nearestSampler(coord::normalized, filter::nearest, address::clamp_to_edge);"
+    "    float2 uv = (float2(gid) + 0.5f) / float2(aoOut.get_width(), aoOut.get_height());"
+    "    float d = depthTex.sample(nearestSampler, uv);"
+    "    aoOut.write(float4(d >= 0.0f ? 1.0f : 1.0f, 0.0f, 0.0f, 1.0f), gid);"
+    "}"
+  )
+)
+
+(fn-expr + antialiasing-post-metal-source String :get
+  (paragraph
+    "#include <metal_stdlib>"
+    "using namespace metal;"
+    ""
+    "kernel void g3d_taa_pass("
+    "    texture2d<float, access::read> currentColor [[texture(0)]],"
+    "    texture2d<float, access::read> velocityTex [[texture(1)]],"
+    "    depth2d<float, access::sample> depthTex [[texture(2)]],"
+    "    texture2d<float, access::sample> historyIn [[texture(3)]],"
+    "    texture2d<float, access::write> historyOut [[texture(4)]],"
+    "    uint2 gid [[thread_position_in_grid]]"
+    ") {"
+    "    if (gid.x >= historyOut.get_width() || gid.y >= historyOut.get_height()) {"
+    "        return;"
+    "    }"
+    "    float4 curr = currentColor.read(gid);"
+    "    float2 vel = velocityTex.read(gid).xy;"
+    "    constexpr sampler nearestSampler(coord::normalized, filter::nearest, address::clamp_to_edge);"
+    "    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);"
+    "    float2 uv = (float2(gid) + 0.5f) / float2(historyOut.get_width(), historyOut.get_height());"
+    "    float d = depthTex.sample(nearestSampler, uv);"
+    "    float4 hist = historyIn.sample(linearSampler, uv - vel);"
+    "    (void)d;"
+    "    (void)hist;"
+    "    historyOut.write(curr, gid);"
+    "}"
+  )
+)
+
+(fn-expr + depth-of-field-post-metal-source String :get
+  (paragraph
+    "#include <metal_stdlib>"
+    "using namespace metal;"
+    ""
+    "kernel void g3d_dof_pass("
+    "    texture2d<float, access::read> colorIn [[texture(0)]],"
+    "    depth2d<float, access::sample> depthTex [[texture(1)]],"
+    "    texture2d<float, access::write> colorOut [[texture(2)]],"
+    "    uint2 gid [[thread_position_in_grid]]"
+    ") {"
+    "    if (gid.x >= colorOut.get_width() || gid.y >= colorOut.get_height()) {"
+    "        return;"
+    "    }"
+    "    constexpr sampler nearestSampler(coord::normalized, filter::nearest, address::clamp_to_edge);"
+    "    float2 uv = (float2(gid) + 0.5f) / float2(colorOut.get_width(), colorOut.get_height());"
+    "    float d = depthTex.sample(nearestSampler, uv);"
+    "    (void)d;"
+    "    colorOut.write(colorIn.read(gid), gid);"
+    "}"
+  )
+)
+
+(fn-expr + bloom-post-metal-source String :get
+  (paragraph
+    "#include <metal_stdlib>"
+    "using namespace metal;"
+    ""
+    "kernel void g3d_bloom_pass("
+    "    texture2d<float, access::sample> colorIn [[texture(0)]],"
+    "    texture2d<float, access::write> bloomOut [[texture(1)]],"
+    "    uint2 gid [[thread_position_in_grid]]"
+    ") {"
+    "    if (gid.x >= bloomOut.get_width() || gid.y >= bloomOut.get_height()) {"
+    "        return;"
+    "    }"
+    "    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);"
+    "    float2 uv = (float2(gid) + 0.5f) / float2(bloomOut.get_width(), bloomOut.get_height());"
+    "    float4 sampleVal = colorIn.sample(linearSampler, uv);"
+    "    bloomOut.write(sampleVal, gid);"
+    "}"
+  )
+)
+
+(fn-expr + display-post-metal-source String :get
+  (paragraph
+    ""
+    "fragment float4 g3d_display_fragment("
+    "    G3DPostOut in [[stage_in]],"
+    "    texture2d<float, access::sample> colorTex [[texture(0)]]"
+    ") {"
+    "    constexpr sampler linearSampler(coord::normalized, filter::linear, address::clamp_to_edge);"
+    "    float4 c = colorTex.sample(linearSampler, in.uv);"
+    "    return float4(c.rgb, 1.0f);"
+    "}"
+  )
+)
+
+(fn-do + assemble-forward-shader String
+  (param features ShaderFeatures)
+  (if (. features is-legacy)
+    (if (. features shadows)
+      (return forward-pbr-shadowed-metal-source)
+    )
+    (return forward-pbr-metal-source)
+  )
+  (let src (+ (call shader-feature-defines features) forward-pbr-metal-source))
+  (if (. features atmosphere)
+    (+= src atmosphere-feature-metal-source)
+  )
+  (if (. features leaf-optics)
+    (+= src leaf-optics-feature-metal-source)
+  )
+  (if (. features uses-velocity)
+    (+= src velocity-feature-metal-source)
+  )
+  (+= src hdr-feature-metal-source)
+  (return src)
+)
+
+(fn-do + assemble-display-shader String
+  (param features ShaderFeatures)
+  (return (+ (call shader-feature-defines features) post-fullscreen-metal-source display-post-metal-source))
+)
+
+(fn-do + assemble-compute-post-shader String
+  (param features ShaderFeatures)
+  (param stage-source String)
+  (return (+ (call shader-feature-defines features) stage-source))
+)
