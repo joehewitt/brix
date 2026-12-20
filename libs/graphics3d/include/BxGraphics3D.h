@@ -66,6 +66,13 @@ enum BxG3DPixelFormat {
     kBxG3DFormatBGR10A2Unorm = 10,
 };
 
+enum BxG3DColorSpace {
+    kBxG3DColorSpaceSRGB = 0,
+    kBxG3DColorSpaceDisplayP3 = 1,
+    kBxG3DColorSpaceLinearSRGB = 2,
+    kBxG3DColorSpaceLinearDisplayP3 = 3,
+};
+
 enum BxG3DTextureUsage {
     kBxG3DTextureShaderRead = 1,
     kBxG3DTextureShaderWrite = 2,
@@ -333,9 +340,38 @@ extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTexturePixelFormat(void* device, uint3
 extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTextureSampleCount(void* device, uint32_t index, uint32_t generation);
 extern "C" void brixG3DTextureRelease(void* device, uint32_t index, uint32_t generation);
 
+extern "C" uint64_t brixG3DTargetCreate(
+    void* device,
+    uint32_t width,
+    uint32_t height,
+    uint8_t pixelFormat,
+    uint8_t sampleCount,
+    uint8_t colorSpace
+);
 extern "C" uint64_t brixG3DTargetCreateWithSurface(void* device, void* ioSurface, uint8_t sampleCount);
 extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTargetSampleCount(void* device, uint32_t index, uint32_t generation);
 extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTargetPixelFormat(void* device, uint32_t index, uint32_t generation);
+extern "C" BRIX_WITHOUT_GC uint8_t brixG3DTargetColorSpace(void* device, uint32_t index, uint32_t generation);
+extern "C" bool brixG3DTargetReadbackRGBA32F(
+    void* device,
+    uint32_t index,
+    uint32_t generation,
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    float* outRGBA
+);
+extern "C" bool brixG3DTextureReadbackRGBA32F(
+    void* device,
+    uint32_t index,
+    uint32_t generation,
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    float* outRGBA
+);
 extern "C" void brixG3DTargetRelease(void* device, uint32_t index, uint32_t generation);
 
 extern "C" uint64_t brixG3DShadowMapCreate(void* device, uint32_t size, uint32_t layers);

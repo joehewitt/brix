@@ -1,0 +1,195 @@
+(import ./atmosphere)
+(import ./material)
+(import ./vec)
+(import /graphics/color)
+(import /graphics/primitives)
+(import /math)
+
+(type + ToneMap (is Union)
+  (variant aces)
+  (variant neutral)
+)
+
+(fn-expr + linear-srgb-to-linear-p3 Vec3 @inline
+  (param color Vec3)
+  (call Vec3
+    (as (+ (* 0.8224619687 r) (* 0.1775380313 g)) F32)
+    (as (+ (* 0.0331941989 r) (* 0.9668058011 g)) F32)
+    (as (+ (* 0.0170826307 r) (* 0.0723974407 g) (* 0.9105199286 b)) F32)
+  )
+  (where
+    (lazy r (as (. color x) F64))
+    (lazy g (as (. color y) F64))
+    (lazy b (as (. color z) F64))
+  )
+)
+
+(fn-expr + linear-p3-to-linear-srgb Vec3 @inline
+  (param color Vec3)
+  (call Vec3
+    (as (- (* 1.2249401763 r) (* 0.2249401763 g)) F32)
+    (as (+ (* -0.0420569547 r) (* 1.0420569547 g)) F32)
+    (as (+ (* -0.0196375546 r) (* -0.0786360456 g) (* 1.0982736001 b)) F32)
+  )
+  (where
+    (lazy r (as (. color x) F64))
+    (lazy g (as (. color y) F64))
+    (lazy b (as (. color z) F64))
+  )
+)
+
+(fn-expr + rgba-to-linear-p3-vec4 Vec4 @inline
+  (param color RGBA)
+  (call Vec4 (call linear-srgb-to-linear-p3 (. srgb xyz)) (. srgb w))
+  (where
+    (lazy srgb (call rgba-to-linear-vec4 color))
+  )
+)
+
+(fn-do + linear-to-srgb-channel F64 @inline
+  (param value F64)
+  (let mag (call abs value))
+  (let enc (if-expr (<= mag 0.0031308) (* mag 12.92) (- (* 1.055 (call pow mag (/ 1.0 2.4))) 0.055)))
+  (return (if-expr (< value 0.0) (- enc) enc))
+)
+
+(fn-expr + linear-to-srgb-vec3 Vec3 @inline
+  (param color Vec3)
+  (call Vec3
+    (as (call linear-to-srgb-channel (as (. color x) F64)) F32)
+    (as (call linear-to-srgb-channel (as (. color y) F64)) F32)
+    (as (call linear-to-srgb-channel (as (. color z) F64)) F32)
+  )
+)
+
+(fn-do + hdr-msaa-encode Vec3 @inline
+  (param color Vec3)
+  (let r (call max (as (. color x) F64) 0.0))
+  (let g (call max (as (. color y) F64) 0.0))
+  (let b (call max (as (. color z) F64) 0.0))
+  (let clamped (call Vec3 (as r F32) (as g F32) (as b F32)))
+  (let lum (call max (call display-p3-luminance clamped) 0.0))
+  (let inv (/ 1.0 (+ 1.0 lum)))
+  (return (call Vec3 (as (* r inv) F32) (as (* g inv) F32) (as (* b inv) F32)))
+)
+
+(fn-do + hdr-msaa-decode Vec3 @inline
+  (param color Vec3)
+  (let r (call max (as (. color x) F64) 0.0))
+  (let g (call max (as (. color y) F64) 0.0))
+  (let b (call max (as (. color z) F64) 0.0))
+  (let clamped (call Vec3 (as r F32) (as g F32) (as b F32)))
+  (let lum (call max (call display-p3-luminance clamped) 0.0))
+  (let inv (/ 1.0 (call max (- 1.0 lum) (/ 1.0 1024.0))))
+  (return (call Vec3 (as (* r inv) F32) (as (* g inv) F32) (as (* b inv) F32)))
+)
+
+(fn-do + aces-tonemap-channel F64 @inline
+  (param value F64)
+  (param headroom F64 (= 1.0))
+  (let h (call max headroom 1.0))
+  (let x (call max value 0.0))
+  (let a (* x (+ (* 2.51 x) 0.03)))
+  (let b (+ (* x (+ (* 2.43 x) 0.59)) 0.14))
+  (let sdr (call clamp (/ a b) 0.0 1.0))
+  (if (or (<= h 1.0) (<= x 1.0))
+    (return sdr)
+  )
+  (let u (- x 1.0))
+  (let ratio (/ u (+ u 2.0)))
+  (return (+ sdr (* (- h 1.0) (* ratio ratio))))
+)
+
+(fn-expr + aces-tonemap Vec3
+  (param color Vec3)
+  (param headroom F64 (= 1.0))
+  (call Vec3
+    (as (call aces-tonemap-channel (as (. color x) F64) headroom) F32)
+    (as (call aces-tonemap-channel (as (. color y) F64) headroom) F32)
+    (as (call aces-tonemap-channel (as (. color z) F64) headroom) F32)
+  )
+)
+
+(fn-do + pbr-neutral-tonemap Vec3
+  (param color Vec3)
+  (param headroom F64 (= 1.0))
+  (let h (call max headroom 1.0))
+  (let r (call max (as (. color x) F64) 0.0))
+  (let g (call max (as (. color y) F64) 0.0))
+  (let b (call max (as (. color z) F64) 0.0))
+  (let start-compression 0.76)
+  (let desaturation 0.15)
+  (let lo (call min r (call min g b)))
+  (let offset (if-expr (< lo 0.08) (- lo (* 6.25 (* lo lo))) 0.04))
+  (-= r offset)
+  (-= g offset)
+  (-= b offset)
+  (let peak (call max r (call max g b)))
+  (if (< peak start-compression)
+    (return (call Vec3 (as r F32) (as g F32) (as b F32)))
+  )
+  (let d (- h start-compression))
+  (let new-peak (- h (/ (* d d) (+ peak (- d start-compression)))))
+  (let scale (/ new-peak peak))
+  (*= r scale)
+  (*= g scale)
+  (*= b scale)
+  (let desat (- 1.0 (/ 1.0 (+ (* desaturation (- peak new-peak)) 1.0))))
+  (return
+    (call Vec3
+      (as (+ r (* (- new-peak r) desat)) F32)
+      (as (+ g (* (- new-peak g) desat)) F32)
+      (as (+ b (* (- new-peak b) desat)) F32)
+    )
+  )
+)
+
+(fn-do + apply-tone-map Vec3
+  (param mode (? ToneMap))
+  (param color Vec3)
+  (param headroom F64 (= 1.0))
+  (let h (call max headroom 1.0))
+  (if (not mode)
+    (return
+      (call Vec3
+        (as (call clamp (as (. color x) F64) 0.0 h) F32)
+        (as (call clamp (as (. color y) F64) 0.0 h) F32)
+        (as (call clamp (as (. color z) F64) 0.0 h) F32)
+      )
+    )
+  )
+  (match mode
+    (case .aces
+      (return (call aces-tonemap color h))
+    )
+    (case .neutral
+      (return (call pbr-neutral-tonemap color h))
+    )
+  )
+)
+
+(fn-do + hdr-to-display Vec3
+  (param exposed-p3 Vec3)
+  (param mode (? ToneMap))
+  (param output-space ColorSpace (= (. ColorSpace srgb)))
+  (param headroom F64 (= 1.0))
+  (let h (call max headroom 1.0))
+  (let mapped (call apply-tone-map mode exposed-p3 h))
+  (let gamut
+    (if-expr (or (== output-space (. ColorSpace srgb)) (== output-space (. ColorSpace linear-srgb)))
+      (call linear-p3-to-linear-srgb mapped)
+      mapped
+    )
+  )
+  (let clamped
+    (call Vec3
+      (as (call clamp (as (. gamut x) F64) 0.0 h) F32)
+      (as (call clamp (as (. gamut y) F64) 0.0 h) F32)
+      (as (call clamp (as (. gamut z) F64) 0.0 h) F32)
+    )
+  )
+  (if (or (== output-space (. ColorSpace srgb)) (== output-space (. ColorSpace display-p3)))
+    (return (call linear-to-srgb-vec3 clamped))
+  )
+  (return clamped)
+)

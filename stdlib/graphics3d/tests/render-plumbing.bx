@@ -46,6 +46,11 @@
     "    return tex.sample(s, in.uv);"
     "}"
     ""
+    "fragment float4 test_copy_fragment(Out in [[stage_in]], texture2d<float, access::sample> tex [[texture(0)]]) {"
+    "    constexpr sampler s(coord::normalized, filter::nearest, address::clamp_to_edge);"
+    "    return tex.sample(s, in.uv);"
+    "}"
+    ""
     "kernel void test_invert_compute("
     "    texture2d<float, access::read> srcTex [[texture(0)]],"
     "    texture2d<float, access::write> dstTex [[texture(1)]],"
@@ -209,7 +214,7 @@
   )
   (let scene-pipe (call (. renderer create-render-pipeline) textured-scene-shader "test_tri_vertex" "test_tri_fragment" render-opts))
   (let compute-pipe (call (. renderer create-compute-pipeline) textured-scene-shader "test_invert_compute"))
-  (let display-pipe (call (. renderer create-render-pipeline) (call assemble-display-shader (call ShaderFeatures (:hdr true))) "g3d_post_vertex" "g3d_display_fragment" render-opts))
+  (let display-pipe (call (. renderer create-render-pipeline) textured-scene-shader "test_tri_vertex" "test_copy_fragment" render-opts))
   (call (. t check) "custom render pipeline created" (. scene-pipe is-valid))
   (call (. t check) "custom compute pipeline created" (. compute-pipe is-valid))
   (call (. t check) "display pipeline created" (. display-pipe is-valid))

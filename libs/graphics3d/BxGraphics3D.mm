@@ -2,6 +2,7 @@
 #include "BxCore/BxCore.h"
 #include "BxGraphics/BxGraphics.h"
 
+#import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurfaceRef.h>
 #import <Metal/Metal.h>
@@ -93,6 +94,7 @@ struct TargetSlot {
     uint32_t height = 0;
     uint8_t sampleCount = 1;
     uint8_t pixelFormat = kBxG3DFormatBGRA8Unorm;
+    uint8_t colorSpace = kBxG3DColorSpaceSRGB;
     uint64_t lastSubmittedFrameId = 0;
     uint32_t generation = 1;
     bool live = false;
@@ -774,6 +776,178 @@ static bool pixelFormatForIOSurface(IOSurfaceRef surface, MTLPixelFormat* outMtl
         return true;
     }
     return false;
+}
+
+static uint8_t colorSpaceForIOSurface(IOSurfaceRef surface) {
+    if (!surface) {
+        return kBxG3DColorSpaceSRGB;
+    }
+    CFTypeRef prop = IOSurfaceCopyValue(surface, kIOSurfaceColorSpace);
+    if (!prop) {
+        return kBxG3DColorSpaceSRGB;
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateWithPropertyList(prop);
+    CFRelease(prop);
+    if (!cs) {
+        return kBxG3DColorSpaceSRGB;
+    }
+    uint8_t result = kBxG3DColorSpaceSRGB;
+    CFStringRef name = CGColorSpaceCopyName(cs);
+    if (name) {
+        if (CFEqual(name, kCGColorSpaceDisplayP3) || CFEqual(name, kCGColorSpaceExtendedDisplayP3)) {
+            result = kBxG3DColorSpaceDisplayP3;
+        } else if (CFEqual(name, kCGColorSpaceLinearSRGB) || CFEqual(name, kCGColorSpaceExtendedLinearSRGB)) {
+            result = kBxG3DColorSpaceLinearSRGB;
+        } else if (CFEqual(name, kCGColorSpaceLinearDisplayP3) || CFEqual(name, kCGColorSpaceExtendedLinearDisplayP3)) {
+            result = kBxG3DColorSpaceLinearDisplayP3;
+        } else if (CFEqual(name, kCGColorSpaceSRGB) || CFEqual(name, kCGColorSpaceExtendedSRGB)) {
+            result = kBxG3DColorSpaceSRGB;
+        } else if (CGColorSpaceIsWideGamutRGB(cs)) {
+            result = kBxG3DColorSpaceDisplayP3;
+        }
+        CFRelease(name);
+    } else if (CGColorSpaceIsWideGamutRGB(cs)) {
+        result = kBxG3DColorSpaceDisplayP3;
+    }
+    CGColorSpaceRelease(cs);
+    return result;
+}
+
+static bool unpackPixelsToRGBA32F(
+    const uint8_t* src,
+    uint8_t pixelFormat,
+    uint32_t width,
+    uint32_t height,
+    size_t bytesPerRow,
+    float* outRGBA
+) {
+    for (uint32_t row = 0; row < height; ++row) {
+        const uint8_t* rowPtr = src + static_cast<size_t>(row) * bytesPerRow;
+        float* dstRow = outRGBA + static_cast<size_t>(row) * width * 4;
+        if (pixelFormat == kBxG3DFormatBGRA8Unorm) {
+            for (uint32_t col = 0; col < width; ++col) {
+                const uint8_t* p = rowPtr + col * 4;
+                float* d = dstRow + col * 4;
+                d[0] = static_cast<float>(p[2]) * (1.0f / 255.0f);
+                d[1] = static_cast<float>(p[1]) * (1.0f / 255.0f);
+                d[2] = static_cast<float>(p[0]) * (1.0f / 255.0f);
+                d[3] = static_cast<float>(p[3]) * (1.0f / 255.0f);
+            }
+        } else if (pixelFormat == kBxG3DFormatRGBA8Unorm) {
+            for (uint32_t col = 0; col < width; ++col) {
+                const uint8_t* p = rowPtr + col * 4;
+                float* d = dstRow + col * 4;
+                d[0] = static_cast<float>(p[0]) * (1.0f / 255.0f);
+                d[1] = static_cast<float>(p[1]) * (1.0f / 255.0f);
+                d[2] = static_cast<float>(p[2]) * (1.0f / 255.0f);
+                d[3] = static_cast<float>(p[3]) * (1.0f / 255.0f);
+            }
+        } else if (pixelFormat == kBxG3DFormatBGR10A2Unorm) {
+            for (uint32_t col = 0; col < width; ++col) {
+                uint32_t raw = 0;
+                memcpy(&raw, rowPtr + col * 4, sizeof(uint32_t));
+                float* d = dstRow + col * 4;
+                d[2] = static_cast<float>(raw & 0x3ffu) * (1.0f / 1023.0f);
+                d[1] = static_cast<float>((raw >> 10) & 0x3ffu) * (1.0f / 1023.0f);
+                d[0] = static_cast<float>((raw >> 20) & 0x3ffu) * (1.0f / 1023.0f);
+                d[3] = static_cast<float>((raw >> 30) & 0x3u) * (1.0f / 3.0f);
+            }
+        } else if (pixelFormat == kBxG3DFormatRGBA16Float) {
+            for (uint32_t col = 0; col < width; ++col) {
+                _Float16 h[4];
+                memcpy(h, rowPtr + col * 8, sizeof(h));
+                float* d = dstRow + col * 4;
+                d[0] = static_cast<float>(h[0]);
+                d[1] = static_cast<float>(h[1]);
+                d[2] = static_cast<float>(h[2]);
+                d[3] = static_cast<float>(h[3]);
+            }
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool readbackMTLTextureRGBA32F(
+    BxG3DDevice* dev,
+    id<MTLTexture> texture,
+    uint8_t pixelFormat,
+    uint32_t texWidth,
+    uint32_t texHeight,
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    float* outRGBA
+) {
+    if (!dev || !dev->device || !texture || !outRGBA || width == 0 || height == 0) {
+        return false;
+    }
+    if (x + width > texWidth || y + height > texHeight) {
+        return false;
+    }
+    const uint32_t bpp = bytesPerPixelForFormat(pixelFormat);
+    if (bpp == 0) {
+        return false;
+    }
+    const size_t rowBytes = static_cast<size_t>(width) * bpp;
+    const size_t totalBytes = rowBytes * height;
+    @autoreleasepool {
+        if (texture.storageMode == MTLStorageModeShared) {
+            std::vector<uint8_t> raw(totalBytes);
+            [texture getBytes:raw.data()
+                  bytesPerRow:rowBytes
+                   fromRegion:MTLRegionMake2D(x, y, width, height)
+                  mipmapLevel:0];
+            return unpackPixelsToRGBA32F(raw.data(), pixelFormat, width, height, rowBytes, outRGBA);
+        }
+        const size_t alignedRow = (rowBytes + 255u) & ~static_cast<size_t>(255u);
+        const size_t alignedTotal = alignedRow * height;
+        id<MTLBuffer> staging = [dev->device newBufferWithLength:alignedTotal
+                                                         options:MTLResourceStorageModeShared];
+        if (!staging) {
+            return false;
+        }
+        id<MTLCommandBuffer> cb = nextCommandBuffer(dev);
+        if (!cb) {
+            return false;
+        }
+        if (dev->frameEvent != nil && dev->lastMainEventValue > 0) {
+            [cb encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
+        }
+        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        if (!blit) {
+            return false;
+        }
+        [blit copyFromTexture:texture
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:MTLOriginMake(x, y, 0)
+                   sourceSize:MTLSizeMake(width, height, 1)
+                     toBuffer:staging
+            destinationOffset:0
+       destinationBytesPerRow:alignedRow
+     destinationBytesPerImage:alignedTotal];
+        [blit endEncoding];
+        if (dev->frameEvent != nil) {
+            dev->lastMainEventValue += 1;
+            [cb encodeSignalEvent:dev->frameEvent value:dev->lastMainEventValue];
+        }
+        [cb commit];
+        [cb waitUntilCompleted];
+        if (cb.status == MTLCommandBufferStatusError) {
+            return false;
+        }
+        return unpackPixelsToRGBA32F(
+            static_cast<const uint8_t*>(staging.contents),
+            pixelFormat,
+            width,
+            height,
+            alignedRow,
+            outRGBA
+        );
+    }
 }
 
 static MTLLoadAction mapLoadAction(uint32_t action) {
@@ -1784,6 +1958,93 @@ extern "C" void brixG3DTextureRelease(void* pointer, uint32_t index, uint32_t ge
     }
 }
 
+extern "C" uint64_t brixG3DTargetCreate(
+    void* pointer,
+    uint32_t width,
+    uint32_t height,
+    uint8_t pixelFormat,
+    uint8_t sampleCount,
+    uint8_t colorSpace
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->device || width == 0 || height == 0) {
+        return 0;
+    }
+    const MTLPixelFormat mtlFormat = mapPixelFormat(pixelFormat);
+    if (mtlFormat == MTLPixelFormatInvalid || mtlFormat == MTLPixelFormatDepth32Float) {
+        dev->lastError = "Unsupported offscreen target pixel format";
+        return 0;
+    }
+    @autoreleasepool {
+        const uint8_t resolvedSamples = resolveSampleCount(dev->device, sampleCount);
+        MTLTextureDescriptor* colorDesc = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:mtlFormat
+                                         width:width
+                                        height:height
+                                     mipmapped:NO];
+        colorDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        colorDesc.storageMode = MTLStorageModeShared;
+        id<MTLTexture> colorTexture = [dev->device newTextureWithDescriptor:colorDesc];
+        if (!colorTexture) {
+            dev->lastError = "Unable to allocate offscreen Metal target color texture";
+            return 0;
+        }
+
+        id<MTLTexture> msaaColorTexture = nil;
+        if (resolvedSamples > 1) {
+            MTLTextureDescriptor* msaaDesc = [[MTLTextureDescriptor alloc] init];
+            msaaDesc.textureType = MTLTextureType2DMultisample;
+            msaaDesc.pixelFormat = mtlFormat;
+            msaaDesc.width = width;
+            msaaDesc.height = height;
+            msaaDesc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
+            msaaDesc.usage = MTLTextureUsageRenderTarget;
+            msaaDesc.storageMode = transientAttachmentStorageMode(dev->device);
+            msaaColorTexture = [dev->device newTextureWithDescriptor:msaaDesc];
+            if (!msaaColorTexture) {
+                dev->lastError = "Unable to allocate Metal MSAA color texture";
+                return 0;
+            }
+        }
+
+        MTLTextureDescriptor* depthDesc = [[MTLTextureDescriptor alloc] init];
+        depthDesc.textureType = resolvedSamples > 1 ? MTLTextureType2DMultisample : MTLTextureType2D;
+        depthDesc.pixelFormat = MTLPixelFormatDepth32Float;
+        depthDesc.width = width;
+        depthDesc.height = height;
+        depthDesc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
+        depthDesc.usage = MTLTextureUsageRenderTarget;
+        depthDesc.storageMode = resolvedSamples > 1 ? transientAttachmentStorageMode(dev->device) : MTLStorageModePrivate;
+        id<MTLTexture> depthTexture = [dev->device newTextureWithDescriptor:depthDesc];
+        if (!depthTexture) {
+            dev->lastError = "Unable to allocate Metal depth texture";
+            return 0;
+        }
+        uint32_t index = 0;
+        if (!dev->freeTargets.empty()) {
+            index = dev->freeTargets.back();
+            dev->freeTargets.pop_back();
+        } else {
+            index = static_cast<uint32_t>(dev->targets.size());
+            dev->targets.emplace_back();
+        }
+        TargetSlot& slot = dev->targets[index];
+        slot.surface = nullptr;
+        slot.colorTexture = colorTexture;
+        slot.msaaColorTexture = msaaColorTexture;
+        slot.depthTexture = depthTexture;
+        slot.width = width;
+        slot.height = height;
+        slot.sampleCount = resolvedSamples;
+        slot.pixelFormat = pixelFormat;
+        slot.colorSpace = colorSpace <= kBxG3DColorSpaceLinearDisplayP3 ? colorSpace : kBxG3DColorSpaceSRGB;
+        slot.lastSubmittedFrameId = 0;
+        slot.live = true;
+        dev->statLiveTargets += 1;
+        return packHandle(index, slot.generation);
+    }
+}
+
 extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurface, uint8_t sampleCount) {
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     IOSurfaceRef surface = static_cast<IOSurfaceRef>(ioSurface);
@@ -1865,6 +2126,7 @@ extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurfac
         slot.height = static_cast<uint32_t>(height);
         slot.sampleCount = resolvedSamples;
         slot.pixelFormat = bxFormat;
+        slot.colorSpace = colorSpaceForIOSurface(surface);
         slot.lastSubmittedFrameId = 0;
         slot.live = true;
         dev->statLiveTargets += 1;
@@ -1882,6 +2144,76 @@ extern "C" uint8_t brixG3DTargetPixelFormat(void* pointer, uint32_t index, uint3
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     TargetSlot* slot = lookupTarget(dev, index, generation);
     return slot ? slot->pixelFormat : kBxG3DFormatNone;
+}
+
+extern "C" uint8_t brixG3DTargetColorSpace(void* pointer, uint32_t index, uint32_t generation) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TargetSlot* slot = lookupTarget(dev, index, generation);
+    return slot ? slot->colorSpace : kBxG3DColorSpaceSRGB;
+}
+
+extern "C" bool brixG3DTargetReadbackRGBA32F(
+    void* pointer,
+    uint32_t index,
+    uint32_t generation,
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    float* outRGBA
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TargetSlot* slot = lookupTarget(dev, index, generation);
+    if (!slot || !slot->colorTexture) {
+        return false;
+    }
+    if (dev->sync && slot->lastSubmittedFrameId > dev->sync->completedFrameAtomic.load(std::memory_order_acquire)) {
+        brixG3DWaitForFrame(pointer, slot->lastSubmittedFrameId);
+    }
+    return readbackMTLTextureRGBA32F(
+        dev,
+        slot->colorTexture,
+        slot->pixelFormat,
+        slot->width,
+        slot->height,
+        x,
+        y,
+        width,
+        height,
+        outRGBA
+    );
+}
+
+extern "C" bool brixG3DTextureReadbackRGBA32F(
+    void* pointer,
+    uint32_t index,
+    uint32_t generation,
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    float* outRGBA
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    TextureSlot* slot = lookupTexture(dev, index, generation);
+    if (!slot || !slot->texture || slot->sampleCount > 1 || slot->storageMode == kBxG3DTextureMemoryless) {
+        return false;
+    }
+    if (dev->sync && slot->lastSubmittedFrameId > dev->sync->completedFrameAtomic.load(std::memory_order_acquire)) {
+        brixG3DWaitForFrame(pointer, slot->lastSubmittedFrameId);
+    }
+    return readbackMTLTextureRGBA32F(
+        dev,
+        slot->texture,
+        slot->pixelFormat,
+        slot->width,
+        slot->height,
+        x,
+        y,
+        width,
+        height,
+        outRGBA
+    );
 }
 
 extern "C" void brixG3DTargetRelease(void* pointer, uint32_t index, uint32_t generation) {
@@ -1902,6 +2234,7 @@ extern "C" void brixG3DTargetRelease(void* pointer, uint32_t index, uint32_t gen
         slot->height = 0;
         slot->sampleCount = 1;
         slot->pixelFormat = kBxG3DFormatBGRA8Unorm;
+        slot->colorSpace = kBxG3DColorSpaceSRGB;
         slot->lastSubmittedFrameId = 0;
         slot->live = false;
         slot->generation = nextGeneration(slot->generation);
