@@ -971,8 +971,14 @@
   )
 )
 
+(fn-expr + garden-golden-fog GroundFog
+  (param visibility Meters (= 1100meters))
+  (call GroundFog (:visibility visibility) (:scale-height 12meters) (:base-height 0meters) (:albedo 0.95) (:anisotropy 0.52))
+)
+
 (fn-expr + garden-atmosphere Atmosphere
-  (call Atmosphere (:visibility 25km) (:ground-albedo (call RGBA 0.28 0.34 0.18 1.0)))
+  (param ground-fog (? GroundFog) (= null))
+  (call Atmosphere (:visibility 25km) (:ground-albedo (call RGBA 0.28 0.34 0.18 1.0)) (:ground-fog ground-fog))
 )
 
 (fn-expr + garden-exposure-ev ExposureValue
@@ -1176,8 +1182,11 @@
   (using GardenSurfaceStyle)
   (prop + density F64 (= 1.0))
   (prop + wind-strength F64 (= 0.45))
-  (prop + sun-hour F64 (= 19.0))
+  (prop + sun-hour F64 (= 19.72))
   (prop + use-legacy Bool (= false))
+  (prop + use-ground-fog Bool (= false))
+  (prop + fog-visibility F64 (= 1100.0))
+  (prop + use-shadows Bool (= true))
   (prop + planted Size (= 0))
   (prop _ mesh-arena Arena (= (call Arena 8388608)))
   (prop + terrain Terrain (= (call garden-terrain)))
@@ -1191,10 +1200,10 @@
   (content
     (<> This
       (= background (call garden-horizon #sun-hour))
-      (= sky (if-expr #use-legacy (call garden-sky #sun-hour) (call garden-atmosphere)))
+      (= sky (if-expr #use-legacy (call garden-sky #sun-hour) (call garden-atmosphere (if-expr #use-ground-fog (call garden-golden-fog (as #fog-visibility Meters)) null))))
       (= light (call garden-sun #sun-hour))
       (= sun (if-expr #use-legacy null (call garden-physical-sun #sun-hour)))
-      (= shadows (call SunShadows (:cascades 4) (:distance 100meters)))
+      (= shadows (if-expr #use-shadows (call SunShadows (:cascades 4) (:distance 100meters)) null))
       (= wind (call (. Wind breeze) 24° #wind-strength))
       (<> MeshNode (• ground)
         (= name "Ground")
