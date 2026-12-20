@@ -427,6 +427,27 @@
     )
     (return scene-clusters)
   )
+  (fn-do + has-pending-composed-rewrite Bool :get
+    (let dst scene-composed-rows)
+    (let src rows)
+    (if (or (not scene-uses-composed) (not dst) (not src))
+      (return false)
+    )
+    (let src-len (. src length))
+    (if (or (<= src-len 0) (> src-len (. dst length)))
+      (return false)
+    )
+    (if scene-transform-dirty
+      (return true)
+    )
+    (return
+      (or
+        (!= (. src revision) scene-last-source-rev)
+        (!= src-len scene-last-source-len)
+        (!= (. src position data address) scene-last-source-addr)
+      )
+    )
+  )
   (fn-expr + is-effectively-visible Bool :get
     (and visible (if-expr scene-parent-group (. scene-parent-group is-effectively-visible) true))
   )
@@ -594,6 +615,9 @@
   )
   (fn-expr + mesh-instances (of Table Instance) :get
     scene-shared-mesh-instances
+  )
+  (fn-expr + has-pending-mesh-writes Bool :get
+    (or (> (. scene-dirty-mesh-nodes length) 0) (> (. scene-dirty-groups length) 0))
   )
   (fn-do + set-world-origin _
     (param next-origin Point3)

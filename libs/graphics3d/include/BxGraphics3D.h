@@ -41,6 +41,10 @@ enum BxG3DDepthCompare {
     kBxG3DDepthLessEqual = 2,
 };
 
+enum BxG3DLimits {
+    kBxG3DMaxFramesInFlight = 3,
+};
+
 enum BxG3DStatField {
     kBxG3DStatFrames = 0,
     kBxG3DStatDrawCalls = 1,
@@ -53,7 +57,23 @@ enum BxG3DStatField {
     kBxG3DStatLastGPUNanos = 8,
     kBxG3DStatLastSplitGPUNanos = 9,
     kBxG3DStatLiveShadowMaps = 10,
+    kBxG3DStatLastWaitNanos = 11,
+    kBxG3DStatPendingFrames = 12,
+    kBxG3DStatCompletedFrames = 13,
+    kBxG3DStatLastGPUEndNanos = 14,
+    kBxG3DStatLastGPUPacingNanos = 15,
+    kBxG3DStatLastCompletedHostNanos = 16,
+    kBxG3DStatLastHostPacingNanos = 17,
 };
+
+typedef struct BxG3DCompletedFrame {
+    uint64_t frameId;
+    int64_t gpuNanos;
+    int64_t splitGpuNanos;
+    uint64_t gpuStartNanos;
+    uint64_t gpuEndNanos;
+    uint64_t completedHostNanos;
+} BxG3DCompletedFrame;
 
 typedef struct BxG3DCommand {
     uint32_t kind;
@@ -117,10 +137,23 @@ extern "C" void brixG3DTargetRelease(void* device, uint32_t index, uint32_t gene
 extern "C" uint64_t brixG3DShadowMapCreate(void* device, uint32_t size, uint32_t layers);
 extern "C" void brixG3DShadowMapRelease(void* device, uint32_t index, uint32_t generation);
 
-extern "C" bool brixG3DExecute(
+extern "C" uint64_t brixG3DBeginFrame(
+    void* device,
+    uint32_t slotIndex,
+    uint32_t maxFramesInFlight
+);
+extern "C" BRIX_WITHOUT_GC uint64_t brixG3DCompletedFrame(void* device);
+extern "C" void brixG3DWaitIdle(void* device);
+extern "C" uint64_t brixG3DDrainCompletedFrames(
+    void* device,
+    void* outFrames,
+    uint64_t maxCount
+);
+extern "C" uint64_t brixG3DExecute(
     void* device,
     const void* commands,
     uint64_t commandCount,
+    uint32_t slotIndex,
     bool waitUntilCompleted
 );
 

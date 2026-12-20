@@ -6,14 +6,19 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
 
 static_assert(sizeof(BxG3DCommand) == 64, "BxG3DCommand must stay 64 bytes");
+static_assert(sizeof(BxG3DCompletedFrame) == 48, "BxG3DCompletedFrame must stay 48 bytes");
 
 namespace {
 
@@ -64,9 +69,72 @@ struct ShadowMapSlot {
     bool live = false;
 };
 
+static const size_t kCompletedRingCapacity = 64;
+
+struct BxG3DSyncState {
+    std::mutex mutex;
+    std::condition_variable cv;
+    uint64_t nextFrameId = 1;
+    uint64_t lastSubmittedFrameId = 0;
+    uint64_t completedFrameId = 0;
+    uint32_t pendingCount = 0;
+    uint64_t completedCount = 0;
+    uint64_t slotPendingFrame[kBxG3DMaxFramesInFlight] = {};
+    std::vector<uint64_t> outOfOrderCompleted;
+    uint64_t lastGPUEndNanos = 0;
+    uint64_t lastCompletedHostNanos = 0;
+    bool hadAsyncError = false;
+    std::string asyncError;
+    BxG3DCompletedFrame completedRing[kCompletedRingCapacity] = {};
+    size_t ringRead = 0;
+    size_t ringWrite = 0;
+    size_t ringCount = 0;
+    std::atomic<uint64_t> completedFrameAtomic;
+    std::atomic<int64_t> pendingAtomic;
+    std::atomic<int64_t> completedCountAtomic;
+    std::atomic<int64_t> lastGPUNanosAtomic;
+    std::atomic<int64_t> lastSplitGPUNanosAtomic;
+    std::atomic<int64_t> lastGPUEndAtomic;
+    std::atomic<int64_t> lastGPUPacingAtomic;
+    std::atomic<int64_t> lastCompletedHostAtomic;
+    std::atomic<int64_t> lastHostPacingAtomic;
+
+    BxG3DSyncState()
+        : completedFrameAtomic(0),
+          pendingAtomic(0),
+          completedCountAtomic(0),
+          lastGPUNanosAtomic(0),
+          lastSplitGPUNanosAtomic(0),
+          lastGPUEndAtomic(0),
+          lastGPUPacingAtomic(0),
+          lastCompletedHostAtomic(0),
+          lastHostPacingAtomic(0) {}
+};
+
+struct FrameCompletion {
+    std::shared_ptr<BxG3DSyncState> sync;
+    uint64_t frameId = 0;
+    uint32_t slotIndex = 0;
+    std::atomic<int32_t> remaining;
+    std::mutex dataMutex;
+    double splitStart = 0.0;
+    double splitEnd = 0.0;
+    bool hasSplit = false;
+    double mainStart = 0.0;
+    double mainEnd = 0.0;
+    bool hadError = false;
+    std::string errorMessage;
+
+    FrameCompletion() : remaining(1) {}
+};
+
 struct BxG3DDevice {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
+    id<MTLEvent> frameEvent = nil;
+    uint64_t lastMainEventValue = 0;
+    bool useSharedQueue = false;
+    std::shared_ptr<BxG3DSyncState> sync;
     std::vector<std::pair<std::string, id<MTLLibrary>>> shaderLibraries;
     std::vector<BufferSlot> buffers;
     std::vector<uint32_t> freeBuffers;
@@ -85,11 +153,10 @@ struct BxG3DDevice {
     int64_t statLivePipelines = 0;
     int64_t statLiveTargets = 0;
     int64_t statLastEncodeNanos = 0;
-    int64_t statLastGPUNanos = 0;
-    int64_t statLastSplitGPUNanos = 0;
+    int64_t statLastWaitNanos = 0;
     int64_t statLiveShadowMaps = 0;
 
-    BxG3DDevice() {
+    BxG3DDevice() : sync(std::make_shared<BxG3DSyncState>()) {
         buffers.emplace_back();
         pipelines.emplace_back();
         targets.emplace_back();
@@ -97,12 +164,187 @@ struct BxG3DDevice {
     }
 };
 
-static id<MTLDevice> resolveMetalDevice() {
+static id<MTLDevice> resolveMetalDevice(bool* outShared) {
     void* shared = brixGraphicsMetalDevice();
     if (shared) {
+        if (outShared) {
+            *outShared = true;
+        }
         return (__bridge id<MTLDevice>)shared;
     }
+    if (outShared) {
+        *outShared = false;
+    }
     return MTLCreateSystemDefaultDevice();
+}
+
+static id<MTLCommandBuffer> nextCommandBuffer(BxG3DDevice* dev) {
+    if (!dev) {
+        return nil;
+    }
+    if (dev->useSharedQueue) {
+        void* shared = brixGraphicsMetalCommandBuffer();
+        if (shared) {
+            return (__bridge id<MTLCommandBuffer>)shared;
+        }
+    }
+    return dev->queue ? [dev->queue commandBuffer] : nil;
+}
+
+static void recordCompletedFrameLocked(
+    BxG3DSyncState& sync,
+    uint64_t frameId,
+    uint32_t slotIndex,
+    double totalStart,
+    double mainEnd,
+    double splitStart,
+    double splitEnd,
+    bool hasSplit,
+    bool hadError,
+    const std::string& errorMessage
+) {
+    if (slotIndex < kBxG3DMaxFramesInFlight && sync.slotPendingFrame[slotIndex] == frameId) {
+        sync.slotPendingFrame[slotIndex] = 0;
+    }
+    if (sync.pendingCount > 0) {
+        sync.pendingCount -= 1;
+    }
+    sync.pendingAtomic.store(static_cast<int64_t>(sync.pendingCount), std::memory_order_release);
+
+    if (frameId == sync.completedFrameId + 1) {
+        sync.completedFrameId = frameId;
+        bool advanced = true;
+        while (advanced && !sync.outOfOrderCompleted.empty()) {
+            advanced = false;
+            const uint64_t wanted = sync.completedFrameId + 1;
+            for (size_t i = 0; i < sync.outOfOrderCompleted.size(); ++i) {
+                if (sync.outOfOrderCompleted[i] == wanted) {
+                    sync.completedFrameId = wanted;
+                    sync.outOfOrderCompleted[i] = sync.outOfOrderCompleted.back();
+                    sync.outOfOrderCompleted.pop_back();
+                    advanced = true;
+                    break;
+                }
+            }
+        }
+    } else if (frameId > sync.completedFrameId + 1) {
+        sync.outOfOrderCompleted.push_back(frameId);
+    }
+    sync.completedFrameAtomic.store(sync.completedFrameId, std::memory_order_release);
+    sync.completedCount += 1;
+    sync.completedCountAtomic.store(static_cast<int64_t>(sync.completedCount), std::memory_order_release);
+
+    if (hadError) {
+        sync.hadAsyncError = true;
+        sync.asyncError = errorMessage;
+    }
+
+    const uint64_t hostNanos = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    const uint64_t gpuStartNanos = totalStart > 0.0 ? static_cast<uint64_t>(totalStart * 1e9) : 0;
+    const uint64_t gpuEndNanos = mainEnd > 0.0 ? static_cast<uint64_t>(mainEnd * 1e9) : 0;
+    int64_t gpuNanos = (mainEnd > totalStart && totalStart > 0.0)
+        ? static_cast<int64_t>((mainEnd - totalStart) * 1e9)
+        : 0;
+    int64_t splitNanos = (hasSplit && splitEnd > splitStart && splitStart > 0.0)
+        ? static_cast<int64_t>((splitEnd - splitStart) * 1e9)
+        : 0;
+    if (gpuNanos > 0 && splitNanos > gpuNanos) {
+        splitNanos = gpuNanos;
+    }
+
+    if (gpuEndNanos > 0) {
+        if (sync.lastGPUEndNanos > 0 && gpuEndNanos > sync.lastGPUEndNanos) {
+            sync.lastGPUPacingAtomic.store(
+                static_cast<int64_t>(gpuEndNanos - sync.lastGPUEndNanos),
+                std::memory_order_release
+            );
+        }
+        if (gpuEndNanos > sync.lastGPUEndNanos) {
+            sync.lastGPUEndNanos = gpuEndNanos;
+            sync.lastGPUEndAtomic.store(static_cast<int64_t>(gpuEndNanos), std::memory_order_release);
+        }
+    }
+    if (sync.lastCompletedHostNanos > 0 && hostNanos > sync.lastCompletedHostNanos) {
+        sync.lastHostPacingAtomic.store(
+            static_cast<int64_t>(hostNanos - sync.lastCompletedHostNanos),
+            std::memory_order_release
+        );
+    }
+    sync.lastCompletedHostNanos = hostNanos;
+    sync.lastCompletedHostAtomic.store(static_cast<int64_t>(hostNanos), std::memory_order_release);
+    sync.lastGPUNanosAtomic.store(gpuNanos, std::memory_order_release);
+    sync.lastSplitGPUNanosAtomic.store(splitNanos, std::memory_order_release);
+
+    BxG3DCompletedFrame entry;
+    entry.frameId = frameId;
+    entry.gpuNanos = gpuNanos;
+    entry.splitGpuNanos = splitNanos;
+    entry.gpuStartNanos = gpuStartNanos;
+    entry.gpuEndNanos = gpuEndNanos;
+    entry.completedHostNanos = hostNanos;
+    if (sync.ringCount == kCompletedRingCapacity) {
+        sync.ringRead = (sync.ringRead + 1) % kCompletedRingCapacity;
+        sync.ringCount -= 1;
+    }
+    sync.completedRing[sync.ringWrite] = entry;
+    sync.ringWrite = (sync.ringWrite + 1) % kCompletedRingCapacity;
+    sync.ringCount += 1;
+
+    sync.cv.notify_all();
+}
+
+static void finishAsyncFrame(const std::shared_ptr<FrameCompletion>& fc) {
+    if (!fc || !fc->sync) {
+        return;
+    }
+    double splitStart = 0.0;
+    double splitEnd = 0.0;
+    bool hasSplit = false;
+    double mainStart = 0.0;
+    double mainEnd = 0.0;
+    bool hadError = false;
+    std::string errorMessage;
+    {
+        std::lock_guard<std::mutex> lock(fc->dataMutex);
+        splitStart = fc->splitStart;
+        splitEnd = fc->splitEnd;
+        hasSplit = fc->hasSplit;
+        mainStart = fc->mainStart;
+        mainEnd = fc->mainEnd;
+        hadError = fc->hadError;
+        errorMessage = fc->errorMessage;
+    }
+    double totalStart = mainStart;
+    double totalEnd = mainEnd;
+    if (hasSplit && splitStart > 0.0) {
+        if (totalStart <= 0.0 || splitStart < totalStart) {
+            totalStart = splitStart;
+        }
+        if (totalEnd <= 0.0) {
+            totalEnd = splitEnd;
+        }
+    }
+    std::lock_guard<std::mutex> syncLock(fc->sync->mutex);
+    recordCompletedFrameLocked(
+        *fc->sync,
+        fc->frameId,
+        fc->slotIndex,
+        totalStart,
+        totalEnd,
+        splitStart,
+        splitEnd,
+        hasSplit,
+        hadError,
+        errorMessage
+    );
+}
+
+static void pullAsyncErrorLocked(BxG3DDevice* dev) {
+    if (dev->sync->hadAsyncError) {
+        dev->lastError = dev->sync->asyncError;
+        dev->sync->hadAsyncError = false;
+        dev->sync->asyncError.clear();
+    }
 }
 
 static BufferSlot* lookupBuffer(BxG3DDevice* dev, uint32_t index, uint32_t generation) {
@@ -248,23 +490,26 @@ static MTLStorageMode transientAttachmentStorageMode(id<MTLDevice> device) {
 
 extern "C" bool brixG3DDeviceIsAvailable(void) {
     @autoreleasepool {
-        return resolveMetalDevice() != nil;
+        return resolveMetalDevice(nullptr) != nil;
     }
 }
 
 extern "C" void* brixG3DDeviceCreate(void) {
     @autoreleasepool {
-        id<MTLDevice> mtlDevice = resolveMetalDevice();
+        bool useShared = false;
+        id<MTLDevice> mtlDevice = resolveMetalDevice(&useShared);
         if (!mtlDevice) {
             return nullptr;
         }
-        id<MTLCommandQueue> queue = [mtlDevice newCommandQueue];
-        if (!queue) {
+        id<MTLCommandQueue> queue = useShared ? nil : [mtlDevice newCommandQueue];
+        if (!useShared && !queue) {
             return nullptr;
         }
         BxG3DDevice* dev = new BxG3DDevice();
         dev->device = mtlDevice;
         dev->queue = queue;
+        dev->frameEvent = [mtlDevice newEvent];
+        dev->useSharedQueue = useShared;
         return dev;
     }
 }
@@ -274,6 +519,7 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
     if (!dev) {
         return;
     }
+    brixG3DWaitIdle(pointer);
     @autoreleasepool {
         for (TargetSlot& slot : dev->targets) {
             if (slot.surface) {
@@ -300,6 +546,7 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
             slot.live = false;
         }
         dev->shaderLibraries.clear();
+        dev->frameEvent = nil;
         dev->queue = nil;
         dev->device = nil;
         delete dev;
@@ -310,6 +557,10 @@ extern "C" const char* brixG3DDeviceLastError(void* pointer) {
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     if (!dev) {
         return "";
+    }
+    if (dev->sync) {
+        std::lock_guard<std::mutex> lock(dev->sync->mutex);
+        pullAsyncErrorLocked(dev);
     }
     return dev->lastError.c_str();
 }
@@ -337,11 +588,25 @@ extern "C" int64_t brixG3DDeviceStat(void* pointer, int32_t field) {
         case kBxG3DStatLastEncodeNanos:
             return dev->statLastEncodeNanos;
         case kBxG3DStatLastGPUNanos:
-            return dev->statLastGPUNanos;
+            return dev->sync ? dev->sync->lastGPUNanosAtomic.load(std::memory_order_acquire) : 0;
         case kBxG3DStatLastSplitGPUNanos:
-            return dev->statLastSplitGPUNanos;
+            return dev->sync ? dev->sync->lastSplitGPUNanosAtomic.load(std::memory_order_acquire) : 0;
         case kBxG3DStatLiveShadowMaps:
             return dev->statLiveShadowMaps;
+        case kBxG3DStatLastWaitNanos:
+            return dev->statLastWaitNanos;
+        case kBxG3DStatPendingFrames:
+            return dev->sync ? dev->sync->pendingAtomic.load(std::memory_order_acquire) : 0;
+        case kBxG3DStatCompletedFrames:
+            return dev->sync ? dev->sync->completedCountAtomic.load(std::memory_order_acquire) : 0;
+        case kBxG3DStatLastGPUEndNanos:
+            return dev->sync ? dev->sync->lastGPUEndAtomic.load(std::memory_order_acquire) : 0;
+        case kBxG3DStatLastGPUPacingNanos:
+            return dev->sync ? dev->sync->lastGPUPacingAtomic.load(std::memory_order_acquire) : 0;
+        case kBxG3DStatLastCompletedHostNanos:
+            return dev->sync ? dev->sync->lastCompletedHostAtomic.load(std::memory_order_acquire) : 0;
+        case kBxG3DStatLastHostPacingNanos:
+            return dev->sync ? dev->sync->lastHostPacingAtomic.load(std::memory_order_acquire) : 0;
         default:
             return 0;
     }
@@ -775,49 +1040,195 @@ extern "C" void brixG3DShadowMapRelease(void* pointer, uint32_t index, uint32_t 
     }
 }
 
-extern "C" bool brixG3DExecute(
+extern "C" uint64_t brixG3DBeginFrame(
+    void* pointer,
+    uint32_t slotIndex,
+    uint32_t maxFramesInFlight
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->sync) {
+        return 0;
+    }
+    const uint32_t clampedMax = std::max<uint32_t>(
+        1u,
+        std::min<uint32_t>(maxFramesInFlight, kBxG3DMaxFramesInFlight)
+    );
+    const uint32_t slot = slotIndex % kBxG3DMaxFramesInFlight;
+    const uint64_t waitStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    uint64_t completed = 0;
+    {
+        std::unique_lock<std::mutex> lock(dev->sync->mutex);
+        dev->sync->cv.wait(lock, [&]() {
+            return dev->sync->slotPendingFrame[slot] == 0 &&
+                dev->sync->pendingCount < clampedMax;
+        });
+        pullAsyncErrorLocked(dev);
+        completed = dev->sync->completedFrameId;
+    }
+    const uint64_t waitEnd = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    dev->statLastWaitNanos = waitEnd >= waitStart ? static_cast<int64_t>(waitEnd - waitStart) : 0;
+    return completed;
+}
+
+extern "C" uint64_t brixG3DCompletedFrame(void* pointer) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->sync) {
+        return 0;
+    }
+    return dev->sync->completedFrameAtomic.load(std::memory_order_acquire);
+}
+
+extern "C" void brixG3DWaitIdle(void* pointer) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->sync) {
+        return;
+    }
+    std::unique_lock<std::mutex> lock(dev->sync->mutex);
+    dev->sync->cv.wait(lock, [&]() {
+        return dev->sync->pendingCount == 0;
+    });
+    pullAsyncErrorLocked(dev);
+}
+
+extern "C" uint64_t brixG3DDrainCompletedFrames(
+    void* pointer,
+    void* outPointer,
+    uint64_t maxCount
+) {
+    BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
+    if (!dev || !dev->sync || !outPointer || maxCount == 0) {
+        return 0;
+    }
+    BxG3DCompletedFrame* out = static_cast<BxG3DCompletedFrame*>(outPointer);
+    std::lock_guard<std::mutex> lock(dev->sync->mutex);
+    const uint64_t count = std::min<uint64_t>(maxCount, dev->sync->ringCount);
+    for (uint64_t i = 0; i < count; ++i) {
+        out[i] = dev->sync->completedRing[dev->sync->ringRead];
+        dev->sync->ringRead = (dev->sync->ringRead + 1) % kCompletedRingCapacity;
+        dev->sync->ringCount -= 1;
+    }
+    return count;
+}
+
+extern "C" uint64_t brixG3DExecute(
     void* pointer,
     const void* commandsPointer,
     uint64_t commandCount,
+    uint32_t slotIndex,
     bool waitUntilCompleted
 ) {
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
-    if (!dev || !dev->device || !dev->queue) {
-        return false;
+    if (!dev || !dev->device || (!dev->useSharedQueue && !dev->queue) || !dev->sync) {
+        return 0;
     }
+    const uint32_t slot = slotIndex % kBxG3DMaxFramesInFlight;
+    uint64_t frameId = 0;
+    {
+        std::unique_lock<std::mutex> lock(dev->sync->mutex);
+        dev->sync->cv.wait(lock, [&]() {
+            return dev->sync->slotPendingFrame[slot] == 0;
+        });
+        pullAsyncErrorLocked(dev);
+        frameId = dev->sync->nextFrameId++;
+        dev->sync->lastSubmittedFrameId = frameId;
+        dev->sync->slotPendingFrame[slot] = frameId;
+        dev->sync->pendingCount += 1;
+        dev->sync->pendingAtomic.store(
+            static_cast<int64_t>(dev->sync->pendingCount),
+            std::memory_order_release
+        );
+    }
+
     if (commandCount == 0 || !commandsPointer) {
-        return true;
+        std::lock_guard<std::mutex> lock(dev->sync->mutex);
+        recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, false, "");
+        return frameId;
     }
+
+    std::shared_ptr<FrameCompletion> fc;
+    if (!waitUntilCompleted) {
+        fc = std::make_shared<FrameCompletion>();
+        fc->sync = dev->sync;
+        fc->frameId = frameId;
+        fc->slotIndex = slot;
+    }
+
     @autoreleasepool {
         const uint64_t encodeStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         const BxG3DCommand* commands = static_cast<const BxG3DCommand*>(commandsPointer);
         id<MTLCommandBuffer> commandBuffer = nil;
         id<MTLCommandBuffer> splitBuffer = nil;
         id<MTLRenderCommandEncoder> encoder = nil;
+        bool mainPassEncoded = false;
+
+        auto failEncode = [&]() -> uint64_t {
+            if (encoder) {
+                [encoder endEncoding];
+                encoder = nil;
+            }
+            if (!waitUntilCompleted) {
+                if (splitBuffer) {
+                    {
+                        std::lock_guard<std::mutex> dataLock(fc->dataMutex);
+                        fc->hadError = true;
+                        fc->errorMessage = dev->lastError;
+                    }
+                    if (fc->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                        finishAsyncFrame(fc);
+                    }
+                } else {
+                    std::lock_guard<std::mutex> lock(dev->sync->mutex);
+                    recordCompletedFrameLocked(
+                        *dev->sync,
+                        frameId,
+                        slot,
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.0,
+                        false,
+                        true,
+                        dev->lastError
+                    );
+                }
+            } else {
+                if (splitBuffer) {
+                    [splitBuffer waitUntilCompleted];
+                }
+                std::lock_guard<std::mutex> lock(dev->sync->mutex);
+                recordCompletedFrameLocked(
+                    *dev->sync,
+                    frameId,
+                    slot,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    false,
+                    true,
+                    dev->lastError
+                );
+            }
+            return 0;
+        };
 
         for (uint64_t i = 0; i < commandCount; ++i) {
             const BxG3DCommand& cmd = commands[i];
             switch (cmd.kind) {
                 case kBxG3DCmdUploadBuffer: {
-                    BufferSlot* slot = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    BufferSlot* bufSlot = lookupBuffer(dev, cmd.index0, cmd.gen0);
                     const void* src = reinterpret_cast<const void*>(static_cast<uintptr_t>(cmd.offset1));
-                    if (!slot || !src || cmd.count == 0) {
+                    if (!bufSlot || !src || cmd.count == 0) {
                         break;
                     }
-                    if (cmd.offset0 > slot->byteLength || cmd.count > slot->byteLength - cmd.offset0) {
+                    if (cmd.offset0 > bufSlot->byteLength || cmd.count > bufSlot->byteLength - cmd.offset0) {
                         dev->lastError = "Buffer upload range exceeds buffer size";
-                        if (encoder) {
-                            [encoder endEncoding];
-                        }
-                        return false;
+                        return failEncode();
                     }
-                    uint8_t* dst = static_cast<uint8_t*>(slot->buffer.contents);
+                    uint8_t* dst = static_cast<uint8_t*>(bufSlot->buffer.contents);
                     if (!dst) {
                         dev->lastError = "Metal buffer has no CPU-accessible storage";
-                        if (encoder) {
-                            [encoder endEncoding];
-                        }
-                        return false;
+                        return failEncode();
                     }
                     if ((cmd.flags & kBxG3DUploadIfChanged) != 0 &&
                         std::memcmp(dst + cmd.offset0, src, static_cast<size_t>(cmd.count)) == 0) {
@@ -835,15 +1246,19 @@ extern "C" bool brixG3DExecute(
                     TargetSlot* target = lookupTarget(dev, cmd.index0, cmd.gen0);
                     if (!target) {
                         dev->lastError = "Invalid render target handle";
-                        return false;
+                        return failEncode();
                     }
                     if (!commandBuffer) {
-                        commandBuffer = [dev->queue commandBuffer];
+                        commandBuffer = nextCommandBuffer(dev);
                         if (!commandBuffer) {
                             dev->lastError = "Unable to allocate Metal command buffer";
-                            return false;
+                            return failEncode();
+                        }
+                        if (!waitUntilCompleted && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
+                            [commandBuffer encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
                         }
                     }
+                    mainPassEncoded = true;
                     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
                     if (target->sampleCount > 1 && target->msaaColorTexture != nil) {
                         pass.colorAttachments[0].texture = target->msaaColorTexture;
@@ -870,7 +1285,7 @@ extern "C" bool brixG3DExecute(
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
                     if (!encoder) {
                         dev->lastError = "Unable to create Metal render command encoder";
-                        return false;
+                        return failEncode();
                     }
                     MTLViewport viewport;
                     viewport.originX = 0.0;
@@ -895,8 +1310,7 @@ extern "C" bool brixG3DExecute(
                     PipelineSlot* pipe = lookupPipeline(dev, cmd.index0, cmd.gen0);
                     if (!pipe) {
                         dev->lastError = "Invalid pipeline handle";
-                        [encoder endEncoding];
-                        return false;
+                        return failEncode();
                     }
                     [encoder setRenderPipelineState:pipe->pipeline];
                     [encoder setDepthStencilState:pipe->depthStencil];
@@ -908,13 +1322,12 @@ extern "C" bool brixG3DExecute(
                     if (!encoder) {
                         break;
                     }
-                    BufferSlot* slot = lookupBuffer(dev, cmd.index0, cmd.gen0);
-                    if (!slot) {
+                    BufferSlot* bufSlot = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    if (!bufSlot) {
                         dev->lastError = "Invalid vertex buffer handle";
-                        [encoder endEncoding];
-                        return false;
+                        return failEncode();
                     }
-                    [encoder setVertexBuffer:slot->buffer
+                    [encoder setVertexBuffer:bufSlot->buffer
                                       offset:static_cast<NSUInteger>(cmd.offset0)
                                      atIndex:static_cast<NSUInteger>(cmd.flags)];
                     break;
@@ -923,13 +1336,12 @@ extern "C" bool brixG3DExecute(
                     if (!encoder) {
                         break;
                     }
-                    BufferSlot* slot = lookupBuffer(dev, cmd.index0, cmd.gen0);
-                    if (!slot) {
+                    BufferSlot* bufSlot = lookupBuffer(dev, cmd.index0, cmd.gen0);
+                    if (!bufSlot) {
                         dev->lastError = "Invalid fragment buffer handle";
-                        [encoder endEncoding];
-                        return false;
+                        return failEncode();
                     }
-                    [encoder setFragmentBuffer:slot->buffer
+                    [encoder setFragmentBuffer:bufSlot->buffer
                                         offset:static_cast<NSUInteger>(cmd.offset0)
                                        atIndex:static_cast<NSUInteger>(cmd.flags)];
                     break;
@@ -941,8 +1353,7 @@ extern "C" bool brixG3DExecute(
                     BufferSlot* idxBuf = lookupBuffer(dev, cmd.index0, cmd.gen0);
                     if (!idxBuf) {
                         dev->lastError = "Invalid index buffer handle";
-                        [encoder endEncoding];
-                        return false;
+                        return failEncode();
                     }
                     const uint32_t rawInstances = static_cast<uint32_t>(cmd.offset1 & 0xffffffffull);
                     const NSUInteger instanceCount = rawInstances == 0 ? 1 : rawInstances;
@@ -989,15 +1400,19 @@ extern "C" bool brixG3DExecute(
                     ShadowMapSlot* map = lookupShadowMap(dev, cmd.index0, cmd.gen0);
                     if (!map || cmd.flags >= map->layers) {
                         dev->lastError = "Invalid shadow map handle or layer";
-                        return false;
+                        return failEncode();
                     }
                     if (!commandBuffer) {
-                        commandBuffer = [dev->queue commandBuffer];
+                        commandBuffer = nextCommandBuffer(dev);
                         if (!commandBuffer) {
                             dev->lastError = "Unable to allocate Metal command buffer";
-                            return false;
+                            return failEncode();
+                        }
+                        if (!waitUntilCompleted && dev->frameEvent != nil && dev->lastMainEventValue > 0) {
+                            [commandBuffer encodeWaitForEvent:dev->frameEvent value:dev->lastMainEventValue];
                         }
                     }
+                    mainPassEncoded = true;
                     MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
                     pass.depthAttachment.texture = map->texture;
                     pass.depthAttachment.slice = cmd.flags;
@@ -1007,7 +1422,7 @@ extern "C" bool brixG3DExecute(
                     encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
                     if (!encoder) {
                         dev->lastError = "Unable to create Metal shadow command encoder";
-                        return false;
+                        return failEncode();
                     }
                     MTLViewport viewport;
                     viewport.originX = 0.0;
@@ -1030,8 +1445,7 @@ extern "C" bool brixG3DExecute(
                     ShadowMapSlot* map = lookupShadowMap(dev, cmd.index0, cmd.gen0);
                     if (!map) {
                         dev->lastError = "Invalid shadow map handle";
-                        [encoder endEncoding];
-                        return false;
+                        return failEncode();
                     }
                     [encoder setFragmentTexture:map->texture atIndex:static_cast<NSUInteger>(cmd.flags)];
                     break;
@@ -1042,6 +1456,31 @@ extern "C" bool brixG3DExecute(
                         encoder = nil;
                     }
                     if (commandBuffer) {
+                        if (!waitUntilCompleted) {
+                            std::shared_ptr<FrameCompletion> splitCapture = fc;
+                            {
+                                std::lock_guard<std::mutex> dataLock(splitCapture->dataMutex);
+                                splitCapture->hasSplit = true;
+                            }
+                            splitCapture->remaining.fetch_add(1, std::memory_order_relaxed);
+                            [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+                                {
+                                    std::lock_guard<std::mutex> dataLock(splitCapture->dataMutex);
+                                    splitCapture->splitStart = completed.GPUStartTime;
+                                    splitCapture->splitEnd = completed.GPUEndTime;
+                                    if (completed.status == MTLCommandBufferStatusError) {
+                                        NSError* err = completed.error;
+                                        splitCapture->hadError = true;
+                                        splitCapture->errorMessage = err
+                                            ? std::string(err.localizedDescription.UTF8String)
+                                            : "Metal shadow command buffer failed";
+                                    }
+                                }
+                                if (splitCapture->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                                    finishAsyncFrame(splitCapture);
+                                }
+                            }];
+                        }
                         [commandBuffer commit];
                         splitBuffer = commandBuffer;
                         commandBuffer = nil;
@@ -1058,37 +1497,94 @@ extern "C" bool brixG3DExecute(
             encoder = nil;
         }
         if (commandBuffer) {
+            if (!waitUntilCompleted) {
+                if (mainPassEncoded && dev->frameEvent != nil) {
+                    dev->lastMainEventValue += 1;
+                    [commandBuffer encodeSignalEvent:dev->frameEvent value:dev->lastMainEventValue];
+                }
+                std::shared_ptr<FrameCompletion> mainCapture = fc;
+                [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+                    {
+                        std::lock_guard<std::mutex> dataLock(mainCapture->dataMutex);
+                        mainCapture->mainStart = completed.GPUStartTime;
+                        mainCapture->mainEnd = completed.GPUEndTime;
+                        if (completed.status == MTLCommandBufferStatusError) {
+                            NSError* err = completed.error;
+                            mainCapture->hadError = true;
+                            mainCapture->errorMessage = err
+                                ? std::string(err.localizedDescription.UTF8String)
+                                : "Metal command buffer failed";
+                        }
+                    }
+                    if (mainCapture->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                        finishAsyncFrame(mainCapture);
+                    }
+                }];
+            }
             [commandBuffer commit];
-        } else {
+        } else if (splitBuffer) {
             commandBuffer = splitBuffer;
             splitBuffer = nil;
-        }
-        if (commandBuffer) {
-            dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
-            if (waitUntilCompleted) {
-                if (splitBuffer) {
-                    [splitBuffer waitUntilCompleted];
+            if (!waitUntilCompleted) {
+                if (fc->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                    finishAsyncFrame(fc);
                 }
-                [commandBuffer waitUntilCompleted];
-                id<MTLCommandBuffer> failed = nil;
-                if (splitBuffer && splitBuffer.status == MTLCommandBufferStatusError) {
-                    failed = splitBuffer;
-                } else if (commandBuffer.status == MTLCommandBufferStatusError) {
-                    failed = commandBuffer;
-                }
-                if (failed) {
-                    NSError* err = failed.error;
-                    dev->lastError = err ? std::string(err.localizedDescription.UTF8String) : "Metal command buffer failed";
-                    return false;
-                }
-                const double startTime = splitBuffer ? splitBuffer.GPUStartTime : commandBuffer.GPUStartTime;
-                const double gpuSeconds = commandBuffer.GPUEndTime - startTime;
-                dev->statLastGPUNanos = gpuSeconds > 0.0 ? static_cast<int64_t>(gpuSeconds * 1e9) : 0;
-                const double splitSeconds = splitBuffer ? splitBuffer.GPUEndTime - splitBuffer.GPUStartTime : 0.0;
-                dev->statLastSplitGPUNanos = splitSeconds > 0.0 ? static_cast<int64_t>(splitSeconds * 1e9) : 0;
             }
+        } else {
+            dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
+            std::lock_guard<std::mutex> lock(dev->sync->mutex);
+            recordCompletedFrameLocked(*dev->sync, frameId, slot, 0.0, 0.0, 0.0, 0.0, false, false, "");
             dev->statFrames += 1;
+            return frameId;
         }
-        return true;
+
+        dev->statLastEncodeNanos = static_cast<int64_t>(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - encodeStart);
+        if (waitUntilCompleted) {
+            if (splitBuffer) {
+                [splitBuffer waitUntilCompleted];
+            }
+            [commandBuffer waitUntilCompleted];
+            id<MTLCommandBuffer> failed = nil;
+            if (splitBuffer && splitBuffer.status == MTLCommandBufferStatusError) {
+                failed = splitBuffer;
+            } else if (commandBuffer.status == MTLCommandBufferStatusError) {
+                failed = commandBuffer;
+            }
+            bool hadError = failed != nil;
+            std::string errorMessage;
+            if (failed) {
+                NSError* err = failed.error;
+                errorMessage = err ? std::string(err.localizedDescription.UTF8String) : "Metal command buffer failed";
+                dev->lastError = errorMessage;
+            }
+            const double mainStart = commandBuffer.GPUStartTime;
+            const double mainEnd = commandBuffer.GPUEndTime;
+            const double splitStart = splitBuffer ? splitBuffer.GPUStartTime : 0.0;
+            const double splitEnd = splitBuffer ? splitBuffer.GPUEndTime : 0.0;
+            double totalStart = mainStart;
+            if (splitBuffer && splitStart > 0.0 && (totalStart <= 0.0 || splitStart < totalStart)) {
+                totalStart = splitStart;
+            }
+            {
+                std::lock_guard<std::mutex> lock(dev->sync->mutex);
+                recordCompletedFrameLocked(
+                    *dev->sync,
+                    frameId,
+                    slot,
+                    totalStart,
+                    mainEnd,
+                    splitStart,
+                    splitEnd,
+                    splitBuffer != nil,
+                    hadError,
+                    errorMessage
+                );
+            }
+            if (hadError) {
+                return 0;
+            }
+        }
+        dev->statFrames += 1;
+        return frameId;
     }
 }

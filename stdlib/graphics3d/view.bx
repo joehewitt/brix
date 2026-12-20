@@ -133,6 +133,10 @@
     (if (not active-scene)
       (return)
     )
+    (let current-renderer renderer)
+    (if current-renderer
+      (call (. current-renderer prepare-settle) active-scene)
+    )
     (call (. active-scene settle))
     (let effective-scale (call max 1.0 (call max device-scale (. canvas scale))))
     (let pixel-w (as (call max 1.0 (call round (* (. content width) effective-scale))) I32))
@@ -141,11 +145,18 @@
     (let size-changed (or (!= pixel-w ring-width) (!= pixel-h ring-height) (!= effective-scale ring-scale) (!= requested-samples ring-sample-count)))
     (let scene-changed (!= (. active-scene scene-id) rendered-scene-id))
     (let revision-changed (!= (. active-scene revision) rendered-revision))
+    (let wait-for-gpu (not (. canvas records-for-display)))
     (if (or needs-render size-changed scene-changed revision-changed (not shown))
       (if scene-changed
         (= last-seen-row-rewrites 0u64)
       )
-      (call render-frame active-scene pixel-w pixel-h effective-scale requested-samples)
+      (call render-frame active-scene pixel-w pixel-h effective-scale requested-samples wait-for-gpu)
+      (else-if wait-for-gpu
+        (let idle-renderer renderer)
+        (if (and idle-renderer (> (. idle-renderer pending-frames) 0))
+          (call (. idle-renderer wait-idle))
+        )
+      )
     )
     (let frame shown)
     (if frame
@@ -153,6 +164,12 @@
         (call (. canvas clip) content)
         (call (. canvas draw-image) frame content false (. ImageSampling smooth))
       )
+    )
+  )
+  (fn-do + wait-idle _
+    (let active renderer)
+    (if active
+      (call (. active wait-idle))
     )
   )
   (fn-do + close _
@@ -222,6 +239,9 @@
   )
   (fn-do _ release-ring _
     (let active renderer)
+    (if active
+      (call (. active wait-idle))
+    )
     (for (in slot ring)
       (if active
         (call (. active release-target) (. slot target))
@@ -243,6 +263,7 @@
     (param pixel-h I32)
     (param scale F64)
     (param samples Size)
+    (param wait-for-gpu Bool)
     (let active (call ensure-renderer))
     (if (not active)
       (return)
@@ -256,7 +277,8 @@
     (= (. active sample-count) samples)
     (= (. active lod0-threshold) lod0-threshold)
     (= (. active lod1-threshold) lod1-threshold)
-    (let ok (call (. active render) active-scene camera (. slot target) pixel-w pixel-h))
+    (= (. active max-frames-in-flight) view-ring-size)
+    (let ok (call (. active render) active-scene camera (. slot target) pixel-w pixel-h wait-for-gpu))
     (if ok
       (call (. slot canvas surface-changed))
       (= shown (. slot canvas))

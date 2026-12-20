@@ -155,3 +155,51 @@ between cascades and fades the last one out toward `distance`.
   safe math, so the main and shadow passes place vertices identically.
 - `brix/stdlib/graphics3d/tests/sun-shadows.bx` checks the split math, texel snapping, a shadowed
   pixel against a lit one, and the one-pass cascade classify against per-cascade frustum culling.
+
+## Pipelined Frames And Instance Table Contract
+
+`ForwardRenderer.render` accepts an optional `wait-for-gpu` parameter (default `true` for
+deterministic synchronous rendering, tests, headless shots and pixel readback). Passing `false`
+overlaps CPU preparation of frame N+1 (settle, cull, gather, encode) with GPU execution of frame N
+so steady-state frame time approaches `max(CPU, GPU)` rather than `CPU + GPU`.
+
+- **Bounded frames in flight**: `ForwardRenderer.max-frames-in-flight` defaults to `3` (capped at
+  `max-frames-in-flight-limit = 3`), matching `Graphics3DView`'s 3-target `SharedSurface` ring.
+  `brixG3DBeginFrame` blocks only when the next ring slot is still busy or pending frames reach the
+  limit. `Graphics3DView` renders pipelined when painting to a live display `SceneCanvas` and
+  synchronously when painting to an offscreen `RasterCanvas`.
+- **Command queue and GPU ordering**: `BxGraphics3D` submits onto the shared Metal command queue
+  when available so `IOSurface` writes complete before the GUI compositor samples them without CPU
+  stalls. Pipelined main passes are ordered on the GPU with an `MTLEvent` so consecutive main passes
+  never contend for TBDR parameter memory or complete out of order.
+- **Per-frame rings and GC safety**: Frame uniforms, draw uniforms, main and shadow visible index
+  lists, shadow maps and copy-backed instance columns ring per in-flight slot and only write into
+  slots whose `last-used-frame <= completed-frame` (preserving cull-skip reuse). Each in-flight slot
+  pins every `Table Instance`, `Array U32` and `Mesh` it bound, and retired GPU buffers and shadow
+  maps defer release until their stamped frame completes. `wait-idle`, `release-target` and `close`
+  drain in-flight work before releasing resources.
+- **Timings**: `FrameTimings` keeps CPU stage timings for the submitted frame, adds `wait-ns` and
+  `gpu-pacing-ns`, and reports `gpu-ns` and `shadow-gpu-ns` from Metal completion handlers (delayed
+  by in-flight frames when pipelined). `drain-completed-frames` returns exact per-frame
+  `CompletedFrameInfo` records (`frame-id`, `gpu-ns`, `shadow-gpu-ns`, `gpu-start-ns`,
+  `gpu-end-ns`, `completed-host-ns`).
+- **Instance `Table` zero-copy mutation contract**:
+  - Static page-aligned (`>= 16 KB`) tables stay zero-copy across pipelined frames with zero uploads.
+  - Swapping tables (`batch.rows = next-table`) or growing an `Arena` table stays zero-copy and
+    race-free because in-flight slots keep the prior table and `MTLBuffer` pinned until completion.
+  - Sub-page tables (`< 16 KB`) and `Scene.mesh-instances` use ringed copy buffers, uploading only
+    on revision change.
+  - In-place mutations to a large zero-copy table become visible on the next frame. Callers that
+    require strict isolation before the first in-place mutation should call `wait-idle` or swap
+    tables; once `ForwardRenderer` observes `Table.revision` changing at the same backing address
+    in pipelined mode, it promotes that draw's columns to ringed copy buffers for tear-free updates
+    without stalling, and demotes back to zero-copy after `max-frames-in-flight + 1` unchanged
+    frames.
+  - `ForwardRenderer.prepare-settle` fences before `Scene.settle()` only when pending scene-owned
+    writes would overwrite a zero-copy buffer read by an in-flight frame.
+  - Synchronous mode (`wait-for-gpu = true`) completes before `render` returns, keeping in-place
+    mutations zero-copy and race-free.
+- `brix/stdlib/graphics3d/tests/pipelined-frames.bx` checks pixel equality between synchronous and
+  pipelined renders across orbits, cull skips, edits and shadow toggles, bounded in-flight counts
+  and completion timestamps, table swaps and in-place mutation promotion/demotion, and in-flight GC
+  pinning with deferred retirement.
