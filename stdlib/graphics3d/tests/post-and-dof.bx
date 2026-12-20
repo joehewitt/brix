@@ -24,7 +24,7 @@
   (= cases (call (. cases then) "GPU Auto Exposure Histogram Metering Adaptation And Pipelining" gpu-auto-exposure-tests))
   (= cases (call (. cases then) "GPU Physical Depth Of Field Bokeh Diameter Focus Sharpness Blades And TAA" gpu-dof-bokeh-tests))
   (= cases (call (. cases then) "GPU Accumulation Mode Thin Lens Bokeh Convergence Bounds And Reset" gpu-accumulation-tests))
-  (= cases (call (. cases then) "L5 Off Bit Identity Legacy Isolation Resource Cleanup And View Settle" l5-off-identity-cleanup-and-view-tests))
+  (= cases (call (. cases then) "L5 Off Bit Identity Resource Cleanup And View Settle" l5-off-identity-cleanup-and-view-tests))
   (return cases)
 )
 
@@ -994,17 +994,6 @@
     (call (. can-b close))
   )
 
-  (<> Scene (id: legacy-scene)
-    (= background (call RGBA 0.14 0.22 0.34 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 40°))
-    (<> MeshNode
-      (= name "box")
-      (= mesh box)
-      (= position (call Point3 0meters 0meters 0.6meters))
-      (= base-color (call RGBA 0.35 0.65 0.32 1.0))
-      (= roughness 0.6)
-    )
-  )
   (<> Scene (id: hdr-scene)
     (= sun (call Sun (:azimuth 135°) (:elevation 40°)))
     (= sky (call Atmosphere))
@@ -1018,7 +1007,6 @@
   )
   (finally
     (call (. renderer wait-idle))
-    (call (. legacy-scene close))
     (call (. hdr-scene close))
   )
 
@@ -1027,25 +1015,6 @@
 
   (let buf-a (call (of Array F32) (* (as w Size) (as h Size) 4)))
   (let buf-b (call (of Array F32) (* (as w Size) (as h Size) 4)))
-
-  (call (. renderer render) legacy-scene cam tgt-a w h true view)
-  (call (. renderer read-target-rgba32f) tgt-a w h buf-a)
-
-  (= (. renderer bloom) (call Bloom))
-  (= (. renderer vignette) (call Vignette))
-  (= (. renderer auto-exposure) (call AutoExposure))
-  (= (. renderer depth-of-field) (call DepthOfField))
-  (= (. renderer accumulation) (call Accumulation (:samples 8)))
-  (call (. renderer render) legacy-scene cam-auto tgt-b w h true view)
-  (call (. renderer read-target-rgba32f) tgt-b w h buf-b)
-
-  (let legacy-diff 0)
-  (for (in i (..< 0 (. buf-a length)))
-    (if (!= ([] buf-a i) ([] buf-b i))
-      (+= legacy-diff 1)
-    )
-  )
-  (call (. t expect) "legacy scene stays bit-identical with all L5 props configured" 0 legacy-diff)
 
   (= (. renderer bloom) null)
   (= (. renderer vignette) null)

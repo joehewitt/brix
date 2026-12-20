@@ -88,8 +88,6 @@ struct TextureSlot {
 struct TargetSlot {
     IOSurfaceRef surface = nullptr;
     id<MTLTexture> colorTexture = nil;
-    id<MTLTexture> msaaColorTexture = nil;
-    id<MTLTexture> depthTexture = nil;
     uint32_t width = 0;
     uint32_t height = 0;
     uint8_t sampleCount = 1;
@@ -1264,8 +1262,6 @@ extern "C" void brixG3DDeviceRelease(void* pointer) {
                 slot.surface = nullptr;
             }
             slot.colorTexture = nil;
-            slot.msaaColorTexture = nil;
-            slot.depthTexture = nil;
             slot.sampleCount = 1;
             slot.live = false;
         }
@@ -1409,31 +1405,6 @@ extern "C" void brixG3DDeviceSetCounterSamplingEnabled(void* pointer, bool enabl
 extern "C" bool brixG3DDeviceCounterSamplingEnabled(void* pointer) {
     BxG3DDevice* dev = static_cast<BxG3DDevice*>(pointer);
     return dev != nullptr && dev->counterSamplingEnabled;
-}
-
-extern "C" uint64_t brixG3DPipelineCreate(
-    void* pointer,
-    const char* source,
-    const char* vertexFunction,
-    const char* fragmentFunction,
-    uint8_t cullMode,
-    uint8_t frontWinding,
-    uint8_t depthWrite,
-    uint8_t depthCompare,
-    uint8_t blendEnabled,
-    uint8_t sampleCount
-) {
-    BxG3DRenderPipelineOptions opts = {};
-    opts.colorAttachmentCount = 1;
-    opts.colorFormat0 = kBxG3DFormatBGRA8Unorm;
-    opts.blendEnabled0 = blendEnabled;
-    opts.depthFormat = kBxG3DFormatDepth32Float;
-    opts.sampleCount = sampleCount;
-    opts.cullMode = cullMode;
-    opts.frontWinding = frontWinding;
-    opts.depthWrite = depthWrite;
-    opts.depthCompare = depthCompare;
-    return brixG3DRenderPipelineCreate(pointer, source, vertexFunction, fragmentFunction, &opts);
 }
 
 extern "C" uint64_t brixG3DRenderPipelineCreate(
@@ -2088,37 +2059,6 @@ extern "C" uint64_t brixG3DTargetCreate(
             dev->lastError = "Unable to allocate offscreen Metal target color texture";
             return 0;
         }
-
-        id<MTLTexture> msaaColorTexture = nil;
-        if (resolvedSamples > 1) {
-            MTLTextureDescriptor* msaaDesc = [[MTLTextureDescriptor alloc] init];
-            msaaDesc.textureType = MTLTextureType2DMultisample;
-            msaaDesc.pixelFormat = mtlFormat;
-            msaaDesc.width = width;
-            msaaDesc.height = height;
-            msaaDesc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
-            msaaDesc.usage = MTLTextureUsageRenderTarget;
-            msaaDesc.storageMode = transientAttachmentStorageMode(dev->device);
-            msaaColorTexture = [dev->device newTextureWithDescriptor:msaaDesc];
-            if (!msaaColorTexture) {
-                dev->lastError = "Unable to allocate Metal MSAA color texture";
-                return 0;
-            }
-        }
-
-        MTLTextureDescriptor* depthDesc = [[MTLTextureDescriptor alloc] init];
-        depthDesc.textureType = resolvedSamples > 1 ? MTLTextureType2DMultisample : MTLTextureType2D;
-        depthDesc.pixelFormat = MTLPixelFormatDepth32Float;
-        depthDesc.width = width;
-        depthDesc.height = height;
-        depthDesc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
-        depthDesc.usage = MTLTextureUsageRenderTarget;
-        depthDesc.storageMode = resolvedSamples > 1 ? transientAttachmentStorageMode(dev->device) : MTLStorageModePrivate;
-        id<MTLTexture> depthTexture = [dev->device newTextureWithDescriptor:depthDesc];
-        if (!depthTexture) {
-            dev->lastError = "Unable to allocate Metal depth texture";
-            return 0;
-        }
         uint32_t index = 0;
         if (!dev->freeTargets.empty()) {
             index = dev->freeTargets.back();
@@ -2130,8 +2070,6 @@ extern "C" uint64_t brixG3DTargetCreate(
         TargetSlot& slot = dev->targets[index];
         slot.surface = nullptr;
         slot.colorTexture = colorTexture;
-        slot.msaaColorTexture = msaaColorTexture;
-        slot.depthTexture = depthTexture;
         slot.width = width;
         slot.height = height;
         slot.sampleCount = resolvedSamples;
@@ -2176,37 +2114,6 @@ extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurfac
             dev->lastError = "Unable to wrap IOSurface as Metal color texture";
             return 0;
         }
-
-        id<MTLTexture> msaaColorTexture = nil;
-        if (resolvedSamples > 1) {
-            MTLTextureDescriptor* msaaDesc = [[MTLTextureDescriptor alloc] init];
-            msaaDesc.textureType = MTLTextureType2DMultisample;
-            msaaDesc.pixelFormat = mtlFormat;
-            msaaDesc.width = width;
-            msaaDesc.height = height;
-            msaaDesc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
-            msaaDesc.usage = MTLTextureUsageRenderTarget;
-            msaaDesc.storageMode = transientAttachmentStorageMode(dev->device);
-            msaaColorTexture = [dev->device newTextureWithDescriptor:msaaDesc];
-            if (!msaaColorTexture) {
-                dev->lastError = "Unable to allocate Metal MSAA color texture";
-                return 0;
-            }
-        }
-
-        MTLTextureDescriptor* depthDesc = [[MTLTextureDescriptor alloc] init];
-        depthDesc.textureType = resolvedSamples > 1 ? MTLTextureType2DMultisample : MTLTextureType2D;
-        depthDesc.pixelFormat = MTLPixelFormatDepth32Float;
-        depthDesc.width = width;
-        depthDesc.height = height;
-        depthDesc.sampleCount = static_cast<NSUInteger>(resolvedSamples);
-        depthDesc.usage = MTLTextureUsageRenderTarget;
-        depthDesc.storageMode = resolvedSamples > 1 ? transientAttachmentStorageMode(dev->device) : MTLStorageModePrivate;
-        id<MTLTexture> depthTexture = [dev->device newTextureWithDescriptor:depthDesc];
-        if (!depthTexture) {
-            dev->lastError = "Unable to allocate Metal depth texture";
-            return 0;
-        }
         uint32_t index = 0;
         if (!dev->freeTargets.empty()) {
             index = dev->freeTargets.back();
@@ -2219,8 +2126,6 @@ extern "C" uint64_t brixG3DTargetCreateWithSurface(void* pointer, void* ioSurfac
         CFRetain(surface);
         slot.surface = surface;
         slot.colorTexture = colorTexture;
-        slot.msaaColorTexture = msaaColorTexture;
-        slot.depthTexture = depthTexture;
         slot.width = static_cast<uint32_t>(width);
         slot.height = static_cast<uint32_t>(height);
         slot.sampleCount = resolvedSamples;
@@ -2327,8 +2232,6 @@ extern "C" void brixG3DTargetRelease(void* pointer, uint32_t index, uint32_t gen
             slot->surface = nullptr;
         }
         slot->colorTexture = nil;
-        slot->msaaColorTexture = nil;
-        slot->depthTexture = nil;
         slot->width = 0;
         slot->height = 0;
         slot->sampleCount = 1;
@@ -2668,12 +2571,6 @@ extern "C" uint64_t brixG3DExecute(
                 if (target->colorTexture != nil) {
                     fc->retainedTextures.push_back(target->colorTexture);
                 }
-                if (target->msaaColorTexture != nil) {
-                    fc->retainedTextures.push_back(target->msaaColorTexture);
-                }
-                if (target->depthTexture != nil) {
-                    fc->retainedTextures.push_back(target->depthTexture);
-                }
                 if (target->surface != nullptr) {
                     CFRetain(target->surface);
                     fc->retainedSurfaces.push_back(target->surface);
@@ -2814,64 +2711,6 @@ extern "C" uint64_t brixG3DExecute(
                     }
                     std::memcpy(dst + cmd.offset0, src, static_cast<size_t>(cmd.count));
                     dev->statUploadBytes += static_cast<int64_t>(cmd.count);
-                    break;
-                }
-                case kBxG3DCmdBeginPass: {
-                    endActiveEncoders();
-                    TargetSlot* target = lookupTarget(dev, cmd.index0, cmd.gen0);
-                    if (!target) {
-                        dev->lastError = "Invalid render target handle";
-                        return failEncode();
-                    }
-                    if (!ensureCommandBuffer()) {
-                        return failEncode();
-                    }
-                    retainTargetInFlight(target);
-                    mainPassEncoded = true;
-                    MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor renderPassDescriptor];
-                    if (target->sampleCount > 1 && target->msaaColorTexture != nil) {
-                        pass.colorAttachments[0].texture = target->msaaColorTexture;
-                        pass.colorAttachments[0].resolveTexture = target->colorTexture;
-                        pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-                        pass.colorAttachments[0].storeAction = MTLStoreActionMultisampleResolve;
-                    } else {
-                        pass.colorAttachments[0].texture = target->colorTexture;
-                        pass.colorAttachments[0].resolveTexture = nil;
-                        pass.colorAttachments[0].loadAction = (cmd.flags & 1u) ? MTLLoadActionLoad : MTLLoadActionClear;
-                        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-                    }
-                    pass.colorAttachments[0].clearColor = MTLClearColorMake(
-                        static_cast<double>(cmd.clear0),
-                        static_cast<double>(cmd.clear1),
-                        static_cast<double>(cmd.clear2),
-                        static_cast<double>(cmd.clear3)
-                    );
-                    pass.depthAttachment.texture = target->depthTexture;
-                    pass.depthAttachment.loadAction = (target->sampleCount > 1 || !(cmd.flags & 2u)) ? MTLLoadActionClear : MTLLoadActionLoad;
-                    pass.depthAttachment.storeAction = MTLStoreActionDontCare;
-                    pass.depthAttachment.clearDepth = 1.0;
-                    encodedSectionMask |= (1ull << kBxG3DSectionScene);
-                    attachRenderCounters(pass, kBxG3DSectionScene);
-
-                    encoder = [commandBuffer renderCommandEncoderWithDescriptor:pass];
-                    if (!encoder) {
-                        dev->lastError = "Unable to create Metal render command encoder";
-                        return failEncode();
-                    }
-                    MTLViewport viewport;
-                    viewport.originX = 0.0;
-                    viewport.originY = 0.0;
-                    viewport.width = static_cast<double>(target->width);
-                    viewport.height = static_cast<double>(target->height);
-                    viewport.znear = 0.0;
-                    viewport.zfar = 1.0;
-                    [encoder setViewport:viewport];
-                    MTLScissorRect scissor;
-                    scissor.x = 0;
-                    scissor.y = 0;
-                    scissor.width = target->width;
-                    scissor.height = target->height;
-                    [encoder setScissorRect:scissor];
                     break;
                 }
                 case kBxG3DCmdBeginRenderPass: {

@@ -155,39 +155,6 @@
   )
 )
 
-(fn-expr _ layer-translucency F64
-  (param layer GardenLayer)
-  (match layer
-    (case .grass
-      0.55
-    )
-    (case .perennial
-      0.45
-    )
-    (case .bloom
-      0.4
-    )
-    (default
-      0.35
-    )
-  )
-)
-
-(fn-expr _ layer-foliage F64
-  (param layer GardenLayer)
-  (match layer
-    (case .bloom
-      0.7
-    )
-    (case .grass
-      0.92
-    )
-    (default
-      0.85
-    )
-  )
-)
-
 (fn-expr _ layer-sway F64
   (param layer GardenLayer)
   (match layer
@@ -228,7 +195,7 @@
   )
   (<> Scene (id: scene)
     (= background (call garden-horizon 18.0))
-    (= sky (call garden-sky 18.0))
+    (= sky (call garden-atmosphere))
     (= sun (call Sun (:azimuth 250°) (:elevation 18°)))
     (= shadows (call SunShadows (:cascades 4) (:distance 100meters)))
     (= wind (call (. Wind breeze) 24° 0.45))
@@ -241,9 +208,8 @@
         (= name (. ([] plantings k) species name))
         (= mesh (. ([] plantings k) levels))
         (= rows ([] tiled k))
+        (= leaf (call species-leaf-optics (. ([] plantings k) species name)))
         (= roughness (call layer-roughness (. ([] plantings k) species layer)))
-        (= translucency (call layer-translucency (. ([] plantings k) species layer)))
-        (= foliage (call layer-foliage (. ([] plantings k) species layer)))
         (= wind-sway (call layer-sway (. ([] plantings k) species layer)))
       )
     )
@@ -253,6 +219,7 @@
     (call (. ground close))
   )
   (let renderer (call ForwardRenderer))
+  (= (. renderer exposure) (call garden-exposure 18.0))
   (= (. renderer antialiasing) null)
   (finally
     (call (. renderer close))
@@ -282,11 +249,11 @@
   )
   (let configs
     (list
-      (call ShaderFeatures (:hdr true))
-      (call ShaderFeatures (:hdr true) (:ambient-occlusion true))
-      (call ShaderFeatures (:hdr true) (:ambient-occlusion true) (:antialiasing true))
-      (call ShaderFeatures (:hdr true) (:ambient-occlusion true) (:antialiasing true) (:depth-of-field true))
-      (call ShaderFeatures (:hdr true) (:ambient-occlusion true) (:antialiasing true) (:depth-of-field true) (:bloom true))
+      (call ShaderFeatures)
+      (call ShaderFeatures (:ambient-occlusion true))
+      (call ShaderFeatures (:ambient-occlusion true) (:antialiasing true))
+      (call ShaderFeatures (:ambient-occlusion true) (:antialiasing true) (:depth-of-field true))
+      (call ShaderFeatures (:ambient-occlusion true) (:antialiasing true) (:depth-of-field true) (:bloom true))
     )
   )
   (let hero-focus (call Point3 -2meters 1meters 0.5meters))

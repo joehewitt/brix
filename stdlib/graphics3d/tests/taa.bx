@@ -24,8 +24,8 @@
   (= cases (call (. cases then) "Moving Blade Disocclusion Leaves No Ghost Trail" moving-blade-disocclusion-tests))
   (= cases (call (. cases then) "Exposure Change Rescales History Without Lag" exposure-rescaling-tests))
   (= cases (call (. cases then) "Still Camera Skips Culls While TAA Jitters" cull-skip-under-jitter-tests))
-  (= cases (call (. cases then) "Legacy Identity Pipelined Parity And Resource Count Restoration" legacy-pipelined-and-cleanup-tests))
-  (= cases (call (. cases then) "Graphics3DView Settle Loop Arms Only On Physical TAA Scenes" view-settle-loop-tests))
+  (= cases (call (. cases then) "TAA Toggle Identity Pipelined Parity And Resource Restoration" taa-toggle-pipelined-and-cleanup-tests))
+  (= cases (call (. cases then) "Graphics3DView Settle Loop Arms Only When TAA Is Enabled" view-settle-loop-tests))
   (return cases)
 )
 
@@ -471,13 +471,14 @@
   (return t)
 )
 
-(fn-do + legacy-pipelined-and-cleanup-tests TestCase
+(fn-do + taa-toggle-pipelined-and-cleanup-tests TestCase
   (param t TestCase)
   (let renderer (use (call ForwardRenderer)))
   (if (not (. renderer is-available))
     (return t)
   )
   (= (. renderer sample-count) 4)
+  (= (. renderer antialiasing) null)
 
   (let w 96i32)
   (let h 64i32)
@@ -485,7 +486,7 @@
   (let box-m (use (call box-mesh 0.8meters 0.8meters 0.8meters)))
   (<> Scene (id: scene)
     (= background (call RGBA 0.14 0.20 0.30 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 45°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 45°)))
     (<> MeshNode
       (= mesh floor-mesh)
       (= position (call Point3 0meters 0meters -0.1meters))
@@ -522,26 +523,21 @@
 
   (= (. renderer antialiasing) (call TemporalAntialiasing))
   (call (. renderer render) scene cam tgt-b w h true view)
-  (call (. canv-a surface-changed))
-  (call (. canv-b surface-changed))
-  (call (. t expect) "legacy scene ignores antialiasing and stays pixel-identical" 0u64 (call (. canv-a pixel-difference-count) canv-b))
-  (call (. t expect) "legacy scene allocates zero textures with antialiasing set" base-textures (. renderer live-textures))
-
-  (= (. scene sun) (call Sun (:azimuth 135°) (:elevation 45°)))
-  (call (. renderer render) scene cam tgt-a w h true view)
   (= (. box-node position) (call Point3 0.3meters 0meters 0.5meters))
-  (call (. renderer render) scene cam tgt-a w h true view)
-  (call (. t check) "physical TAA allocates textures and motion buffers" (and (> (. renderer live-textures) base-textures) (> (. renderer live-buffers) base-buffers)))
+  (call (. renderer render) scene cam tgt-b w h true view)
+  (call (. t check) "TAA allocates history velocity textures and motion buffers" (and (> (. renderer live-textures) base-textures) (> (. renderer live-buffers) base-buffers)))
 
-  (= (. scene sun) null)
+  (= (. box-node position) (call Point3 0meters 0meters 0.5meters))
   (= (. renderer antialiasing) null)
   (call (. renderer render) scene cam tgt-b w h true view)
   (call (. renderer wait-idle))
   (call (. t expect) "live buffers return to baseline after toggling TAA off" base-buffers (. renderer live-buffers))
   (call (. t expect) "live textures return to baseline after toggling TAA off" base-textures (. renderer live-textures))
   (call (. t expect) "live pipelines return to baseline after toggling TAA off" base-pipelines (. renderer live-pipelines))
+  (call (. canv-a surface-changed))
+  (call (. canv-b surface-changed))
+  (call (. t expect) "HDR pixels after TAA round-trip are byte-identical to baseline" 0u64 (call (. canv-a pixel-difference-count) canv-b))
 
-  (= (. scene sun) (call Sun (:azimuth 135°) (:elevation 45°)))
   (= (. renderer antialiasing) (call TemporalAntialiasing))
   (let sync-view (call (. renderer create-view)))
   (let pipe-view (call (. renderer create-view)))
@@ -569,7 +565,7 @@
   (param t TestCase)
   (let mesh (use (call box-mesh 1.0meters 1.0meters 1.0meters)))
   (<> Scene (id: s)
-    (= light (call (. DirectionalLight from-sun) 140° 45°))
+    (= sun (call Sun (:azimuth 140°) (:elevation 45°)))
     (<> MeshNode
       (= mesh mesh)
       (= position (call Point3 0meters 0meters 0meters))
@@ -577,6 +573,7 @@
   )
   (let v (use (call Graphics3DView)))
   (= (. v scene) s)
+  (= (. v antialiasing) null)
   (call (. v arrange-bounds) (call Rect 0 0 64 64))
   (let canvas (use (call RasterCanvas (call Dimensions 64 64) 1.0 black)))
   (finally
@@ -586,15 +583,11 @@
 
   (call (. t expect) "is-settling starts false" false (. v is-settling))
   (call (. v paint-self) canvas)
-  (call (. t expect) "legacy scene without TAA does not arm settle loop" false (. v is-settling))
+  (call (. t expect) "scene without TAA does not arm settle loop" false (. v is-settling))
 
   (= (. v antialiasing) (call TemporalAntialiasing (:settle-frames 8)))
   (call (. v paint-self) canvas)
-  (call (. t expect) "legacy scene with TAA set still does not arm settle loop" false (. v is-settling))
-
-  (= (. s sun) (call Sun (:azimuth 140°) (:elevation 45°)))
-  (call (. v paint-self) canvas)
-  (call (. t expect) "physical scene with TAA arms settle loop after paint" true (. v is-settling))
+  (call (. t expect) "scene with TAA arms settle loop after paint" true (. v is-settling))
 
   (= (. v antialiasing) null)
   (call (. t expect) "clearing antialiasing immediately stops settle loop" false (. v is-settling))

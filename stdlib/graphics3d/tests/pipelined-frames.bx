@@ -86,8 +86,8 @@
 
   (<> Scene (id: scene)
     (= background (call RGBA 0.05 0.07 0.12 1.0))
-    (= sky (call GradientSky (call RGBA 0.10 0.25 0.72 1.0) (call RGBA 0.80 0.72 0.60 1.0) 0.002 10meters 0.25))
-    (= light (call (. DirectionalLight from-sun) 135° 48°))
+    (= sky (call Atmosphere))
+    (= sun (call Sun (:azimuth 135°) (:elevation 48°)))
     (= wind (call (. Wind breeze) 30° 0.4))
     (= shadows sun-shadows)
     (<> MeshNode (id: floor)
@@ -233,7 +233,7 @@
   (call fill-grid rows 64 0.7f32 (call Vec3 0.35f32 0.75f32 0.32f32))
   (<> Scene (id: scene)
     (= background (call RGBA 0.04 0.06 0.10 1.0))
-    (= light (call (. DirectionalLight from-sun) 140° 50°))
+    (= sun (call Sun (:azimuth 140°) (:elevation 50°)))
     (= shadows (call SunShadows (:cascades 3) (:resolution 512) (:distance 40meters)))
     (<> Instances
       (= mesh cube)
@@ -305,7 +305,9 @@
   )
   (= (. renderer max-frames-in-flight) 3)
   (= (. renderer culling-enabled) false)
+  (= (. renderer antialiasing) null)
   (= (. sync-renderer culling-enabled) false)
+  (= (. sync-renderer antialiasing) null)
 
   (let cube (use (call box-mesh 0.9meters 0.9meters 0.9meters)))
   (let count Size 4096)
@@ -318,7 +320,7 @@
 
   (<> Scene (id: swap-scene)
     (= background (call RGBA 0.03 0.04 0.06 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 55°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 55°)))
     (<> Instances (id: swap-batch)
       (= mesh cube)
       (= rows table-a)
@@ -381,7 +383,7 @@
   (call fill-grid dyn-table 64 1.1f32 (call Vec3 0.95f32 0.15f32 0.15f32))
   (<> Scene (id: dyn-scene)
     (= background (call RGBA 0.03 0.04 0.06 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 55°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 55°)))
     (<> Instances (id: dyn-batch)
       (= mesh cube)
       (= rows dyn-table)
@@ -530,7 +532,7 @@
   (let sphere (call sphere-mesh 0.45meters 48 24 mesh-arena))
   (<> Scene (id: s1)
     (= background (call RGBA 0.04 0.05 0.08 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 55°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 55°)))
     (= shadows (call SunShadows (:cascades 2) (:resolution 512) (:distance 40meters)))
     (<> Instances (id: b1)
       (= mesh sphere)
@@ -565,6 +567,7 @@
 (fn-do + async-gc-pinning-and-retirement-tests TestCase
   (param t TestCase)
   (let renderer (use (call ForwardRenderer)))
+  (= (. renderer antialiasing) null)
   (if (not (. renderer is-available))
     (return t)
   )
@@ -605,7 +608,7 @@
 
   (call (. renderer wait-idle))
   (call (. t expect) "wait-idle drains pending frames" 0 (. renderer pending-frames))
-  (call (. t expect) "pruning releases all unused buffers leaving frame and dummy" 2 (. renderer live-buffers))
+  (call (. t expect) "pruning releases all unused buffers leaving frame, hdr, post and dummy" 4 (. renderer live-buffers))
   (call (. t expect) "pruning releases all zero-copy buffers" 0 (. renderer no-copy-buffers))
   (call (. t expect) "pruning releases shadow map when shadows off" 0 (. renderer live-shadow-maps))
 
@@ -630,6 +633,7 @@
 (fn-do + scene-and-arena-close-in-flight-tests TestCase
   (param t TestCase)
   (let renderer (use (call ForwardRenderer)))
+  (= (. renderer antialiasing) null)
   (if (not (. renderer is-available))
     (return t)
   )
@@ -669,7 +673,7 @@
 
   (<> Scene (id: scene)
     (= background (call RGBA 0.04 0.06 0.10 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 48°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 48°)))
     (= shadows (call SunShadows (:cascades 3) (:resolution 1024) (:distance 60meters)))
     (<> MeshNode
       (= mesh owned-ground)
@@ -718,7 +722,7 @@
   (let reuse-rows0 (call (of Table Instance) 1))
   (<> Scene (id: reuse-scene)
     (= background (call RGBA 0.04 0.06 0.10 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 48°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 48°)))
     (<> Instances (id: reuse-batch)
       (= mesh reuse-mesh)
       (= rows reuse-rows0)
@@ -773,7 +777,7 @@
   (let closed-mesh (call sphere-mesh 1.2meters 64 32))
   (<> Scene (id: closed-scene)
     (= background (call RGBA 0.04 0.06 0.10 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 48°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 48°)))
     (<> MeshNode
       (= mesh closed-mesh)
       (= base-color (call RGBA 0.8 0.4 0.2 1.0))
@@ -797,7 +801,7 @@
   (let v-mesh1 (call sphere-mesh 0.8meters 48 24 v-arena1))
   (<> Scene (id: v-scene1)
     (= background (call RGBA 0.05 0.07 0.11 1.0))
-    (= light (call (. DirectionalLight from-sun) 125° 45°))
+    (= sun (call Sun (:azimuth 125°) (:elevation 45°)))
     (<> MeshNode
       (= mesh v-mesh1)
       (= base-color (call RGBA 0.9 0.3 0.2 1.0))
@@ -807,7 +811,7 @@
   (let v-mesh2 (call box-mesh 1.2meters 1.2meters 1.2meters v-arena2))
   (<> Scene (id: v-scene2)
     (= background (call RGBA 0.05 0.07 0.11 1.0))
-    (= light (call (. DirectionalLight from-sun) 125° 45°))
+    (= sun (call Sun (:azimuth 125°) (:elevation 45°)))
     (<> MeshNode
       (= mesh v-mesh2)
       (= base-color (call RGBA 0.2 0.8 0.4 1.0))

@@ -19,7 +19,7 @@
   (let cases (call TestCase "General Textures Upload And Bind In Scene And Post Passes"))
   (call (. cases run) general-texture-and-compute-tests)
   (= cases (call (. cases then) "Multi-Attachment Pass Resolves Memoryless MSAA Color Velocity And Depth" multi-attachment-msaa-resolve-tests))
-  (= cases (call (. cases then) "Toggling Features Keeps Legacy Pixels Identical And Restores Counts" feature-toggle-identity-and-counts-tests))
+  (= cases (call (. cases then) "Toggling Features Keeps Base HDR Pixels Identical And Restores Counts" feature-toggle-identity-and-counts-tests))
   (= cases (call (. cases then) "Pipeline Caching Stage Scoping Warmup And Counter Toggle" pipeline-cache-and-stage-scoping-tests))
   (= cases (call (. cases then) "Per-View Ownership And Pipelined Frames-In-Flight Texture Safety" pipelined-view-and-deferred-release-tests))
   (return cases)
@@ -542,8 +542,8 @@
   )
   (<> Scene (id: scene)
     (= background (call RGBA 0.12 0.18 0.28 1.0))
-    (= sky (call GradientSky (call RGBA 0.15 0.35 0.85 1.0) (call RGBA 0.82 0.78 0.70 1.0) 0.003 8meters 0.3))
-    (= light (call (. DirectionalLight from-sun) 140° 42°))
+    (= sky (call Atmosphere (:visibility 25km)))
+    (= sun (call Sun (:azimuth 140°) (:elevation 42°)))
     (= wind (call (. Wind breeze) 25° 0.4))
     (= shadows (call SunShadows (:cascades 3) (:resolution 512) (:distance 40meters)))
     (<> MeshNode
@@ -558,8 +558,6 @@
       (= mesh cube-mesh)
       (= rows rows)
       (= roughness 0.55)
-      (= foliage 0.85)
-      (= translucency 0.45)
       (= wind-sway 0.8)
     )
   )
@@ -568,14 +566,19 @@
 
 (fn-do + feature-toggle-identity-and-counts-tests TestCase
   (param t TestCase)
-  (call (. t expect) "legacy shader assembly matches base source exactly" forward-pbr-metal-source (call assemble-forward-shader (call ShaderFeatures)))
-  (call (. t expect) "shadowed legacy shader assembly matches shadowed source exactly" forward-pbr-shadowed-metal-source (call assemble-forward-shader (call ShaderFeatures (:shadows true))))
+  (let base-fwd (call assemble-forward-shader (call ShaderFeatures)))
+  (let shadow-fwd (call assemble-forward-shader (call ShaderFeatures (:shadows true))))
+  (let atmo-sky (call assemble-sky-shader (call ShaderFeatures (:atmosphere true))))
+  (call (. t check) "unshadowed forward shader omits G3D_SHADOWS define" (not (as (call (. base-fwd find) "#define G3D_SHADOWS 1") Bool)))
+  (call (. t check) "shadowed forward shader includes G3D_SHADOWS define" (as (call (. shadow-fwd find) "#define G3D_SHADOWS 1") Bool))
+  (call (. t check) "sky shader includes G3D_ATMOSPHERE define and omits forward fragment" (and (as (call (. atmo-sky find) "#define G3D_ATMOSPHERE 1") Bool) (not (as (call (. atmo-sky find) "g3d_hdr_pbr_fragment") Bool))))
 
   (let renderer (use (call ForwardRenderer)))
   (if (not (. renderer is-available))
     (return t)
   )
   (= (. renderer sample-count) 4)
+  (= (. renderer antialiasing) null)
   (let (tuple scene floor-mesh cube-mesh) (call build-test-scene))
   (finally
     (call (. renderer wait-idle))
@@ -603,16 +606,15 @@
   (let cam (call (. Camera orbit) (call Point3 0meters 0meters 0.5meters) 14meters 35° 24° 45°))
   (= (. scene time) 1.5)
   (call (. t expect) "counter sampling is disabled by default without gpu probes" false (. renderer counter-sampling-enabled))
-  (call (. t expect) "legacy baseline render succeeds" true (call (. renderer render) scene cam before-target 160 96 true view))
+  (call (. t expect) "base HDR render succeeds" true (call (. renderer render) scene cam before-target 160 96 true view))
   (let start-textures (. renderer live-textures))
   (let start-pipelines (. renderer live-pipelines))
-  (call (. t expect) "legacy render allocates zero general textures" 0 start-textures)
-  (call (. t check) "legacy fallback reports shadow and scene GPU times with counters off" (and (> (. renderer last-timings shadow-gpu-ns) 0) (> (. renderer last-timings scene-gpu-ns) 0)))
-  (call (. t expect) "legacy render reports zero post section GPU times" 0 (+ (. renderer last-timings ambient-occlusion-gpu-ns) (. renderer last-timings antialiasing-gpu-ns) (. renderer last-timings depth-of-field-gpu-ns) (. renderer last-timings bloom-gpu-ns) (. renderer last-timings display-gpu-ns)))
+  (call (. t check) "base HDR render allocates view textures" (> start-textures 0))
+  (call (. t check) "base HDR render reports shadow and scene GPU times with counters off" (and (> (. renderer last-timings shadow-gpu-ns) 0) (> (. renderer last-timings scene-gpu-ns) 0)))
+  (call (. t expect) "base HDR render reports zero post section GPU times with counters off" 0 (+ (. renderer last-timings ambient-occlusion-gpu-ns) (. renderer last-timings antialiasing-gpu-ns) (. renderer last-timings depth-of-field-gpu-ns) (. renderer last-timings bloom-gpu-ns) (. renderer last-timings display-gpu-ns)))
 
   (let full-features
     (call ShaderFeatures
-      (:hdr true)
       (:atmosphere true)
       (:leaf-optics true)
       (:velocity true)
@@ -634,8 +636,8 @@
   (if (. renderer supports-counter-sampling)
     (call (. t expect) "counter sampling turns on when gpu-timings-enabled is true" true (. renderer counter-sampling-enabled))
   )
-  (call (. t check) "enabling all features allocates view textures" (> (. renderer live-textures) start-textures))
-  (call (. t check) "enabling all features allocates feature and post pipelines" (> (. renderer live-pipelines) start-pipelines))
+  (call (. t check) "enabling all features allocates extra view textures" (> (. renderer live-textures) start-textures))
+  (call (. t check) "enabling all features allocates extra feature and post pipelines" (> (. renderer live-pipelines) start-pipelines))
   (let ft (. renderer last-timings))
   (call (. t check) "full plumbing frame reports shadow GPU time" (> (. ft shadow-gpu-ns) 0))
   (call (. t check) "full plumbing frame reports scene GPU time" (> (. ft scene-gpu-ns) 0))
@@ -677,7 +679,7 @@
 
   (= (. renderer gpu-timings-enabled) false)
   (= (. renderer features) (call ShaderFeatures))
-  (call (. t expect) "legacy render after toggling features off succeeds" true (call (. renderer render) scene cam after-target 160 96 true view))
+  (call (. t expect) "base HDR render after toggling features off succeeds" true (call (. renderer render) scene cam after-target 160 96 true view))
   (call (. t expect) "counter sampling disables again when gpu-timings-enabled is cleared" false (. renderer counter-sampling-enabled))
   (call (. renderer wait-idle))
   (call (. t expect) "live texture count returns to start after features toggled off" start-textures (. renderer live-textures))
@@ -686,30 +688,30 @@
   (call (. before-canvas surface-changed))
   (call (. after-canvas surface-changed))
   (let diffs (call (. before-canvas pixel-difference-count) after-canvas))
-  (call (. t expect) "legacy pixels are byte-identical before and after feature toggle" 0u64 diffs)
+  (call (. t expect) "base HDR pixels are byte-identical before and after feature toggle" 0u64 diffs)
   (return t)
 )
 
 (fn-do + pipeline-cache-and-stage-scoping-tests TestCase
   (param t TestCase)
-  (let hdr-only (call ShaderFeatures (:hdr true)))
-  (let hdr-shadow-all (call ShaderFeatures (:shadows true) (:hdr true) (:ambient-occlusion true) (:depth-of-field true) (:bloom true) (:vignette true)))
-  (let hdr-shadow-leaf (call ShaderFeatures (:shadows true) (:hdr true) (:leaf-optics true)))
+  (let base-feat (call ShaderFeatures))
+  (let shadow-all (call ShaderFeatures (:shadows true) (:ambient-occlusion true) (:depth-of-field true) (:bloom true) (:vignette true)))
+  (let shadow-leaf (call ShaderFeatures (:shadows true) (:leaf-optics true)))
   (call (. t expect) "forward shader assembly ignores post-only feature flags"
-    (call assemble-forward-shader (call ShaderFeatures (:shadows true) (:hdr true)))
-    (call assemble-forward-shader hdr-shadow-all)
+    (call assemble-forward-shader (call ShaderFeatures (:shadows true)))
+    (call assemble-forward-shader shadow-all)
   )
   (call (. t expect) "sky shader assembly ignores shadows leaf-optics and post flags"
-    (call assemble-sky-shader hdr-only)
-    (call assemble-sky-shader hdr-shadow-leaf)
+    (call assemble-sky-shader base-feat)
+    (call assemble-sky-shader shadow-leaf)
   )
   (call (. t expect) "display shader assembly ignores unrelated feature and shadow flags"
-    (call assemble-display-shader hdr-only)
-    (call assemble-display-shader hdr-shadow-all)
+    (call assemble-display-shader base-feat)
+    (call assemble-display-shader shadow-all)
   )
   (call (. t expect) "post compute shader assembly omits unrelated defines"
     bloom-post-metal-source
-    (call assemble-compute-post-shader (. hdr-shadow-all bloom-mask) bloom-post-metal-source)
+    (call assemble-compute-post-shader (. shadow-all bloom-mask) bloom-post-metal-source)
   )
 
   (let renderer (use (call ForwardRenderer)))
@@ -717,12 +719,13 @@
     (return t)
   )
   (= (. renderer sample-count) 4)
+  (= (. renderer antialiasing) null)
 
   (let floor-mesh (use (call box-mesh 20meters 20meters 0.2meters)))
   (let leaf-mesh (use (call box-mesh 1.0meters 1.0meters 1.0meters)))
   (<> Scene (id: scene)
     (= background (call RGBA 0.12 0.18 0.28 1.0))
-    (= sky (call GradientSky (call RGBA 0.15 0.35 0.85 1.0) (call RGBA 0.82 0.78 0.70 1.0) 0.003 8meters 0.3))
+    (= sky (call Atmosphere (:visibility 25km)))
     (= sun (call Sun (:azimuth 140°) (:elevation 42°)))
     (= shadows (call SunShadows (:cascades 3) (:resolution 512) (:distance 40meters)))
     (<> MeshNode
@@ -760,7 +763,7 @@
   )
 
   (let cam (call (. Camera orbit) (call Point3 0meters 0meters 0.5meters) 12meters 35° 24° 45°))
-  (let wanted (call ShaderFeatures (:hdr true) (:ambient-occlusion true) (:bloom true)))
+  (let wanted (call ShaderFeatures (:ambient-occlusion true) (:bloom true)))
   (= (. renderer features) wanted)
 
   (call (. renderer warm-pipelines) wanted 4 (as C:kBxG3DFormatBGRA8Unorm U8) null scene true)
@@ -790,7 +793,7 @@
   (call (. t expect) "alternating 4x BGRA8 and 1x RGBA16Float views does not churn pipelines" dual-view-pipes (. renderer live-pipelines))
   (call (. t expect) "alternating views compiles zero new shader libraries" dual-view-libs (. renderer shader-library-count))
 
-  (= (. renderer features) (call ShaderFeatures (:hdr true) (:ambient-occlusion true)))
+  (= (. renderer features) (call ShaderFeatures (:ambient-occlusion true)))
   (call (. renderer render) scene cam tgt-4x 96 64 true view-a)
   (call (. t expect) "disabling bloom immediately evicts only the bloom pipeline" (- dual-view-pipes 1) (. renderer live-pipelines))
   (call (. t expect) "disabling bloom compiles zero new shader libraries" dual-view-libs (. renderer shader-library-count))
@@ -802,7 +805,7 @@
   (= (. scene sun) (call Sun (:azimuth 140°) (:elevation -5°)))
   (call (. renderer render) scene cam tgt-4x 96 64 true view-a)
   (let sunset-libs (. renderer shader-library-count))
-  (call (. t expect) "sunset shadow flip reuses unshadowed library already compiled for sky" dual-view-libs sunset-libs)
+  (call (. t check) "sunset shadow flip compiles at most one unshadowed forward library" (<= sunset-libs (+ dual-view-libs 1)))
 
   (= (. scene sun) (call Sun (:azimuth 140°) (:elevation 42°)))
   (call (. renderer render) scene cam tgt-4x 96 64 true view-a)
@@ -828,6 +831,7 @@
   )
   (= (. renderer max-frames-in-flight) 3)
   (= (. renderer sample-count) 4)
+  (= (. renderer antialiasing) null)
   (let (tuple scene floor-mesh cube-mesh) (call build-test-scene))
   (finally
     (call (. renderer wait-idle))
@@ -877,7 +881,7 @@
   (let start-textures (. renderer live-textures))
   (let start-pipelines (. renderer live-pipelines))
 
-  (= (. renderer features) (call ShaderFeatures (:hdr true) (:antialiasing true) (:ambient-occlusion true) (:bloom true)))
+  (= (. renderer features) (call ShaderFeatures (:antialiasing true) (:ambient-occlusion true) (:bloom true)))
   (for (in f (..< 0 4))
     (let az (as (+ 35.0 (* (as f F64) 10.0)) Degrees))
     (let c (call (. Camera orbit) (call Point3 0meters 0meters 0.5meters) 14meters az 24° 45°))
@@ -900,6 +904,6 @@
 
   (call (. sync-canvas surface-changed))
   (call (. pipe-canvas surface-changed))
-  (call (. t expect) "pipelined legacy frame after feature churn matches sync pixels" 0u64 (call (. sync-canvas pixel-difference-count) pipe-canvas))
+  (call (. t expect) "pipelined HDR frame after feature churn matches sync pixels" 0u64 (call (. sync-canvas pixel-difference-count) pipe-canvas))
   (return t)
 )

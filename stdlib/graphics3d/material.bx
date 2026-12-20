@@ -36,23 +36,11 @@
   (as (call clamp metalness 0.0 1.0) F32)
 )
 
-(fn-expr + clamp-translucency F32 @inline
-  (param translucency F64)
-  (as (call clamp translucency 0.0 1.0) F32)
-)
-
-(fn-expr + clamp-foliage F32 @inline
-  (param foliage F64)
-  (as (call clamp foliage 0.0 1.0) F32)
-)
-
 (fn-expr + clamp-wind-sway F32 @inline
   (param sway F64)
   (as (call clamp sway 0.0 4.0) F32)
 )
 
-(prop _ haze-fade-start F64 (= 0.96))
-(prop _ haze-fade-end F64 (= 0.99))
 (prop _ fixed-fade-start F64 (= 0.85))
 
 (type + DrawDistance (is Union)
@@ -60,13 +48,13 @@
   (variant unlimited)
   (variant Meters)
   (fn-do + fade-range (tuple F32 F32)
-    (param sky Sky)
+    (param sky (? Atmosphere))
     (match this
       (case .unlimited
         (return (tuple 0.0f32 0.0f32))
       )
       (case .haze
-        (return (. sky haze-fade-range))
+        (return (if-expr sky (. sky haze-fade-range) (tuple 0.0f32 0.0f32)))
       )
       (case (: limit Meters)
         (let end (as (as limit F64) F32))
@@ -81,8 +69,6 @@
   (prop + base-color RGBA @inherited (= (call RGBA 0.8 0.8 0.8 1.0)))
   (prop + roughness F64 @inherited (= 0.45))
   (prop + metalness F64 @inherited (= 0.0))
-  (prop + translucency F64 @inherited (= 0.0))
-  (prop + foliage F64 @inherited (= 0.0))
   (prop + two-sided Bool @inherited (= false))
   (prop + wind-sway F64 @inherited (= 0.0))
   (prop + casts-shadows Bool @inherited (= true))
@@ -91,90 +77,11 @@
   (style-domains base-color (domain scene-surface))
   (style-domains roughness (domain scene-surface))
   (style-domains metalness (domain scene-surface))
-  (style-domains translucency (domain scene-surface))
-  (style-domains foliage (domain scene-surface))
   (style-domains two-sided (domain scene-surface))
   (style-domains wind-sway (domain scene-surface))
   (style-domains casts-shadows (domain scene-surface))
   (style-domains draw-distance (domain scene-surface))
   (style-domains leaf (domain scene-surface))
-)
-
-(type + DirectionalLight (is Tuple)
-  (prop + direction Vector3 (= (call (. (call Vector3 -0.55 -0.45 -0.78) normalized))))
-  (prop + color RGBA (= (call RGBA 1.0 0.98 0.94 1.0)))
-  (prop + intensity F64 (= 3.2))
-  (prop + ambient-color RGBA (= (call RGBA 0.58 0.68 0.86 1.0)))
-  (prop + ambient-intensity F64 (= 0.35))
-  (prop + ground-color (? RGBA) (= null))
-  (fn-do + from-sun DirectionalLight :static
-    (param azimuth Radians)
-    (param elevation Radians)
-    (param color RGBA (= (call RGBA 1.0 0.98 0.94 1.0)))
-    (param intensity F64 (= 3.2))
-    (param ambient-color RGBA (= (call RGBA 0.58 0.68 0.86 1.0)))
-    (param ambient-intensity F64 (= 0.35))
-    (param ground-color (? RGBA) (= null))
-    (let az (as azimuth F64))
-    (let el (as elevation F64))
-    (let cos-e (call cos el))
-    (let toward-sun (call Vector3 (* (call sin az) cos-e) (* (call cos az) cos-e) (call sin el)))
-    (return (call DirectionalLight (- (call (. toward-sun normalized))) color intensity ambient-color ambient-intensity ground-color))
-  )
-)
-
-(type + GradientSky (is Tuple)
-  (prop + zenith-color RGBA (= (call RGBA 0.34 0.54 0.86 1.0)))
-  (prop + horizon-color RGBA (= (call RGBA 0.80 0.86 0.92 1.0)))
-  (prop + haze-density F64 (= 0.01))
-  (prop + haze-start Meters (= 30meters))
-  (prop + sun-glow F64 (= 0.4))
-  (fn-expr + haze-distance (? Meters)
-    (param amount F64)
-    (if-expr (and (> haze-density 0.0) (> amount 0.0) (< amount 1.0))
-      (+ haze-start (as (/ (call sqrt (- (call log (- 1.0 amount)))) haze-density) Meters))
-      null
-    )
-  )
-  (fn-expr + haze-fade-range (tuple F32 F32) :get
-    (if-expr (and start end)
-      (tuple (as (as start F64) F32) (as (as end F64) F32))
-      (tuple 0.0f32 0.0f32)
-    )
-    (where
-      (lazy start (call haze-distance haze-fade-start))
-      (lazy end (call haze-distance haze-fade-end))
-    )
-  )
-)
-
-(type + Sky (is Union)
-  (variant Null)
-  (variant GradientSky)
-  (variant Atmosphere)
-  (fn-expr + is-none Bool :get
-    (match this
-      (case Null
-        true
-      )
-      (default
-        false
-      )
-    )
-  )
-  (fn-expr + haze-fade-range (tuple F32 F32) :get
-    (match this
-      (case Null
-        (tuple 0.0f32 0.0f32)
-      )
-      (case (: grad GradientSky)
-        (. grad haze-fade-range)
-      )
-      (case (: atmo Atmosphere)
-        (. atmo haze-fade-range)
-      )
-    )
-  )
 )
 
 (type + Wind (is Tuple)

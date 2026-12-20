@@ -18,6 +18,7 @@
   (prop + levels MeshLevels)
   (prop + color RGBA)
   (prop + roughness F64)
+  (prop + leaf LeafOptics)
   (prop + elev-deg Degrees)
   (prop + azim-deg Degrees)
 )
@@ -41,6 +42,8 @@
     (return)
   )
   (= (. renderer sample-count) 4)
+  (= (. renderer antialiasing) null)
+  (= (. renderer exposure) (call Exposure (:metering 14.3ev)))
 
   (let mesh-arena (call Arena 2097152))
   (finally
@@ -76,7 +79,7 @@
   (call (. sheet draw-text) (call (. sheet text-layout) "Brix Graphics3D — Procedural Plant Specimen Sheet") (call Rect 28 20 1200 32))
   (= (. sheet text-color) (call RGBA 0.62 0.68 0.68 1.0))
   (= (. sheet font) font-sub)
-  (call (. sheet draw-text) (call (. sheet text-layout) "Phase 1 ForwardRenderer · Z-up meters/degrees · Budgets: GrassTuft <=2500/500/64 · RosettePlant <=3000/500/64 · BranchingPlant <=4000/700/72") (call Rect 28 52 1780 22))
+  (call (. sheet draw-text) (call (. sheet text-layout) "Physical HDR ForwardRenderer · Sun + Atmosphere + PROSPECT-D Leaf Optics · Z-up meters/degrees · Budgets: GrassTuft <=2500/500/64 · RosettePlant <=3000/500/64 · BranchingPlant <=4000/700/72") (call Rect 28 52 1780 22))
 
   (let tile-w 432.0)
   (let tile-h 280.0)
@@ -97,28 +100,40 @@
 
   (let row-titles (list "Row 1 · GrassTuft (LOD0)" "Row 2 · RosettePlant (LOD0)" "Row 3 · BranchingPlant (LOD0)"))
   (let white-tint (call RGBA 1.0 1.0 1.0 1.0))
+  (let l-fescue (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.98 0.0)) (:back (call LeafFaceTraits 0.48 0.98 0.0)))))
+  (let l-sedge (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.35) (:chlorophyll 36.0) (:carotenoids 9.0) (:thickness 145µm) (:front (call LeafFaceTraits 0.44 0.04 0.0)) (:back (call LeafFaceTraits 0.54 0.04 0.0)))))
+  (let l-fountain (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.40) (:chlorophyll 19.0) (:carotenoids 11.0) (:brown-pigments 0.08) (:thickness 160µm) (:front (call LeafFaceTraits 0.42 0.06 0.04)) (:back (call LeafFaceTraits 0.54 0.06 0.08)))))
+  (let l-reed (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.50) (:chlorophyll 44.0) (:carotenoids 9.0) (:thickness 175µm) (:front (call LeafFaceTraits 0.40 0.08 0.0)) (:back (call LeafFaceTraits 0.52 0.08 0.0)))))
+  (let l-hosta (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.45) (:chlorophyll 36.0) (:carotenoids 7.0) (:thickness 240µm) (:front (call LeafFaceTraits 0.20 0.18 0.0)) (:back (call LeafFaceTraits 0.52 0.40 0.0)))))
+  (let l-fern (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.12) (:chlorophyll 28.0) (:carotenoids 7.0) (:dry-matter 0.004) (:thickness 100µm) (:front (call LeafFaceTraits 0.38 0.0 0.0)) (:back (call LeafFaceTraits 0.56 0.0 0.0)))))
+  (let l-lettuce (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.20) (:chlorophyll 20.0) (:carotenoids 8.0) (:dry-matter 0.005) (:thickness 130µm) (:front (call LeafFaceTraits 0.28 0.04 0.0)) (:back (call LeafFaceTraits 0.46 0.04 0.0)))))
+  (let l-agave (call (. LeafOptics from-traits) (call LeafTraits (:structure 2.10) (:chlorophyll 56.0) (:carotenoids 4.0) (:dry-matter 0.016) (:thickness 420µm) (:front (call LeafFaceTraits 0.36 0.86 0.0)) (:back (call LeafFaceTraits 0.42 0.86 0.0)))))
+  (let l-boxwood (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.90) (:chlorophyll 62.0) (:carotenoids 10.0) (:dry-matter 0.014) (:thickness 320µm) (:front (call LeafFaceTraits 0.16 0.04 0.0)) (:back (call LeafFaceTraits 0.48 0.10 0.0)))))
+  (let l-olive (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.95) (:chlorophyll 50.0) (:carotenoids 9.0) (:dry-matter 0.015) (:thickness 310µm) (:front (call LeafFaceTraits 0.30 0.12 0.02)) (:back (call LeafFaceTraits 0.70 0.16 0.48)))))
+  (let l-maple (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.18) (:chlorophyll 8.0) (:carotenoids 10.0) (:anthocyanins 28.0) (:thickness 135µm) (:front (call LeafFaceTraits 0.28 0.04 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.0)))))
+  (let l-willow (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.25) (:chlorophyll 27.0) (:carotenoids 8.0) (:thickness 150µm) (:front (call LeafFaceTraits 0.32 0.08 0.0)) (:back (call LeafFaceTraits 0.56 0.30 0.28)))))
   (let grass-row
     (list
-      (call SpecimenSpec "Blue Fescue" "96 blades · 0.34m · 48° curve" g-fescue white-tint 0.58 24° 32°)
-      (call SpecimenSpec "Meadow Sedge" "88 blades · 0.52m · 62° curve" g-sedge white-tint 0.52 24° 38°)
-      (call SpecimenSpec "Fountain Grass" "128 blades · 0.72m · 88° curve" g-fountain white-tint 0.56 22° 28°)
-      (call SpecimenSpec "Marsh Reed" "84 blades · 0.88m · 26° curve" g-reed white-tint 0.50 18° 40°)
+      (call SpecimenSpec "Blue Fescue" "96 blades · 0.34m · 48° curve" g-fescue white-tint 0.58 l-fescue 24° 32°)
+      (call SpecimenSpec "Meadow Sedge" "88 blades · 0.52m · 62° curve" g-sedge white-tint 0.52 l-sedge 24° 38°)
+      (call SpecimenSpec "Fountain Grass" "128 blades · 0.72m · 88° curve" g-fountain white-tint 0.56 l-fountain 22° 28°)
+      (call SpecimenSpec "Marsh Reed" "84 blades · 0.88m · 26° curve" g-reed white-tint 0.50 l-reed 18° 40°)
     )
   )
   (let rosette-row
     (list
-      (call SpecimenSpec "Hosta" "24 leaves · 0.48m · 56° droop · 34° curl" r-hosta white-tint 0.48 32° 36°)
-      (call SpecimenSpec "Woodland Fern" "34 leaves · 0.66m · 76° droop · ruffle" r-fern white-tint 0.52 30° 42°)
-      (call SpecimenSpec "Garden Lettuce" "24 leaves · 0.30m · 46° curl · ruffle" r-lettuce white-tint 0.48 36° 28°)
-      (call SpecimenSpec "Desert Agave" "22 leaves · 0.54m · 14° droop · 38° curl" r-agave white-tint 0.50 30° 48°)
+      (call SpecimenSpec "Hosta" "24 leaves · 0.48m · 56° droop · 34° curl" r-hosta white-tint 0.48 l-hosta 32° 36°)
+      (call SpecimenSpec "Woodland Fern" "34 leaves · 0.66m · 76° droop · ruffle" r-fern white-tint 0.52 l-fern 30° 42°)
+      (call SpecimenSpec "Garden Lettuce" "24 leaves · 0.30m · 46° curl · ruffle" r-lettuce white-tint 0.48 l-lettuce 36° 28°)
+      (call SpecimenSpec "Desert Agave" "22 leaves · 0.54m · 14° droop · 38° curl" r-agave white-tint 0.50 l-agave 30° 48°)
     )
   )
   (let branch-row
     (list
-      (call SpecimenSpec "Boxwood Shrub" "1.15m · depth 3 · 46° · density 1.6" b-boxwood white-tint 0.54 22° 34°)
-      (call SpecimenSpec "Olive Sapling" "2.05m · depth 3 · 40° · density 1.35" b-olive white-tint 0.56 18° 40°)
-      (call SpecimenSpec "Japanese Maple" "2.15m · depth 3 · 50° · density 1.45" b-maple white-tint 0.52 20° 28°)
-      (call SpecimenSpec "Weeping Willow" "2.25m · depth 3 · weeping · density 1.6" b-willow white-tint 0.54 18° 46°)
+      (call SpecimenSpec "Boxwood Shrub" "1.15m · depth 3 · 46° · density 1.6" b-boxwood white-tint 0.54 l-boxwood 22° 34°)
+      (call SpecimenSpec "Olive Sapling" "2.05m · depth 3 · 40° · density 1.35" b-olive white-tint 0.56 l-olive 18° 40°)
+      (call SpecimenSpec "Japanese Maple" "2.15m · depth 3 · 50° · density 1.45" b-maple white-tint 0.52 l-maple 20° 28°)
+      (call SpecimenSpec "Weeping Willow" "2.25m · depth 3 · weeping · density 1.6" b-willow white-tint 0.54 l-willow 18° 46°)
     )
   )
   (let all-rows (list grass-row rosette-row branch-row))
@@ -135,7 +150,7 @@
       (let card-y (+ row-y 24.0))
       (= (. sheet fill-color) (call RGBA 0.13 0.16 0.19 1.0))
       (call (. sheet rect) (call Rect card-x card-y tile-w card-h))
-      (call render-single-specimen renderer target surf-canvas render-w render-h (. (. spec levels) lod0) (. spec color) (. spec roughness) (. spec elev-deg) (. spec azim-deg) mesh-arena)
+      (call render-single-specimen renderer target surf-canvas render-w render-h (. (. spec levels) lod0) (. spec color) (. spec roughness) (. spec leaf) (. spec elev-deg) (. spec azim-deg) mesh-arena)
       (if surf-canvas
         (call (. sheet draw-image) surf-canvas (call Rect card-x card-y tile-w tile-h) false (. ImageSampling smooth))
       )
@@ -173,9 +188,9 @@
 
   (let lod-items
     (list
-      (call SpecimenSpec "GrassTuft · Meadow Sedge" "LOD0 -> LOD1 -> LOD2" g-sedge white-tint 0.52 22° 16°)
-      (call SpecimenSpec "RosettePlant · Hosta" "LOD0 -> LOD1 -> LOD2" r-hosta white-tint 0.48 30° 16°)
-      (call SpecimenSpec "BranchingPlant · Olive Sapling" "LOD0 -> LOD1 -> LOD2" b-olive white-tint 0.56 18° 16°)
+      (call SpecimenSpec "GrassTuft · Meadow Sedge" "LOD0 -> LOD1 -> LOD2" g-sedge white-tint 0.52 l-sedge 22° 16°)
+      (call SpecimenSpec "RosettePlant · Hosta" "LOD0 -> LOD1 -> LOD2" r-hosta white-tint 0.48 l-hosta 30° 16°)
+      (call SpecimenSpec "BranchingPlant · Olive Sapling" "LOD0 -> LOD1 -> LOD2" b-olive white-tint 0.56 l-olive 18° 16°)
     )
   )
   (for (in i (..< 0 3))
@@ -184,7 +199,7 @@
     (let card-y (+ lod-row-y 24.0))
     (= (. sheet fill-color) (call RGBA 0.13 0.16 0.19 1.0))
     (call (. sheet rect) (call Rect card-x card-y lod-tile-w lod-card-h))
-    (call render-lod-trio renderer lod-target lod-canvas lod-render-w lod-render-h (. spec levels) (. spec color) (. spec roughness) (. spec elev-deg) (. spec azim-deg) mesh-arena)
+    (call render-lod-trio renderer lod-target lod-canvas lod-render-w lod-render-h (. spec levels) (. spec color) (. spec roughness) (. spec leaf) (. spec elev-deg) (. spec azim-deg) mesh-arena)
     (if lod-canvas
       (call (. sheet draw-image) lod-canvas (call Rect card-x card-y lod-tile-w lod-tile-h) false (. ImageSampling smooth))
     )
@@ -212,6 +227,7 @@
   (param mesh Mesh)
   (param color RGBA)
   (param roughness F64)
+  (param leaf LeafOptics)
   (param elev-deg Degrees)
   (param azim-deg Degrees)
   (param arena Arena)
@@ -225,7 +241,8 @@
   (let scene
     (<> Scene
       (= background (call RGBA 0.15 0.18 0.21 1.0))
-      (= light (call (. DirectionalLight from-sun) 128° 44° (call RGBA 1.0 0.97 0.90 1.0) 3.9 (call RGBA 0.55 0.70 0.88 1.0) 0.62))
+      (= sun (call Sun (:azimuth 128°) (:elevation 44°) (:illuminance 128000lux)))
+      (= sky (call Atmosphere (:visibility 30km) (:ground-albedo (call RGBA 0.24 0.23 0.21 1.0))))
       (<> MeshNode
         (= name "Plinth")
         (= mesh plinth)
@@ -240,8 +257,7 @@
         (= base-color color)
         (= roughness roughness)
         (= metalness 0.0)
-        (= foliage 0.88)
-        (= translucency 0.50)
+        (= leaf leaf)
       )
     )
   )
@@ -275,6 +291,7 @@
   (param levels MeshLevels)
   (param color RGBA)
   (param roughness F64)
+  (param leaf LeafOptics)
   (param elev-deg Degrees)
   (param azim-deg Degrees)
   (param arena Arena)
@@ -289,7 +306,8 @@
   (let scene
     (<> Scene
       (= background (call RGBA 0.15 0.18 0.21 1.0))
-      (= light (call (. DirectionalLight from-sun) 128° 44° (call RGBA 1.0 0.97 0.90 1.0) 3.9 (call RGBA 0.55 0.70 0.88 1.0) 0.62))
+      (= sun (call Sun (:azimuth 128°) (:elevation 44°) (:illuminance 128000lux)))
+      (= sky (call Atmosphere (:visibility 30km) (:ground-albedo (call RGBA 0.24 0.23 0.21 1.0))))
       (<> SceneGroup
         (= base-color (call RGBA 0.24 0.23 0.21 1.0))
         (= roughness 0.88)
@@ -306,8 +324,7 @@
         (= base-color color)
         (= roughness roughness)
         (= metalness 0.0)
-        (= foliage 0.88)
-        (= translucency 0.50)
+        (= leaf leaf)
         (for (in i (..< 0 3))
           (<> MeshNode
             (= name "LOD")

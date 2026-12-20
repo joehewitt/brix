@@ -12,7 +12,7 @@ used by both the real-time forward renderer and the path tracer.
   (`cd/m²`).
 - **Coordinate frame:** right-handed, Z-up (`+X` east, `+Y` north, `+Z` up). `Sun.azimuth` is
   clockwise from north (`0°` north, `90°` east, `180°` south, `270°` west) and `Sun.elevation` is
-  measured above the horizon (`0°` horizon, `90°` zenith), matching `DirectionalLight.from-sun`.
+  measured above the horizon (`0°` horizon, `90°` zenith).
 
 ## Inputs
 
@@ -23,10 +23,11 @@ used by both the real-time forward renderer and the path tracer.
 
 - `Sun`: extraterrestrial solar illuminance above the atmosphere (default `128,000 lux`), sun
   direction (`azimuth`, `elevation`), and apparent `angular-diameter` (`0.533°`, solid angle
-  `6.79e-5 sr`).
+  `6.79e-5 sr`). `Scene.sun` defaults to `(call Sun)`.
 - `Atmosphere`: sea-level meteorological optical range `visibility` (WMO 5% contrast Koschmieder
-  relation, `beta_ext(0, 550 nm) = ln(20) / visibility`) and sRGB `ground-albedo` (converted to
-  linear Display P3; default `0.584` sRGB ≈ `0.30` linear).
+  relation, `beta_ext(0, 550 nm) = ln(20) / visibility`), sRGB `ground-albedo` (converted to
+  linear Display P3; default `0.584` sRGB ≈ `0.30` linear), and optional `GroundFog`. `Scene.sky`
+  takes `(? Atmosphere)` (default `null`).
 
 ## Optical Model
 

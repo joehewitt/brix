@@ -73,23 +73,22 @@ Budget constants are exported from `/graphics3d/plants`:
 lawn, tiered borders, a planted island, a hedge, a wildflower meadow, specimen trees and a woodland
 ring. Species are rows of a `PlantSpecies` preset table (`garden-scene.bx`) naming a growth form, a
 site, a spacing, a scale range and a tint variation, so the plants stay data and the scene markup
-only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shading per layer.
+only groups them into `SceneGroup`s whose `SurfaceStyle` rules set wind sway per layer alongside
+per-species `LeafOptics`.
 
 - `Terrain.to-mesh(arena, palette, colors)` takes an optional `Array'Vec3` of linear vertex colors,
   one per heightfield sample, which overrides the palette. The garden paints lawn stripes, paths
   and mulch this way.
-- `Scene.sky` takes a `Sky` union (`Null`, `GradientSky`, or `Atmosphere`). With a `GradientSky`
-  (`zenith-color`, `horizon-color`, `haze-density`, `haze-start`, `sun-glow`) the renderer draws a
-  gradient behind the scene, with a glow around the sun, and fades geometry beyond `haze-start`
-  into the horizon color. With an `Atmosphere` and `Scene.sun`, the HDR path draws the physical
-  sky table and solar disk, dims direct sunlight by atmospheric transmittance, lights ambient from
-  L2 spherical-harmonic irradiance, and applies analytic aerial perspective.
+- `Scene.sun` defaults to `(call Sun)` and `Scene.sky` takes `(? Atmosphere)` (default `null`).
+  With an `Atmosphere`, the HDR renderer draws the physical sky table and solar disk, dims direct
+  sunlight by atmospheric transmittance, lights ambient from L2 spherical-harmonic irradiance, and
+  applies analytic aerial perspective and optional `GroundFog`. When `Scene.sky` is `null`, the
+  scene clears to `Scene.background` and shades directly from `Scene.sun` with zero sky ambient.
 - The `draw-distance` style prop is a `DrawDistance`: `.haze` (the default), `.unlimited`, or a
   `Meters` value. It applies to `Instances` only; a `MeshNode` ignores it. `.haze` stops drawing
-  instances where the sky's haze hides them: they shrink away between 96% and 99% haze
-  (`GradientSky.haze-distance` or `Atmosphere.haze-distance` gives the distance for a haze amount),
-  about 380 to 447 m for the garden sky, and leave the pixels within a few levels of an uncut
-  frame. A `Meters` value shrinks
+  instances where atmospheric aerial perspective hides them: they shrink away between 96% and 99%
+  haze (`Atmosphere.haze-distance` gives the distance for a haze amount) and leave the pixels
+  within a few levels of an uncut frame. A `Meters` value shrinks
   instances away over its last 15% and must be positive and finite; anything else panics at
   render, so use `.unlimited` to draw at any distance. `.unlimited`, or a scene with no sky, draws
   every instance the frustum keeps. Set it on the `Scene` or a `SceneGroup` to cover every
@@ -99,14 +98,16 @@ only groups them into `SceneGroup`s whose `SurfaceStyle` rules set foliage shadi
   `cull-ns` (classify and gather), `shadow-cull-ns` (the same for every shadow cascade),
   `encode-ns`, `gpu-ns` (GPU time of the whole frame), `shadow-gpu-ns` (the shadow passes' share
   of it), `scene-gpu-ns` (the rest), `frame-ns`, and `cpu-ns` for settle, both culls and encode.
-- The `graphics3d/garden-frame` benchmark renders 64 orbiting 4x MSAA frames of a 200K-plant scene,
-  and `brix/stdlib/graphics3d/tests/sky-and-timings.bx` checks vertex colors, the sky and timings.
+- The `graphics3d/garden-frame` benchmark renders 64 orbiting HDR 2x MSAA + TAA frames of a
+  200K-plant scene with `Sun`, `Atmosphere`, `LeafOptics`, wind and shadows over terrain, and
+  `brix/stdlib/graphics3d/tests/sky-and-timings.bx` checks vertex colors, the physical sky and
+  timings.
 - The `graphics3d/garden-scale` benchmark tiles the garden example ten times over one terrain,
   about 2M plants in one `Instances` node per species, and renders 32 hero and eye-level orbit
-  frames at 1600x900 with 4x MSAA and sun shadows, where per-instance culling and far LOD2
-  geometry dominate the frame. A fresh process pays a one-off first-frame warm-up cost (~40–60 ms
-  first GPU frame plus a ~20 ms Metal startup gap on the first frame submitted after it completes)
-  before settling to steady-state GPU pacing (~7.7 ms per frame).
+  frames at 1600x900 with HDR 2x MSAA + TAA, `Sun`, `Atmosphere`, `LeafOptics` and sun shadows,
+  where per-instance culling and far LOD2 geometry dominate the frame. A fresh process pays a
+  one-off first-frame warm-up cost (~40–60 ms first GPU frame plus a ~20 ms Metal startup gap on
+  the first frame submitted after it completes) before settling to steady-state GPU pacing.
 
 ## Spatial Clusters
 
@@ -140,8 +141,8 @@ code that reads it elsewhere calls `refresh` first.
 
 ## Sun Shadows
 
-`Scene.shadows` takes a `SunShadows`, on by default; set it to `null` to turn shadows off. The
-directional light casts cascaded shadow maps: each cascade renders the scene's depth from the sun
+`Scene.shadows` takes a `SunShadows`, on by default; set it to `null` to turn shadows off.
+`Scene.sun` casts cascaded shadow maps: each cascade renders the scene's depth from the sun
 through the same instanced draw path, wind and culling as the main pass, and the lit shader blends
 between cascades and fades the last one out toward `distance`.
 

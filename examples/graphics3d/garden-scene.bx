@@ -924,40 +924,9 @@
   (+ 90.0 (* (- (call clamp hour 5.0 21.0) 6.0) 15.0))
 )
 
-(fn-do + garden-sun DirectionalLight
-  (param hour F64)
-  (let warmth (call daylight hour))
-  (return
-    (call (. DirectionalLight from-sun)
-      (block
-        (arg (as (call sun-azimuth hour) Degrees))
-        (arg (as (call sun-elevation hour) Degrees))
-        (arg (call mix-rgba (call RGBA 1.0 0.70 0.44 1.0) (call RGBA 1.0 0.97 0.91 1.0) warmth))
-        (arg (+ 2.9 (* 0.9 warmth)))
-        (arg (call mix-rgba (call RGBA 0.52 0.56 0.74 1.0) (call RGBA 0.58 0.70 0.92 1.0) warmth))
-        (arg (+ 0.46 (* 0.1 warmth)))
-        (arg (call RGBA 0.32 0.36 0.20 1.0))
-      )
-    )
-  )
-)
-
 (fn-expr + garden-horizon RGBA
   (param hour F64)
   (call mix-rgba (call RGBA 0.93 0.76 0.58 1.0) (call RGBA 0.70 0.81 0.93 1.0) (call daylight hour))
-)
-
-(fn-expr + garden-sky GradientSky
-  (param hour F64)
-  (call GradientSky
-    (block
-      (arg (call mix-rgba (call RGBA 0.36 0.45 0.70 1.0) (call RGBA 0.26 0.47 0.82 1.0) (call daylight hour)))
-      (arg (call garden-horizon hour))
-      (arg 0.0052)
-      (arg 34meters)
-      (arg 0.45)
-    )
-  )
 )
 
 (fn-expr + garden-physical-sun Sun
@@ -1148,32 +1117,24 @@
     (= base-color (call RGBA 1.0 1.0 1.0 1.0))
     (= roughness 0.62)
     (= metalness 0.0)
-    (= translucency 0.55)
-    (= foliage 0.92)
     (= wind-sway 1.0)
   )
   (rule perennial-layer
     (= base-color (call RGBA 1.0 1.0 1.0 1.0))
     (= roughness 0.55)
     (= metalness 0.0)
-    (= translucency 0.45)
-    (= foliage 0.85)
     (= wind-sway 0.5)
   )
   (rule bloom-layer
     (= base-color (call RGBA 1.0 1.0 1.0 1.0))
     (= roughness 0.5)
     (= metalness 0.0)
-    (= translucency 0.4)
-    (= foliage 0.7)
     (= wind-sway 1.1)
   )
   (rule woody-layer
     (= base-color (call RGBA 1.0 1.0 1.0 1.0))
     (= roughness 0.6)
     (= metalness 0.0)
-    (= translucency 0.35)
-    (= foliage 0.85)
     (= wind-sway 0.2)
   )
 )
@@ -1183,7 +1144,6 @@
   (prop + density F64 (= 1.0))
   (prop + wind-strength F64 (= 0.45))
   (prop + sun-hour F64 (= 19.72))
-  (prop + use-legacy Bool (= false))
   (prop + use-ground-fog Bool (= false))
   (prop + fog-visibility F64 (= 1100.0))
   (prop + use-shadows Bool (= true))
@@ -1200,9 +1160,8 @@
   (content
     (<> This
       (= background (call garden-horizon #sun-hour))
-      (= sky (if-expr #use-legacy (call garden-sky #sun-hour) (call garden-atmosphere (if-expr #use-ground-fog (call garden-golden-fog (as #fog-visibility Meters)) null))))
-      (= light (call garden-sun #sun-hour))
-      (= sun (if-expr #use-legacy null (call garden-physical-sun #sun-hour)))
+      (= sky (call garden-atmosphere (if-expr #use-ground-fog (call garden-golden-fog (as #fog-visibility Meters)) null)))
+      (= sun (call garden-physical-sun #sun-hour))
       (= shadows (if-expr #use-shadows (call SunShadows (:cascades 4) (:distance 100meters)) null))
       (= wind (call (. Wind breeze) 24° #wind-strength))
       (<> MeshNode (• ground)

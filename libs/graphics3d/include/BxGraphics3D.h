@@ -8,7 +8,6 @@
 
 enum BxG3DCommandKind {
     kBxG3DCmdUploadBuffer = 1,
-    kBxG3DCmdBeginPass = 2,
     kBxG3DCmdSetPipeline = 3,
     kBxG3DCmdSetVertexBuffer = 4,
     kBxG3DCmdSetFragmentBuffer = 5,
@@ -275,18 +274,6 @@ extern "C" BRIX_WITHOUT_GC bool brixG3DDeviceSupportsSampleCount(void* device, u
 extern "C" void brixG3DDeviceSetCounterSamplingEnabled(void* device, bool enabled);
 extern "C" BRIX_WITHOUT_GC bool brixG3DDeviceCounterSamplingEnabled(void* device);
 
-extern "C" uint64_t brixG3DPipelineCreate(
-    void* device,
-    const char* source,
-    const char* vertexFunction,
-    const char* fragmentFunction,
-    uint8_t cullMode,
-    uint8_t frontWinding,
-    uint8_t depthWrite,
-    uint8_t depthCompare,
-    uint8_t blendEnabled,
-    uint8_t sampleCount
-);
 extern "C" uint64_t brixG3DRenderPipelineCreate(
     void* device,
     const char* source,

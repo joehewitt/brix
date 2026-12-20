@@ -1,4 +1,4 @@
-; benchmark.meta description: Tiles the garden example ten times over one terrain (about 2M plants) and renders 32 orbiting 1600x900 4x MSAA frames with sun shadows.
+; benchmark.meta description: Tiles the garden example ten times over one terrain (about 2M plants) and renders 32 orbiting 1600x900 HDR 2x MSAA + TAA frames with Sun, Atmosphere, LeafOptics and sun shadows.
 ; benchmark.meta timing: recommended
 ; benchmark.meta profiles: timing, graphics3d-gpu
 
@@ -155,39 +155,6 @@
   )
 )
 
-(fn-expr _ layer-translucency F64
-  (param layer GardenLayer)
-  (match layer
-    (case .grass
-      0.55
-    )
-    (case .perennial
-      0.45
-    )
-    (case .bloom
-      0.4
-    )
-    (default
-      0.35
-    )
-  )
-)
-
-(fn-expr _ layer-foliage F64
-  (param layer GardenLayer)
-  (match layer
-    (case .bloom
-      0.7
-    )
-    (case .grass
-      0.92
-    )
-    (default
-      0.85
-    )
-  )
-)
-
 (fn-expr _ layer-sway F64
   (param layer GardenLayer)
   (match layer
@@ -228,8 +195,8 @@
   )
   (<> Scene (id: scene)
     (= background (call garden-horizon 18.0))
-    (= sky (call garden-sky 18.0))
-    (= light (call garden-sun 18.0))
+    (= sky (call garden-atmosphere))
+    (= sun (call garden-physical-sun 18.0))
     (= shadows (call SunShadows (:cascades 4) (:distance 100meters)))
     (= wind (call (. Wind breeze) 24° 0.45))
     (<> MeshNode
@@ -241,9 +208,8 @@
         (= name (. ([] plantings k) species name))
         (= mesh (. ([] plantings k) levels))
         (= rows ([] tiled k))
+        (= leaf (call species-leaf-optics (. ([] plantings k) species name)))
         (= roughness (call layer-roughness (. ([] plantings k) species layer)))
-        (= translucency (call layer-translucency (. ([] plantings k) species layer)))
-        (= foliage (call layer-foliage (. ([] plantings k) species layer)))
         (= wind-sway (call layer-sway (. ([] plantings k) species layer)))
       )
     )
@@ -253,7 +219,7 @@
     (call (. ground close))
   )
   (let renderer (call ForwardRenderer))
-  (= (. renderer sample-count) 4)
+  (= (. renderer exposure) (call garden-exposure 18.0))
   (finally
     (call (. renderer close))
   )

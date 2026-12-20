@@ -3,6 +3,7 @@
 (import /graphics/point)
 (import /graphics/primitives)
 (import /graphics/surface)
+(import /graphics3d/atmosphere)
 (import /graphics3d/camera)
 (import /graphics3d/material)
 (import /graphics3d/mesh)
@@ -28,6 +29,7 @@
 (fn-do + renderer-tests TestCase
   (param t TestCase)
   (let renderer (call ForwardRenderer))
+  (= (. renderer antialiasing) null)
   (finally
     (call (. renderer close))
   )
@@ -54,7 +56,7 @@
   )
   (<> Scene (id: scene)
     (= background (call RGBA 0.05 0.06 0.09 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 45°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 45°)))
     (<> MeshNode (id: n-back)
       (= name "back")
       (= mesh big-sphere)
@@ -90,12 +92,13 @@
     (call (. t check) "corner shows dark background" (and (< (. corner red) 0.15) (< (. corner green) 0.15) (< (. corner blue) 0.2)))
   )
 
+  (let per-frame-bytes (+ (. renderer frame-uniform-bytes) (. renderer hdr-uniform-bytes) (. renderer post-uniform-bytes)))
   (= (. n-front base-color) (call RGBA 0.15 0.9 0.2 1.0))
   (= (. n-front roughness) 0.3)
   (= (. n-front metalness) 0.0)
   (let ok2 (call (. renderer render) scene cam target 160 120))
   (call (. t expect) "second render succeeds" true ok2)
-  (call (. t expect) "editing one material uploads only frame plus draw uniforms" (+ (. renderer frame-uniform-bytes) (. renderer draw-uniform-bytes)) (. renderer last-upload-bytes))
+  (call (. t expect) "editing one material uploads only per-frame plus draw uniforms" (+ per-frame-bytes (. renderer draw-uniform-bytes)) (. renderer last-upload-bytes))
   (if canvas
     (call (. canvas surface-changed))
     (let center-green (call (. canvas pixel-color) (call Point 80 60)))
@@ -105,7 +108,7 @@
   (let orbited (call (. cam orbited) (call Point3 0meters 0meters 0meters) 15° 0°))
   (let ok3 (call (. renderer render) scene orbited target 160 120))
   (call (. t expect) "camera-only render succeeds" true ok3)
-  (call (. t expect) "camera-only render uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
+  (call (. t expect) "camera-only render uploads only per-frame uniforms" per-frame-bytes (. renderer last-upload-bytes))
 
   (let rebuilt (call (. front-box with-flat-normals)))
   (finally
@@ -165,13 +168,15 @@
   (call (. view paint-self) out)
   (call (. t expect) "repeated idle paints reuse cached surface without re-rendering" 1u (. view render-count))
 
+  (let expected-per-frame (+ (as (. FrameUniforms size) I64) (as (. HDRUniforms size) I64) (as (. PostUniforms size) I64) (as (. MotionUniforms size) I64)))
+  (let draw-bytes 48)
   (= (. n1 base-color) (call RGBA 0.9 0.3 0.3 1.0))
   (= (. n1 roughness) 0.35)
   (= (. n1 metalness) 0.2)
   (call (. view paint-self) out)
   (call (. t expect) "surface edit triggers 1 render" 2u (. view render-count))
   (call (. t expect) "surface edit rewrites 0 transform rows" 0 (. view last-row-rewrites))
-  (call (. t expect) "surface edit uploads frame plus draw uniforms" 592 (. view last-upload-bytes))
+  (call (. t expect) "surface edit uploads per-frame plus draw uniforms" (+ expected-per-frame draw-bytes) (. view last-upload-bytes))
 
   (= (. n1 position) (call Point3 0.8meters 0.1meters 0meters))
   (call (. view paint-self) out)
@@ -182,7 +187,7 @@
   (call (. view paint-self) out)
   (call (. t expect) "orbit triggers 1 render" 4u (. view render-count))
   (call (. t expect) "orbit rewrites 0 scene rows" 0 (. view last-row-rewrites))
-  (call (. t expect) "orbit uploads only 544-byte frame uniforms" 544 (. view last-upload-bytes))
+  (call (. t expect) "orbit uploads only per-frame uniforms" expected-per-frame (. view last-upload-bytes))
 
   (call (. view paint-self) out)
   (call (. t expect) "idle paint after orbit does not re-render" 4u (. view render-count))

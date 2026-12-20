@@ -7,6 +7,7 @@
 (import /graphics/point)
 (import /graphics/primitives)
 (import /graphics/surface)
+(import /graphics3d/atmosphere)
 (import /graphics3d/camera)
 (import /graphics3d/geometry)
 (import /graphics3d/instance)
@@ -76,8 +77,8 @@
   (let surf-on (call SharedSurface width height))
   (let can-off (call (. surf-off canvas) 1.0))
   (let can-on (call (. surf-on canvas) 1.0))
-  (let tgt-off (call (. renderer create-target) surf-off))
-  (let tgt-on (call (. renderer create-target) surf-on))
+  (let tgt-off (call (. renderer create-target) surf-off 1))
+  (let tgt-on (call (. renderer create-target) surf-on 1))
   (finally
     (call (. renderer release-target) tgt-off)
     (call (. renderer release-target) tgt-on)
@@ -90,10 +91,13 @@
     (call (. surf-off close))
     (call (. surf-on close))
   )
+  (let prev-saa (. renderer specular-antialiasing))
+  (= (. renderer specular-antialiasing) false)
   (= (. renderer culling-enabled) false)
   (call (. renderer render) scene camera tgt-off width height)
   (= (. renderer culling-enabled) true)
   (call (. renderer render) scene camera tgt-on width height)
+  (= (. renderer specular-antialiasing) prev-saa)
   (let counts (. renderer last-visible-counts))
   (let culled (. renderer last-culled-count))
   (let draws (. renderer last-draw-calls))
@@ -109,6 +113,7 @@
 (fn-do + pixel-equality-tests TestCase
   (param t TestCase)
   (let renderer (call ForwardRenderer))
+  (= (. renderer antialiasing) null)
   (finally
     (call (. renderer close))
   )
@@ -129,7 +134,7 @@
 
   (<> Scene (id: scene)
     (= background (call RGBA 0.05 0.07 0.11 1.0))
-    (= light (call (. DirectionalLight from-sun) 132° 46°))
+    (= sun (call Sun (:azimuth 132°) (:elevation 46°)))
     (<> Instances (id: batch)
       (= name "same-mesh-levels")
       (= mesh same-levels)
@@ -193,7 +198,7 @@
 
   (<> Scene (id: plant-scene)
     (= background (call RGBA 0.06 0.08 0.11 1.0))
-    (= light (call (. DirectionalLight from-sun) 125° 42°))
+    (= sun (call Sun (:azimuth 125°) (:elevation 42°)))
     (<> Instances
       (= name "grounded-plants")
       (= levels same-bush-levels)
@@ -217,6 +222,7 @@
 (fn-do + lod-selection-tests TestCase
   (param t TestCase)
   (let renderer (call ForwardRenderer))
+  (= (. renderer antialiasing) null)
   (finally
     (call (. renderer close))
   )
@@ -249,7 +255,7 @@
 
   (<> Scene (id: scene)
     (= background (call RGBA 0.04 0.05 0.08 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 45°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 45°)))
     (<> Instances (id: batch)
       (= name "grass-lod")
       (= levels grass)
@@ -316,7 +322,7 @@
   (= ([] single-row 0) (call Instance (call Vec3 0.0f32 5.0f32 0.0f32) q 1.0f32 (call Vec3 0.95f32 0.2f32 0.15f32)))
   (<> Scene (id: shape-scene)
     (= background (call RGBA 0.02 0.03 0.05 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 45°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 45°)))
     (<> Instances
       (= mesh distinct-levels)
       (= rows single-row)
@@ -353,12 +359,14 @@
 (fn-do + pass-skip-and-orbit-tests TestCase
   (param t TestCase)
   (let renderer (call ForwardRenderer))
+  (= (. renderer antialiasing) null)
   (finally
     (call (. renderer close))
   )
   (if (not (. renderer is-available))
     (return t)
   )
+  (let per-frame-bytes (+ (. renderer frame-uniform-bytes) (. renderer hdr-uniform-bytes) (. renderer post-uniform-bytes)))
   (let surface (call SharedSurface 160 120))
   (let target (call (. renderer create-target) surface))
   (finally
@@ -376,7 +384,7 @@
 
   (<> Scene (id: scene)
     (= background (call RGBA 0.04 0.06 0.09 1.0))
-    (= light (call (. DirectionalLight from-sun) 130° 48°))
+    (= sun (call Sun (:azimuth 130°) (:elevation 48°)))
     (<> Instances (id: batch)
       (= name "orbit-20k")
       (= mesh plant)
@@ -400,14 +408,14 @@
   (call (. t expect) "unchanged frame skips classify pass" 0 (. renderer last-classify-passes))
   (call (. t expect) "unchanged frame skips gather pass" 0 (. renderer last-gather-passes))
   (call (. t expect) "unchanged frame records 1 cull skip" 1 (. renderer last-cull-skips))
-  (call (. t expect) "unchanged frame uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
+  (call (. t expect) "unchanged frame uploads only per-frame uniforms" per-frame-bytes (. renderer last-upload-bytes))
 
   (= (. batch base-color) (call RGBA 0.9 0.95 0.85 1.0))
   (call (. renderer render) scene cam target 160 120)
   (call (. t expect) "surface-only edit skips classify pass" 0 (. renderer last-classify-passes))
   (call (. t expect) "surface-only edit skips gather pass" 0 (. renderer last-gather-passes))
   (call (. t expect) "surface-only edit increments cull skips to 2" 2u64 (. renderer cull-passes-skipped))
-  (call (. t expect) "surface-only edit uploads frame plus draw uniforms" (+ (. renderer frame-uniform-bytes) (. renderer draw-uniform-bytes)) (. renderer last-upload-bytes))
+  (call (. t expect) "surface-only edit uploads per-frame plus draw uniforms" (+ per-frame-bytes (. renderer draw-uniform-bytes)) (. renderer last-upload-bytes))
 
   (let orbit-cam cam)
   (let rewraps-before (. renderer total-buffer-rewraps))
@@ -416,14 +424,14 @@
   (for (in _ (..< 0 6))
     (= orbit-cam (call (. orbit-cam orbited) (call Point3 0meters 0meters 0meters) 15° 0°))
     (call (. renderer render) scene orbit-cam target 160 120)
-    (if (!= (. renderer last-upload-bytes) (. renderer frame-uniform-bytes))
+    (if (!= (. renderer last-upload-bytes) per-frame-bytes)
       (= orbit-all-frame-only false)
     )
     (if (or (!= (. renderer last-classify-passes) 1) (!= (. renderer last-gather-passes) 1) (!= (. renderer last-cull-skips) 0))
       (= orbit-all-ran false)
     )
   )
-  (call (. t check) "orbiting 20k MeshLevels uploads 0 instance bytes (frame only)" orbit-all-frame-only)
+  (call (. t check) "orbiting 20k MeshLevels uploads 0 instance bytes (per-frame only)" orbit-all-frame-only)
   (call (. t check) "each orbit frame runs classify and gather once" orbit-all-ran)
   (call (. t expect) "orbiting triggers 0 buffer rewraps" rewraps-before (. renderer total-buffer-rewraps))
 
@@ -433,7 +441,7 @@
   (call (. renderer render) scene orbit-cam target 160 120)
   (call (. t expect) "for-all table mutation triggers classify via Table.revision" 1 (. renderer last-classify-passes))
   (call (. t expect) "for-all table mutation triggers gather via Table.revision" 1 (. renderer last-gather-passes))
-  (call (. t expect) "zero-copy table mutation uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
+  (call (. t expect) "zero-copy table mutation uploads only per-frame uniforms" per-frame-bytes (. renderer last-upload-bytes))
 
   (call (. renderer render) scene orbit-cam target 160 120)
   (call (. t expect) "post-mutation idle frame skips classify and gather again" 1 (. renderer last-cull-skips))
@@ -446,12 +454,14 @@
 (fn-do + sub-page-and-growing-tests TestCase
   (param t TestCase)
   (let renderer (call ForwardRenderer))
+  (= (. renderer antialiasing) null)
   (finally
     (call (. renderer close))
   )
   (if (not (. renderer is-available))
     (return t)
   )
+  (let per-frame-bytes (+ (. renderer frame-uniform-bytes) (. renderer hdr-uniform-bytes) (. renderer post-uniform-bytes)))
   (let surface (call SharedSurface 120 120))
   (let target (call (. renderer create-target) surface))
   (finally
@@ -481,7 +491,7 @@
   )
   (<> Scene (id: scene)
     (= background (call RGBA 0.04 0.05 0.08 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 45°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 45°)))
     (<> Instances (id: batch)
       (= name "sub-page-growing")
       (= mesh same-levels)
@@ -520,7 +530,7 @@
   (let cam-orbit (call (. cam orbited) (call Point3 0meters 10meters 0meters) 10° 0°))
   (call (. renderer render) scene cam-orbit target 120 120)
   (call (. t expect) "sub-page orbit runs classify" 1 (. renderer last-classify-passes))
-  (call (. t expect) "sub-page orbit uploads 0 instance/visible bytes (frame only)" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
+  (call (. t expect) "sub-page orbit uploads 0 instance/visible bytes (per-frame only)" per-frame-bytes (. renderer last-upload-bytes))
 
   (= (. ([] grown 0) tint) (call Vec3 0.1f32 0.95f32 0.2f32))
   (let (tuple diff-mut _ _ _) (call pixel-diff-cull-on-vs-off renderer scene cam-orbit 120 120))
@@ -554,7 +564,7 @@
   (let live-at-8k (. renderer live-buffers))
   (let cam-orbit2 (call (. cam orbited) (call Point3 0meters 10meters 0meters) 12° 0°))
   (call (. renderer render) scene cam-orbit2 target 120 120)
-  (call (. t expect) "orbit after 8000-row growth uploads only frame uniforms" (. renderer frame-uniform-bytes) (. renderer last-upload-bytes))
+  (call (. t expect) "orbit after 8000-row growth uploads only per-frame uniforms" per-frame-bytes (. renderer last-upload-bytes))
   (call (. t expect) "orbit after 8000-row growth keeps live buffer count steady" live-at-8k (. renderer live-buffers))
 
   (call (. grown truncate) 20)
@@ -587,7 +597,7 @@
 
   (<> Scene (id: shared-scene)
     (= background (call RGBA 0.04 0.05 0.08 1.0))
-    (= light (call (. DirectionalLight from-sun) 135° 45°))
+    (= sun (call Sun (:azimuth 135°) (:elevation 45°)))
     (<> Instances (id: shared-batch)
       (= name "shared-grass")
       (= mesh plant)
@@ -698,6 +708,7 @@
 (fn-do + group-and-world-origin-tests TestCase
   (param t TestCase)
   (let renderer (call ForwardRenderer))
+  (= (. renderer antialiasing) null)
   (finally
     (call (. renderer close))
   )
@@ -714,7 +725,7 @@
 
   (<> Scene (id: scene)
     (= background (call RGBA 0.04 0.05 0.08 1.0))
-    (= light (call (. DirectionalLight from-sun) 130° 45°))
+    (= sun (call Sun (:azimuth 130°) (:elevation 45°)))
     (<> SceneGroup (id: grp)
       (= position (call Point3 100meters 200meters 5meters))
       (= rotation (call rotation-about (call (. Vector3 up)) 35°))

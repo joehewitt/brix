@@ -1,4 +1,4 @@
-; benchmark.meta description: Renders 64 orbiting 4x MSAA frames of a 200K-plant garden with foliage shading, wind, sky and haze over terrain.
+; benchmark.meta description: Renders 64 orbiting HDR 2x MSAA + TAA frames of a 200K-plant garden with Sun, Atmosphere, LeafOptics, wind and shadows over terrain.
 ; benchmark.meta timing: recommended
 ; benchmark.meta profiles: timing, graphics3d-gpu
 
@@ -8,8 +8,11 @@
 (import /graphics/color)
 (import /graphics/point)
 (import /graphics/surface)
+(import /graphics3d/atmosphere)
 (import /graphics3d/camera)
+(import /graphics3d/hdr)
 (import /graphics3d/instance)
+(import /graphics3d/leaf-optics)
 (import /graphics3d/material)
 (import /graphics3d/mesh)
 (import /graphics3d/plants)
@@ -26,7 +29,7 @@
   (let width I32 640)
   (let height I32 360)
   (let renderer (call ForwardRenderer))
-  (= (. renderer sample-count) 4)
+  (= (. renderer exposure) (call Exposure (:metering 14.0ev)))
   (finally
     (call (. renderer close))
   )
@@ -68,11 +71,15 @@
   (let rosettes (call scatter terrain 20000 (call ScatterConfig 13u64 0.8f32 1.3f32 0.8f32 null base-tint 0.12f32 0.0f32)))
   (let shrubs (call scatter terrain 3600 (call ScatterConfig 14u64 0.8f32 1.25f32 0.8f32 null base-tint 0.08f32 1.0f32)))
   (let trees (call scatter terrain 400 (call ScatterConfig 15u64 0.7f32 1.1f32 0.8f32 null base-tint 0.08f32 4.0f32)))
+  (let grass-leaf (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.35) (:chlorophyll 38.0) (:carotenoids 9.0) (:thickness 140µm) (:front (call LeafFaceTraits 0.48 0.04 0.0)) (:back (call LeafFaceTraits 0.56 0.04 0.0)))))
+  (let meadow-leaf (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.40) (:chlorophyll 24.0) (:carotenoids 11.0) (:brown-pigments 0.06) (:thickness 150µm) (:front (call LeafFaceTraits 0.48 0.04 0.04)) (:back (call LeafFaceTraits 0.58 0.04 0.06)))))
+  (let rosette-leaf (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.45) (:chlorophyll 36.0) (:carotenoids 7.0) (:thickness 240µm) (:front (call LeafFaceTraits 0.24 0.14 0.0)) (:back (call LeafFaceTraits 0.52 0.30 0.0)))))
+  (let woody-leaf (call (. LeafOptics from-traits) (call LeafTraits (:structure 1.75) (:chlorophyll 54.0) (:carotenoids 10.0) (:dry-matter 0.012) (:thickness 260µm) (:front (call LeafFaceTraits 0.26 0.04 0.0)) (:back (call LeafFaceTraits 0.56 0.10 0.18)))))
   (let scene
     (<> Scene
       (= background (call RGBA 0.80 0.86 0.91 1.0))
-      (= light (call (. DirectionalLight from-sun) 270° 31° (call RGBA 1.0 0.9 0.76 1.0) 3.5 (call RGBA 0.56 0.66 0.88 1.0) 0.52 (call RGBA 0.32 0.36 0.20 1.0)))
-      (= sky (call GradientSky))
+      (= sun (call Sun (:azimuth 270°) (:elevation 31°) (:illuminance 128000lux)))
+      (= sky (call Atmosphere (:visibility 25km) (:ground-albedo (call RGBA 0.28 0.34 0.18 1.0))))
       (= wind (call (. Wind breeze) 24° 0.45))
       (<> MeshNode
         (= name "ground")
@@ -83,40 +90,35 @@
         (= name "grass")
         (= mesh grass-levels)
         (= rows grass)
-        (= translucency 0.55)
-        (= foliage 0.92)
+        (= leaf grass-leaf)
         (= wind-sway 1.0)
       )
       (<> Instances
         (= name "meadow")
         (= mesh meadow-levels)
         (= rows meadow)
-        (= translucency 0.55)
-        (= foliage 0.92)
+        (= leaf meadow-leaf)
         (= wind-sway 1.0)
       )
       (<> Instances
         (= name "rosettes")
         (= mesh rosette-levels)
         (= rows rosettes)
-        (= translucency 0.45)
-        (= foliage 0.85)
+        (= leaf rosette-leaf)
         (= wind-sway 0.5)
       )
       (<> Instances
         (= name "shrubs")
         (= mesh shrub-levels)
         (= rows shrubs)
-        (= translucency 0.35)
-        (= foliage 0.85)
+        (= leaf woody-leaf)
         (= wind-sway 0.2)
       )
       (<> Instances
         (= name "trees")
         (= mesh tree-levels)
         (= rows trees)
-        (= translucency 0.35)
-        (= foliage 0.85)
+        (= leaf woody-leaf)
         (= wind-sway 0.2)
       )
     )
