@@ -1,0 +1,737 @@
+(import /graphics/frame-shaders)
+(import /graphics/image)
+(import /graphics/luma-histogram)
+(import /graphics/point)
+(import /math)
+(import /media/camera)
+(import /media/photo-library)
+(import /os/path)
+(import /stream/aggregate)
+(import /time/duration)
+(blank)
+(prop _ lens-order (list CameraKind)
+  (=
+    (list
+      (. CameraKind ultra-wide)
+      (. CameraKind wide)
+      (. CameraKind telephoto)
+      (. CameraKind true-depth)
+      (. CameraKind external)
+      (. CameraKind continuity)
+      (. CameraKind synthetic)
+      (. CameraKind other)
+    )
+  )
+)
+
+(prop _ look-names (list String) (= (list "Natural" "Peaking" "Zebras" "False Color" "Log")))
+(prop _ longest-manual-shutter Seconds (= 0.25s))
+(prop _ widest-zoom-span Float (= 10))
+(prop _ zoom-ramp-rate Float (= 4))
+(prop _ scope-bins Int (= 48))
+(prop _ toast-life Seconds (= 2.4s))
+(prop _ quietest-level Float (= -60))
+
+(type + CameraPanel (is I32)
+  (variant zoom (= 0))
+  (variant focus (= 1))
+  (variant exposure (= 2))
+  (variant balance (= 3))
+  (variant torch (= 4))
+)
+
+(type + CaptureMode (is I32)
+  (variant photo (= 0))
+  (variant video (= 1))
+)
+
+(type + CameraLook (is I32)
+  (variant natural (= 0))
+  (variant peaking (= 1))
+  (variant zebras (= 2))
+  (variant false-color (= 3))
+  (variant log (= 4))
+)
+
+(type + ToastTone (is I32)
+  (variant info (= 0))
+  (variant success (= 1))
+  (variant code (= 2))
+  (variant failure (= 3))
+)
+
+(type + CameraToast (is Tuple)
+  (prop + serial U64)
+  (prop + text String)
+  (prop + tone ToastTone)
+)
+
+(type + SliderSpan (is Tuple)
+  (prop + minimum Float)
+  (prop + maximum Float)
+)
+
+(type + FocusTap (is Tuple)
+  (prop + serial U64)
+  (prop + view-point Point)
+)
+
+(type + CameraRig
+  (implements Closable)
+  (prop + wants-synthetic Bool)
+  (prop + devices (list CameraDevice) (:= (call rig-devices wants-synthetic)))
+  (prop + session CameraSession)
+  (prop + histogram LumaHistogram (= (call LumaHistogram scope-bins)))
+  (prop + look-control CameraControl (= (call camera-picker-control "Look" "camera.filters" look-names)))
+  (prop + mode CaptureMode (= (. CaptureMode photo)))
+  (prop + wants-raw Bool)
+  (prop + wants-depth Bool)
+  (prop + wants-detection Bool)
+  (prop + thumbnail (? Image))
+  (prop + is-saving Bool)
+  (prop + toast (? CameraToast))
+  (prop + flash-serial U64)
+  (blank)
+  (prop _ toast-serial U64)
+  (prop _ take-serial U64)
+  (blank)
+  (depends mode-changed mode)
+  (depends photo-options-changed wants-raw wants-depth)
+  (depends detection-changed wants-detection)
+  (fn-do + This _
+    (param synthetic Bool (= false))
+    (= wants-synthetic synthetic)
+    (let first-lens (call primary-lens devices (. CameraPosition back)))
+    (= session (call CameraSession (:device first-lens) (:synthetic (?? (?. first-lens is-synthetic) wants-synthetic))))
+  )
+  (subscribe-for (on capture (. session finished))
+    (call keep-photo capture)
+  )
+  (subscribe-for (on id (. session will-capture))
+    (+= flash-serial 1)
+  )
+  (subscribe-for (on press (. session shutter-event))
+    (if (== (. press phase) (. ShutterPhase ended))
+      (call shutter)
+    )
+  )
+  (subscribe-for (on scan (. session code-scanned))
+    (call announce (call code-label scan) (. ToastTone code))
+  )
+  (subscribe-for (on problem (. session recording-failed))
+    (call announce (?? (. problem message) "The recording stopped.") (. ToastTone failure))
+  )
+  (fn-expr + can-flip Bool :get
+    (and (call has-position devices (. CameraPosition back)) (call has-position devices (. CameraPosition front)))
+  )
+  (fn-expr + look CameraLook :get
+    (call look-at (. look-control value))
+  )
+  (fn-do + start _
+    (= (. session photo-configuration) (call photo-setup wants-raw wants-depth))
+    (= (. session controls) (list (call camera-zoom-control) (call camera-exposure-bias-control) look-control))
+    (= (. session hardware-shutter) true)
+    (call (. session start))
+  )
+  (fn-do + select _
+    (param lens CameraDevice)
+    (= (. session device) lens)
+  )
+  (fn-do + flip _
+    (let current (. session device))
+    (let facing (if-expr (and current (. current is-front)) (. CameraPosition back) (. CameraPosition front)))
+    (let target (call primary-lens devices facing))
+    (if target
+      (= (. session device) target)
+    )
+  )
+  (fn-do + focus-at _
+    (param point Point)
+    (call (. session focus-at) point)
+    (call (. session expose-at) point)
+  )
+  (fn-do + zoom-to _
+    (param display Float)
+    (param rate Float (= 0))
+    (let limits (. session capabilities))
+    (let factor (call clamp (call (. limits device-zoom) display) (. limits min-zoom) (. limits max-zoom)))
+    (= (. session zoom) (call CameraZoom factor rate))
+  )
+  (fn-do + ramp-zoom _
+    (param display Float)
+    (call zoom-to display zoom-ramp-rate)
+  )
+  (fn-do + set-lens-position _
+    (param position Float)
+    (= (. session focus) (call CameraFocus (. CameraFocusMode locked) position null (. session focus range)))
+  )
+  (fn-do + auto-focus _
+    (= (. session focus) (call CameraFocus (:range (. session focus range))))
+  )
+  (fn-do + set-iso _
+    (param iso Float)
+    (let current (. session exposure))
+    (= (. session exposure) (call CameraExposure (. CameraExposureMode custom) (. current duration) iso 0 null (. current max-duration)))
+  )
+  (fn-do + set-shutter-stop _
+    (param stop Float)
+    (let current (. session exposure))
+    (= (. session exposure) (call CameraExposure (. CameraExposureMode custom) (call shutter-from-stop stop) (. current iso) 0 null (. current max-duration)))
+  )
+  (fn-do + set-bias _
+    (param bias Float)
+    (= (. session exposure) (call CameraExposure (:bias bias) (:max-duration (. session exposure max-duration))))
+  )
+  (fn-do + auto-exposure _
+    (= (. session exposure) (call CameraExposure (:max-duration (. session exposure max-duration))))
+  )
+  (fn-do + set-temperature _
+    (param kelvin Float)
+    (= (. session white-balance) (call CameraWhiteBalance (. CameraWhiteBalanceMode temperature) kelvin (. session white-balance tint)))
+  )
+  (fn-do + auto-white-balance _
+    (= (. session white-balance) (call CameraWhiteBalance))
+  )
+  (fn-do + set-torch _
+    (param level Float)
+    (= (. session torch) level)
+  )
+  (fn-do + cycle-look _
+    (= (. look-control value) (as (% (+ (as look I32) 1) (as (. look-names length) I32)) Float))
+  )
+  (fn-do + toggle-detection _
+    (= wants-detection (not wants-detection))
+  )
+  (fn-do + toggle-raw _
+    (= wants-raw (not wants-raw))
+  )
+  (fn-do + toggle-depth _
+    (= wants-depth (not wants-depth))
+  )
+  (fn-do + switch-mode _
+    (param next CaptureMode)
+    (return-if (if (or (== next mode) (. session is-recording))))
+    (blank)
+    (= mode next)
+  )
+  (fn-do + shutter _
+    (if (== mode (. CaptureMode video))
+      (call toggle-recording)
+      (else
+        (call take-photo)
+      )
+    )
+  )
+  (fn-do + take-photo _
+    (return-if (if (or (not (. session is-running)) (!= (. session readiness) (. PhotoReadiness ready)))))
+    (blank)
+    (call (. session take-photo) (call PhotoSettings (:raw (if-expr wants-raw (. PhotoRaw pro-raw) (. PhotoRaw none))) (:depth wants-depth)))
+  )
+  (fn-do + toggle-recording _
+    (if (. session is-recording)
+      (do-new
+        (call finish-recording)
+      )
+      (return)
+    )
+    (return-if (if (not (. session is-running))))
+    (blank)
+    (+= take-serial 1)
+    (let path (/ (call temporary-root) (str "brix-camera-take-" take-serial ".mov")))
+    (catch (call (. path delete)))
+    (if (not (call (. session start-recording) (str path)))
+      (call announce "The recording could not start." (. ToastTone failure))
+    )
+  )
+  (fn-do + announce _
+    (param text String)
+    (param tone ToastTone (= (. ToastTone info)))
+    (+= toast-serial 1)
+    (let serial toast-serial)
+    (= toast (call CameraToast serial text tone))
+    (do-new
+      (call (. toast-life wait))
+      (if (== (?. toast serial) serial)
+        (= toast null)
+      )
+    )
+  )
+  (fn-do + close _
+    (call (. session close))
+    (call (. histogram close))
+    (call (?. thumbnail release))
+    (= thumbnail null)
+  )
+  (fn-do _ mode-changed _
+    (= (. session movie) (call MovieConfiguration (== mode (. CaptureMode video))))
+  )
+  (fn-do _ photo-options-changed _
+    (= (. session photo-configuration) (call photo-setup wants-raw wants-depth))
+  )
+  (fn-do _ detection-changed _
+    (= (. session detects) (call watched-kinds wants-detection))
+  )
+  (fn-do _ keep-photo _
+    (param capture PhotoCapture)
+    (let failure (. capture error))
+    (if failure
+      (call (. capture discard))
+      (call announce (?? (. failure message) "The photo could not be taken.") (. ToastTone failure))
+      (return)
+    )
+    (call show-thumbnail (. capture thumbnail))
+    (if (. session is-synthetic)
+      (call forget-files (. capture files))
+      (call announce (call capture-label capture "Captured") (. ToastTone info))
+      (return)
+    )
+    (= is-saving true)
+    (do-new
+      (call save-photo capture)
+    )
+  )
+  (fn-do _ save-photo _
+    (param capture PhotoCapture)
+    (finally
+      (= is-saving false)
+      (call forget-files (. capture files))
+    )
+    (call (. PhotoLibrary save) (. capture resources))
+    (on-error (: problem PhotoLibraryError)
+      (call announce (?? (. problem message) "The photo could not be saved.") (. ToastTone failure))
+      (return)
+    )
+    (call announce (call capture-label capture "Saved to Photos") (. ToastTone success))
+  )
+  (fn-do _ finish-recording _
+    (let recording (call (. session stop-recording)))
+    (return-if (if (not recording)))
+    (blank)
+    (let path (as (. recording path) Path))
+    (let length (call elapsed-label (. recording duration)))
+    (if (. session is-synthetic)
+      (catch (call (. path delete)))
+      (call announce (str "Recorded " length) (. ToastTone info))
+      (return)
+    )
+    (= is-saving true)
+    (finally
+      (= is-saving false)
+      (catch (call (. path delete)))
+    )
+    (call (. PhotoLibrary save-movie) path)
+    (on-error (: problem PhotoLibraryError)
+      (call announce (?? (. problem message) "The movie could not be saved.") (. ToastTone failure))
+      (return)
+    )
+    (call announce (str "Saved " length " to Photos") (. ToastTone success))
+  )
+  (fn-do _ show-thumbnail _
+    (param image (? Image))
+    (return-if (if (not image)))
+    (blank)
+    (let previous thumbnail)
+    (= thumbnail image)
+    (call (?. previous release))
+  )
+)
+
+(fn-expr + zoom-presets (list Float)
+  (param limits CameraCapabilities)
+  (if-expr (>= (. limits lenses length) 2) lens-zooms base-zooms)
+  (where
+    (lazy lens-zooms (in (call (. limits display-zoom) (. each zoom)) (. limits lenses)))
+    (lazy base (call (. limits display-zoom) (. limits min-zoom)))
+    (lazy doubles (>= (. limits max-zoom) (* (. limits min-zoom) 2)))
+    (lazy base-zooms (if-expr doubles (list base (* base 2)) (list base)))
+  )
+)
+
+(fn-expr + zoom-slider-range SliderSpan
+  (param limits CameraCapabilities)
+  (call SliderSpan
+    (call (. limits display-zoom) (. limits min-zoom))
+    (call (. limits display-zoom) (call min (. limits max-zoom) (* (. limits min-zoom) widest-zoom-span)))
+  )
+)
+
+(fn-expr + shutter-stop Float
+  (param duration Seconds)
+  (if-expr (> duration 0s) (- (call log duration)) 0)
+)
+
+(fn-expr + shutter-from-stop Seconds
+  (param stop Float)
+  (call exp (- stop))
+)
+
+(fn-expr + shutter-stop-range SliderSpan
+  (param limits CameraCapabilities)
+  (call SliderSpan (call shutter-stop (call min (. limits max-exposure) longest-manual-shutter)) (call shutter-stop (. limits min-exposure)))
+)
+
+(fn-expr + look-at CameraLook
+  (param value Float)
+  (as (call clamp (as (call round value) I32) 0i32 (- (as (. look-names length) I32) 1)) CameraLook)
+)
+
+(fn-expr + look-label String
+  (param look CameraLook)
+  ([] look-names (as look Int))
+)
+
+(fn-expr + look-shader (? FrameShader)
+  (param look CameraLook)
+  (match? look
+    (case= (. CameraLook peaking)
+      (call FocusPeaking)
+    )
+    (case= (. CameraLook zebras)
+      (call Zebras)
+    )
+    (case= (. CameraLook false-color)
+      (call FalseColor)
+    )
+    (case= (. CameraLook log)
+      (call AppleLogPreview)
+    )
+  )
+)
+
+(fn-expr + mode-label String
+  (param mode CaptureMode)
+  (if-expr (== mode (. CaptureMode video)) "VIDEO" "PHOTO")
+)
+
+(fn-expr + can-capture Bool
+  (param mode CaptureMode)
+  (param status CameraSessionStatus)
+  (param readiness PhotoReadiness)
+  (and (== status (. CameraSessionStatus running)) (or (== mode (. CaptureMode video)) (== readiness (. PhotoReadiness ready))))
+)
+
+(fn-expr + meter-share Float
+  (param decibels Float)
+  (call clamp (/ (- decibels quietest-level) (- quietest-level)) 0 1)
+)
+
+(fn-expr + elapsed-label String
+  (param duration Seconds)
+  (str (call padded-digits (/ whole 60) 2) ":" (call padded-digits (% whole 60) 2))
+  (where
+    (lazy whole (as (call floor (call max (as duration F64) 0)) Int))
+  )
+)
+
+(fn-expr + zoom-label String
+  (param display Float)
+  (str (call decimal-text display 1) "×")
+)
+
+(fn-expr + iso-label String
+  (param iso Float)
+  (str "ISO " (as (call round iso) Int))
+)
+
+(fn-expr + shutter-label String
+  (param duration Seconds)
+  (case? (<= duration 0s)
+    "—"
+  )
+  (case? (>= duration 0.4s)
+    (str (call decimal-text duration 1) "s")
+  )
+  (default
+    (str "1/" (as (call round (/ 1 (as duration F64))) Int))
+  )
+)
+
+(fn-expr + focus-label String
+  (param mode CameraFocusMode)
+  (param position Float)
+  (str (if-expr (== mode (. CameraFocusMode locked)) "MF " "AF ") (call decimal-text position 2))
+)
+
+(fn-expr + bias-label String
+  (param bias Float)
+  (str (if-expr (>= bias 0) "+" "−") (call decimal-text (call abs bias) 1) " EV")
+)
+
+(fn-expr + temperature-label String
+  (param kelvin Float)
+  (str (as (* (call round (/ kelvin 10)) 10) Int) "K")
+)
+
+(fn-expr + torch-label String
+  (param level Float)
+  (str (as (call round (* level 100)) Int) "%")
+)
+
+(fn-expr + pressure-label String
+  (param pressure CameraPressure)
+  (match (. pressure level)
+    (case= (. CameraPressureLevel fair)
+      "WARM"
+    )
+    (case= (. CameraPressureLevel serious)
+      "HOT"
+    )
+    (case= (. CameraPressureLevel critical)
+      "CRITICAL"
+    )
+    (case= (. CameraPressureLevel shutdown)
+      "SHUTDOWN"
+    )
+    (default
+      "COOL"
+    )
+  )
+)
+
+(fn-expr + panel-label String
+  (param panel CameraPanel)
+  (match panel
+    (case= (. CameraPanel zoom)
+      "Zoom"
+    )
+    (case= (. CameraPanel focus)
+      "Focus"
+    )
+    (case= (. CameraPanel exposure)
+      "Exposure"
+    )
+    (case= (. CameraPanel balance)
+      "WB"
+    )
+    (default
+      "Torch"
+    )
+  )
+)
+
+(fn-expr + detection-label String
+  (param found Detection)
+  (match (. found kind)
+    (case= (. DetectionKind face)
+      "Face"
+    )
+    (case= (. DetectionKind cat-body)
+      "Cat"
+    )
+    (case= (. DetectionKind dog-body)
+      "Dog"
+    )
+    (case= (. DetectionKind salient-object)
+      "Subject"
+    )
+    (case? (call is-code-kind (. found kind))
+      (if-expr symbology (call symbology-label symbology) "Code")
+    )
+    (default
+      "Person"
+    )
+  )
+  (where
+    (lazy symbology (. found symbology))
+  )
+)
+
+(fn-expr + is-code-kind Bool
+  (param kind DetectionKind)
+  (or (== kind (. DetectionKind qr-code)) (== kind (. DetectionKind matrix-code)) (== kind (. DetectionKind barcode)))
+)
+
+(fn-expr + code-label String
+  (param scan CodeScan)
+  (str (call symbology-label (. scan symbology)) " · " (. scan payload))
+)
+
+(fn-expr + toast-notes (list CameraToast)
+  (param toast (? CameraToast))
+  (if-expr toast (list toast) (call (of List CameraToast)))
+)
+
+(fn-expr + flash-serials (list U64)
+  (param serial U64)
+  (if-expr (> serial 0) (list serial) (call (of List U64)))
+)
+
+(fn-expr + camera-status-label String
+  (param status CameraSessionStatus)
+  (param is-synthetic Bool)
+  (match status
+    (case= (. CameraSessionStatus running)
+      (if-expr is-synthetic "SYNTHETIC" "LIVE")
+    )
+    (case= (. CameraSessionStatus starting)
+      "STARTING"
+    )
+    (case= (. CameraSessionStatus reconfiguring)
+      "SWITCHING"
+    )
+    (case= (. CameraSessionStatus interrupted)
+      "PAUSED"
+    )
+    (case= (. CameraSessionStatus stopped)
+      "STOPPED"
+    )
+    (case= (. CameraSessionStatus failed)
+      "UNAVAILABLE"
+    )
+    (default
+      "READY"
+    )
+  )
+)
+
+(fn-expr + camera-problem-hint String
+  (param problem (? CameraError))
+  (case? (not problem)
+    ""
+  )
+  (case? (or (== (. problem kind) (. CameraErrorKind access-denied)) (== (. problem kind) (. CameraErrorKind access-restricted)))
+    "Allow camera access in Settings to see the viewfinder."
+  )
+  (default
+    (?? (. problem message) "The camera could not start.")
+  )
+)
+
+(fn-do + lenses-facing (list CameraDevice)
+  (param devices (list CameraDevice))
+  (param position CameraPosition)
+  (let lenses (list CameraDevice))
+  (for (in kind lens-order)
+    (for (in device devices)
+      (if (and (== (. device position) position) (== (. device kind) kind))
+        (+= lenses device)
+      )
+    )
+  )
+  (return lenses)
+)
+
+(fn-expr + lens-label String
+  (param lens CameraDevice)
+  (match (. lens kind)
+    (case= (. CameraKind ultra-wide)
+      "0.5×"
+    )
+    (case= (. CameraKind wide)
+      "1×"
+    )
+    (case= (. CameraKind telephoto)
+      "Tele"
+    )
+    (case= (. CameraKind true-depth)
+      "Depth"
+    )
+    (case= (. CameraKind synthetic)
+      "Bars"
+    )
+    (default
+      (. lens name)
+    )
+  )
+)
+
+(fn-expr _ symbology-label String
+  (param symbology CodeSymbology)
+  (match symbology
+    (case= (. CodeSymbology qr)
+      "QR"
+    )
+    (case= (. CodeSymbology micro-qr)
+      "QR"
+    )
+    (case= (. CodeSymbology aztec)
+      "Aztec"
+    )
+    (case= (. CodeSymbology data-matrix)
+      "Data Matrix"
+    )
+    (case= (. CodeSymbology pdf417)
+      "PDF417"
+    )
+    (default
+      "Barcode"
+    )
+  )
+)
+
+(fn-expr _ capture-label String
+  (param capture PhotoCapture)
+  (param lead String)
+  (str lead raw depth)
+  (where
+    (lazy raw (if-expr (. capture raw-path) " · RAW" ""))
+    (lazy depth (if-expr (. capture depth) " · Depth" ""))
+  )
+)
+
+(fn-expr _ photo-setup PhotoConfiguration
+  (param raw Bool)
+  (param depth Bool)
+  (call PhotoConfiguration (:pro-raw raw) (:depth depth) (:max-quality (. PhotoQuality quality)))
+)
+
+(fn-expr _ watched-kinds (list DetectionKind)
+  (param wanted Bool)
+  (if-expr wanted
+    (list (. DetectionKind face) (. DetectionKind human-body) (. DetectionKind qr-code) (. DetectionKind barcode))
+    (call (of List DetectionKind))
+  )
+)
+
+(fn-do _ forget-files _
+  (param paths (list Path))
+  (for (in path paths)
+    (catch (call (. path delete)))
+  )
+)
+
+(fn-expr _ decimal-text String
+  (param value Float)
+  (param places I32)
+  (case? (or (== places 0) (== fraction 0))
+    (str whole)
+  )
+  (default
+    (str whole "." (call padded-digits fraction places))
+  )
+  (where
+    (lazy scale (if-expr (== places 1) 10 100))
+    (lazy scaled (as (call round (* (call abs value) scale)) Int))
+    (lazy whole (/ scaled scale))
+    (lazy fraction (% scaled scale))
+  )
+)
+
+(fn-expr _ padded-digits String
+  (param digits Int)
+  (param places I32)
+  (if-expr (and (== places 2) (< digits 10)) (str "0" digits) (str digits))
+)
+
+(fn-expr _ rig-devices (list CameraDevice)
+  (param synthetic Bool)
+  (if-expr (or synthetic (> (. found length) 0)) found (call camera-devices true))
+  (where
+    (lazy found (call camera-devices synthetic))
+  )
+)
+
+(fn-expr _ primary-lens (? CameraDevice)
+  (param devices (list CameraDevice))
+  (param position CameraPosition)
+  (?? (call first (in each facing (when (== (. each kind) (. CameraKind wide))))) (call first (in each facing (when (not (. each is-virtual))))) (call first facing))
+  (where
+    (lazy facing (call lenses-facing devices position))
+  )
+)
+
+(fn-expr _ has-position Bool
+  (param devices (list CameraDevice))
+  (param position CameraPosition)
+  (call some devices (:where (== (. each position) position)))
+)
