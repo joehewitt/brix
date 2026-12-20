@@ -47,20 +47,20 @@
   (let default-exp (call Exposure))
   (call (. t check) "default Exposure shutter is 2ms" (< (call abs (- (as (. default-exp shutter) F64) 0.002)) 1e-12))
   (call (. t expect) "default Exposure ISO is 100" 100.0 (. default-exp iso))
-  (call (. t expect) "default Exposure compensation is 0" 0.0 (. default-exp compensation))
+  (call (. t expect) "default Exposure compensation is 0" 0ev (. default-exp compensation))
   (call (. t expect) "default Exposure white balance is 6500K" 6500kelvin (. default-exp white-balance))
   (call (. t check) "default Exposure metering is camera" (is (. default-exp metering) .camera))
   (call (. t check) "default Exposure at f/8 matches sunny 16 daylight EV" (< (call abs (- (as (call (. default-exp ev100) 8.0) F64) expected-sunny16)) 1e-12))
   (call (. t check) "default Camera matches sunny 16 daylight EV" (< (call abs (- (as (. (call Camera) ev100) F64) expected-sunny16)) 1e-12))
 
-  (let bright-exp (call Exposure (:compensation 1.0)))
+  (let bright-exp (call Exposure (:compensation 1ev)))
   (call (. t check) "+1 stop compensation lowers effective EV by 1" (< (call abs (- (as (call (. bright-exp ev100) 8.0) F64) (- expected-sunny16 1.0))) 1e-12))
   (call (. t check) "+1 stop compensation doubles exposure scale" (< (call abs (- (call (. bright-exp exposure-scale) 8.0) (* (call (. default-exp exposure-scale) 8.0) 2.0))) 1e-16))
 
   (let fixed-exp (call Exposure (:metering 15ev)))
   (call (. t check) "manual ExposureValue metering returns fixed EV" (< (call abs (- (as (call (. fixed-exp ev100) 2.8) F64) 15.0)) 1e-12))
   (call (. t check) "manual ExposureValue scale matches exposure-scale(15ev)" (< (call abs (- (call (. fixed-exp exposure-scale) 2.8) expected-scale-15)) 1e-16))
-  (let fixed-comp-exp (call Exposure (:metering 15ev) (:compensation -0.5)))
+  (let fixed-comp-exp (call Exposure (:metering 15ev) (:compensation -0.5ev)))
   (call (. t check) "manual ExposureValue applies compensation" (< (call abs (- (as (call (. fixed-comp-exp ev100) 2.8) F64) 15.5)) 1e-12))
 
   (let auto-exp (call Exposure (:metering (. Metering automatic))))
