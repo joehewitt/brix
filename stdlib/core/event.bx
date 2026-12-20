@@ -20,7 +20,7 @@
 (blank)
 (type-line + EventGenerationKey (is (tuple (: index Index) (: generation U64))))
 (type-line _ (of EventSlot Payload) (is (tuple (: sub (? (of Subscribable Payload))) (: g U64) (: prev Index) (: next Index) (: free Index))))
-(type-line _ EventRouteFrame (is (tuple (: owner Pointer) (: root Pointer))))
+(type _ EventOwner)
 
 (type + RoutedEvent (is Interface)
   (fn-expr + is-canceled Bool :get)
@@ -37,8 +37,9 @@
 )
 
 (fn-do + (of event-endpoint Payload) (of EventEndpoint Payload)
-  (param owner Pointer)
+  (param raw-owner Pointer)
   (param event-id Size)
+  (let owner (call (of gc-object-from-pointer EventOwner) raw-owner))
   (let sidecar (call event-sidecar owner))
   (throw (call Panic "Illegal to access a closed event") (if (. sidecar is-closed)))
   (blank)
@@ -65,11 +66,12 @@
 )
 
 (fn-do + (of event-keyed-endpoint Payload) (of EventEndpoint Payload) (?! Error)
-  (param owner Pointer)
+  (param raw-owner Pointer)
   (param event-id Size)
   (param key-low U64)
   (param key-high U64)
   (param receiver-identity U64)
+  (let owner (call (of gc-object-from-pointer EventOwner) raw-owner))
   (let index (call event-keyed-index owner event-id))
   (let existing (call (. index find-live) key-low key-high))
   (if existing
@@ -197,15 +199,15 @@
 )
 
 (fn-do + (of event-publish-keyed Payload) _
-  (param owner Pointer)
+  (param raw-owner Pointer)
   (param event-id Size)
   (param key-low U64)
   (param key-high U64)
   (param expected-generation U64)
   (param payload Payload)
+  (let owner (call (of gc-object-from-pointer EventOwner) raw-owner))
   (+= event-machine-publishing 1)
   (if event-machine-is-draining
-    (let root (call event-machine-hold owner))
     (let dispatch Doer
       (=> () :do
         (block
@@ -214,7 +216,6 @@
               (:handlers false)
             )
           )
-          (call event-machine-release root)
         )
       )
     )
@@ -232,7 +233,7 @@
 )
 
 (fn-expr + event-has-interest Bool
-  (param owner Pointer)
+  (param raw-owner Pointer)
   (param event-id Size)
   (case? (?? (?. sidecar is-closed) false)
     false
@@ -247,13 +248,14 @@
     (?? (?. entry has-interest) false)
   )
   (where
-    (lazy sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+    (lazy owner (call (of gc-object-from-pointer EventOwner) raw-owner))
+    (lazy sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
     (lazy entry (call (?. sidecar find) event-id))
   )
 )
 
 (fn-expr + event-has-route-interest Bool
-  (param owner Pointer)
+  (param raw-owner Pointer)
   (param event-id Size)
   (case? (?? (?. sidecar is-closed) false)
     false
@@ -262,25 +264,25 @@
     true
   )
   (default
-    (call event-has-interest owner event-id)
+    (call event-has-interest (as owner Pointer) event-id)
   )
   (where
-    (lazy sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+    (lazy owner (call (of gc-object-from-pointer EventOwner) raw-owner))
+    (lazy sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
   )
 )
 
 (fn-do + (of event-publish Payload) _
-  (param owner Pointer)
+  (param raw-owner Pointer)
   (param event-id Size)
   (param payload Payload)
+  (let owner (call (of gc-object-from-pointer EventOwner) raw-owner))
   (+= event-machine-publishing 1)
   (if event-machine-is-draining
-    (let root (call event-machine-hold owner))
     (let dispatch Doer
       (=> () :do
         (block
           (call event-dispatch owner event-id payload (:handlers false))
-          (call event-machine-release root)
         )
       )
     )
@@ -294,8 +296,9 @@
 )
 
 (fn-do + event-close-owner _
-  (param owner Pointer)
-  (let sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+  (param raw-owner Pointer)
+  (let owner (call (of gc-object-from-pointer EventOwner) raw-owner))
+  (let sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
   (if sidecar
     (call (. sidecar close))
     (else-if (call event-has-lowered-owner owner)
@@ -305,10 +308,9 @@
 )
 
 (fn-do + event-own-machine _
-  (param owner Pointer)
+  (param raw-owner Pointer)
   (param stop EventMachineStop)
-  ; Keeps what stops a machine a property of an object holds, which the object's `close` runs
-  ; (`event-stop-machines`).
+  (let owner (call (of gc-object-from-pointer EventOwner) raw-owner))
   (let sidecar (call event-sidecar owner))
   (if (not (. sidecar machine-stops))
     (= (. sidecar machine-stops) (call (of List EventMachineStop)))
@@ -1064,16 +1066,6 @@
   (call event-machine-schedule event-machine-dispatches)
 )
 
-(fn-do _ event-machine-hold Pointer
-  (param owner Pointer)
-  (return (call C:brixGCAddRoot owner))
-)
-
-(fn-do _ event-machine-release _
-  (param root Pointer)
-  (call C:brixGCRemoveRoot root)
-)
-
 (fn-expr _ event-dispatch-reaches Bool
   (param is-machine Bool)
   (param handlers Bool)
@@ -1237,13 +1229,13 @@
 )
 
 (fn-do _ event-has-lowered-owner Bool
-  (param owner Pointer)
+  (param owner EventOwner)
   (for (in head event-descriptor-heads)
     (let current head)
     (while current
       (let descriptor current)
       (let matcher (. descriptor matcher))
-      (if (call matcher owner)
+      (if (call matcher (as owner Pointer))
         (return true)
       )
       (= current (. descriptor next))
@@ -1253,7 +1245,7 @@
 )
 
 (fn-do _ event-has-lowered-interest Bool
-  (param owner Pointer)
+  (param owner EventOwner)
   (param event-id Size)
   (if (>= event-id (. event-descriptor-heads length))
     (return false)
@@ -1262,7 +1254,7 @@
   (while current
     (let descriptor current)
     (let matcher (. descriptor matcher))
-    (if (call matcher owner)
+    (if (call matcher (as owner Pointer))
       (return true)
     )
     (= current (. descriptor next))
@@ -1286,20 +1278,20 @@
 )
 
 (fn-do _ event-sidecar EventSidecar
-  (param owner Pointer)
-  (let existing (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+  (param owner EventOwner)
+  (let existing (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
   (if existing
     (return existing)
   )
   (blank)
   (let created (call EventSidecar))
   (probe-count event.sidecars.created)
-  (call gc-publish-object-side-payload owner (call events-lane) created)
+  (call gc-publish-object-side-payload (as owner Pointer) (call events-lane) created)
   (return created)
 )
 
 (fn-do _ event-keyed-index KeyedEventIndex
-  (param owner Pointer)
+  (param owner EventOwner)
   (param event-id Size)
   (let sidecar (call event-sidecar owner))
   (throw (call Panic "Illegal to access a closed event") (if (. sidecar is-closed)))
@@ -1316,7 +1308,7 @@
 )
 
 (fn-do _ (of event-dispatch-keyed Payload) _
-  (param owner Pointer)
+  (param owner EventOwner)
   (param event-id Size)
   (param key-low U64)
   (param key-high U64)
@@ -1324,7 +1316,7 @@
   (param payload Payload)
   (param handlers _ (= true))
   (param machines _ (= true))
-  (let sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+  (let sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
   (return-if (if (or (not sidecar) (. sidecar is-closed))))
   (blank)
   (let entry (call (. sidecar find) event-id))
@@ -1341,7 +1333,7 @@
 )
 
 (fn-do _ (of event-publish-owner Payload Route) Bool
-  (param owner Pointer)
+  (param owner EventOwner)
   (param event-id Size)
   (param payload Payload)
   (param routed Route)
@@ -1349,7 +1341,7 @@
   (param handlers Bool)
   (param machines Bool)
   (constraint is Route RoutedEvent)
-  (let sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+  (let sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
   (if (?? (?. sidecar is-closed) false)
     (return false)
   )
@@ -1362,18 +1354,18 @@
       (let descriptor current)
       (probe-count event.descriptor.visits)
       (let matcher (. descriptor matcher))
-      (if (call matcher owner)
+      (if (call matcher (as owner Pointer))
         (= interested true)
         (let reaches-machines (and machines (not (?? (?. sidecar machines-stopped) false))))
         (if (call event-dispatch-reaches (. descriptor is-machine) handlers reaches-machines)
           (if (not (. descriptor is-machine))
             (probe-count event.handlers.sync)
           )
-          (call event-invoke-lowered (. descriptor callback) owner payload)
+          (call event-invoke-lowered (. descriptor callback) (as owner Pointer) payload)
           (if (and handlers (. routed is-canceled))
             (return true)
           )
-          (= sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+          (= sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
           (if (?? (?. sidecar is-closed) false)
             (return true)
           )
@@ -1408,40 +1400,43 @@
 
 (fn-do _ (of event-publish-routed Payload) Bool
   (param event-id Size)
-  (param target Pointer)
+  (param raw-target Pointer)
   (param payload Payload)
   (constraint is Payload RoutedEvent)
+  (let target (call (of gc-object-from-pointer EventOwner) raw-target))
   (return (call event-publish-along event-id target null payload payload))
 )
 
 (fn-do _ (of event-publish-routed-node Payload) Bool
   (param event-id Size)
-  (param target Pointer)
+  (param raw-target Pointer)
   (param node EventNode)
   (param payload Payload)
   (constraint is Payload RoutedEvent)
+  (let target (call (of gc-object-from-pointer EventOwner) raw-target))
   (let walk (? EventNode) (if-expr (. payload has-own-route) null node))
   (return (call event-publish-along event-id target walk payload payload))
 )
 
 (fn-do _ (of event-publish-node Payload) _
-  (param target Pointer)
+  (param raw-target Pointer)
   (param event-id Size)
   (param node EventNode)
   (param payload Payload)
+  (let target (call (of gc-object-from-pointer EventOwner) raw-target))
   (call event-publish-along event-id target node payload event-no-route)
 )
 
 (fn-do _ (of event-publish-along Payload Route) Bool
   (param event-id Size)
-  (param target Pointer)
+  (param target EventOwner)
   (param node (? EventNode))
   (param payload Payload)
   (param routed Route)
   (constraint is Route RoutedEvent)
   (+= event-machine-publishing 1)
   (if event-machine-is-draining
-    (let reached (call (of List EventRouteFrame)))
+    (let reached (call (of List EventOwner)))
     (let dispatch Doer
       (=> () :do
         (block
@@ -1461,24 +1456,24 @@
 
 (fn-do _ (of event-dispatch-routed Payload Route) _
   (param event-id Size)
-  (param target Pointer)
+  (param target EventOwner)
   (param node (? EventNode))
   (param payload Payload)
   (param routed Route)
-  (param reached (? (list EventRouteFrame)))
+  (param reached (? (list EventOwner)))
   (constraint is Route RoutedEvent)
   (probe-count event.publish.attempts)
   (return-if (if (. routed is-canceled)))
   (blank)
   (let interested false)
-  (let current (? Pointer) target)
+  (let current (? EventOwner) target)
   (let walker node)
   (let is-target true)
   (while current
     (let owner current)
     (probe-count event.route.frames)
     (if (!= reached null)
-      (+= reached (tuple owner (call event-machine-hold owner)))
+      (+= reached owner)
     )
     (if (call event-publish-owner owner event-id payload routed is-target true (== reached null))
       (= interested true)
@@ -1492,10 +1487,14 @@
       (= walker (. walker event-parent))
       (= current null)
       (if walker
-        (= current (as walker Pointer))
+        (= current (call (of gc-object-from-pointer EventOwner) (as walker Pointer)))
       )
       (else
-        (= current (call (. routed next-event-owner) owner))
+        (let next (call (. routed next-event-owner) (as owner Pointer)))
+        (= current null)
+        (if next
+          (= current (call (of gc-object-from-pointer EventOwner) next))
+        )
       )
     )
     (= is-target false)
@@ -1510,23 +1509,22 @@
   (param event-id Size)
   (param payload Payload)
   (param routed Route)
-  (param reached (list EventRouteFrame))
+  (param reached (list EventOwner))
   (constraint is Route RoutedEvent)
   (let is-target true)
-  (for (in frame reached)
-    (call event-publish-owner (. frame owner) event-id payload routed is-target false true)
-    (call event-machine-release (. frame root))
+  (for (in owner reached)
+    (call event-publish-owner owner event-id payload routed is-target false true)
     (= is-target false)
   )
 )
 
 (fn-do _ (of event-dispatch Payload) _
-  (param owner Pointer)
+  (param owner EventOwner)
   (param event-id Size)
   (param payload Payload)
   (param handlers _ (= true))
   (param machines _ (= true))
-  (let sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+  (let sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
   (return-if (if (?? (?. sidecar is-closed) false)))
   (blank)
   (if (< event-id (. event-descriptor-heads length))
@@ -1536,12 +1534,12 @@
       (probe-count event.descriptor.visits)
       (let matcher (. descriptor matcher))
       (let reaches-machines (and machines (not (?? (?. sidecar machines-stopped) false))))
-      (if (and (call event-dispatch-reaches (. descriptor is-machine) handlers reaches-machines) (call matcher owner))
+      (if (and (call event-dispatch-reaches (. descriptor is-machine) handlers reaches-machines) (call matcher (as owner Pointer)))
         (if (not (. descriptor is-machine))
           (probe-count event.handlers.sync)
         )
-        (call event-invoke-lowered (. descriptor callback) owner payload)
-        (= sidecar (call (of gc-object-side-payload EventSidecar) owner (call events-lane)))
+        (call event-invoke-lowered (. descriptor callback) (as owner Pointer) payload)
+        (= sidecar (call (of gc-object-side-payload EventSidecar) (as owner Pointer) (call events-lane)))
         (if (?? (?. sidecar is-closed) false)
           (return)
         )

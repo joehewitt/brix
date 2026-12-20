@@ -1507,17 +1507,15 @@
     (param event ClickEvent)
     (return-if false (if (not (call is-current))))
     (blank)
-    (let saved (call (. event begin-route) box-event-route-next root-pointer point offset route-boundary))
+    (let saved (call (. event begin-route) box-event-route-next root target point offset boundary))
     (finally
       (inline (call (. event end-route) saved))
     )
     (<- (. target click) event)
     (return (. event is-canceled))
     (blank)
-    (lazy root-pointer (as root Pointer))
     (lazy point (. event root-point))
     (lazy offset (call live-offset))
-    (lazy route-boundary (call boundary-pointer))
   )
   (fn-do _ live-offset Point
     (let current (? Box) target)
@@ -1540,22 +1538,12 @@
     )
     (return offset)
   )
-  (fn-expr _ boundary-pointer _
-    (case? boundary
-      (as boundary Pointer)
-    )
-    (default
-      null
-    )
-  )
   (fn-do _ begin-pointer-route _
     (param event MouseEvent)
     (param point Point)
-    (return (call (. event begin-route) box-event-route-next root-pointer point route-offset route-boundary))
+    (return (call (. event begin-route) box-event-route-next root target point route-offset boundary))
     (blank)
-    (lazy root-pointer (as root Pointer))
     (lazy route-offset (call live-offset))
-    (lazy route-boundary (call boundary-pointer))
   )
 )
 
@@ -1568,7 +1556,7 @@
     (match event
       (case KeyPressEvent
         (let key-event (as event KeyPressEvent))
-        (let saved (call (. key-event begin-route) box-event-route-next root-pointer origin origin null))
+        (let saved (call (. key-event begin-route) box-event-route-next root target origin origin null))
         (finally
           (inline (call (. key-event end-route) saved))
         )
@@ -1577,7 +1565,7 @@
       )
       (case KeyInputEvent
         (let input-event (as event KeyInputEvent))
-        (let saved (call (. input-event begin-route) box-event-route-next root-pointer origin origin null))
+        (let saved (call (. input-event begin-route) box-event-route-next root target origin origin null))
         (finally
           (inline (call (. input-event end-route) saved))
         )
@@ -1586,7 +1574,7 @@
       )
       (case PasteEvent
         (let paste-event (as event PasteEvent))
-        (let saved (call (. paste-event begin-route) box-event-route-next root-pointer origin origin null))
+        (let saved (call (. paste-event begin-route) box-event-route-next root target origin origin null))
         (finally
           (inline (call (. paste-event end-route) saved))
         )
@@ -1596,26 +1584,27 @@
     )
   )
   (blank)
-  (lazy root-pointer (as root Pointer))
   (lazy origin (call Point 0 0))
 )
 
 (fn-do + box-event-route-next (? Pointer)
-  (param raw-event Pointer)
+  (param event BoxEvent)
   (param raw-current Pointer)
-  (let event (call (of gc-object-from-pointer BoxEvent) raw-event))
-  (return-if (if (== (. event route-root) raw-current)))
-  (blank)
-  (if (== (. event route-boundary) raw-current)
-    (call (. event advance-route) (call Point 0 0))
-    (return (. event route-root))
-  )
   (let current (call (of gc-object-from-pointer Box) raw-current))
+  (let root (. event route-root))
+  (return-if (if (and root (== (as root Pointer) (as current Pointer)))))
+  (blank)
+  (let boundary (. event route-boundary))
+  (if (and boundary (== (as boundary Pointer) (as current Pointer)))
+    (return-if (if (not root)))
+    (call (. event advance-route) root (call Point 0 0))
+    (return (as root Pointer))
+  )
   (let parent (. current %parent))
   (return-if (if (not parent)))
   (blank)
   (let offset (call Point (- (. event route-offset x) (. parent scroll-x)) (- (. event route-offset y) (. parent scroll-y))))
-  (call (. event advance-route) offset)
+  (call (. event advance-route) parent offset)
   (return (as parent Pointer))
 )
 

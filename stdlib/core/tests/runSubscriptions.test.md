@@ -4360,3 +4360,291 @@ Exception: "rang" is an event of Door, which gives each value to its subscribers
 ```output
 12 12 12
 ```
+
+### Lowered event dispatch keeps its owner rooted across GC in a handler
+
+```brix
+(import /core/gc)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let holder (call EventDispatchGCHolder))
+  (let weak (call setup-dispatch-gc-owner holder))
+  (call fire-dispatch-gc-owner holder weak)
+  (call C:brixCollect)
+  (print (str "after-dispatch " (== (. weak get) null)))
+)
+
+(fn-do + setup-dispatch-gc-owner (of Weak EventDispatchGCOwner)
+  (param holder EventDispatchGCHolder)
+  (let owner (call EventDispatchGCOwner 42 holder))
+  (= (. holder owner) owner)
+  (for (on value (. owner ping))
+    (print (str "sidecar " value))
+  )
+  (return (call Weak owner))
+)
+
+(fn-do + fire-dispatch-gc-owner _
+  (param holder EventDispatchGCHolder)
+  (param weak (of Weak EventDispatchGCOwner))
+  (<- (. (!! (. holder owner)) ping) 7)
+  (call C:brixCollect)
+  (print (str "survived-in-handler " (. holder saw-alive)))
+  (print (str "second-handler " (. holder second-value)))
+  (print (str "weak-after-fire " (!= (. weak get) null)))
+)
+
+(fn-do + churn-dispatch-gc-heap _
+  (for (in i (..< 0 256))
+    (let junk (call EventDispatchGCOwner i (call EventDispatchGCHolder)))
+    (if (== (. junk tag) -1)
+      (print "never")
+    )
+  )
+)
+
+(type + EventDispatchGCHolder
+  (prop + owner (? EventDispatchGCOwner))
+  (prop + saw-alive _ (= false))
+  (prop + second-value _ (= 0))
+)
+
+(type + EventDispatchGCOwner
+  (prop + tag Int)
+  (prop + holder EventDispatchGCHolder)
+  (event + ping Int)
+  (fn-do + This _
+    (param tag _)
+    (param holder _)
+  )
+  (subscribe-for (on value ping)
+    (let box holder)
+    (let w (call Weak this))
+    (= (. box owner) null)
+    (call C:brixCollect)
+    (call churn-dispatch-gc-heap)
+    (call C:brixCollect)
+    (= (. box saw-alive) (!= (. w get) null))
+  )
+  (subscribe-for (on value ping)
+    (= (. holder second-value) (+ tag value))
+  )
+)
+```
+
+```output
+sidecar 7
+survived-in-handler true
+second-handler 49
+weak-after-fire false
+after-dispatch true
+```
+
+### Routed event dispatch keeps route owners rooted across GC in handlers
+
+```brix
+(import /core/gc)
+(import /core/intrinsics)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let log (list String))
+  (let holder (call EventRouteGCHolder))
+  (call setup-routed-gc-nodes holder log)
+  (call fire-routed-gc-nodes holder)
+  (call C:brixCollect)
+  (print (call (. ", " join) log))
+  (print (str "dead " (== (. (!! (. holder weak-leaf)) get) null) " " (== (. (!! (. holder weak-mid)) get) null) " " (== (. (!! (. holder weak-root)) get) null)))
+)
+
+(fn-do + setup-routed-gc-nodes _
+  (param holder EventRouteGCHolder)
+  (param log (list String))
+  (let root (call EventRouteGCNode "root" null holder log))
+  (let mid (call EventRouteGCNode "mid" root holder log))
+  (let leaf (call EventRouteGCNode "leaf" mid holder log))
+  (= (. holder leaf) leaf)
+  (= (. holder weak-leaf) (call Weak leaf))
+  (= (. holder weak-mid) (call Weak mid))
+  (= (. holder weak-root) (call Weak root))
+)
+
+(fn-do + fire-routed-gc-nodes _
+  (param holder EventRouteGCHolder)
+  (<- (. (!! (. holder leaf)) step) (call EventRouteGCEvent 1))
+)
+
+(fn-do + churn-routed-gc-nodes _
+  (let empty (call EventRouteGCHolder))
+  (let log (list String))
+  (for (in i (..< 0 256))
+    (let junk (call EventRouteGCNode "junk" null empty log))
+    (if (== (. junk name) "nope")
+      (print "never")
+    )
+  )
+)
+
+(type + EventRouteGCHolder
+  (prop + leaf (? EventRouteGCNode))
+  (prop + weak-leaf (? (of Weak EventRouteGCNode)))
+  (prop + weak-mid (? (of Weak EventRouteGCNode)))
+  (prop + weak-root (? (of Weak EventRouteGCNode)))
+)
+
+(type + EventRouteGCEvent
+  (implements RoutedEvent)
+  (prop + value Int)
+  (prop + is-canceled _ (= false))
+  (fn-do + This _
+    (param value _)
+  )
+  (fn-do + next-event-owner (? Pointer)
+    (param raw-current Pointer)
+    (let current (call (of gc-object-from-pointer EventRouteGCNode) raw-current))
+    (let next (. current parent))
+    (if next
+      (return (as next Pointer))
+    )
+  )
+)
+
+(type + EventRouteGCNode
+  (prop + name String)
+  (prop + parent (? EventRouteGCNode))
+  (prop + holder EventRouteGCHolder)
+  (prop + log (list String))
+  (event + step EventRouteGCEvent)
+  (fn-do + This _
+    (param name _)
+    (param parent _)
+    (param holder _)
+    (param log _)
+  )
+  (subscribe-for (on event step)
+    (let h holder)
+    (let l log)
+    (let n name)
+    (= (. h leaf) null)
+    (call C:brixCollect)
+    (call churn-routed-gc-nodes)
+    (call C:brixCollect)
+    (+= l (str n ":" (. event value) ":" (!= (. (!! (. h weak-root)) get) null)))
+  )
+  (subscribe-for (on event step)
+    (+= log (str name "-2"))
+  )
+)
+```
+
+```output
+leaf:1:true, leaf-2, mid:1:true, mid-2, root:1:true, root-2
+dead true true true
+```
+
+### Deferred routed machine dispatch during drain keeps reached owners rooted across GC
+
+```brix
+(import /core/gc)
+(import /core/intrinsics)
+(import /BxGC/BxGC.h)
+(blank)
+
+(main
+  (let log (list String))
+  (let holder (call RoutedDrainGCHolder))
+  (call run-routed-drain-gc holder log)
+  (call C:brixCollect)
+  (print (call (. ", " join) log))
+  (print (str "dead " (== (. (!! (. holder weak-leaf)) get) null) " " (== (. (!! (. holder weak-root)) get) null)))
+)
+
+(fn-do + run-routed-drain-gc _
+  (param holder RoutedDrainGCHolder)
+  (param log (list String))
+  (let driver (call RoutedDrainGCDriver holder log))
+  (let root (call RoutedDrainGCNode "root" null log))
+  (let leaf (call RoutedDrainGCNode "leaf" root log))
+  (= (. holder leaf) leaf)
+  (= (. holder weak-leaf) (call Weak leaf))
+  (= (. holder weak-root) (call Weak root))
+  (<- (. driver go) 1)
+)
+
+(type + RoutedDrainGCHolder
+  (prop + leaf (? RoutedDrainGCNode))
+  (prop + weak-leaf (? (of Weak RoutedDrainGCNode)))
+  (prop + weak-root (? (of Weak RoutedDrainGCNode)))
+)
+
+(type + RoutedDrainGCEvent
+  (implements RoutedEvent)
+  (prop + value Int)
+  (prop + is-canceled _ (= false))
+  (fn-do + This _
+    (param value _)
+  )
+  (fn-do + next-event-owner (? Pointer)
+    (param raw-current Pointer)
+    (let current (call (of gc-object-from-pointer RoutedDrainGCNode) raw-current))
+    (let next (. current parent))
+    (if next
+      (return (as next Pointer))
+    )
+  )
+)
+
+(type + RoutedDrainGCDriver
+  (prop + holder RoutedDrainGCHolder)
+  (prop + log (list String))
+  (event + go Int)
+  (fn-do + This _
+    (param holder _)
+    (param log _)
+  )
+  (prop _ state _
+    (machine
+      (state idle
+        (then done (trigger on go))
+      )
+      (state done
+        (let target (!! (. holder leaf)))
+        (= (. holder leaf) null)
+        (<- (. target step) (call RoutedDrainGCEvent 3))
+        (call C:brixCollect)
+        (+= log (str "drain:" (!= (. (!! (. holder weak-leaf)) get) null) ":" (!= (. (!! (. holder weak-root)) get) null)))
+      )
+    )
+  )
+)
+
+(type + RoutedDrainGCNode
+  (prop + name String)
+  (prop + parent (? RoutedDrainGCNode))
+  (prop + log (list String))
+  (event + step RoutedDrainGCEvent)
+  (fn-do + This _
+    (param name _)
+    (param parent _)
+    (param log _)
+  )
+  (prop _ state _
+    (machine
+      (state waiting
+        (then hit (trigger on step))
+      )
+      (state hit
+        (+= log (str "machine:" name))
+      )
+    )
+  )
+)
+```
+
+```output
+drain:true:true, machine:leaf, machine:root
+dead true true
+```
