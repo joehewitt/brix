@@ -373,6 +373,15 @@
   (let bad-tear (call PlantProfile (:frond (call FrondProfile (:blade-tearing 1.5)))))
   (let r10 (catch (call (. bad-tear validate))))
   (call (. t check) "frond blade-tearing > 1 rejected" (is r10 PlantProfileError))
+
+  (let many (call LeafForm (:venation (. VenationClass parallel)) (:blade-count 501)))
+  (let r11 (catch (call (. (call PlantProfile (:habit (. GrowthHabit forb)) (:leaf many)) resolved))))
+  (call (. t check) "more than 500 fronds from blade-count rejected" (is r11 PlantProfileError))
+  (if (is r11 PlantProfileError)
+    (call (. t expect) "too many fronds names leaf.blade-count" "leaf.blade-count" (. r11 field))
+  )
+  (let r12 (catch (call (. (call PlantProfile (:habit (. GrowthHabit tree)) (:frond (call FrondProfile)) (:leaf many)) resolved))))
+  (call (. t check) "a tree may have more than 500 leaves" (not (is r12 Error)))
   (return t)
 )
 
