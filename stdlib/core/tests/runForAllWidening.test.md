@@ -7162,3 +7162,49 @@ true
 ```output
 true
 ```
+
+### An object behind a null check is not read when it is null
+
+```brix
+(type _ Box
+  (prop + scale F64 (= 2.0))
+)
+
+(fn-do _ fill F64
+  (param x (of Array F64))
+  (param out (of Array F64))
+  (param box (? Box))
+  (let total 0.0)
+  (for-all (in i (..< 0 (. out length)))
+    (if (and (> ([] x i) 0.0) (!= box null))
+      (= ([] out i) (. box scale))
+      (+= total (. box scale))
+      (else
+        (= ([] out i) 7.0)
+      )
+    )
+  )
+  (return total)
+)
+
+(fn-do _ show _
+  (param box (? Box))
+  (let x (call (of Array F64) 19))
+  (let out (call (of Array F64) 19))
+  (for (in i (..< 0 19))
+    (= ([] x i) (as (% i 2) F64))
+  )
+  (let total (call fill x out box))
+  (print (str total " " ([] out 0) " " ([] out 1) " " ([] out 17) " " ([] out 18)))
+)
+
+(main
+  (call show null)
+  (call show (call Box))
+)
+```
+
+```output
+0 7 7 7 7
+18 7 2 2 7
+```
