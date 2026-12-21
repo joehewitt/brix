@@ -260,6 +260,20 @@
   (call (. t check) "fractal detail adds measurable relief below coarse 30 m source" (> steep-sum 1.0))
   (call (. t check) "fractal detail amplitude scales up with terrain slope" (> steep-sum (* gentle-sum 10.0)))
   (return t)
+
+  (for (in base (list 0.25 0.5 1.0))
+    (let base-cfg (call TerrainFieldConfig (:window-size 128) (:level-count 1) (:base-cell-size base) (:snap-step 8) (:worker-threads 0)))
+    (let base-field (call (. TerrainField create) (list (as steep-src TerrainSource)) null fractal base-cfg))
+    (call (. base-field update-sync) 0.0 0.0)
+    (let base-diff 0.0f32)
+    (for (in i (.. -40 40))
+      (let wx (* (as i F64) base))
+      (let wy (* (as (% (* i 7) 40) F64) base))
+      (= base-diff (call max base-diff (call abs (- (call (. base-field height-at) wx wy) (call (. base-field evaluate-height) wx wy)))))
+    )
+    (call (. base-field close))
+    (call (. t check) (str "streamed and direct fractal detail agree at base-cell-size " base) (<= base-diff 1e-5f32))
+  )
 )
 
 (fn-do + pyramid-bounds-tests TestCase

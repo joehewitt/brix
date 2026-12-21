@@ -106,9 +106,10 @@ Modifiers are composable values and can be updated later with regional invalidat
 synthesizes sub-source elevation relief below each cell's blended source resolution down to the
 Nyquist spacing (`2 * level-cell-size`):
 
-- Octaves lie on the global dyadic integer lattice (`0.5 * 2^k` meters), hashed directly from 64-bit
-  global integer cell coordinates so heights are bit-identical across thread counts, strip fill
-  orders, and camera paths.
+- Octaves lie on the global dyadic integer lattice (`2 * base-cell-size * 2^k` meters, so
+  `0.5 * 2^k` at the default `base-cell-size`), hashed directly from 64-bit global integer cell
+  coordinates so heights are bit-identical across thread counts, strip fill orders, and camera
+  paths. Streamed level 0 and direct evaluation use the same octaves, whatever `base-cell-size` is.
 - Displacement scales smoothly with base+modified terrain slope from `flat-scale` at `slope-min` to
   `1.0` at `slope-max`, keeping flattened pads and flat ground untouched when `flat-scale = 0`.
 - High-resolution sources (`resolution <= 2 * cell-size`) receive zero fractal displacement.
