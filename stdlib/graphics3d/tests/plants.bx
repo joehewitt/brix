@@ -226,7 +226,7 @@
 
 (fn-do + branching-plant-tests TestCase
   (param t TestCase)
-  (let shrub (call (. PlantProfile branching) (:height 1.6meters) (:orders 4) (:branch-angle 38°) (:taper 0.64) (:leaf-density 1.1)))
+  (let shrub (call (. PlantProfile branching) (:height 1.6meters) (:branch-angle 38°) (:leaf-density 1.1)))
   (let a (use (call (. PlantModel grow) shrub 101u64 0 null)))
   (let b (use (call (. PlantModel grow) shrub 101u64 0 null)))
   (let other (use (call (. PlantModel grow) shrub 102u64 0 null)))
@@ -237,7 +237,7 @@
   (call (. t check) "shrub lod leaf counts strictly decrease" (and (> m0 m1) (> m1 m2)))
   (call (. t check) "shrub wood triangles strictly decrease across LODs" (and (> (. a wood-lod0 triangle-count) (. a wood-lod1 triangle-count)) (> (. a wood-lod1 triangle-count) (. a wood-lod2 triangle-count))))
 
-  (let bare-spec (call (. PlantProfile branching) (:height 2.0meters) (:orders 4) (:leaf-density 0.0)))
+  (let bare-spec (call (. PlantProfile branching) (:height 2.0meters) (:leaf-density 0.0)))
   (let bare (use (call (. PlantModel grow) bare-spec 55u64 0 null)))
   (call verify-plant-model t "bare tree" bare false)
   (call (. t expect) "bare tree has 0 leaves" 0 (. bare metrics leaf-count))
@@ -259,7 +259,7 @@
   (let (tuple rm0 rm1 rm2) (call (. huge-rosette lod-leaf-counts)))
   (call (. t check) "extreme rosette lod leaf counts decrease" (and (> rm0 rm1) (> rm1 rm2)))
 
-  (let huge-tree-spec (call (. PlantProfile branching) (:height 3.5meters) (:orders 4) (:children-per-branch 5) (:leaf-density 3.0) (:branch-angle 50°)))
+  (let huge-tree-spec (call (. PlantProfile branching) (:height 3.5meters) (:cycles 12) (:leaf-density 3.0) (:branch-angle 50°)))
   (let huge-tree (use (call (. PlantModel grow) huge-tree-spec 9u64 0 null)))
   (call verify-plant-model t "extreme tree" huge-tree)
   (let (tuple tm0 tm1 tm2) (call (. huge-tree lod-leaf-counts)))
@@ -273,18 +273,15 @@
 
 (fn-do + twenty-thousand-leaf-budget-tests TestCase
   (param t TestCase)
-  (let r0 (call AxisRule (:architecture (. BranchingArchitecture monopodial)) (:rhythm (. GrowthRhythm continuous)) (:gradient (. BranchingGradient acrotonic)) (:insertion-angle (call AngleRange 34° 52°)) (:length-ratio (call ScalarRange 0.56 0.68)) (:radius-exponent 0.72) (:tropism 0.25) (:apical-control 0.55) (:max-children 9) (:bud-break-probability 1.0) (:segments 5) (:bears-leaves false)))
-  (let r1 (call AxisRule (:architecture (. BranchingArchitecture monopodial)) (:rhythm (. GrowthRhythm continuous)) (:gradient (. BranchingGradient acrotonic)) (:insertion-angle (call AngleRange 32° 52°)) (:length-ratio (call ScalarRange 0.58 0.72)) (:radius-exponent 0.68) (:tropism 0.22) (:apical-control 0.45) (:max-children 7) (:bud-break-probability 1.0) (:segments 4) (:bears-leaves true)))
-  (let r2 (call AxisRule (:architecture (. BranchingArchitecture monopodial)) (:rhythm (. GrowthRhythm continuous)) (:gradient (. BranchingGradient mesotonic)) (:insertion-angle (call AngleRange 30° 50°)) (:length-ratio (call ScalarRange 0.54 0.68)) (:radius-exponent 0.64) (:tropism 0.18) (:apical-control 0.35) (:max-children 5) (:bud-break-probability 1.0) (:segments 3) (:bears-leaves true)))
-  (let r3 (call AxisRule (:architecture (. BranchingArchitecture monopodial)) (:rhythm (. GrowthRhythm continuous)) (:gradient (. BranchingGradient mesotonic)) (:insertion-angle (call AngleRange 26° 44°)) (:length-ratio (call ScalarRange 0.48 0.62)) (:radius-exponent 0.60) (:tropism 0.14) (:apical-control 0.20) (:max-children 0) (:bud-break-probability 0.0) (:segments 2) (:bears-leaves true)))
   (let budgeted-profile
     (call PlantProfile
       (:habit (. GrowthHabit tree))
+      (:architecture (. ArchitectureModel rauh))
       (:size (call PlantSize (call DistanceRange 12.0meters 13.5meters) (call DistanceRange 8.5meters 10.0meters)))
-      (:stems (call StemProfile (:stem-count 1) (:trunk-radius (call DistanceRange 0.26meters 0.30meters)) (:clear-bole-fraction 0.28) (:bark (. BarkClass furrowed)) (:bark-color (call RGBA 0.27 0.21 0.16 1.0))))
-      (:axes (list r0 r1 r2 r3))
-      (:phyllotaxis (call (. Phyllotaxis golden-spiral)))
-      (:internode-length (call DistanceRange 0.032meters 0.044meters))
+      (:trunk (call TrunkProfile (:stem-habit (. StemHabit solitary)) (:stem-count (call (. CountRange fixed) 1)) (:diameter (call DistanceRange 0.52meters 0.60meters)) (:fork-height (call DistanceRange 3.4meters 3.8meters))))
+      (:bark (call BarkProfile (:recipe (. BarkRecipe furrowed)) (:primary-color (call RGBA 0.27 0.21 0.16 1.0))))
+      (:shoot (call ShootProfile (:internode-length (call DistanceRange 0.032meters 0.044meters)) (:phyllotaxis (call (. Phyllotaxis golden-spiral))) (:insertion-angle (call AngleRange 34° 52°))))
+      (:growth (call GrowthProfile (:cycles 12) (:apical-dominance 0.55) (:tropism 0.25) (:pipe-exponent 2.22)))
       (:crown (call CrownProfile (:shape (. CrownShape rounded)) (:density 1.65) (:envelope-strength 0.55)))
       (:leaf (call LeafForm (:composition (. LeafComposition simple)) (:shape (. LeafShape ovate)) (:tip (. LeafTip acuminate)) (:base (. LeafBase rounded)) (:margin (. LeafMargin serrate)) (:blade-length (call DistanceRange 0.085meters 0.115meters)) (:blade-width (call DistanceRange 0.045meters 0.062meters)) (:posture (call LeafPosture (:fold 8°) (:roll 25°) (:droop (call AngleRange 10° 25°)) (:elevation (call AngleRange 15° 45°))))))
       (:appearance (call LeafAppearance (:base-color (call RGBA 0.16 0.32 0.12 1.0)) (:tip-color (call RGBA 0.34 0.54 0.18 1.0)) (:color-variation 0.14)))
@@ -302,15 +299,16 @@
   (let over-profile
     (call PlantProfile
       (:habit (. GrowthHabit tree))
+      (:architecture (. ArchitectureModel rauh))
       (:size (call PlantSize (call DistanceRange 12.0meters 13.5meters) (call DistanceRange 8.5meters 10.0meters)))
-      (:stems (call StemProfile (:stem-count 1) (:trunk-radius (call DistanceRange 0.26meters 0.30meters)) (:clear-bole-fraction 0.28) (:bark (. BarkClass furrowed)) (:bark-color (call RGBA 0.27 0.21 0.16 1.0))))
-      (:axes (list r0 r1 r2 r3))
-      (:phyllotaxis (call (. Phyllotaxis golden-spiral)))
-      (:internode-length (call DistanceRange 0.032meters 0.044meters))
+      (:trunk (call TrunkProfile (:stem-habit (. StemHabit solitary)) (:stem-count (call (. CountRange fixed) 1)) (:diameter (call DistanceRange 0.52meters 0.60meters)) (:fork-height (call DistanceRange 3.4meters 3.8meters))))
+      (:bark (call BarkProfile (:recipe (. BarkRecipe furrowed)) (:primary-color (call RGBA 0.27 0.21 0.16 1.0))))
+      (:shoot (call ShootProfile (:internode-length (call DistanceRange 0.032meters 0.044meters)) (:phyllotaxis (call (. Phyllotaxis golden-spiral))) (:insertion-angle (call AngleRange 34° 52°))))
+      (:growth (call GrowthProfile (:cycles 12) (:apical-dominance 0.55) (:tropism 0.25) (:pipe-exponent 2.22)))
       (:crown (call CrownProfile (:shape (. CrownShape rounded)) (:density 1.65) (:envelope-strength 0.55)))
       (:leaf (call LeafForm (:composition (. LeafComposition simple)) (:shape (. LeafShape ovate)) (:tip (. LeafTip acuminate)) (:base (. LeafBase rounded)) (:margin (. LeafMargin serrate)) (:blade-length (call DistanceRange 0.085meters 0.115meters)) (:blade-width (call DistanceRange 0.045meters 0.062meters)) (:posture (call LeafPosture (:fold 8°) (:roll 25°) (:droop (call AngleRange 10° 25°)) (:elevation (call AngleRange 15° 45°))))))
       (:appearance (call LeafAppearance (:base-color (call RGBA 0.16 0.32 0.12 1.0)) (:tip-color (call RGBA 0.34 0.54 0.18 1.0)) (:color-variation 0.14)))
-      (:quality (call PlantQuality (:lod0-max-triangles 4000) (:lod1-max-triangles 700) (:lod2-max-triangles 72)))
+      (:quality (call PlantQuality (:lod0-max-triangles 120) (:lod1-max-triangles 40) (:lod2-max-triangles 8)))
     )
   )
   (let over (use (call (. PlantModel grow) over-profile 42u64 0 null)))

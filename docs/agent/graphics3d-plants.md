@@ -26,28 +26,58 @@ pass it directly to `Instances.mesh` (or `Instances.plant`):
 ```text
 (call (. PlantModel grow) (call (. PlantProfile grass-tuft) (:blades 88) (:height 0.52meters) (:curvature 62°)) 22u64 0 arena)
 (call (. PlantModel grow) (call (. PlantProfile rosette) (:leaves 14) (:leaf-length 0.55meters) (:droop 40°)) 7u64 0 arena)
-(call (. PlantModel grow) (call (. PlantProfile branching) (:height 2.05meters) (:orders 4) (:branch-angle 40°) (:taper 0.66) (:leaf-density 1.35)) 202u64 0 arena)
+(call (. PlantModel grow) (call (. PlantProfile grass-tuft) (:blades 88) (:height 0.52meters) (:curvature 62°)) 22u64 0 arena)
+(call (. PlantModel grow) (call (. PlantProfile rosette) (:leaves 14) (:leaf-length 0.55meters) (:droop 40°)) 7u64 0 arena)
+(call (. PlantModel grow) (call (. PlantProfile branching) (:height 2.05meters) (:trunk-diameter 0.11meters) (:architecture (. ArchitectureModel rauh)) (:branch-angle 40°) (:leaf-density 1.35)) 202u64 0 arena)
 ```
 
 The kit is split across four modules re-exported from `/graphics3d/plants` and `/graphics3d`:
 
-- `plant-profile.bx`: `PlantProfile` blocks (`PlantSize`, `StemProfile`, `AxisRule`, `CrownProfile`,
-  `LeafForm`, `LeafPosture`, `LeafAppearance`, `PlantPhenology`, `FlowerProfile`, `FruitProfile`,
-  `PlantMechanics`, `PlantQuality`), botanical glossary enums (`GrowthHabit`, `BarkClass`,
-  `BranchingArchitecture`, `GrowthRhythm`, `BranchingGradient`, `Phyllotaxis`, `CrownShape`,
-  `LeafComposition`, `LeafShape`, `LeafTip`, `LeafBase`, `LeafMargin`, `LeafLobing`,
-  `VenationClass`, `FoliageHabit`, `InflorescenceType`, `OrganPosition`, `FruitShape`,
-  `LeafHabitOptics`) with human-readable `.title` getters and numeric mappings, `validate`
-  (`PlantProfileError`), `resolved` returning `ResolvedPlantProfile` (`profile`, `provenance`,
-  `hash`) with typed `PlantProfileProvenance` (`FieldSource`: `.supplied`, `.habit-default`,
-  `.crown-default`, `.derived`), stable `hash`, `leaf-optics`, and nine presets (`grass-tuft`,
-  `rosette`, `branching`, `decussate-shrub`, `tiered-conifer`, `distichous-plant`,
-  `pinnate-compound`, `unbranched-crown`, `weeping-tree`).
-  - **Unspecified vs deliberately empty `axes`:** `PlantProfile.axes` is `(? (list AxisRule))`
-    (default `null`). `null` means unspecified so `resolved` fills axis rules from the crown shape
-    and habit (unless `stems.stem-count == 0`). Passing an empty `(call (of List AxisRule))`
-    explicitly requests an acaulescent plant (including acaulescent palms, trees, or shrubs) and
-    `resolved` preserves it with `provenance.axes == .supplied`.
+- `plant-profile.bx`: `PlantProfile` blocks (`PlantSize`, `TrunkProfile`, `BarkProfile`,
+  `ShootProfile`, `GrowthProfile`, `CrownProfile`, `FrondProfile`, `LeafForm`, `LeafPosture`,
+  `LeafAppearance`, `PlantPhenology`, `FlowerProfile`, `FruitProfile`, `PlantQuality`), seed-sampled
+  ranges (`DistanceRange`, `AngleRange`, `ScalarRange`, `CountRange`), botanical glossary enums
+  (`GrowthHabit`, `ArchitectureModel`, `TerminalBudFate`, `LateralOrientation`, `StemHabit`,
+  `BarkRecipe`, `BranchingArchitecture`, `GrowthRhythm`, `BranchingGradient`, `FrondForm`,
+  `FrondFold`, `LeafletArrangement`, `Phyllotaxis`, `CrownShape`, `LeafComposition`, `LeafShape`,
+  `LeafTip`, `LeafBase`, `LeafMargin`, `LeafLobing`, `VenationClass`, `FoliageHabit`,
+  `InflorescenceType`, `OrganPosition`, `FruitShape`, `LeafHabitOptics`) with human-readable
+  `.title` getters and numeric mappings, `validate` (`PlantProfileError`), `resolved` returning
+  `ResolvedPlantProfile` (`profile`, `provenance`, `hash`) with typed `PlantProfileProvenance`
+  (`FieldSource`: `.supplied`, `.architecture-default`, `.habit-default`, `.crown-default`,
+  `.derived`), stable `hash`, `leaf-optics`, nine generic presets (`grass-tuft`, `rosette`,
+  `branching`, `decussate-shrub`, `tiered-conifer`, `distichous-plant`, `pinnate-compound`,
+  `unbranched-crown`, `weeping-tree`), and six reference species profiles (`plinia-cauliflora`,
+  `cocos-nucifera`, `bismarckia-nobilis`, `mangifera-indica`, `musa-acuminata`, `plumeria-rubra`).
+  - **`ArchitectureModel` (Hallé–Oldeman switches and monocot routing):** `rauh`, `scarrone`,
+    `massart`, `roux`, `aubreville`, `troll`, `leeuwenberg`, `champagnat` (woody branching trees
+    and shrubs), plus `corner` and `tomlinson` (routing via `.is-monocot` to the monocot / palm /
+    rosulate path). Each model defines five discrete botanical switches: `terminal-bud-fate`
+    (`indeterminate`, `determinate-lateral`, `determinate`), `rhythm` (`rhythmic`, `continuous`),
+    `lateral-orientation` (`orthotropic`, `plagiotropic`), `lateral-position` (`basitonic`,
+    `mesotonic`, `acrotonic`), and `basal-reiteration` (`Bool`), along with defaults for apical
+    dominance `λ`, shedding threshold, tropism, pipe exponent `n` (validated in `[2.0, 2.5]`),
+    fork height fraction, insertion angle, and twig radius threshold.
+  - **Blocks and acaulescent plants:** `TrunkProfile` carries `woody`, `stem-habit` (`solitary`,
+    `multi-stemmed`, `clustering`, `acaulescent`), `stem-count` (`CountRange`), `diameter`,
+    `basal-flare`, `fluting`, `fork-height`, and `lean`. Setting `stem-habit` to `.acaulescent` or
+    `stem-count` to `CountRange.fixed(0)` requests an acaulescent plant (including acaulescent
+    palms). `BarkProfile` holds `recipe` (`BarkRecipe`, including `exfoliating-mottled`,
+    `furrowed`, `fissured`, `peeling`, `ringed`, `lenticellate`, `sheathed`), `primary-color`,
+    `secondary-color`, `accent-color`, `twig-color`, and `age-blend`. `ShootProfile` holds
+    `internode-length`, `phyllotaxis`, `twig-radius-threshold`, and `insertion-angle`.
+    `GrowthProfile` holds `cycles`, `stop-height`, `apical-dominance`, `shedding-threshold`,
+    `tropism`, `wood-density`, `flexibility`, `pipe-exponent`, and `petiole-flexibility`.
+    `FrondProfile` (optional, filled automatically for monocots and acaulescent plants) holds
+    `form` (`pinnate`, `palmate`, `costapalmate`, `bipinnate`, `strap`, `banana-oblong`), `fold`
+    (`induplicate`, `reduplicate`), `leaflet-arrangement` (`regular`, `grouped`), `frond-count`,
+    `leaflet-pairs`, `petiole-length`, `rachis-length`, `blade-length`, `fused-fraction`,
+    `declination`, `rachis-arch`, `rachis-twist`, `crownshaft`, `crownshaft-length`,
+    `persistent-leaf-bases`, `has-hastula`, and `blade-tearing`.
+  - **Leaf extensions:** `LeafPosture` adds `cupping`, `margin-waviness`, and
+    `margin-wave-frequency`; `LeafForm` adds `lobe-count` and `lobe-depth`; `VenationClass` adds
+    `intramarginal` (`has-intramarginal-vein`, characteristic of Myrtaceae and Apocynaceae);
+    `LeafAppearance` adds `flush-color` and `midrib-color`.
   - **LAI-driven crown foliage and scale-aware budgets:** `CrownProfile.target-lai` (`(? F64)`,
     default `null`) defaults from `GrowthHabit.default-target-lai(crown.shape)` (roughly 3.3–4.6
     for broadleaf trees, 5.0 for conifers, 3.5 for shrubs). When `LeafForm.blade-count` is unset on
@@ -63,25 +93,51 @@ The kit is split across four modules re-exported from `/graphics3d/plants` and `
   - **Glossary geometry vs hints:** `CrownShape.tiered` shapes rhythmic horizontal whorled tiers;
     `LeafShape.oblanceolate`, `reniform`, `falcate`, and `peltate`, `LeafTip.cuspidate`,
     `LeafBase.oblique` and `sagittate`, and `LeafMargin.serrulate`, `doubly-serrate`, and `sinuate`
-    all alter leaf outline or 3D organ geometry; `BarkClass.lenticellate` supplies bark color and
-    roughness. `InflorescenceType` (including `fascicle`) and `OrganPosition` (including
+    all alter leaf outline or 3D organ geometry; `BarkRecipe` supplies bark colors, roughness, and
+    age blend. `InflorescenceType` (including `fascicle`) and `OrganPosition` (including
     `ramiflorous`) are stored botanical trait hints because flower and fruit organ meshes are not
     yet generated.
+  - **Botanical sources for the schema and six reference species:**
+    - Hallé, F., Oldeman, R. A. A., & Tomlinson, P. B. (1978). *Tropical Trees and Forests: An
+      Architectural Analysis*. Springer-Verlag (architectural models: Rauh, Scarrone, Massart,
+      Roux, Aubréville, Troll, Leeuwenberg, Champagnat, Corner, Tomlinson).
+    - Palubicki, W., Horel, K., Longay, S., Runions, A., Lane, B., Měch, R., & Prusinkiewicz, P.
+      (2009). Self-organizing tree models for image synthesis. *ACM Transactions on Graphics*,
+      28(3), Article 58 (apical dominance `λ`, shedding threshold, tropism, pipe exponent).
+    - Dransfield, J., Uhl, N. W., Asmussen, C. B., Baker, W. J., Harley, M. M., & Lewis, C. E.
+      (2008). *Genera Palmarum: The Evolution and Classification of Palms*. Kew Publishing
+      (induplicate vs reduplicate folding, costapalmate hastula, crownshafts, persistent leaf
+      bases).
+    - Kissling, W. D., Balslev, H., Baker, W. J., Dransfield, J., Göldel, B., Lim, J. Y.,
+      Onstein, R. E., & Svenning, J.-C. (2019). PalmTraits 1.0, a species-level functional trait
+      database of palms worldwide. *Scientific Data*, 6, 178.
+    - Ellis, B., Daly, D. C., Hickey, L. J., Johnson, K. R., Mitchell, J. D., Wilf, P., &
+      Wing, S. L. (2009). *Manual of Leaf Architecture*. Cornell University Press / New York
+      Botanical Garden (leaf shape, apex, base, margin, lobing, and intramarginal venation).
+    - Reference species trait values (`plinia-cauliflora`: multi-stemmed Myrtaceae with fluted
+      exfoliating-mottled bark, opposite decussate 3–7 cm lanceolate intramarginal-veined leaves,
+      cauliflorous fascicles and berries; `cocos-nucifera`: Corner model, leaning ringed trunk
+      14–22 m, 25–35 reduplicate pinnate fronds 4.5–6 m with 95–115 leaflet pairs;
+      `bismarckia-nobilis`: Corner model, glaucous costapalmate induplicate fan fronds 2.4–3.1 m
+      with 2.0–2.8 m petioles and persistent split bases; `mangifera-indica`: Scarrone model,
+      fissured trunk, spiral 15–30 cm undulate lanceolate leaves with bronze-red flush;
+      `musa-acuminata`: Tomlinson clustering pseudostems 3–5 m, 8–15 banana-oblong blades
+      1.6–2.5 m with wind tearing; `plumeria-rubra`: Leeuwenberg rhythmic dichotomous/trichotomous
+      branching, thick smooth grey stems, spiral 18–34 cm obovate leaves with intramarginal
+      venation) follow *Genera Palmarum*, PalmTraits 1.0, PROTA4U, Missouri Botanical Garden,
+      NTBG, World Agroforestry, and UF/IFAS Extension species monographs.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
-  `lod2`) with `+Z` outward winding and `for-all` normal/bounds finalization.
-- `plant-skeleton.bx`: two-pass Hallé–Oldeman multi-order axis skeleton (`SkeletonNode`,
-  `WindGroup`, 3-level wood tube tessellation `WoodMeshLevel` with the `PlantWoodVertex.plant-data:
-  U32` column). Pass 1 applies a da Vinci pipe-model radius balance across forks
-  (`Σ r_child² ≈ R_parent²`), continues every non-spire parent smoothly into a dominant welded
-  child (`skeleton-flag-continuation`) with `M -> N` ring stitching across side-count transitions,
-  adds root flare and embedded flared branch collars on visible lateral branches, and builds a
-  clean tapered trunk frustum at LOD 2 for leafy trees (avoiding cone spikes). Pass 2 distributes
-  LAI-derived foliage across leaf-bearing shoots via crown-envelope-bounded leafy shootlets
-  (sprigs) with universal phyllotaxis (`place-phyllotaxis-along-axis`), compound leaf emission
-  (`trifoliate`, `palmate`, `pinnate`, `bipinnate`, `tripinnate`, including acaulescent compound
-  fronds without rachis wood), and `for-all` canopy exposure + 12-bit Morton + bit-reversed spatial
-  prefix ordering of compact 32-byte `PlantAttachment` tables.
+  `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds
+  finalization.
+- `plant-skeleton.bx`: stand-in skeleton and attachment builder growing directly from the reshaped
+  `PlantProfile` (`ArchitectureModel`, `TrunkProfile`, `ShootProfile`, `GrowthProfile`,
+  `FrondProfile`), preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and
+  32-byte `PlantAttachment` table formats. Handles acaulescent tufts/rosettes, caulescent monocots
+  (leaning ringed trunks with spiral crown fronds or stem-attached blades), and woody branching
+  trees/shrubs (trunks, welded continuation leaders, lateral scaffolds, secondary shoots, bottom-up
+  pipe-model radii using `growth.pipe-exponent`, and cycle-count truncation for `age-stage`) while
+  awaiting the self-organising growth core and monocot generator.
 - `plant-model.bx`: `PlantModel` (`Closable`, arena-backed tables, `provenance:
   PlantProfileProvenance`, `PlantShell` <= 64 tris, `PlantMetrics` with elliptical crown footprint
   LAI, `PlantLodStats`, `lod0-stats`, `lod1-stats`, `lod2-stats`, `lod-stats(lod)`,
