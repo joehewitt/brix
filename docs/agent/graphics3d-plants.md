@@ -58,6 +58,11 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
     `mesotonic`, `acrotonic`), and `basal-reiteration` (`Bool`), along with defaults for apical
     dominance `λ`, shedding threshold, tropism, pipe exponent `n` (validated in `[2.0, 2.5]`),
     fork height fraction, insertion angle, and twig radius threshold.
+  - **Size:** `PlantSize` holds `height`, `spread`, `growth-rate`, `lifespan-years`, and
+    `height-per-spread` (`(? ScalarRange)`, `0.1..4`). When `height-per-spread` and `spread` are
+    both set, woody growth samples the spread and takes the height as that spread times a sampled
+    ratio, clamped to `height`, so tall and wide stay tied for each seed. The mango preset uses
+    `0.74..0.96`, so an open-grown mango is about as wide as it is tall or wider.
   - **Blocks and acaulescent plants:** `TrunkProfile` carries `woody`, `stem-habit` (`solitary`,
     `multi-stemmed`, `clustering`, `acaulescent`), `stem-count` (`CountRange`), `diameter`,
     `basal-flare`, `fluting`, `fork-height`, and `lean`. Setting `stem-habit` to `.acaulescent` or
@@ -161,12 +166,21 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
   `(profile-hash, seed, age-stage, organ-area)`.
   When `PlantProfile.grows-fine-twigs` holds, the simulation grows a coarser scaffold sized so the
   crown shell (an ellipsoid, `0.75·4π` times the Knud Thomsen mean) ends in about
-  `area / twig-spacing²` terminal twigs after `twig-orders - 1` generations of fine wood. Fine
-  twigs sprout from scaffold tips and from outer-shell scaffold nodes; 96 equal-area shell bins
-  share the tip target so every part of the crown surface fills evenly, light sharpens the share
-  inside a bin, lower-crown twigs droop outward, and a rounded dome caps the crown top. Each
-  terminal twig carries one to six shoot seats (a twig plus its leaf whorl) weighted by light and
-  outer-shell position, with the seat count set by `target-lai · crown.density` over the crown
+  `area / twig-spacing²` terminal twigs after `twig-orders - 1` generations of fine wood. The
+  crown envelope is a superellipse dome (exponent 2.2) over straight sides in the lowest quarter
+  of the crown. Scaffold units kink at each start and fork into near-equal relays, low limbs
+  spread flat to carry the skirt, limbs stop when they would ride outward above the dome, and no
+  scaffold segment descends steeper than about 27°. Crown density does not change the
+  simulation; it scales only the shoot seats on a fixed structure, so a denser crown never sheds
+  twigs. Fine twigs sprout from scaffold tips and from outer-shell scaffold nodes; 96 equal-area
+  shell bins share the tip target so every part of the crown surface fills evenly, and light
+  sharpens the share inside a bin. A coverage map of the crown side (azimuth by height) lets
+  twigs beside an empty patch grow longer, branch more and lean into it. Foliage masses about a
+  sixth of the crown wide, centred on outer scaffold tips, pull more twigs and push the envelope
+  out, leaving shaded creases between them. Lower twigs droop outward to a skirt whose floor
+  undulates around the crown, and twigs that would hang steeply are shortened. Each terminal
+  twig carries up to ten shoot seats (a twig plus its leaf whorl) weighted by light, outer-shell
+  position and mass, with the seat count set by `target-lai · crown.density` over the crown
   footprint. Twigs and seats keep their scaffold branch's wind group, so a branch cluster can be
   gathered by wind group.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and

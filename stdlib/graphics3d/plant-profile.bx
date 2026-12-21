@@ -1887,12 +1887,16 @@
   (prop + spread (? DistanceRange) (= null))
   (prop + growth-rate GrowthRate (= (. GrowthRate moderate)))
   (prop + lifespan-years ScalarRange (= (call ScalarRange 10.0 50.0)))
+  (prop + height-per-spread (? ScalarRange) (= null))
   (fn-do + validate _ (?! PlantProfileError)
     (call (. height validate) "size.height" 0meters true)
     (if spread
       (call (. spread validate) "size.spread" 0meters true)
     )
     (call (. lifespan-years validate) "size.lifespan-years" 0.1 10000.0)
+    (if height-per-spread
+      (call (. height-per-spread validate) "size.height-per-spread" 0.1 4.0)
+    )
   )
 )
 
@@ -2478,7 +2482,7 @@
         (call DistanceRange (* (. (. size height) low) spread-ratio) (* (. (. size height) high) spread-ratio))
       )
     )
-    (let res-size (call PlantSize (. size height) res-spread (. size growth-rate) (. size lifespan-years)))
+    (let res-size (call PlantSize (. size height) res-spread (. size growth-rate) (. size lifespan-years) (. size height-per-spread)))
 
     (let raw-sh (. trunk stem-habit))
     (let raw-sc (. trunk stem-count))
@@ -3300,6 +3304,10 @@
     (= h (call hash-opt-distance-range h (. size spread)))
     (= h (call hash-size h (. (. size growth-rate) case)))
     (= h (call hash-scalar-range h (. size lifespan-years)))
+    (let hps (. size height-per-spread))
+    (if hps
+      (= h (call hash-scalar-range (call hash-mix h 0x68707370u64) hps))
+    )
 
     (let tw (. trunk woody))
     (= h (if-expr (== tw null) (call hash-mix h 0u64) (call hash-bool (call hash-mix h 1u64) tw)))
@@ -4472,7 +4480,7 @@
         (block
           (:habit (. GrowthHabit tree))
           (:architecture (. ArchitectureModel scarrone))
-          (:size (call PlantSize (call DistanceRange 10.0meters 16.0meters) (call DistanceRange 10.0meters 16.0meters) (. GrowthRate moderate) (call ScalarRange 60.0 150.0)))
+          (:size (call PlantSize (call DistanceRange 8.0meters 14.0meters) (call DistanceRange 10.0meters 16.0meters) (. GrowthRate moderate) (call ScalarRange 60.0 150.0) (call ScalarRange 0.74 0.96)))
           (:trunk
             (call TrunkProfile
               (block
