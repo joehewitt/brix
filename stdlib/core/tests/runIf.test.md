@@ -777,3 +777,44 @@ b:3
 b:2
 a:4
 ```
+
+### A match on a value that an earlier match sent to its default arm still picks its own arm.
+
+```brix
+(main
+  (print (call score 0))
+  (print (call score 4))
+  (print (call score 5))
+  (print (call score 9))
+)
+
+(fn-do _ score Int
+  (param form Int)
+  (let length 0)
+  (match form
+    (case= 0 (= length 56))
+    (case= 1 (= length 20))
+    (case= 2 (= length 34))
+    (case= 3 (= length 40))
+    (default (= length 0))
+  )
+  (let arch 0)
+  (match form
+    (case= 0 (= arch 65))
+    (case= 1 (= arch 55))
+    (case= 2 (= arch 28))
+    (case= 3 (= arch 22))
+    (case= 4 (= arch 58))
+    (case= 5 (= arch 45))
+    (default (= arch 1))
+  )
+  (return (+ arch length))
+)
+```
+
+```output
+121
+58
+45
+1
+```
