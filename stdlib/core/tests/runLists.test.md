@@ -2511,3 +2511,18 @@ alive 7
 ```output
 alive item 9
 ```
+
+### A list can hold and index Error values.
+
+```brix
+(main
+  (let items (call (of List Error)))
+  (+= items (call Error "one"))
+  (let found ([] items 0))
+  (print (. found message))
+)
+```
+
+```output
+one
+```

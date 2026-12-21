@@ -4660,3 +4660,18 @@ Jello
 hello
 Jello
 ```
+
+### An array can hold and index Error values.
+
+```brix
+(main
+  (let items (call (of Array Error) 1))
+  (= ([] items 0) (call Error "one"))
+  (let found ([] items 0))
+  (print (. found message))
+)
+```
+
+```output
+one
+```

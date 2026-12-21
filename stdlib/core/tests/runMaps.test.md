@@ -1713,3 +1713,18 @@ true
 false
 true
 ```
+
+### A map can hold Error values.
+
+```brix
+(main
+  (let failed (call (of Map String Error)))
+  (= ([] failed "a") (call Error "one"))
+  (let found ([] failed "a"))
+  (print (?. found message))
+)
+```
+
+```output
+one
+```
