@@ -198,12 +198,12 @@
   (return (str (if-expr neg "-" "") whole "." frac-str))
 )
 
-(fn-do + check-fork-area-conservation AcceptanceCheck
+(fn-do + check-pipe-model-consistency AcceptanceCheck
   (param model PlantModel)
   (let sk (. model skeleton))
   (let n (. sk length))
   (if (== n 0)
-    (return (call AcceptanceCheck "Fork area conservation" (. AcceptanceCheckStatus na) null "%" "acaulescent (no woody forks)"))
+    (return (call AcceptanceCheck "Pipe-model consistency" (. AcceptanceCheckStatus na) null "%" "acaulescent (no woody forks)"))
   )
   (let pipe-n (?? (. (. (. model profile) growth) pipe-exponent) 2.0))
   (let parents (. sk parent))
@@ -240,12 +240,39 @@
     )
   )
   (if (== forks 0)
-    (return (call AcceptanceCheck "Fork area conservation" (. AcceptanceCheckStatus na) null "%" "unbranched stem (0 forks)"))
+    (return (call AcceptanceCheck "Pipe-model consistency" (. AcceptanceCheckStatus na) null "%" "unbranched stem (0 forks)"))
   )
   (let ok (<= max-err-pct 10.0))
   (let st (if-expr ok (. AcceptanceCheckStatus pass) (. AcceptanceCheckStatus fail)))
   (let detail (str forks " forks · max pipe err " (call acc-format-fixed max-err-pct 2) "% (n=" (call acc-format-fixed pipe-n 2) ", r² err " (call acc-format-fixed max-area-err-pct 1) "%, gate <= 10%)"))
-  (return (call AcceptanceCheck "Fork area conservation" st max-err-pct "%" detail))
+  (return (call AcceptanceCheck "Pipe-model consistency" st max-err-pct "%" detail))
+)
+
+(fn-do + check-height-and-spread AcceptanceCheck
+  (param model PlantModel)
+  (if (!= (. model age-stage) 0)
+    (return (call AcceptanceCheck "Height and spread" (. AcceptanceCheckStatus na) null "m" "non-mature age stage"))
+  )
+  (let sz (. (. model profile) size))
+  (let req-h (. sz height))
+  (let req-s (?? (. sz spread) req-h))
+  (let h-lo (as (. req-h low) F64))
+  (let h-hi (as (. req-h high) F64))
+  (let s-lo (as (. req-s low) F64))
+  (let s-hi (as (. req-s high) F64))
+  (let got-h (as (. (. model metrics) height) F64))
+  (let b (. (. model metrics) bounds))
+  (let got-s (call max (as (. b width) F64) (as (. b depth) F64)))
+  (let h-ok (and (>= got-h h-lo) (<= got-h h-hi)))
+  (let s-ok (and (>= got-s s-lo) (<= got-s s-hi)))
+  (let st (if-expr (and h-ok s-ok) (. AcceptanceCheckStatus pass) (. AcceptanceCheckStatus fail)))
+  (let detail
+    (str
+      "H " (call acc-format-fixed got-h 2) " m [" (call acc-format-fixed h-lo 1) ", " (call acc-format-fixed h-hi 1) "]"
+      " · S " (call acc-format-fixed got-s 2) " m [" (call acc-format-fixed s-lo 1) ", " (call acc-format-fixed s-hi 1) "]"
+    )
+  )
+  (return (call AcceptanceCheck "Height and spread" st got-h "m" detail))
 )
 
 (fn-expr + check-interpenetration AcceptanceCheck
@@ -439,7 +466,8 @@
   )
   (let checks
     (list
-      (call check-fork-area-conservation model)
+      (call check-pipe-model-consistency model)
+      (call check-height-and-spread model)
       (call check-interpenetration model)
       (call check-leaf-lw-ratio model)
       (call check-divergence-angle model)
