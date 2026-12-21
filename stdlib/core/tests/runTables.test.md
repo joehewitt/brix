@@ -7926,6 +7926,58 @@ clone-isolated=true
 empty-rev=0 gc-kept=6
 ```
 
+### Writes through zipped columns advance the revision of each table they reach.
+
+```brix
+(import /core/table)
+
+(fn-do _ show _
+  (param step String)
+  (param left (of Table Pair))
+  (param right (of Table Pair))
+  (print (str step " " (. left revision) " " (. right revision)))
+)
+
+(main
+  (let left (call (of Table Pair) 4))
+  (let right (call (of Table Pair) 4))
+  (let same (of TableSpan Pair) (+ (. left x) (. left y)))
+  (= (. ([] same 0) x) 1)
+  (= ([] same 1) (call Pair 1 2))
+  (call show "one table" left right)
+  (let both (of TableSpan Pair) (+ (. left x) (. right y)))
+  (= (. ([] both 0) x) 5)
+  (call show "field" left right)
+  (= ([] both 1) (call Pair 7 8))
+  (call show "row" left right)
+  (= ([] both (..< 2 4)) ([] same (..< 0 2)))
+  (call show "range" left right)
+  (let ys (. both y))
+  (= ([] ys 0) 6)
+  (call show "column" left right)
+  (for-all (in pair both)
+    (+= (. pair x) (. pair y))
+  )
+  (call show "for-all" left right)
+  (print (str (. ([] left 0) x) " " (. ([] right 0) y) " " (. ([] both 3) x)))
+)
+
+(type + Pair (is Struct)
+  (prop + x F64)
+  (prop + y F64)
+)
+```
+
+```output
+one table 2 0
+field 3 0
+row 4 1
+range 5 2
+column 5 3
+for-all 6 4
+11 6 9
+```
+
 ### Growable Arena Table.revision tracks append, extend, in-place, for-all, truncate, rewind, copy-from, clear, and restore-storage.
 
 ```brix
