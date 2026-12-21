@@ -100,6 +100,9 @@ Numeric lane types provide six comparison methods: `equal`, `not-equal`, `less`,
 splatted scalar on the right, and returns `Mask32x4` (for 4-lane types) or `Mask64x2` (for 2-lane
 types). Masks provide `equal` and `not-equal`.
 
+A mask lane is either `true` or `false`. In raw bits, a `true` lane has every bit set and a `false`
+lane has none.
+
 Masks expose three read-only properties:
 
 - `any`: `Bool`, `true` if at least one lane is `true`.
@@ -166,6 +169,10 @@ counts is a compile-time error.
 between any two 16-byte lane types (including masks), and between matching-width scalar numeric
 types: `F32`, `I32` and `U32`, or `F64`, `I64` and `U64`.
 
+A lane of bits read as a mask is `true` if any of its bits is set, and `false` if none is. So
+`(call (of bits Mask32x4) v)`{.brix} gives the same answers however the mask is used after, and
+reading a `true` lane back as bits gives every bit set, not the bits it was made from.
+
 ```brix
 (import /core/lanes)
 
@@ -178,6 +185,8 @@ types: `F32`, `I32` and `U32`, or `F64`, `I64` and `U64`.
   (print (call (of bits F32x4) raw-lane))
   (let raw-f32 (call (of bits U32) 1.0f32))
   (print (str raw-f32 " " (call (of bits F32) raw-f32)))
+  (let flags (call (of bits Mask32x4) (call U32x4 0u32 1u32 0x80000000u32 0u32)))
+  (print (str flags " " (. flags count)))
 )
 ```
 
@@ -186,6 +195,7 @@ types: `F32`, `I32` and `U32`, or `F64`, `I64` and `U64`.
 (-2, 0, 1, 4)
 (1, -2, 0, 0.5)
 1065353216 1
+(false, true, true, false) 2
 ```
 
 ## Float intrinsics

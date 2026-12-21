@@ -740,3 +740,30 @@ x
 (1, 2, 0, 0)
 7
 ```
+
+### A mask read from raw bits is true in every lane with a bit set, however it is used.
+
+```brix
+(import /core/lanes)
+
+(main
+  (let bits32 (call U32x4 0u32 1u32 0x80000000u32 0xffffffffu32))
+  (let m (call (of bits Mask32x4) bits32))
+  (print (str m " " (. m any) " " (. m all) " " (. m count)))
+  (print (call select m (call U32x4 8u32) (call U32x4 0u32)))
+  (print (call (of bits U32x4) m))
+  (print (call (. m equal) (call (. bits32 not-equal) 0u32)))
+  (let n (call (of bits Mask64x2) (call U64x2 0x100000000u64 0u64)))
+  (print (str n " " (. n any) " " (. n all) " " (. n count)))
+  (print (call select n (call U64x2 8u64) (call U64x2 0u64)))
+)
+```
+
+```output
+(false, true, true, true) true false 3
+(0, 8, 8, 8)
+(0, 4294967295, 4294967295, 4294967295)
+(true, true, true, true)
+(true, false) true false 1
+(8, 0)
+```
