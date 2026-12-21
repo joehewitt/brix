@@ -11336,6 +11336,7 @@
     (param id SyntaxId)
     (param module ModuleId)
     (param decl DeclId)
+    (param is-early Bool (= false))
     ; Reads a global from where it is kept. A lazy global that has no value yet is first
     ; evaluated by its function, which the read calls unless it is in that function. A read the
     ; type pass planned as checked, of any other global but a constant, raises a panic when the
@@ -11351,7 +11352,8 @@
     )
     (let kept ([] (. tables storage) row))
     (let is-lazy (== (call (. tables global-kind) module decl) .global-lazy))
-    (let checked (and (== (call (. facts plan-of) (. unit reading) id) .plan-guarded-read) (!= (call (. tables global-kind) module decl) .global-constant)))
+    (let planned (or (== (call (. facts plan-of) (. unit reading) id) .plan-guarded-read) (and is-early (!= (. kept state) no-string))))
+    (let checked (and planned (!= (call (. tables global-kind) module decl) .global-constant)))
     (if (and is-lazy (== (. function kind) .lazy-global) (== (. function place) row))
       (return (call load-global kept id))
     )

@@ -3573,3 +3573,68 @@ Table is stale after Arena reset
 0, 0, 0, 10, 10, 10, 10, 10, 10
 for-all containers share overlapping storage
 ```
+
+### Containers an inline method reaches through its object are checked for shared storage
+
+```brix
+(type + Mover
+  (prop + source (of Array F64) (= (call (of Array F64) 0)))
+  (prop + target (of Array F64) (= (call (of Array F64) 0)))
+  (fn-do + step _ @inline
+    (param i Size)
+    (= ([] (. this target) i) ([] source i))
+  )
+  (fn-do + run _
+    (for-all (in i (..< 0 8))
+      (call step i)
+    )
+  )
+)
+
+(fn-do _ run-from-outside _
+  (param mover Mover)
+  (for-all (in i (..< 0 8))
+    (call (. mover step) i)
+  )
+)
+
+(fn-do _ attempt _
+  (param mover Mover)
+  (param is-inside Bool)
+  (let task
+    (do-new
+      (if is-inside
+        (call (. mover run))
+        (else
+          (call run-from-outside mover)
+        )
+      )
+      (on-failure failure
+        (print (as failure String))
+      )
+    )
+  )
+  (call (. task wait))
+)
+
+(main
+  (let values (call (of Array F64) 16))
+  (for (in i (..< 0 16))
+    (= ([] values i) (as i F64))
+  )
+  (let mover (call Mover))
+  (= (. mover source) ([] values (..< 0 8)))
+  (= (. mover target) ([] values (..< 8 16)))
+  (call (. mover run))
+  (print (call (. ", " join) values))
+  (= (. mover target) ([] values (..< 1 9)))
+  (call attempt mover true)
+  (call attempt mover false)
+)
+```
+
+```output
+0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7
+for-all containers share overlapping storage
+for-all containers share overlapping storage
+```
