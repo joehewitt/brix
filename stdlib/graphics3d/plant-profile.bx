@@ -1974,6 +1974,11 @@
   (prop + flexibility (? F64) (= null))
   (prop + pipe-exponent (? F64) (= null))
   (prop + petiole-flexibility F64 (= 0.55))
+  (prop + twig-orders (? Size) (= null))
+  (prop + twig-spacing (? Meters) (= null))
+  (fn-expr + grows-twigs Bool :get
+    (if-expr (!= twig-orders null) (> twig-orders 0) (!= twig-spacing null))
+  )
   (fn-do + validate _ (?! PlantProfileError)
     (if cycles
       (throw (call PlantProfileError "growth.cycles" (str "must be in [1, 64], got " cycles)) (if (or (< cycles 1) (> cycles 64))))
@@ -2000,6 +2005,12 @@
       (call check-range-f64 "growth.pipe-exponent" pipe-exponent 2.0 2.5)
     )
     (call check-range-f64 "growth.petiole-flexibility" petiole-flexibility 0.0 1.0)
+    (if twig-orders
+      (throw (call PlantProfileError "growth.twig-orders" (str "must be in [0, 6], got " twig-orders)) (if (> twig-orders 6)))
+    )
+    (if twig-spacing
+      (call check-range-f64 "growth.twig-spacing" (as twig-spacing F64) 0.02 4.0)
+    )
   )
 )
 
@@ -2289,6 +2300,17 @@
   )
 )
 
+(type + PlantAllowance (is Union)
+  (variant garden)
+  (variant specimen)
+  (fn-expr + title String :get
+    (match this
+      (case .garden "Garden")
+      (case .specimen "Specimen")
+    )
+  )
+)
+
 (type + PlantQuality (is Tuple)
   (prop + leaf-budget-fraction F64 (= 1.0))
   (prop + seed-variants Size (= 3))
@@ -2297,6 +2319,7 @@
   (prop + lod1-max-triangles (? Size) (= null))
   (prop + lod2-max-triangles (? Size) (= null))
   (prop + prefix-scale-cap (? F64) (= null))
+  (prop + allowance PlantAllowance (= (. PlantAllowance garden)))
   (fn-do + validate _ (?! PlantProfileError)
     (call check-range-f64 "quality.leaf-budget-fraction" leaf-budget-fraction 0.05 4.0)
     (throw (call PlantProfileError "quality.seed-variants" (str "must be in [1, 32], got " seed-variants)) (if (or (< seed-variants 1) (> seed-variants 32))))
@@ -2417,6 +2440,9 @@
   (prop + flowers FlowerProfile (= (call FlowerProfile)))
   (prop + fruit FruitProfile (= (call FruitProfile)))
   (prop + quality PlantQuality (= (call PlantQuality)))
+  (fn-expr + grows-fine-twigs Bool :get
+    (and (. growth grows-twigs) (== (. quality allowance) (. PlantAllowance specimen)))
+  )
   (fn-expr + is-acaulescent Bool :get
     (or
       (== (. trunk stem-habit) (. StemHabit acaulescent))
@@ -2744,7 +2770,7 @@
     (let pipe-src (if-expr (!= (. growth pipe-exponent) null) (. FieldSource supplied) (. FieldSource architecture-default)))
     (let res-pipe (?? (. growth pipe-exponent) (. res-arch default-pipe-exponent)))
 
-    (let res-growth (call GrowthProfile res-cycles res-stop-h res-ap res-shed res-trop res-wd res-flex res-pipe (. growth petiole-flexibility)))
+    (let res-growth (call GrowthProfile res-cycles res-stop-h res-ap res-shed res-trop res-wd res-flex res-pipe (. growth petiole-flexibility) (. growth twig-orders) (. growth twig-spacing)))
 
     (let tlai-src
       (if-expr (!= (. crown target-lai) null)
@@ -3158,10 +3184,15 @@
         )
       )
     )
-    (let q-b0 (. quality lod0-max-triangles))
-    (let q-b1 (. quality lod1-max-triangles))
-    (let q-b2 (. quality lod2-max-triangles))
-    (let lod-src (if-expr (and (!= q-b0 null) (!= q-b1 null) (!= q-b2 null)) (. FieldSource supplied) (. FieldSource derived)))
+    (let is-specimen (and (== (. quality allowance) (. PlantAllowance specimen)) (not is-ac) (not is-monocot) (== (. quality lod0-max-triangles) null) (== (. quality lod1-max-triangles) null) (== (. quality lod2-max-triangles) null)))
+    (let spec-leaves (as (call min est-attachments 400000) F64))
+    (let spec-b0 Size (call clamp (as (call round (+ 40000.0 (* spec-leaves 27.0))) Size) 56000 6000000))
+    (let spec-b1 Size (call clamp (as (call round (+ 8000.0 (* spec-leaves 5.0))) Size) 8000 1500000))
+    (let spec-b2 Size (call clamp (as (call round (+ 480.0 (* spec-leaves 0.45))) Size) 480 120000))
+    (let q-b0 (?? (. quality lod0-max-triangles) (only-if spec-b0 (if is-specimen))))
+    (let q-b1 (?? (. quality lod1-max-triangles) (only-if spec-b1 (if is-specimen))))
+    (let q-b2 (?? (. quality lod2-max-triangles) (only-if spec-b2 (if is-specimen))))
+    (let lod-src (if-expr (and (!= (. quality lod0-max-triangles) null) (!= (. quality lod1-max-triangles) null) (!= (. quality lod2-max-triangles) null)) (. FieldSource supplied) (. FieldSource derived)))
     (let res-b0 (?? q-b0 def-b0))
     (let res-b1 (?? q-b1 (call clamp def-b1 8 res-b0)))
     (let res-b2 (?? q-b2 (call clamp def-b2 4 res-b1)))
@@ -3175,7 +3206,7 @@
       )
     )
     (let res-cap (?? (. quality prefix-scale-cap) auto-cap))
-    (let res-quality (call PlantQuality (. quality leaf-budget-fraction) (. quality seed-variants) (. quality age-stages) res-b0 res-b1 res-b2 res-cap))
+    (let res-quality (call PlantQuality (. quality leaf-budget-fraction) (. quality seed-variants) (. quality age-stages) res-b0 res-b1 res-b2 res-cap (. quality allowance)))
 
     (let res-profile
       (call PlantProfile
@@ -3306,6 +3337,11 @@
     (= h (call hash-opt-f64 h (. growth flexibility)))
     (= h (call hash-opt-f64 h (. growth pipe-exponent)))
     (= h (call hash-f64 h (. growth petiole-flexibility)))
+    (if grows-fine-twigs
+      (= h (call hash-opt-size (call hash-mix h 0x7769u64) (. growth twig-orders)))
+      (let tsp (. growth twig-spacing))
+      (= h (if-expr (== tsp null) (call hash-mix h 0u64) (call hash-f64 (call hash-mix h 1u64) (as tsp F64))))
+    )
 
     (= h (call hash-size h (. (. crown shape) case)))
     (= h (call hash-f64 h (. crown envelope-strength)))
@@ -3388,6 +3424,9 @@
     (= h (call hash-opt-size h (. quality lod1-max-triangles)))
     (= h (call hash-opt-size h (. quality lod2-max-triangles)))
     (= h (call hash-opt-f64 h (. quality prefix-scale-cap)))
+    (if (== (. quality allowance) (. PlantAllowance specimen))
+      (= h (call hash-mix h 0x73706563u64))
+    )
     (return (call hash-finalize h))
   )
   (fn-do + grass-tuft PlantProfile :static
@@ -4479,6 +4518,8 @@
                 (:wood-density 0.62)
                 (:flexibility 0.20)
                 (:pipe-exponent 2.22)
+                (:twig-orders 3)
+                (:twig-spacing 0.22meters)
               )
             )
           )

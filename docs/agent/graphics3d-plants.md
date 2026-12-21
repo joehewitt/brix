@@ -67,7 +67,10 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
     `secondary-color`, `accent-color`, `twig-color`, and `age-blend`. `ShootProfile` holds
     `internode-length`, `phyllotaxis`, `twig-radius-threshold`, and `insertion-angle`.
     `GrowthProfile` holds `cycles`, `stop-height`, `apical-dominance`, `shedding-threshold`,
-    `tropism`, `wood-density`, `flexibility`, `pipe-exponent`, and `petiole-flexibility`.
+    `tropism`, `wood-density`, `flexibility`, `pipe-exponent`, `petiole-flexibility`,
+    `twig-orders` (`(? Size)`, `0..6`), and `twig-spacing` (`(? Meters)`, `0.02..4 m`).
+    `grows-twigs` is true when `twig-orders` is above zero, or when it is unset and `twig-spacing`
+    is set; `0` turns fine twigs off.
     `FrondProfile` (optional, filled automatically for monocots and acaulescent plants) holds
     `form` (`pinnate`, `palmate`, `costapalmate`, `bipinnate`, `strap`, `banana-oblong`), `fold`
     (`induplicate`, `reduplicate`), `leaflet-arrangement` (`regular`, `grouped`), `frond-count`,
@@ -85,6 +88,13 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
     LAI (`target-lai * crown.density`), and single-leaf area (`LeafShape.area-fill-factor`), and
     `PlantQuality`'s optional `lod0/1/2-max-triangles` and `prefix-scale-cap` scale automatically
     for dense crowns while honoring any explicit values supplied by the caller.
+  - **Viewing allowance:** `PlantQuality.allowance` (`PlantAllowance.garden` or `.specimen`,
+    default `garden`) says how the plant is viewed. Garden budgets are unchanged. A woody,
+    non-monocot `specimen` with no explicit `lod0/1/2-max-triangles` gets budgets sized to its
+    grown leaf count (LOD0 `40000 + 27·leaves`, LOD1 `8000 + 5·leaves`, LOD2 `480 + 0.45·leaves`,
+    clamped), so a single plant viewed up close draws every leaf at true size and keeps its crown
+    outline and density across detail levels. `PlantProfile.grows-fine-twigs` is true only when
+    `growth.grows-twigs` holds and the allowance is `specimen`.
   - **Compound whole-leaf length:** `LeafForm.blade-length` (`(? DistanceRange)`, default `null`)
     and `LeafForm.whole-leaf-length` (`(? DistanceRange)`, default `null`) allow compound-leaf
     callers to pass the whole-leaf / rachis-plus-blade length directly; `resolved` derives leaflet
@@ -149,6 +159,16 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
   sites with voxel-grid light exposure, and retained `TwigNode`s (`frame`, `length`, `radius`,
   `age`, `light-exposure`, `wind-group`) for shoot organs. Results are cached thread-safely on
   `(profile-hash, seed, age-stage, organ-area)`.
+  When `PlantProfile.grows-fine-twigs` holds, the simulation grows a coarser scaffold sized so the
+  crown shell (an ellipsoid, `0.75·4π` times the Knud Thomsen mean) ends in about
+  `area / twig-spacing²` terminal twigs after `twig-orders - 1` generations of fine wood. Fine
+  twigs sprout from scaffold tips and from outer-shell scaffold nodes; 96 equal-area shell bins
+  share the tip target so every part of the crown surface fills evenly, light sharpens the share
+  inside a bin, lower-crown twigs droop outward, and a rounded dome caps the crown top. Each
+  terminal twig carries one to six shoot seats (a twig plus its leaf whorl) weighted by light and
+  outer-shell position, with the seat count set by `target-lai · crown.density` over the crown
+  footprint. Twigs and seats keep their scaffold branch's wind group, so a branch cluster can be
+  gathered by wind group.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds
