@@ -189,7 +189,8 @@
   (let rough (call clamp-roughness-f64 (call require-finite (. face roughness) "roughness")))
   (let sheen (call clamp-unit-f64 (call require-finite (. face hair-sheen) "hair-sheen")))
   (let velvet (call clamp-unit-f64 (call require-finite (. face velvet-sheen) "velvet-sheen")))
-  (return (call LeafFaceOptics ior rough sheen velvet))
+  (let trapped (call clamp (call require-finite (. face trapped) "trapped") 0.0 0.95))
+  (return (call LeafFaceOptics ior rough sheen velvet trapped))
 )
 
 (type + LeafSpectrum (is Tuple)
@@ -324,6 +325,7 @@
   (prop + anthocyanins F64 (= 0.0))
   (prop + brown-pigments F64 (= 0.0))
   (prop + velvet F64 (= 0.0))
+  (prop + papillae F64 (= 0.0))
 )
 
 (fn-expr _ face-pigment-transmittance F64
@@ -354,15 +356,16 @@
   (prop + roughness F64 (= 0.35))
   (prop + hair-sheen F64 (= 0.0))
   (prop + velvet-sheen F64 (= 0.0))
-  (fn-expr + specular-f0 F64 :get
+  (prop + trapped F64 (= 0.0))
+  (fn-expr + specular-albedo F64 :get
     (* ratio ratio)
     (where
       (lazy safe-ior (call max cuticle-ior 1.0))
       (lazy ratio (/ (- safe-ior 1.0) (+ safe-ior 1.0)))
     )
   )
-  (fn-expr + specular-albedo F64 :get
-    specular-f0
+  (fn-expr + specular-f0 F64 :get
+    (if-expr (> trapped 0.0) (* specular-albedo (- 1.0 trapped)) specular-albedo)
   )
 )
 
@@ -480,14 +483,16 @@
     (let back-rough (call clamp-roughness-f64 (call require-finite (. back-traits roughness) "back.roughness")))
     (let front-velvet (call clamp-unit-f64 (call require-finite (. front-traits velvet) "front.velvet")))
     (let back-velvet (call clamp-unit-f64 (call require-finite (. back-traits velvet) "back.velvet")))
+    (let front-pap (call clamp (call require-finite (. front-traits papillae) "front.papillae") 0.0 0.95))
+    (let back-pap (call clamp (call require-finite (. back-traits papillae) "back.papillae") 0.0 0.95))
     (let front-ant (call clamp-non-negative (call require-finite (. front-traits anthocyanins) "front.anthocyanins")))
     (let front-brown (call clamp-non-negative (call require-finite (. front-traits brown-pigments) "front.brown-pigments")))
     (let back-ant (call clamp-non-negative (call require-finite (. back-traits anthocyanins) "back.anthocyanins")))
     (let back-brown (call clamp-non-negative (call require-finite (. back-traits brown-pigments) "back.brown-pigments")))
     (let has-face-pigment (> (+ (+ front-ant front-brown) (+ back-ant back-brown)) 0.0))
     (let safe-thickness (as (call clamp-non-negative (call require-finite (as (. traits thickness) F64) "thickness")) Micrometers))
-    (let front-optics (call LeafFaceOptics (+ leaf-cuticle-base-ior (* wax-ior-delta front-wax)) front-rough front-hairs front-velvet))
-    (let back-optics (call LeafFaceOptics (+ leaf-cuticle-base-ior (* wax-ior-delta back-wax)) back-rough back-hairs back-velvet))
+    (let front-optics (call LeafFaceOptics (+ leaf-cuticle-base-ior (* wax-ior-delta front-wax)) front-rough front-hairs front-velvet front-pap))
+    (let back-optics (call LeafFaceOptics (+ leaf-cuticle-base-ior (* wax-ior-delta back-wax)) back-rough back-hairs back-velvet back-pap))
     (let front-list (call (of List F64)))
     (let back-list (call (of List F64)))
     (let tran-list (call (of List F64)))

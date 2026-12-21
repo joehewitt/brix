@@ -16,6 +16,7 @@
   (= cases (call (. cases then) "Crown Clump Keeps Every Blade Within Budget" crown-budget-tests))
   (= cases (call (. cases then) "Trunk Form Height And Data Sensitive Cache Key" trunk-and-key-tests))
   (= cases (call (. cases then) "Aerial Roots Hang From Stems Only" aerial-root-tests))
+  (= cases (call (. cases then) "Vein Layout Fields Change The Species Hash" vein-hash-tests))
   (return cases)
 )
 
@@ -156,5 +157,29 @@
   (let crown-rooted (use (call (. PlantModel grow) (call PlantProfile) 7u64 0 null taxon (call test-modules (call with-roots crown-sp 12)))))
   (call (. t expect) "a crown at ground level grows no roots" (. (. crown-bare wood-lod0) triangle-count) (. (. crown-rooted wood-lod0) triangle-count))
   (call (. t expect) "a crown at ground level budgets no roots" (. (. crown-bare lod0-stats) budget-triangles) (. (. crown-rooted lod0-stats) budget-triangles))
+  (return t)
+)
+
+(fn-do _ with-form AroidSpecies
+  (param sp AroidSpecies)
+  (param form AroidBladeForm)
+  (let bl (. sp blade))
+  (= bl (= (. bl form) form))
+  (return (= (. sp blade) bl))
+)
+
+(fn-do _ vein-hash-tests TestCase
+  (param t TestCase)
+  (let sp (call test-species))
+  (let f (. (. sp blade) form))
+  (let base (. sp params-hash))
+  (call (. t check) "basal fan end changes the hash" (!= base (. (call with-form sp (= (. f basal-fan-end) 70°)) params-hash)))
+  (call (. t check) "basal loop spread changes the hash" (!= base (. (call with-form sp (= (. f basal-loop-spread) 0.5)) params-hash)))
+  (call (. t check) "basal loop bend changes the hash" (!= base (. (call with-form sp (= (. f basal-loop-bend) 0.6)) params-hash)))
+  (call (. t check) "lateral stagger changes the hash" (!= base (. (call with-form sp (= (. f lateral-stagger) 0.3)) params-hash)))
+  (let bl (. sp blade))
+  (let vn (. bl veins))
+  (= bl (= (. bl veins) (= (. vn wobble) 0.4)))
+  (call (. t check) "vein wobble changes the hash" (!= base (. (= (. sp blade) bl) params-hash)))
   (return t)
 )
