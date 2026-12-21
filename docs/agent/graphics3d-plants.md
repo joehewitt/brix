@@ -436,11 +436,14 @@ so steady-state frame time approaches `max(CPU, GPU)` rather than `CPU + GPU`.
   `Arena.reset`, `Arena.rewind` (detaching rewound suffix blocks and sealing any rewound tail),
   and `Arena.reclaim-dedicated` detach affected blocks for deferred free on unpin without blocking
   leaf calls. Closing a `Scene`, closing a `Mesh`, or releasing/resetting/rewinding an `Arena`
-  while frames are in flight is therefore safe by construction; rendering a cached no-copy buffer
-  whose arena was already released or invalidated fails encode loudly, and no-copy column reuse
-  verifies the recorded arena owner is still live before reusing a buffer. `Graphics3DView` also
-  waits idle when its scene is replaced or closed, and `wait-idle`, `release-target` and `close`
-  drain pending work.
+  while frames are in flight is therefore safe by construction. At encode time, rendering a cached
+  no-copy buffer fails loudly if its arena was released, reset (`generation` changed), or no longer
+  owns that address; a cached buffer (such as a `Mesh`) whose unpinned arena was rewound and
+  repopulated at the same address is not rejected, because `Arena.rewind` keeps `generation` and
+  `brixArenaOwns` checks current residency rather than per-range rewind history. No-copy instance
+  column reuse also checks `storageEpoch` so resets and rewinds force re-wrapping. `Graphics3DView`
+  also waits idle when its scene is replaced or closed, and `wait-idle`, `release-target` and
+  `close` drain pending work.
 - **Timings**: `FrameTimings` keeps CPU stage timings for the submitted frame, adds `wait-ns` and
   `gpu-pacing-ns`, and snapshots `gpu-ns`, `shadow-gpu-ns` and `gpu-pacing-ns` atomically from the
   same completed frame under lock (delayed by in-flight frames when pipelined).
