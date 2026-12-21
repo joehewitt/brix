@@ -1218,21 +1218,26 @@
     (let owns (== external-arena null))
 
     (let leaf-levels (call build-organ-mesh-levels (. resolved leaf) arena))
-    (let built (call build-plant-skeleton-and-attachments resolved prov (. (. leaf-levels lod0) area) seed clamped-stage arena p-hash))
-
     (let arch (?? (. resolved architecture) (. ArchitectureModel rauh)))
-    (let sk (. built skeleton))
-    (let is-ac (== (. sk length) 0))
     (let twig-thresh (call plant-meters-f32 (?? (. (. resolved shoot) twig-radius-threshold) 0meters)))
-    (let use-shoots
+    (let has-foliage (> (. (. resolved crown) density) 0.001))
+    (let can-use-shoots
       (and
-        (not is-ac)
+        (not (. resolved is-acaulescent))
         (not (. arch is-monocot))
         (not (. (. (. resolved leaf) composition) is-compound))
         (> twig-thresh 0.0001f32)
-        (> (. (. built attachments) length) 0)
+        has-foliage
       )
     )
+    (let pre-shoot (? ShootOrganResult) (if-expr can-use-shoots (call build-shoot-organ-levels resolved leaf-levels false arena) null))
+    (let grow-org-b (if-expr pre-shoot (. (. (. pre-shoot levels) lod0) bounds) (. (. leaf-levels lod0) bounds)))
+    (let grow-organ-ext (if-expr has-foliage (call max (as (. grow-org-b width) F32) (call max (as (. grow-org-b depth) F32) (as (. grow-org-b height) F32))) 0.0f32))
+    (let built (call build-plant-skeleton-and-attachments resolved prov (. (. leaf-levels lod0) area) seed clamped-stage arena p-hash grow-organ-ext))
+
+    (let sk (. built skeleton))
+    (let is-ac (== (. sk length) 0))
+    (let use-shoots (and (!= pre-shoot null) (not is-ac) (> (. (. built attachments) length) 0)))
     (let has-flush (!= (. (. resolved appearance) flush-color) null))
 
     (let ob (call (of ArrayBuilder OrganMeshLevels)))
@@ -1242,7 +1247,7 @@
     (let area-per-arr (call (of ArrayBuilder F64)))
 
     (if use-shoots
-      (let mat-shoot (call build-shoot-organ-levels resolved leaf-levels false arena))
+      (let mat-shoot (!! pre-shoot))
       (call (. ob append) (. mat-shoot levels))
       (let has-flush-layer (and has-flush (!= arch (. ArchitectureModel leeuwenberg))))
       (let fl-area (as (. mat-shoot blade-area-per-organ) F64))
