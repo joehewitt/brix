@@ -1,19 +1,10 @@
 (import ./geometry)
 (import ./vec)
-(import /BxCore/BxCore.h)
 (import /core/intrinsics)
 (import /core/table)
 (import /math)
 
 (prop + instance-culled U8 (= 255u8))
-
-(fn-expr + storage-epoch-for-address U64 @inline
-  (param address U64)
-  (if-expr (== address 0u64)
-    0u64
-    (call C:brixArenaStorageEpochForAddress (as address Pointer))
-  )
-)
 
 (type + Instance (is Struct)
   (prop + position Vec3 (= (call (. Vec3 zero))))
@@ -189,7 +180,7 @@
     (let per (call max rows-per-cluster 1))
     (let rev (. rows revision))
     (let addr (if-expr (> n 0) (. rows position data address) 0u64))
-    (let epoch (call storage-epoch-for-address addr))
+    (let epoch (if-expr (> n 0) (call table-storage-epoch rows) 0u64))
     (if (and (== rev source-revision) (== addr source-address) (== epoch source-storage-epoch) (== n row-count) (== per built-rows-per-cluster))
       (return false)
     )

@@ -7992,3 +7992,43 @@ restore-bumped=true
 ```error
 Table is sealed
 ```
+
+### table-storage-epoch reads arena storage epoch directly and returns zero for GC or released tables.
+
+```brix
+(import /core/arena)
+(import /core/table)
+
+(main
+  (let gc-table (call (of Table EpochPoint) 2))
+  (print (str "gc=" (call table-storage-epoch gc-table)))
+  (let arena (call Arena 8192))
+  (let mark (. arena mark))
+  (let t0 (call (of Table EpochPoint) arena 2))
+  (let e0 (call table-storage-epoch t0))
+  (print (str "live-matches=" (and (> e0 0u64) (== e0 (. arena storage-epoch)))))
+  (call (. arena rewind) mark)
+  (let t1 (call (of Table EpochPoint) arena 2))
+  (let e1 (call table-storage-epoch t1))
+  (print (str "rewind-bumped=" (and (> e1 e0) (== e1 (. arena storage-epoch)))))
+  (call (. arena reset))
+  (let t2 (call (of Table EpochPoint) arena 2))
+  (let e2 (call table-storage-epoch t2))
+  (print (str "reset-bumped=" (and (> e2 e1) (== e2 (. arena storage-epoch)))))
+  (call (. arena release))
+  (print (str "released=" (call table-storage-epoch t2)))
+)
+
+(type + EpochPoint (is Struct)
+  (prop + x I32)
+  (prop + y I32)
+)
+```
+
+```output
+gc=0
+live-matches=true
+rewind-bumped=true
+reset-bumped=true
+released=0
+```

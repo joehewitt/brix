@@ -1339,30 +1339,6 @@ brixArenaStorageEpoch(void* opaque, size_t incarnation) {
     return arena ? arena->storageEpoch.load(std::memory_order_acquire) : 0;
 }
 
-extern "C" BRIX_WITHOUT_GC uint64_t
-brixArenaStorageEpochForAddress(const void* data) {
-    if (!data || !gArenaLiveSlotCount.load(std::memory_order_relaxed)) {
-        return 0;
-    }
-    const uintptr_t address = reinterpret_cast<uintptr_t>(data);
-    std::lock_guard<std::mutex> lock(gArenaSlotMutex);
-    for (ArenaSlotPage* page = gArenaSlotPages; page; page = page->next) {
-        for (ArenaSlot& arena : page->slots) {
-            if (!arena.live.load(std::memory_order_acquire)) {
-                continue;
-            }
-            for (ArenaBlock* block = arena.allocatedFirst.load(std::memory_order_acquire); block;
-                 block = block->allocatedNext) {
-                const uintptr_t start = reinterpret_cast<uintptr_t>(block->payload);
-                if (address >= start && address - start < block->capacity) {
-                    return arena.storageEpoch.load(std::memory_order_acquire);
-                }
-            }
-        }
-    }
-    return 0;
-}
-
 extern "C" BRIX_WITHOUT_GC void
 brixArenaUnpin(void* opaque, size_t incarnation) {
     if (!opaque) {
