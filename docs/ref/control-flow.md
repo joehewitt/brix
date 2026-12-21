@@ -592,8 +592,9 @@ fallback to scalar execution.
 - **Reductions.** Outer locals may change only through reductions: `+=`, `*=`,
   `(= acc (+ acc x))`{.brix}, `(= acc (* acc x))`{.brix}, `(= acc (call min acc x))`{.brix},
   `(= acc (call max acc x))`{.brix} (using `/core/intrinsics` `min` and `max`),
-  `(= acc (/and/ acc x))`{.brix}, and `(= acc (/or/ acc x))`{.brix}. A reduced variable cannot be
-  read elsewhere in the loop or combined with different operations in the same loop.
+  `(= acc (/and/ acc x))`{.brix}, and `(= acc (/or/ acc x))`{.brix}. A reduced variable must be a
+  32-bit or 64-bit number, and cannot be read elsewhere in the loop or combined with different
+  operations in the same loop.
 - **Float reduction order.** A float reduction (`F32`, `F64`, or a unit-typed float) is unordered
   with a fixed eight-way combination so scalar and lane execution produce bit-identical results.
   An empty loop leaves `acc` unchanged. Otherwise, eight running results `r[0]` through `r[7]` are
