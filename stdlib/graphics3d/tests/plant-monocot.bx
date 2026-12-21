@@ -16,6 +16,7 @@
   (= cases (call (. cases then) "Pinnate Rachis Profile Leaflets And Arrangements" pinnate-frond-tests))
   (= cases (call (. cases then) "Costapalmate Pleated Fan Blade And LOD Continuity" fan-frond-tests))
   (= cases (call (. cases then) "Monocot Geometry Integrity Bounds And Multi Thread Determinism" integrity-and-determinism-tests))
+  (= cases (call (. cases then) "Strap Leaved Clumps Keep Their Leaves" strap-clump-tests))
   (return cases)
 )
 
@@ -448,5 +449,25 @@
     (call (. t check) (str name " deterministic 4 lanes") (call check-pool-det 4 prof seed sig))
     (call (. t check) (str name " deterministic 8 lanes") (call check-pool-det 8 prof seed sig))
   )
+  (return t)
+)
+
+(fn-do + strap-clump-tests TestCase
+  (param t TestCase)
+  (let clump
+    (call PlantProfile
+      (block
+        (:habit (. GrowthHabit forb))
+        (:size (call PlantSize (call (. DistanceRange fixed) 3meters)))
+        (:trunk (call TrunkProfile (:stem-count (call (. CountRange fixed) 6))))
+        (:leaf (call LeafForm (:shape (. LeafShape lanceolate)) (:venation (. VenationClass parallel))))
+      )
+    )
+  )
+  (let m (use (call (. PlantModel grow) clump 1u64)))
+  (call (. t expect) "clump uses the strap generator" "strap-monocot" (. (. m resolution) module-id))
+  (call (. t expect) "near clump keeps every leaf" (. (. m metrics) leaf-count) (. (. m lod0-stats) leaves-kept))
+  (call (. t check) "middle clump keeps leaves" (> (. (. m lod1-stats) leaves-kept) 0))
+  (call (. t check) "far clump keeps leaves" (> (. (. m lod2-stats) leaves-kept) 0))
   (return t)
 )
