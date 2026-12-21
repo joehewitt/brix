@@ -356,5 +356,7 @@ extern "C" BRIX_WITHOUT_GC void* brixArenaFindOwner(
 extern "C" BRIX_WITHOUT_GC bool brixArenaPin(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_GC void brixArenaUnpin(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_GC bool brixArenaIsPinned(void* arena, size_t incarnation);
+extern "C" BRIX_WITHOUT_GC uint64_t brixArenaStorageEpoch(void* arena, size_t incarnation);
+extern "C" BRIX_WITHOUT_GC uint64_t brixArenaStorageEpochForAddress(const void* data);
 extern "C" BRIX_WITHOUT_BLOCKING void brixArrayViewsReplace(
     char* previous, size_t previousSize, char* next, size_t nextSize);

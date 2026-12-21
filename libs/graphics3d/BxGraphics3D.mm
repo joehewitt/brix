@@ -48,6 +48,7 @@ struct BufferSlot {
     void* arenaOpaque = nullptr;
     size_t arenaIncarnation = 0;
     size_t arenaGeneration = 0;
+    uint64_t arenaStorageEpoch = 0;
     uint64_t lastPinnedFrameId = 0;
     uint32_t generation = 1;
     bool live = false;
@@ -1700,8 +1701,12 @@ extern "C" uint64_t brixG3DBufferCreateWithData(
         void* arenaOpaque = nullptr;
         size_t arenaIncarnation = 0;
         size_t arenaGeneration = 0;
+        uint64_t arenaStorageEpoch = 0;
         if (isNoCopy) {
             arenaOpaque = brixArenaFindOwner(data, &arenaIncarnation, &arenaGeneration);
+            if (arenaOpaque) {
+                arenaStorageEpoch = brixArenaStorageEpoch(arenaOpaque, arenaIncarnation);
+            }
         }
         BufferSlot& slot = dev->buffers[index];
         slot.buffer = buffer;
@@ -1710,6 +1715,7 @@ extern "C" uint64_t brixG3DBufferCreateWithData(
         slot.arenaOpaque = arenaOpaque;
         slot.arenaIncarnation = arenaIncarnation;
         slot.arenaGeneration = arenaGeneration;
+        slot.arenaStorageEpoch = arenaStorageEpoch;
         slot.lastPinnedFrameId = 0;
         slot.isNoCopy = isNoCopy;
         slot.live = true;
@@ -1734,7 +1740,8 @@ extern "C" bool brixG3DBufferOwnerValid(void* pointer, uint32_t index, uint32_t 
         return true;
     }
     if (slot->arenaOpaque) {
-        return brixArenaGeneration(slot->arenaOpaque, slot->arenaIncarnation) == slot->arenaGeneration &&
+        return brixArenaStorageEpoch(slot->arenaOpaque, slot->arenaIncarnation) == slot->arenaStorageEpoch &&
+            brixArenaGeneration(slot->arenaOpaque, slot->arenaIncarnation) == slot->arenaGeneration &&
             brixArenaOwns(slot->arenaOpaque, slot->arenaIncarnation, slot->sourceData);
     }
     size_t inc = 0;
@@ -1779,6 +1786,7 @@ extern "C" void brixG3DBufferRelease(void* pointer, uint32_t index, uint32_t gen
         slot->arenaOpaque = nullptr;
         slot->arenaIncarnation = 0;
         slot->arenaGeneration = 0;
+        slot->arenaStorageEpoch = 0;
         slot->lastPinnedFrameId = 0;
         slot->isNoCopy = false;
         slot->live = false;

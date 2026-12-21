@@ -75,6 +75,7 @@ struct alignas(128) ArenaSlot {
     std::atomic<uint32_t> externalPinCount;
     ArenaBlock* deferredFreeFirst;
     bool pendingRelease;
+    std::atomic<uint64_t> storageEpoch;
 };
 
 static_assert(offsetof(ArenaSlot, incarnation) == BrixArenaIncarnationOffset, "Arena incarnation ABI");
@@ -99,9 +100,15 @@ static std::atomic<size_t> gArenaResetCount {0};
 static std::atomic<size_t> gArenaManagedAllocationCount {0};
 static std::atomic<size_t> gArenaSlotCount {0};
 static std::atomic<size_t> gArenaLiveSlotCount {0};
+static std::atomic<uint64_t> gArenaStorageEpoch {1};
 static std::mutex gArenaSlotMutex;
 static ArenaSlotPage* gArenaSlotPages = nullptr;
 static ArenaSlot* gArenaFreeSlots = nullptr;
+
+static uint64_t
+nextArenaStorageEpoch() {
+    return gArenaStorageEpoch.fetch_add(1, std::memory_order_relaxed);
+}
 
 static bool
 isPowerOfTwo(size_t value) {
@@ -527,6 +534,7 @@ takeArenaSlot() {
             fresh.externalPinCount.store(0, std::memory_order_relaxed);
             fresh.deferredFreeFirst = nullptr;
             fresh.pendingRelease = false;
+            fresh.storageEpoch.store(0, std::memory_order_relaxed);
             fresh.nextFree = gArenaFreeSlots;
             gArenaFreeSlots = &fresh;
         }
@@ -560,6 +568,7 @@ initializeArenaSlot(ArenaSlot* arena) {
     arena->externalPinCount.store(0, std::memory_order_relaxed);
     arena->deferredFreeFirst = nullptr;
     arena->pendingRelease = false;
+    arena->storageEpoch.store(nextArenaStorageEpoch(), std::memory_order_release);
 }
 
 static void
@@ -965,6 +974,7 @@ brixArenaRewind(
         freeBlockList(toFreeNow);
     }
 
+    arena->storageEpoch.store(nextArenaStorageEpoch(), std::memory_order_release);
     ++arena->rewindCount;
     gArenaRewindCount.fetch_add(1, std::memory_order_relaxed);
     return 0;
@@ -1057,6 +1067,7 @@ brixArenaReset(void* opaque, size_t incarnation) {
         }
         freeBlockList(toFreeNow);
     }
+    arena->storageEpoch.store(nextArenaStorageEpoch(), std::memory_order_release);
     ++arena->generation;
     ++arena->resetCount;
     gArenaResetCount.fetch_add(1, std::memory_order_relaxed);
@@ -1089,6 +1100,7 @@ brixArenaRelease(void* opaque, size_t incarnation) {
         arena->reservedBytes = 0;
         arena->retainedBytes = 0;
         arena->live.store(false, std::memory_order_release);
+        arena->storageEpoch.store(nextArenaStorageEpoch(), std::memory_order_release);
         ++arena->generation;
         gArenaLiveSlotCount.fetch_sub(1, std::memory_order_relaxed);
         ArenaBlock* blocks = appendBlockList(active, retained);
@@ -1133,6 +1145,7 @@ brixArenaReclaimDedicated(
     if (!target) {
         return;
     }
+    arena->storageEpoch.store(nextArenaStorageEpoch(), std::memory_order_release);
     if (target->activePrev) {
         target->activePrev->next = target->next;
     } else {
@@ -1318,6 +1331,36 @@ extern "C" BRIX_WITHOUT_GC bool
 brixArenaIsPinned(void* opaque, size_t incarnation) {
     ArenaSlot* arena = slot(opaque, incarnation);
     return arena && arena->externalPinCount.load(std::memory_order_acquire) != 0;
+}
+
+extern "C" BRIX_WITHOUT_GC uint64_t
+brixArenaStorageEpoch(void* opaque, size_t incarnation) {
+    ArenaSlot* arena = slot(opaque, incarnation);
+    return arena ? arena->storageEpoch.load(std::memory_order_acquire) : 0;
+}
+
+extern "C" BRIX_WITHOUT_GC uint64_t
+brixArenaStorageEpochForAddress(const void* data) {
+    if (!data || !gArenaLiveSlotCount.load(std::memory_order_relaxed)) {
+        return 0;
+    }
+    const uintptr_t address = reinterpret_cast<uintptr_t>(data);
+    std::lock_guard<std::mutex> lock(gArenaSlotMutex);
+    for (ArenaSlotPage* page = gArenaSlotPages; page; page = page->next) {
+        for (ArenaSlot& arena : page->slots) {
+            if (!arena.live.load(std::memory_order_acquire)) {
+                continue;
+            }
+            for (ArenaBlock* block = arena.allocatedFirst.load(std::memory_order_acquire); block;
+                 block = block->allocatedNext) {
+                const uintptr_t start = reinterpret_cast<uintptr_t>(block->payload);
+                if (address >= start && address - start < block->capacity) {
+                    return arena.storageEpoch.load(std::memory_order_acquire);
+                }
+            }
+        }
+    }
+    return 0;
 }
 
 extern "C" BRIX_WITHOUT_GC void
