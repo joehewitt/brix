@@ -23,6 +23,10 @@
   (prop + tip-length F32 (= 1.5f32))
   (prop + bark-tile F32 (= 0.25f32))
   (prop + skirt-min-radius F32 (= 0.008f32))
+  (prop + lod1-cut-open F32 (= 0.15f32))
+  (prop + lod1-cut-dense F32 (= 0.30f32))
+  (prop + open-crown-density F32 (= 0.75f32))
+  (prop + dense-crown-density F32 (= 1.35f32))
 )
 
 (prop _ wood-kind-tube U32 (= 0u32))
@@ -1721,6 +1725,8 @@
   (let g-scale (call max (* plant-height 0.15f32) 0.10f32))
   (let canopy-ao (if-expr (> leaf-density 0.001f32) (call plant-lerp-f32 1.0f32 0.52f32 (call plant-clamp-f32 (* leaf-density 0.5f32) 0.0f32 1.0f32)) 1.0f32))
   (let inv-h (/ 1.0f32 (call max plant-height 0.1f32)))
+  (let crown-closed (call plant-clamp-f32 (/ (- leaf-density (. shape open-crown-density)) (call max (- (. shape dense-crown-density) (. shape open-crown-density)) 1.0e-3f32)) 0.0f32 1.0f32))
+  (let lod1-cut (call plant-lerp-f32 (. shape lod1-cut-open) (. shape lod1-cut-dense) crown-closed))
 
   (let tang (call (of Array Vec3) n))
   (let main (call (of Array I32) n))
@@ -1983,7 +1989,7 @@
     (let r-base ([] rs-col i))
     (let keep true)
     (if (== lod 1)
-      (= keep (and (not is-rachis) (or (<= n 48) (== ord 0u32) (>= r-base (* max-root-r 0.30f32)))))
+      (= keep (and (not is-rachis) (or (<= n 48) (== ord 0u32) (>= r-base (* max-root-r lod1-cut)))))
       (else-if (== lod 2)
         (= keep (and (not is-rachis) (or (== ord 0u32) (>= r-base (* max-root-r 0.50f32)))))
       )
