@@ -891,6 +891,8 @@ struct BxGuiTouchClaim {
 
 @end
 
+@class BxGuiBarItemEntry;
+
 @interface BxGuiWindowHost () <UISheetPresentationControllerDelegate, UIGestureRecognizerDelegate> {
 @public
     std::vector<BxGuiTouchClaim> touchClaims;
@@ -905,11 +907,20 @@ struct BxGuiTouchClaim {
     bool presentationTrimmed;
     bool couplesPresentation;
     bool navigationBarHidden;
+    bool hidesTabBar;
     bool sheetPresented;
     CGFloat sheetMaximumHeight;
     CGFloat sheetHiddenHeight;
     NSString* screenTitle;
     NSString* tabSymbol;
+    NSArray<BxGuiBarItemEntry*>* leadingBarItems;
+    NSArray<BxGuiBarItemEntry*>* trailingBarItems;
+    NSMutableArray<BxGuiBarItemEntry*>* pendingLeadingBarItems;
+    NSMutableArray<BxGuiBarItemEntry*>* pendingTrailingBarItems;
+    NSArray<UIBarButtonItem*>* installedLeadingBarItems;
+    NSArray<UIBarButtonItem*>* installedTrailingBarItems;
+    NSArray<BxGuiBarItemEntry*>* installedLeadingEntries;
+    NSArray<BxGuiBarItemEntry*>* installedTrailingEntries;
     BxGuiControllerCallback screenCallback;
     void* screenContext;
     void* screenContextRoot;
@@ -920,6 +931,7 @@ struct BxGuiTouchClaim {
 
 - (CGRect)canvasBounds;
 - (void)applyScreenItems;
+- (void)applyBarItems;
 - (void)abandonSheet;
 - (void)renderFrameWithTiming:(BxGuiFrameTiming)timing deadline:(uint64_t)deadlineNanoseconds;
 - (bool)runScheduledFrameUntil:(uint64_t)deadlineNanoseconds
@@ -1350,6 +1362,7 @@ guiDismissScreen(BxGuiWindowHost* screen) {
     guiEnsureAppWindow(windowScene);
     BxGuiScreenViewController* screenController = [[BxGuiScreenViewController alloc] init];
     screenController.screen = self;
+    screenController.extendedLayoutIncludesOpaqueBars = YES;
     controller = screenController;
     [screenController loadViewIfNeeded];
     guiAttachEarlyBoxHosts(self);
@@ -1366,6 +1379,12 @@ guiDismissScreen(BxGuiWindowHost* screen) {
     }
     guiDismissScreen(self);
     [self abandonSheet];
+    controller.navigationItem.leftBarButtonItems = nil;
+    controller.navigationItem.rightBarButtonItems = nil;
+    installedLeadingBarItems = nil;
+    installedTrailingBarItems = nil;
+    installedLeadingEntries = nil;
+    installedTrailingEntries = nil;
     rootView.guiWindow = nil;
     keyboardTracker = nil;
     rootPan = nil;
@@ -1421,6 +1440,15 @@ guiDismissScreen(BxGuiWindowHost* screen) {
         return;
     }
     UIEdgeInsets insets = rootView.safeAreaInsets;
+    if (hidesTabBar && !sheetPresented && rootView.window) {
+        UINavigationController* nav = controller.navigationController;
+        if (nav && nav.tabBarController && nav.toolbarHidden && nav.viewControllers.firstObject != controller) {
+            UIEdgeInsets windowInsets = rootView.window.safeAreaInsets;
+            if (insets.bottom > windowInsets.bottom) {
+                insets.bottom = windowInsets.bottom;
+            }
+        }
+    }
     insets.bottom += sheetHiddenHeight;
     if (UIEdgeInsetsEqualToEdgeInsets(insets, safeInsets)) {
         return;
@@ -2101,6 +2129,7 @@ enum : uint32_t {
     kGuiScreenEventDisappeared = 1,
     kGuiScreenEventPopped = 2,
     kGuiScreenEventSheetDismissed = 3,
+    kGuiScreenEventBarItem = 4,
 };
 
 enum : uint32_t {
@@ -2194,7 +2223,11 @@ guiTopPresenter(void) {
     if (screenTitle && ![screenController.title isEqualToString:screenTitle]) {
         screenController.title = screenTitle;
     }
+    if (screenController.hidesBottomBarWhenPushed != hidesTabBar) {
+        screenController.hidesBottomBarWhenPushed = hidesTabBar;
+    }
     guiApplyTabItem(screenController, screenTitle, tabSymbol);
+    [self applyBarItems];
 }
 
 - (void)dispatchScreenEvent:(uint32_t)kind value:(uint64_t)value {
@@ -2236,6 +2269,7 @@ guiTopPresenter(void) {
     appeared = true;
     warming = false;
     [self restorePresentation];
+    [self safeAreaDidChange];
     if (renderScheduled) {
         guiFrameSchedulerRequest(self);
     }
@@ -2319,6 +2353,7 @@ guiTopPresenter(void) {
 }
 
 - (void)renderAppearingFrame {
+    [self safeAreaDidChange];
     [self renderCoupledFrameWithBudget:lastFrameRefreshIntervalNanoseconds ? lastFrameRefreshIntervalNanoseconds
                                                                            : kGuiAppearingFrameNanoseconds];
     guiNotePrimaryScrollerChanged(self);
@@ -2326,6 +2361,7 @@ guiTopPresenter(void) {
 }
 
 - (void)screenDidAppear {
+    [self safeAreaDidChange];
     [self dispatchScreenEvent:kGuiScreenEventAppeared value:0];
     guiResumePendingFocus(self);
 }
@@ -2611,14 +2647,47 @@ static NSHashTable* guiContainers = nil;
         return;
     }
     NSArray<UIViewController*>* desired = [self desiredControllers];
-    if ([navigation.viewControllers isEqualToArray:desired]) {
+    for (UIViewController* viewController in desired) {
+        if ([viewController isKindOfClass:[BxGuiScreenViewController class]]) {
+            BxGuiWindowHost* screen = static_cast<BxGuiScreenViewController*>(viewController).screen;
+            if (screen && viewController.hidesBottomBarWhenPushed != screen->hidesTabBar) {
+                viewController.hidesBottomBarWhenPushed = screen->hidesTabBar;
+            }
+        }
+    }
+    NSArray<UIViewController*>* current = navigation.viewControllers;
+    if ([current isEqualToArray:desired]) {
         settledControllers = desired;
         [self applyBarForController:navigation.topViewController animated:NO];
         [self settle];
         return;
     }
-    BOOL animated = navigation.viewIfLoaded.window != nil && navigation.viewControllers.count > 0 && desired.count > 0;
-    [navigation setViewControllers:desired animated:animated];
+    BOOL animated = navigation.viewIfLoaded.window != nil && current.count > 0 && desired.count > 0;
+    BOOL isSinglePush = animated && desired.count == current.count + 1;
+    if (isSinglePush) {
+        for (NSUInteger i = 0; i < current.count; ++i) {
+            if (current[i] != desired[i]) {
+                isSinglePush = NO;
+                break;
+            }
+        }
+    }
+    BOOL isPopToPrefix = !isSinglePush && animated && desired.count > 0 && desired.count < current.count;
+    if (isPopToPrefix) {
+        for (NSUInteger i = 0; i < desired.count; ++i) {
+            if (current[i] != desired[i]) {
+                isPopToPrefix = NO;
+                break;
+            }
+        }
+    }
+    if (isSinglePush) {
+        [navigation pushViewController:desired.lastObject animated:YES];
+    } else if (isPopToPrefix) {
+        [navigation popToViewController:desired.lastObject animated:YES];
+    } else {
+        [navigation setViewControllers:desired animated:animated];
+    }
     if (!navigation.transitionCoordinator) {
         settledControllers = navigation.viewControllers;
         [self applyBarForController:navigation.topViewController animated:NO];
@@ -2894,6 +2963,21 @@ brixGuiScreenSetNavigationBarHidden(void* ptr, bool hidden) {
         if ([delegate isKindOfClass:[BxGuiStackHost class]] && navigation.topViewController == screen->controller &&
             !navigation.transitionCoordinator) {
             [static_cast<BxGuiStackHost*>(delegate) applyBarForController:screen->controller animated:YES];
+        }
+    });
+}
+
+extern "C" void
+brixGuiScreenSetHidesTabBar(void* ptr, bool hides) {
+    BxGuiWindowHost* screen = getScreenHost(ptr);
+    if (!screen || screen->hidesTabBar == hides) {
+        return;
+    }
+    screen->hidesTabBar = hides;
+    guiPerformUIKit(^{
+        if (screen->controller) {
+            screen->controller.hidesBottomBarWhenPushed = hides;
+            [screen safeAreaDidChange];
         }
     });
 }
@@ -3260,6 +3344,41 @@ static const int64_t kGuiMenuPresentCheckNanoseconds = 500000000ll;
 @implementation BxGuiMenuEntry
 @end
 
+@interface BxGuiMenuSnapshotEntry : NSObject {
+@public
+    NSString* title;
+    uint32_t role;
+    bool enabled;
+    bool checked;
+    bool separator;
+    NSArray<BxGuiMenuSnapshotEntry*>* submenu;
+}
+@end
+
+@implementation BxGuiMenuSnapshotEntry
+
+- (BOOL)isEqual:(id)object {
+    if (self == object) {
+        return YES;
+    }
+    if (![object isKindOfClass:[BxGuiMenuSnapshotEntry class]]) {
+        return NO;
+    }
+    BxGuiMenuSnapshotEntry* other = static_cast<BxGuiMenuSnapshotEntry*>(object);
+    if (role != other->role || enabled != other->enabled || checked != other->checked || separator != other->separator) {
+        return NO;
+    }
+    if (title != other->title && ![title isEqualToString:other->title]) {
+        return NO;
+    }
+    if (submenu != other->submenu && ![submenu isEqualToArray:other->submenu]) {
+        return NO;
+    }
+    return YES;
+}
+
+@end
+
 @interface BxGuiMenu : NSObject {
 @public
     NSString* title;
@@ -3273,6 +3392,7 @@ static const int64_t kGuiMenuPresentCheckNanoseconds = 500000000ll;
 - (void)sendEventKind:(uint32_t)eventKind index:(uint64_t)index;
 - (NSArray<UIMenuElement*>*)elementsAtDepth:(int)depth;
 - (UIMenu*)buildMenu;
+- (NSArray<BxGuiMenuSnapshotEntry*>*)snapshotEntriesAtDepth:(int)depth;
 
 @end
 
@@ -3356,8 +3476,219 @@ static const int64_t kGuiMenuPresentCheckNanoseconds = 500000000ll;
     return [UIMenu menuWithTitle:title ?: @"" children:[self elementsAtDepth:0]];
 }
 
+- (NSArray<BxGuiMenuSnapshotEntry*>*)snapshotEntriesAtDepth:(int)depth {
+    NSMutableArray<BxGuiMenuSnapshotEntry*>* list = [NSMutableArray arrayWithCapacity:entries.count];
+    for (BxGuiMenuEntry* entry in entries) {
+        BxGuiMenuSnapshotEntry* snap = [[BxGuiMenuSnapshotEntry alloc] init];
+        snap->title = entry->title ? [entry->title copy] : @"";
+        snap->role = entry->role;
+        snap->enabled = entry->enabled;
+        snap->checked = entry->checked;
+        snap->separator = entry->separator;
+        if (entry->submenu && depth < kGuiMenuDepthLimit) {
+            snap->submenu = [entry->submenu snapshotEntriesAtDepth:depth + 1];
+        }
+        [list addObject:snap];
+    }
+    return list;
+}
+
 - (void)dealloc {
     [self clearCallback];
+}
+
+@end
+
+@interface BxGuiBarItemEntry : NSObject {
+@public
+    uint64_t identifier;
+    NSString* title;
+    NSString* systemImage;
+    bool enabled;
+    bool prominent;
+    bool hasAction;
+    BxGuiMenu* menu;
+    NSArray<BxGuiMenuSnapshotEntry*>* menuSnapshot;
+}
+
+- (BOOL)isEqualToEntry:(BxGuiBarItemEntry*)other;
+- (BOOL)matchesStructure:(BxGuiBarItemEntry*)other;
+
+@end
+
+@implementation BxGuiBarItemEntry
+
+- (BOOL)isEqualToEntry:(BxGuiBarItemEntry*)other {
+    if (self == other) {
+        return YES;
+    }
+    if (!other) {
+        return NO;
+    }
+    if (identifier != other->identifier || enabled != other->enabled || prominent != other->prominent ||
+        hasAction != other->hasAction || menu != other->menu) {
+        return NO;
+    }
+    if (title != other->title && ![title isEqualToString:other->title]) {
+        return NO;
+    }
+    if (systemImage != other->systemImage && ![systemImage isEqualToString:other->systemImage]) {
+        return NO;
+    }
+    if (menuSnapshot != other->menuSnapshot && ![menuSnapshot isEqualToArray:other->menuSnapshot]) {
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)matchesStructure:(BxGuiBarItemEntry*)other {
+    if (!other) {
+        return NO;
+    }
+    if (identifier != other->identifier || hasAction != other->hasAction || (menu != nil) != (other->menu != nil)) {
+        return NO;
+    }
+    if (title != other->title && ![title isEqualToString:other->title]) {
+        return NO;
+    }
+    if (systemImage != other->systemImage && ![systemImage isEqualToString:other->systemImage]) {
+        return NO;
+    }
+    return YES;
+}
+
+@end
+
+static BOOL
+guiBarItemArraysEqual(NSArray<BxGuiBarItemEntry*>* left, NSArray<BxGuiBarItemEntry*>* right) {
+    if (left.count != right.count) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < left.count; ++i) {
+        if (![left[i] isEqualToEntry:right[i]]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+static BOOL
+guiBarItemArraysMatchStructure(NSArray<BxGuiBarItemEntry*>* left, NSArray<BxGuiBarItemEntry*>* right) {
+    if (left.count != right.count) {
+        return NO;
+    }
+    for (NSUInteger i = 0; i < left.count; ++i) {
+        if (![left[i] matchesStructure:right[i]]) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+static UIBarButtonItemStyle
+guiBarButtonItemStyle(bool prominent) {
+    return prominent ? static_cast<UIBarButtonItemStyle>(2) : UIBarButtonItemStylePlain;
+}
+
+@implementation BxGuiWindowHost (BxGuiBarItems)
+
+- (UIBarButtonItem*)buildBarButtonItemForEntry:(BxGuiBarItemEntry*)entry {
+    UIImage* image = entry->systemImage.length ? [UIImage systemImageNamed:entry->systemImage] : nil;
+    NSString* title = entry->title.length ? entry->title : nil;
+    UIMenu* builtMenu = entry->menu ? [entry->menu buildMenu] : nil;
+    UIBarButtonItem* item = nil;
+    if (entry->hasAction) {
+        __weak BxGuiWindowHost* weakSelf = self;
+        uint64_t itemId = entry->identifier;
+        UIAction* primaryAction = [UIAction actionWithTitle:(title ?: @"")
+                                                      image:image
+                                                 identifier:nil
+                                                    handler:^(__kindof UIAction*) {
+            [weakSelf dispatchScreenEvent:kGuiScreenEventBarItem value:itemId];
+        }];
+        if (builtMenu) {
+            item = [[UIBarButtonItem alloc] initWithPrimaryAction:primaryAction menu:builtMenu];
+        } else {
+            item = [[UIBarButtonItem alloc] initWithPrimaryAction:primaryAction];
+        }
+    } else if (image) {
+        item = [[UIBarButtonItem alloc] initWithTitle:title image:image target:nil action:nil menu:builtMenu];
+    } else {
+        item = [[UIBarButtonItem alloc] initWithTitle:(title ?: @"") menu:builtMenu];
+    }
+    item.enabled = entry->enabled;
+    item.style = guiBarButtonItemStyle(entry->prominent);
+    return item;
+}
+
+- (void)applyBarSideEntries:(NSArray<BxGuiBarItemEntry*>*)desired
+                   trailing:(BOOL)trailing
+             installedItems:(NSArray<UIBarButtonItem*>* __strong*)installedItems
+           installedEntries:(NSArray<BxGuiBarItemEntry*>* __strong*)installedEntries {
+    UINavigationItem* navItem = controller.navigationItem;
+    if (!navItem) {
+        return;
+    }
+    if (!desired.count) {
+        if ((*installedItems).count || (trailing ? navItem.rightBarButtonItems.count : navItem.leftBarButtonItems.count)) {
+            if (trailing) {
+                navItem.rightBarButtonItems = nil;
+            } else {
+                navItem.leftBarButtonItems = nil;
+            }
+        }
+        *installedItems = nil;
+        *installedEntries = nil;
+        return;
+    }
+    if (*installedItems && *installedEntries && guiBarItemArraysMatchStructure(*installedEntries, desired)) {
+        NSUInteger count = desired.count;
+        for (NSUInteger i = 0; i < count; ++i) {
+            BxGuiBarItemEntry* next = desired[i];
+            BxGuiBarItemEntry* prev = (*installedEntries)[i];
+            if ([prev isEqualToEntry:next]) {
+                continue;
+            }
+            NSUInteger itemIndex = trailing ? (count - 1 - i) : i;
+            UIBarButtonItem* item = (*installedItems)[itemIndex];
+            item.enabled = next->enabled;
+            item.style = guiBarButtonItemStyle(next->prominent);
+            if (next->menu && next->menuSnapshot != prev->menuSnapshot &&
+                ![next->menuSnapshot isEqualToArray:prev->menuSnapshot]) {
+                item.menu = [next->menu buildMenu];
+            }
+        }
+        *installedEntries = desired;
+        return;
+    }
+    NSMutableArray<UIBarButtonItem*>* built = [NSMutableArray arrayWithCapacity:desired.count];
+    if (trailing) {
+        for (NSInteger i = static_cast<NSInteger>(desired.count) - 1; i >= 0; --i) {
+            [built addObject:[self buildBarButtonItemForEntry:desired[static_cast<NSUInteger>(i)]]];
+        }
+        navItem.rightBarButtonItems = built;
+    } else {
+        for (NSUInteger i = 0; i < desired.count; ++i) {
+            [built addObject:[self buildBarButtonItemForEntry:desired[i]]];
+        }
+        navItem.leftBarButtonItems = built;
+    }
+    *installedItems = built;
+    *installedEntries = desired;
+}
+
+- (void)applyBarItems {
+    if (closed || !controller) {
+        return;
+    }
+    [self applyBarSideEntries:leadingBarItems
+                     trailing:NO
+               installedItems:&installedLeadingBarItems
+             installedEntries:&installedLeadingEntries];
+    [self applyBarSideEntries:trailingBarItems
+                     trailing:YES
+               installedItems:&installedTrailingBarItems
+             installedEntries:&installedTrailingEntries];
 }
 
 @end
@@ -3366,6 +3697,82 @@ static BxGuiMenu*
 getMenu(void* ptr) {
     id object = (__bridge id)ptr;
     return [object isKindOfClass:[BxGuiMenu class]] ? static_cast<BxGuiMenu*>(object) : nil;
+}
+
+extern "C" void
+brixGuiScreenBeginBarItems(void* ptr) {
+    BxGuiWindowHost* screen = getScreenHost(ptr);
+    if (!screen || screen->closed) {
+        return;
+    }
+    screen->pendingLeadingBarItems = [NSMutableArray array];
+    screen->pendingTrailingBarItems = [NSMutableArray array];
+}
+
+extern "C" void
+brixGuiScreenAddBarItem(
+    void* ptr,
+    uint32_t placement,
+    uint64_t identifier,
+    const char* title,
+    const char* systemImage,
+    bool enabled,
+    bool prominent,
+    bool hasAction,
+    void* menuPtr
+) {
+    BxGuiWindowHost* screen = getScreenHost(ptr);
+    if (!screen || screen->closed) {
+        return;
+    }
+    BxGuiBarItemEntry* entry = [[BxGuiBarItemEntry alloc] init];
+    entry->identifier = identifier;
+    entry->title = guiOptionalString(title);
+    entry->systemImage = guiOptionalString(systemImage);
+    entry->enabled = enabled;
+    entry->prominent = prominent;
+    entry->hasAction = hasAction;
+    if (menuPtr) {
+        BxGuiMenu* menu = getMenu(menuPtr);
+        if (menu) {
+            entry->menu = menu;
+            entry->menuSnapshot = [menu snapshotEntriesAtDepth:0];
+        }
+    }
+    if (placement == 0) {
+        if (!screen->pendingLeadingBarItems) {
+            screen->pendingLeadingBarItems = [NSMutableArray array];
+        }
+        [screen->pendingLeadingBarItems addObject:entry];
+    } else {
+        if (!screen->pendingTrailingBarItems) {
+            screen->pendingTrailingBarItems = [NSMutableArray array];
+        }
+        [screen->pendingTrailingBarItems addObject:entry];
+    }
+}
+
+extern "C" void
+brixGuiScreenCommitBarItems(void* ptr) {
+    BxGuiWindowHost* screen = getScreenHost(ptr);
+    if (!screen || screen->closed) {
+        return;
+    }
+    NSArray<BxGuiBarItemEntry*>* nextLeading = screen->pendingLeadingBarItems ? [screen->pendingLeadingBarItems copy] : @[];
+    NSArray<BxGuiBarItemEntry*>* nextTrailing = screen->pendingTrailingBarItems ? [screen->pendingTrailingBarItems copy] : @[];
+    screen->pendingLeadingBarItems = nil;
+    screen->pendingTrailingBarItems = nil;
+    if (guiBarItemArraysEqual(screen->leadingBarItems, nextLeading) &&
+        guiBarItemArraysEqual(screen->trailingBarItems, nextTrailing)) {
+        return;
+    }
+    screen->leadingBarItems = nextLeading;
+    screen->trailingBarItems = nextTrailing;
+    guiPerformUIKit(^{
+        if (!screen->closed) {
+            [screen applyBarItems];
+        }
+    });
 }
 
 extern "C" void*
@@ -3826,6 +4233,14 @@ brixGuiWindowRelease(void* ptr) {
     guiWindow->wakeCallback = nullptr;
     guiWindow->wakeContext = nullptr;
     guiWindow->screenCallback = nullptr;
+    guiWindow->leadingBarItems = nil;
+    guiWindow->trailingBarItems = nil;
+    guiWindow->pendingLeadingBarItems = nil;
+    guiWindow->pendingTrailingBarItems = nil;
+    guiWindow->installedLeadingBarItems = nil;
+    guiWindow->installedTrailingBarItems = nil;
+    guiWindow->installedLeadingEntries = nil;
+    guiWindow->installedTrailingEntries = nil;
     guiWindows.erase(std::remove(guiWindows.begin(), guiWindows.end(), guiWindow), guiWindows.end());
     [[NSNotificationCenter defaultCenter] removeObserver:guiWindow];
     [guiWindow detachFromScreen];

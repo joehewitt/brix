@@ -481,6 +481,20 @@ typedef void* (*BxGuiContextMenuCallback)(void* context, double x, double y);
 extern "C" void* brixGuiScreenCreate(void);
 extern "C" void brixGuiScreenSetCallback(void* screen, BxGuiControllerCallback callback, void* context);
 extern "C" void brixGuiScreenSetNavigationBarHidden(void* screen, bool hidden);
+extern "C" void brixGuiScreenSetHidesTabBar(void* screen, bool hides);
+extern "C" void brixGuiScreenBeginBarItems(void* screen);
+extern "C" void brixGuiScreenAddBarItem(
+    void* screen,
+    uint32_t placement,
+    uint64_t identifier,
+    const char* title,
+    const char* systemImage,
+    bool enabled,
+    bool prominent,
+    bool hasAction,
+    void* menu
+);
+extern "C" void brixGuiScreenCommitBarItems(void* screen);
 extern "C" void brixGuiScreenPresentSheet(void* screen, uint32_t detents, bool grabber, bool dismissible);
 extern "C" void brixGuiScreenDismissSheet(void* screen);
 extern "C" void brixGuiControllerSetTabItem(void* host, const char* title, const char* symbol);

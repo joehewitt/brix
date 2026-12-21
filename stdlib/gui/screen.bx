@@ -1,12 +1,17 @@
 (import ./app)
 (import ./box)
+(import ./menu)
 (import ./popup)
+(import ./primitives)
 (import ./screen.native-host.ios)
 (import ./screen.native-host.macos)
 (import ./window)
+(import /core/function)
 (import /core/intrinsics)
 (import /core/markup)
 (import /graphics/primitives)
+(blank)
+(prop _ next-screen-bar-item-id U64 (= 1))
 
 (type + ScreenOrientation (is Union)
   (variant portrait)
@@ -18,6 +23,66 @@
 (type + ScreenNavBar (is Union)
   (variant native)
   (variant hidden)
+)
+
+(type + ScreenBarPlacement (is Union)
+  (variant leading)
+  (variant trailing)
+)
+
+(type + ScreenBarItem (is Box)
+  (prop + placement _ (= (. ScreenBarPlacement trailing)))
+  (prop + title _ (= ""))
+  (prop + system-image (? String) (= null))
+  (prop + is-prominent _ (= false))
+  (prop + action (? Doer) (= null))
+  (prop ^ bar-item-id U64 (= 0))
+  (prop _ owner-screen (? Screen) (= null))
+  (blank)
+  (rule This
+    (= display (. Display hidden))
+  )
+  (depends bar-item-changed placement title system-image is-prominent action is-enabled is-effectively-enabled)
+  (fn-do + This _
+    (param title _ (= ""))
+    (= bar-item-id (call next-bar-item-id))
+  )
+  (fn-expr + menu (? Menu) :get
+    (call first-child-menu this)
+  )
+  (fn-do + activate _
+    (return-if (if (not is-effectively-enabled)))
+    (blank)
+    (let callback action)
+    (if callback
+      (call callback
+        (block
+          (on-error (: error Error)
+            (call unhandled-error error)
+          )
+        )
+      )
+    )
+  )
+  (fn-do + mounted _
+    (call (. super mounted))
+    (let host (call (of ancestor Screen)))
+    (= owner-screen host)
+    (if host
+      (call (. host register-bar-item))
+    )
+  )
+  (fn-do + unmounted _
+    (let host owner-screen)
+    (= owner-screen null)
+    (if host
+      (call (. host unregister-bar-item))
+    )
+    (call (. super unmounted))
+  )
+  (fn-do _ bar-item-changed _
+    (call (?. owner-screen schedule-bar-items-sync))
+  )
 )
 
 (type + StatusBarStyle (is Union)
@@ -35,6 +100,7 @@
 
 (type + Screen (is Window)
   (prop + nav-bar _ (= (. ScreenNavBar native)))
+  (prop + hides-tab-bar Bool (= false))
   (prop + symbol (? String))
   (prop + orientations (list ScreenOrientation))
   (prop + status-bar-hidden (? Bool))
@@ -47,12 +113,71 @@
   (event + appeared Screen)
   (event + disappeared Screen)
   (event + popped Screen)
+  (prop _ bar-item-count Size (= 0))
+  (prop _ bar-items-dirty _ (= false))
+  (prop _ is-bar-sync-scheduled _ (= false))
+  (prop _ native-bar-items (list ScreenBarItem))
   (blank)
-  (depends screen-chrome-changed nav-bar symbol)
+  (depends screen-chrome-changed nav-bar symbol hides-tab-bar)
   (depends screen-presentation-changed orientations status-bar-hidden status-bar-style home-indicator-auto-hidden deferred-edges)
+  (fn-do + bar-items (list ScreenBarItem) :get
+    (let items (call (of List ScreenBarItem)))
+    (call collect-screen-bar-items this items)
+    (return items)
+  )
+  (fn-expr + leading-bar-items (list ScreenBarItem) :get
+    (spread bar-items)
+    (pipe ?> (== (. each placement) (. ScreenBarPlacement leading)))
+    (pipe |> List)
+  )
+  (fn-expr + trailing-bar-items (list ScreenBarItem) :get
+    (spread bar-items)
+    (pipe ?> (== (. each placement) (. ScreenBarPlacement trailing)))
+    (pipe |> List)
+  )
   (fn-do + open _
     (call (. super open))
     (call bind-screen-native)
+  )
+  (fn-do + close _
+    (= bar-items-dirty false)
+    (= is-bar-sync-scheduled false)
+    (= native-bar-items (call (of List ScreenBarItem)))
+    (call (. super close))
+  )
+  (fn-do + markup-did-flush _
+    (if (or bar-items-dirty (> bar-item-count 0))
+      (call sync-screen-bar-items)
+    )
+  )
+  (fn-do ^ register-bar-item _
+    (+= bar-item-count 1)
+    (call schedule-bar-items-sync)
+  )
+  (fn-do ^ unregister-bar-item _
+    (if (> bar-item-count 0)
+      (-= bar-item-count 1)
+    )
+    (call schedule-bar-items-sync)
+  )
+  (fn-do ^ schedule-bar-items-sync _
+    (= bar-items-dirty true)
+    (return-if (if (or is-bar-sync-scheduled (not native))))
+    (blank)
+    (= is-bar-sync-scheduled true)
+    (do-new
+      (call sync-screen-bar-items)
+    )
+  )
+  (fn-do ^ sync-screen-bar-items _
+    (= is-bar-sync-scheduled false)
+    (= bar-items-dirty false)
+    (return-if (if (not native)))
+    (blank)
+    (let items (call (of List ScreenBarItem)))
+    (call collect-screen-bar-items this items)
+    (= native-bar-items items)
+    (call sync-bar-items-native items)
   )
   (fn-do + open-in-container _
     (param holder ScreenContainer)
@@ -105,6 +230,14 @@
         (match? this
           (case (: sheet Sheet)
             (call (. sheet accept-dismissed) (if-expr (== value 1) (. DismissReason interactive) (. DismissReason programmatic)))
+          )
+        )
+      )
+      (case= (. NativeScreenEventKind bar-item)
+        (for (in item native-bar-items)
+          (if (== (. item bar-item-id) value)
+            (call (. item activate))
+            (break)
           )
         )
       )
@@ -359,6 +492,7 @@
   (variant disappeared (= 1))
   (variant popped (= 2))
   (variant sheet-dismissed (= 3))
+  (variant bar-item (= 4))
 )
 
 (type _ NativeContainerEventKind (is U32)
@@ -367,6 +501,28 @@
 )
 
 (type + GuiControllerCallback (is (c-fn-type Void (param context Pointer) (param event-kind U32) (param value U64))))
+
+(fn-do _ next-bar-item-id U64
+  (let id next-screen-bar-item-id)
+  (+= next-screen-bar-item-id 1)
+  (return id)
+)
+
+(fn-do _ collect-screen-bar-items _
+  (param node GuiNode)
+  (param result (list ScreenBarItem))
+  (let child (. node %first-child))
+  (while child
+    (let current child)
+    (if (is current ScreenBarItem)
+      (+= result (as current ScreenBarItem))
+      (else-if (and (not (is current Screen)) (not (is current Popup)) (or (. current is-gui-transparent) (is current Box)))
+        (call collect-screen-bar-items current result)
+      )
+    )
+    (= child (. current %next-sibling))
+  )
+)
 
 (fn-do _ screen-orientation-bits U32
   (param orientations (list ScreenOrientation))
