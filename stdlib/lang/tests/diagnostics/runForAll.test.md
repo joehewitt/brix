@@ -1746,6 +1746,31 @@ Exception: cannot read another pass's element of written container 'g-arr' insid
                         ^^^^^^^^^^^^^^^^^^^^
 ```
 
+### reading another pass's element of a written array through an inline helper's local
+
+```brix compile-error
+(fn-do + read-prev F64 @inline
+  (param source (of Array F64))
+  (param i Size)
+  (let items source)
+  (return ([] items (- i 1)))
+)
+
+(main
+  (let values (call (of Array F64) 8))
+  (for-all (in i (..< 1 8))
+    (= ([] values i) (call read-prev values i))
+  )
+)
+```
+
+```output
+Exception: cannot read another pass's element of written container 'values' inside for-all: main (for-all) → (call read-prev values i)
+<no file:12>
+        (= ([] values i) (call read-prev values i))
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
 ## Managed fields and raw pointer reads
 
 ### reading a managed field of a TableRow
