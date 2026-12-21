@@ -1,0 +1,148 @@
+(import /graphics/color)
+(import /graphics3d)
+(import /graphics3d/leaf-optics)
+(import /graphics3d/plant-aroid-crown)
+(import /math)
+(import /test)
+(import /units)
+
+(main
+  (call tests)
+)
+
+(fn-do + tests TestRender
+  (let cases (call TestCase "Peltate Traced Outline Ribs And Attachment"))
+  (call (. cases run) outline-tests)
+  (= cases (call (. cases then) "Crown Clump Keeps Every Blade Within Budget" crown-budget-tests))
+  (= cases (call (. cases then) "Trunk Form Height And Data Sensitive Cache Key" trunk-and-key-tests))
+  (return cases)
+)
+
+(fn-do _ test-trace AroidBladeTrace
+  (return
+    (call AroidBladeTrace
+      (block
+        (:margin
+          (call aroid-trace-points
+            (list
+              0.0 1.0
+              0.06 0.90
+              0.18 0.74
+              0.30 0.55
+              0.35 0.40
+              0.33 0.26
+              0.26 0.13
+              0.16 0.03
+              0.09 0.0
+              0.04 0.03
+              0.01 0.10
+              0.0 0.18
+            )
+          )
+        )
+        (:insertion 0.34)
+        (:lobe-tip (call BladePoint 0.09meters 0.0meters))
+      )
+    )
+  )
+)
+
+(fn-do _ test-species AroidSpecies
+  (param form AroidStemForm (= (. AroidStemForm crown)))
+  (param pairs Size (= 5))
+  (return
+    (call AroidSpecies
+      (block
+        (:name "Testia peltata")
+        (:shoot
+          (call AroidShootSpec
+            (block
+              (:form form)
+              (:stem-height (if-expr (== form (. AroidStemForm crown)) (call DistanceRange 0meters 0meters) (call DistanceRange 1.2meters 1.4meters)))
+              (:leaf-count (call CountRange 6 7))
+              (:suckers (call CountRange 3 4))
+            )
+          )
+        )
+        (:petiole (call AroidPetioleSpec))
+        (:blade
+          (call AroidBladeSpec
+            (block
+              (:trace (call test-trace))
+              (:lateral-pairs pairs)
+              (:posterior-laterals 2)
+            )
+          )
+        )
+        (:height (call DistanceRange 0.9meters 1.3meters))
+        (:spread (call DistanceRange 0.9meters 1.3meters))
+      )
+    )
+  )
+)
+
+(fn-do _ test-modules (list PlantModule)
+  (param sp AroidSpecies)
+  (let mods (call (of List PlantModule)))
+  (for (in m standard-plant-modules)
+    (+= mods m)
+  )
+  (+= mods (call aroid-crown-module (. PlantRank species) "Testia peltata" sp))
+  (return mods)
+)
+
+(fn-do _ outline-tests TestCase
+  (param t TestCase)
+  (let sp (call test-species))
+  (let outline (call aroid-blade-outline (. sp blade) 0.40 0.28))
+  (let res (catch (call (. outline validate))))
+  (call (. t check) "traced outline validates" (not (is res Error)))
+  (let att (. outline attachment))
+  (call (. t check) "peltate attachment sits inside the blade above the sinus" (> (as (. att y) F64) 0.10))
+  (call (. t check) "attachment lies on the midline" (< (call abs (as (. att x) F64)) 1e-6))
+  (call (. t expect) "midrib, two basal ribs, posterior and lateral pairs" (+ 1 2 4 10) (. (. outline ribs) length))
+  (let lobes (. (. outline landmarks) lobe-tips))
+  (call (. t expect) "two lobe tips" 2 (. lobes length))
+  (let min-y 1.0)
+  (let max-x 0.0)
+  (for (in p (. outline outer))
+    (= min-y (call min min-y (as (. p y) F64)))
+    (= max-x (call max max-x (call abs (as (. p x) F64))))
+  )
+  (call (. t check) "basal lobes reach below the attachment" (< min-y (- (as (. att y) F64) 0.08)))
+  (call (. t check) "blade width matches the requested width" (< (call abs (- (* max-x 2.0) 0.28)) 0.02))
+  (return t)
+)
+
+(fn-do _ crown-budget-tests TestCase
+  (param t TestCase)
+  (let sp (call test-species))
+  (let mods (call test-modules sp))
+  (let taxon (call (. PlantTaxon from-lineage) (list "Araceae" "Testia" "Testia peltata")))
+  (let model (use (call (. PlantModel grow) (call PlantProfile) 11u64 0 null taxon mods)))
+  (call (. t expect) "species module draws the plant" "aroid-crown:Testia peltata" (. (. model resolution) module-id))
+  (let total Size 0)
+  (let kept Size 0)
+  (for (in st (. model layer-lod-stats))
+    (+= total (. st total-attachments))
+    (+= kept (call (. st main-count) 0))
+  )
+  (call (. t check) "clump grows at least one leaf per ramet" (>= total 8))
+  (call (. t expect) "lod0 keeps every blade on its stalk" total kept)
+  (let again (use (call (. PlantModel grow) (call PlantProfile) 11u64 0 null taxon mods)))
+  (call (. t expect) "same seed grows the same plant" (. model checksum) (. again checksum))
+  (return t)
+)
+
+(fn-do _ trunk-and-key-tests TestCase
+  (param t TestCase)
+  (let taxon (call (. PlantTaxon from-lineage) (list "Araceae" "Testia" "Testia peltata")))
+  (let crown-sp (call test-species))
+  (let trunk-sp (call test-species (. AroidStemForm trunk)))
+  (let crown (use (call (. PlantModel grow) (call PlantProfile) 5u64 0 null taxon (call test-modules crown-sp))))
+  (let trunk (use (call (. PlantModel grow) (call PlantProfile) 5u64 0 null taxon (call test-modules trunk-sp))))
+  (call (. t check) "trunk form stands taller than crown form" (> (as (. (. (. trunk metrics) bounds) height) F64) (+ (as (. (. (. crown metrics) bounds) height) F64) 0.8)))
+  (call (. t check) "species data changes the params hash" (!= (. crown-sp params-hash) (. (call test-species (. AroidStemForm crown) 6) params-hash)))
+  (call (. t check) "species data changes the cache key" (!= (. crown cache-key) (. trunk cache-key)))
+  (return t)
+)
