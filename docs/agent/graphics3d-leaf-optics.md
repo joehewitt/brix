@@ -69,16 +69,19 @@ cover in $[0, 1]$, and trichome `hairs` density in $[0, 1]$.
    refractive index and specific absorption coefficients. Following PROSPECT-PRO, setting either
    `proteins > 0` or `carbon-constituents > 0` supersedes `dry-matter` (`LMA = 0`).
 2. **Per-face wax and hairs:** PROSPECT produces one reflectance $R_0(\lambda)$ for both faces.
-   When `wax = 0` and `hairs = 0` on both faces, `front-reflectance-spectrum` and
-   `back-reflectance-spectrum` equal $R_0(\lambda)$ and `transmittance-spectrum` equals
-   $T_0(\lambda)$ identically. Non-zero `wax` raises `cuticle-ior` above `leaf-cuticle-base-ior`
-   (the D65 luminance-weighted mean of $n(\lambda)$, $\approx 1.4709$) by $0.07 \cdot \text{wax}$
-   and adds a blue-biased glaucous surface scatter $r_w(\lambda) = w\,(0.06 + 0.04\,(400/\lambda)^2)$;
-   non-zero `hairs` sets `hair-sheen` and adds achromatic trichome scatter $r_h = 0.22\,h$. The
-   combined lossless face reflectance $r_s = 1 - (1 - r_w)(1 - r_h)$ is composed above the front
-   and back faces via exact 3-layer Stokes adding, preserving optical reciprocity
+   When `wax = 0` on both faces, `front-reflectance-spectrum` and `back-reflectance-spectrum`
+   equal $R_0(\lambda)$ and `transmittance-spectrum` equals $T_0(\lambda)$ identically, even when
+   `hairs > 0`. Non-zero `wax` raises `cuticle-ior` above `leaf-cuticle-base-ior` (the D65
+   luminance-weighted mean of $n(\lambda)$, $\approx 1.4709$) by $0.07 \cdot \text{wax}$ and adds
+   a blue-biased glaucous Mie surface scatter $r_w(\lambda) = \tau_w / (1 + \tau_w)$, where
+   $\tau_w = w\,(0.25 + 0.75\,w)\bigl(0.015 + 0.48 / (1 + (\max(\lambda, 455)/515)^6)\bigr)$.
+   The lossless wax reflectance $r_w(\lambda)$ is composed above the front and back faces via
+   exact 3-layer Stokes adding, preserving optical reciprocity
    ($T_{\text{front}\to\text{back}} = T_{\text{back}\to\text{front}}$) and strict energy
    conservation ($R_{\text{front}} + T \le 1$ and $R_{\text{back}} + T \le 1$) at every wavelength.
+   Non-zero `hairs` sets `hair-sheen` on `LeafFaceOptics` so trichome scattering is evaluated
+   once by the Charlie sheen lobe in the thin-slab BSDF without being baked into the diffuse
+   spectrum.
 3. **Measured spectra (`LeafOptics.from-spectra`):** Accepts 31-band `LeafSpectrum` values (or
    arbitrary wavelength grids resampled with `LeafSpectrum.from-wavelengths`). If
    `back-reflectance` is omitted (`null`), the front spectrum is mirrored. Any band where

@@ -161,7 +161,7 @@
   (let ground-nits (call Vec3 900.0f32 850.0f32 700.0f32))
   (let (tuple ad-front as-front) (call leaf-bsdf-eval-ambient oak n (call Vec3 0.0f32 0.0f32 1.0f32) sky-nits ground-nits sky-nits (call (. Vec3 one)) false))
   (let (tuple ad-back as-back) (call leaf-bsdf-eval-ambient oak n (call Vec3 0.0f32 0.0f32 -1.0f32) sky-nits ground-nits sky-nits (call (. Vec3 one)) false))
-  (call (. t check) "ambient BSDF produces distinct front and back diffuse and specular radiance" (and (> (call vec3-max-diff ad-front ad-back) 20.0) (> (call vec3-max-diff as-front as-back) 20.0)))
+  (call (. t check) "ambient BSDF produces distinct front and back diffuse and specular radiance" (and (> (call vec3-max-diff ad-front ad-back) 10.0) (> (call vec3-max-diff as-front as-back) 20.0)))
   (return t)
 )
 
@@ -373,7 +373,7 @@
   (let bsdf-abaxial (call leaf-bsdf-eval asym-leaf n-front wo-back wi-back))
   (let pred-abaxial (* bsdf-abaxial (as (* 100000.0 mu-back exp-scale) F32)))
   (call (. t check) "abaxial back-face GPU radiance matches CPU thin-slab BSDF" (< (call vec3-rel-err (. px-abaxial xyz) pred-abaxial) 0.015))
-  (call (. t check) "hairy pale lower face differs clearly from waxy upper face" (> (call vec3-max-diff (. px-abaxial xyz) (. px-front xyz)) 0.04))
+  (call (. t check) "hairy lower face differs clearly from waxy upper face" (> (call vec3-max-diff (. px-abaxial xyz) (. px-front xyz)) 0.025))
   (return t)
 )
 
@@ -490,7 +490,7 @@
   (call (. t expect) "last-instance-count counts logical node once across parts" 1 (. renderer last-instance-count))
   (call (. t check) "wood part shading is unaffected when SurfaceStyle.leaf is set" (< (call vec3-max-diff (. wood-no-leaf xyz) (. wood-with-leaf xyz)) 1.0e-4))
   (call (. t check) "leaf-front part switches to LeafOptics BSDF when leaf is set" (> (call vec3-max-diff (. front-no-leaf xyz) (. front-with-leaf xyz)) 0.15))
-  (call (. t check) "leaf-front and leaf-back parts shade differently on same node" (> (call vec3-max-diff (. front-with-leaf xyz) (. back-with-leaf xyz)) 0.05))
+  (call (. t check) "leaf-front and leaf-back parts shade differently on same node" (> (call vec3-max-diff (. front-with-leaf xyz) (. back-with-leaf xyz)) 0.025))
 
   (let grad-b (call MeshBuilder arena 8))
   (call (. grad-b begin-part) (. MeshPartKind leaf-front))

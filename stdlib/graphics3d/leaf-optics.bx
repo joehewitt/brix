@@ -16,7 +16,6 @@
 (prop _ wax-scatter-blue F64 (= 0.48))
 (prop _ wax-mie-cutoff-nm F64 (= 515.0))
 (prop _ wax-mie-floor-nm F64 (= 455.0))
-(prop _ hair-scatter-albedo F64 (= 0.22))
 
 (fn-do + prospect-expint-e1 F64
   (param x F64)
@@ -168,11 +167,10 @@
 
 (fn-expr _ face-overlay-reflectance F64
   (param wax F64)
-  (param hairs F64)
   (param wavelength-nm F64)
-  (if-expr (and (<= wax 0.0) (<= hairs 0.0))
+  (if-expr (<= wax 0.0)
     0.0
-    (- 1.0 (* (- 1.0 r-wax) (- 1.0 r-hair)))
+    (/ tau-wax (+ 1.0 tau-wax))
   )
   (where
     (lazy wax-cover (* wax (+ 0.25 (* 0.75 wax))))
@@ -182,8 +180,6 @@
     (lazy x6 (* x2 x2 x2))
     (lazy mie-blue (/ 1.0 (+ 1.0 x6)))
     (lazy tau-wax (* wax-cover (+ wax-scatter-base (* wax-scatter-blue mie-blue))))
-    (lazy r-wax (/ tau-wax (+ 1.0 tau-wax)))
-    (lazy r-hair (* hairs hair-scatter-albedo))
   )
 )
 
@@ -479,8 +475,8 @@
       (let lambda-nm (+ 400.0 (* (as i F64) 10.0)))
       (let r0 (call (. base-r at) i))
       (let t0 (call (. base-t at) i))
-      (let rf (call face-overlay-reflectance front-wax front-hairs lambda-nm))
-      (let rb (call face-overlay-reflectance back-wax back-hairs lambda-nm))
+      (let rf (call face-overlay-reflectance front-wax lambda-nm))
+      (let rb (call face-overlay-reflectance back-wax lambda-nm))
       (if (and (== rf 0.0) (== rb 0.0))
         (+= front-list r0)
         (+= back-list r0)
