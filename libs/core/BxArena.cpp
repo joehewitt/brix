@@ -1314,6 +1314,12 @@ brixArenaPin(void* opaque, size_t incarnation) {
     return true;
 }
 
+extern "C" BRIX_WITHOUT_GC bool
+brixArenaIsPinned(void* opaque, size_t incarnation) {
+    ArenaSlot* arena = slot(opaque, incarnation);
+    return arena && arena->externalPinCount.load(std::memory_order_acquire) != 0;
+}
+
 extern "C" BRIX_WITHOUT_GC void
 brixArenaUnpin(void* opaque, size_t incarnation) {
     if (!opaque) {

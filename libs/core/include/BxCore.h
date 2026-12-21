@@ -355,5 +355,6 @@ extern "C" BRIX_WITHOUT_GC void* brixArenaFindOwner(
 // brixArenaUnpin checks incarnation and aborts on mismatch or underflow.
 extern "C" BRIX_WITHOUT_GC bool brixArenaPin(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_GC void brixArenaUnpin(void* arena, size_t incarnation);
+extern "C" BRIX_WITHOUT_GC bool brixArenaIsPinned(void* arena, size_t incarnation);
 extern "C" BRIX_WITHOUT_BLOCKING void brixArrayViewsReplace(
     char* previous, size_t previousSize, char* next, size_t nextSize);
