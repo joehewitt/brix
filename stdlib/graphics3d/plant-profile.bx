@@ -1714,6 +1714,18 @@
       (case .intramarginal 0.82f32)
     )
   )
+  (fn-expr + default-curvature F64 :get
+    (match this
+      (case .pinnate 0.42)
+      (case .palmate 0.28)
+      (case .parallel 0.05)
+      (case .arcuate 0.82)
+      (case .dichotomous 0.18)
+      (case .reticulate 0.48)
+      (case .single-vein 0.0)
+      (case .intramarginal 0.16)
+    )
+  )
   (fn-expr + has-intramarginal-vein Bool :get
     (== this (. VenationClass intramarginal))
   )
@@ -2159,6 +2171,8 @@
   (prop + blade-count (? Size) (= null))
   (prop + width-taper F64 (= 0.65))
   (prop + whole-leaf-length (? DistanceRange) (= null))
+  (prop + vein-angle (? Degrees) (= null))
+  (prop + vein-curvature (? F64) (= null))
   (fn-do + validate _ (?! PlantProfileError)
     (call (. composition validate) "leaf.composition")
     (if blade-length
@@ -2190,6 +2204,12 @@
       (throw (call PlantProfileError "leaf.blade-count" (str "must be positive, got " blade-count)) (if (<= blade-count 0)))
     )
     (call check-range-f64 "leaf.width-taper" width-taper 0.0 1.0)
+    (if vein-angle
+      (call check-range-f64 "leaf.vein-angle" (as vein-angle F64) 0.0 88.0)
+    )
+    (if vein-curvature
+      (call check-range-f64 "leaf.vein-curvature" vein-curvature 0.0 1.0)
+    )
   )
 )
 
@@ -2203,10 +2223,14 @@
   (prop + color-variation F64 (= 0.12))
   (prop + surface-relief F64 (= 0.15))
   (prop + variegation F64 (= 0.0))
+  (prop + vein-contrast (? F64) (= null))
   (fn-do + validate _ (?! PlantProfileError)
     (call check-range-f64 "appearance.color-variation" color-variation 0.0 0.5)
     (call check-range-f64 "appearance.surface-relief" surface-relief 0.0 1.0)
     (call check-range-f64 "appearance.variegation" variegation 0.0 1.0)
+    (if vein-contrast
+      (call check-range-f64 "appearance.vein-contrast" vein-contrast 0.0 1.0)
+    )
     (let tr traits)
     (if tr
       (call check-range-f64 "appearance.traits.structure" (. tr structure) 1.0 4.0)
@@ -2370,6 +2394,9 @@
   (prop + lobe-count FieldSource (= (. FieldSource supplied)))
   (prop + lobe-depth FieldSource (= (. FieldSource supplied)))
   (prop + secondary-veins FieldSource (= (. FieldSource supplied)))
+  (prop + vein-angle FieldSource (= (. FieldSource supplied)))
+  (prop + vein-curvature FieldSource (= (. FieldSource supplied)))
+  (prop + vein-contrast FieldSource (= (. FieldSource supplied)))
   (prop + blade-count FieldSource (= (. FieldSource supplied)))
   (prop + leaf-traits FieldSource (= (. FieldSource supplied)))
   (prop + lod-budgets FieldSource (= (. FieldSource supplied)))
@@ -2754,8 +2781,55 @@
     (let res-lobe-count (?? (. leaf lobe-count) (. (. leaf lobing) lobe-count)))
     (let ld-src (if-expr (!= (. leaf lobe-depth) null) (. FieldSource supplied) (. FieldSource derived)))
     (let res-lobe-depth (?? (. leaf lobe-depth) (as (. (. leaf lobing) sinus-depth) F64)))
+    (let ven-cls (. leaf venation))
+    (let bl-cm (call max (* (as (. res-blade-length midpoint) F64) 100.0) 0.5))
+    (let bw-cm (call max (* (as (. res-blade-width midpoint) F64) 100.0) 0.2))
+    (let aspect-r (call clamp (/ bw-cm bl-cm) 0.05 1.2))
+    (let sqrt-bl (call sqrt bl-cm))
+    (let (tuple derived-sec-veins derived-vein-angle-deg)
+      (match ven-cls
+        (case .pinnate
+          (tuple
+            (call clamp (as (call round (+ 4.0 (* 1.9 sqrt-bl (- 1.15 (* 0.35 (call clamp aspect-r 0.15 0.90)))))) Size) 5 28)
+            (call clamp (+ 34.0 (* 26.0 (call clamp aspect-r 0.15 0.85))) 36.0 62.0)
+          )
+        )
+        (case .intramarginal
+          (tuple
+            (call clamp (as (call round (+ 7.0 (* 3.0 sqrt-bl))) Size) 10 36)
+            (call clamp (+ 50.0 (* 24.0 (call clamp aspect-r 0.18 0.70))) 52.0 74.0)
+          )
+        )
+        (case .arcuate
+          (tuple
+            (call clamp (as (call round (+ 3.0 (* 1.1 sqrt-bl))) Size) 4 12)
+            (call clamp (+ 22.0 (* 18.0 (call clamp aspect-r 0.20 0.80))) 24.0 42.0)
+          )
+        )
+        (case .reticulate
+          (tuple
+            (call clamp (as (call round (+ 4.0 (* 1.6 sqrt-bl))) Size) 5 20)
+            (call clamp (+ 40.0 (* 22.0 (call clamp aspect-r 0.20 0.85))) 42.0 64.0)
+          )
+        )
+        (case .palmate (tuple (call clamp (as (call round (+ 4.0 (* 0.9 sqrt-bl))) Size) 5 14) 52.0))
+        (case .parallel
+          (if-expr (>= bw-cm 15.0)
+            (tuple (call clamp (as (call round (+ 14.0 (* 2.2 sqrt-bl))) Size) 20 56) 78.0)
+            (tuple (call clamp (as (call round (+ 3.0 (* 2.2 (call sqrt bw-cm)))) Size) 4 18) 0.0)
+          )
+        )
+        (case .dichotomous (tuple (call clamp (as (call round (+ 5.0 (* 1.4 sqrt-bl))) Size) 6 16) 24.0))
+        (case .single-vein (tuple 1 0.0))
+      )
+    )
+    (let derived-curv (call clamp (+ (. ven-cls default-curvature) (if-expr (> aspect-r 0.55) 0.10 (if-expr (< aspect-r 0.25) -0.06 0.0))) 0.0 0.95))
     (let sv-src (if-expr (!= (. leaf secondary-veins) null) (. FieldSource supplied) (. FieldSource derived)))
-    (let res-sec-veins (?? (. leaf secondary-veins) (. (. leaf venation) default-secondary-veins)))
+    (let res-sec-veins (?? (. leaf secondary-veins) derived-sec-veins))
+    (let va-src (if-expr (!= (. leaf vein-angle) null) (. FieldSource supplied) (. FieldSource derived)))
+    (let res-vein-angle (?? (. leaf vein-angle) (as derived-vein-angle-deg Degrees)))
+    (let vc-src (if-expr (!= (. leaf vein-curvature) null) (. FieldSource supplied) (. FieldSource derived)))
+    (let res-vein-curvature (?? (. leaf vein-curvature) derived-curv))
 
     (let needs-frond (or is-monocot is-ac (!= frond null)))
     (let frond-src (if-expr (!= frond null) (. FieldSource supplied) (. FieldSource architecture-default)))
@@ -2951,12 +3025,28 @@
           (arg res-blade-count)
           (arg (. leaf width-taper))
           (arg wl-opt)
+          (arg res-vein-angle)
+          (arg res-vein-curvature)
         )
       )
     )
 
     (let traits-src (if-expr (!= (. appearance traits) null) (. FieldSource supplied) (. FieldSource habit-default)))
     (let res-traits (?? (. appearance traits) (. (. appearance habit-preset) leaf-traits)))
+    (let base-vcontrast F64
+      (match (. appearance habit-preset)
+        (case .sclerophyll 0.18)
+        (case .glaucous 0.14)
+        (case .succulent 0.14)
+        (case .conifer-needle 0.12)
+        (case .pubescent 0.20)
+        (case .graminoid 0.16)
+        (default 0.24)
+      )
+    )
+    (let derived-vcontrast (call clamp (+ base-vcontrast (if-expr (!= (. appearance midrib-color) null) 0.04 0.0)) 0.08 0.30))
+    (let vcon-src (if-expr (!= (. appearance vein-contrast) null) (. FieldSource supplied) (. FieldSource derived)))
+    (let res-vein-contrast (?? (. appearance vein-contrast) derived-vcontrast))
     (let res-appearance
       (call LeafAppearance
         (block
@@ -2969,6 +3059,7 @@
           (arg (. appearance color-variation))
           (arg (. appearance surface-relief))
           (arg (. appearance variegation))
+          (arg res-vein-contrast)
         )
       )
     )
@@ -2995,10 +3086,10 @@
             4000
           )
           (if-expr (<= est-attachments 800)
-            4000
+            8000
             (if-expr (<= est-attachments 3000)
-              12000
-              (call clamp (as (call round (+ 4000.0 (* (as (call min est-attachments 60000) F64) 0.72))) Size) 14000 48000)
+              14000
+              (call clamp (as (call round (+ 6000.0 (* (as (call min est-attachments 60000) F64) 1.05))) Size) 16000 56000)
             )
           )
         )
@@ -3008,12 +3099,12 @@
       (if-expr is-ac
         500
         (if-expr (and is-monocot (== habit (. GrowthHabit palm)))
-          (call clamp (as (call round (* (as def-b0 F64) 0.14)) Size) 1000 4500)
+          (call clamp (as (call round (* (as def-b0 F64) 0.16)) Size) 1000 5000)
           (if-expr (<= est-attachments 800)
-            700
+            1200
             (if-expr (<= est-attachments 3000)
-              2000
-              (call clamp (as (call round (* (as def-b0 F64) 0.14)) Size) 1600 6000)
+              2200
+              (call clamp (as (call round (* (as def-b0 F64) 0.16)) Size) 1800 8000)
             )
           )
         )
@@ -3047,7 +3138,7 @@
     (let auto-cap
       (if-expr (or is-ac (== habit (. GrowthHabit palm)))
         2.2
-        (call clamp (* (call sqrt (call max (/ eff-cap-att (as est-lod2-leaves F64)) 1.0)) 0.78) 2.4 10.5)
+        (call clamp (* (call sqrt (call max (/ eff-cap-att (as est-lod2-leaves F64)) 1.0)) 0.55) 2.2 3.2)
       )
     )
     (let res-cap (?? (. quality prefix-scale-cap) auto-cap))
@@ -3116,6 +3207,9 @@
           (arg lc-src)
           (arg ld-src)
           (arg sv-src)
+          (arg va-src)
+          (arg vc-src)
+          (arg vcon-src)
           (arg bc-src)
           (arg traits-src)
           (arg lod-src)
@@ -3215,6 +3309,9 @@
     (= h (call hash-opt-size h (. leaf blade-count)))
     (= h (call hash-f64 h (. leaf width-taper)))
     (= h (call hash-opt-distance-range h (. leaf whole-leaf-length)))
+    (let va-h (. leaf vein-angle))
+    (= h (if-expr (== va-h null) (call hash-mix h 0u64) (call hash-f64 (call hash-mix h 1u64) (as va-h F64))))
+    (= h (call hash-opt-f64 h (. leaf vein-curvature)))
 
     (let trt (. appearance traits))
     (= h (if-expr (== trt null) (call hash-mix h 0u64) (call hash-leaf-traits (call hash-mix h 1u64) trt)))
@@ -3226,6 +3323,7 @@
     (= h (call hash-f64 h (. appearance color-variation)))
     (= h (call hash-f64 h (. appearance surface-relief)))
     (= h (call hash-f64 h (. appearance variegation)))
+    (= h (call hash-opt-f64 h (. appearance vein-contrast)))
 
     (= h (call hash-size h (. (. phenology foliage) case)))
     (= h (call hash-size h (. phenology flush-day)))
@@ -4045,7 +4143,9 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass intramarginal))
-                (:secondary-veins 12)
+                (:secondary-veins 16)
+                (:vein-angle 56°)
+                (:vein-curvature 0.15)
                 (:posture (call LeafPosture (:fold 10°) (:cupping 4°) (:roll 8°) (:droop (call AngleRange 12° 26°)) (:twist (call AngleRange -8° 8°)) (:margin-waviness 0.02) (:elevation (call AngleRange 18° 52°))))
               )
             )
@@ -4059,6 +4159,7 @@
                 (:tip-color (call RGBA 0.24 0.46 0.16 1.0))
                 (:flush-color (call RGBA 0.58 0.30 0.16 1.0))
                 (:color-variation 0.11)
+                (:vein-contrast 0.14)
               )
             )
           )
@@ -4359,7 +4460,9 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin undulate))
                 (:venation (. VenationClass pinnate))
-                (:secondary-veins 18)
+                (:secondary-veins 22)
+                (:vein-angle 54°)
+                (:vein-curvature 0.44)
                 (:posture (call LeafPosture (:fold 16°) (:cupping -6°) (:roll 10°) (:droop (call AngleRange 38° 68°)) (:twist (call AngleRange -10° 10°)) (:margin-waviness 0.18) (:margin-wave-frequency 4.5) (:elevation (call AngleRange -15° 28°))))
               )
             )
@@ -4374,6 +4477,7 @@
                 (:flush-color (call RGBA 0.62 0.25 0.14 1.0))
                 (:midrib-color (call RGBA 0.68 0.72 0.34 1.0))
                 (:color-variation 0.12)
+                (:vein-contrast 0.26)
               )
             )
           )
@@ -4473,6 +4577,9 @@
                 (:base (. LeafBase rounded))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass parallel))
+                (:secondary-veins 44)
+                (:vein-angle 78°)
+                (:vein-curvature 0.05)
                 (:posture (call LeafPosture (:fold -22°) (:cupping -8°) (:roll 4°) (:droop (call AngleRange 35° 65°)) (:twist (call AngleRange -6° 6°)) (:margin-waviness 0.06) (:elevation (call AngleRange 10° 82°))))
               )
             )
@@ -4486,6 +4593,7 @@
                 (:tip-color (call RGBA 0.38 0.62 0.18 1.0))
                 (:midrib-color (call RGBA 0.54 0.68 0.24 1.0))
                 (:color-variation 0.10)
+                (:vein-contrast 0.20)
               )
             )
           )
@@ -4562,7 +4670,9 @@
                 (:base (. LeafBase attenuate))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass intramarginal))
-                (:secondary-veins 24)
+                (:secondary-veins 28)
+                (:vein-angle 74°)
+                (:vein-curvature 0.08)
                 (:posture (call LeafPosture (:fold 18°) (:cupping 6°) (:roll 6°) (:droop (call AngleRange 16° 34°)) (:twist (call AngleRange -6° 6°)) (:margin-waviness 0.03) (:elevation (call AngleRange 12° 58°))))
               )
             )
@@ -4576,6 +4686,7 @@
                 (:tip-color (call RGBA 0.32 0.54 0.20 1.0))
                 (:midrib-color (call RGBA 0.66 0.72 0.38 1.0))
                 (:color-variation 0.10)
+                (:vein-contrast 0.42)
               )
             )
           )
