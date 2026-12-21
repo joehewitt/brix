@@ -153,6 +153,41 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds
   finalization.
+- `plant-blade.bx` (provisional API, with internal `plant-blade-cdt.bx`): general leaf blade
+  mesher turning arbitrary 2D outlines in real metres (`BladeOutline`: CCW `outer` loop, any number
+  of CW `holes`, stalk `attachment` on the boundary or inside the blade for peltate leaves, an
+  optional `ribs` tree of `BladeRib` (`midrib`, `basal`, `lateral` with parent index), and optional
+  `BladeLandmarks` for `tip` and `lobe-tips`) into `OrganMeshLevels` via `mesh-leaf-blade` (or
+  `BladeOutline.to-organ-mesh-levels`).
+  - **Validation (`BladeOutline.validate`, `BladeOutlineError`):** rejects non-finite coordinates,
+    absurd spans (`< 1 mm` or `> 25 m`) or degenerate area, repeated points, wrong winding (outer
+    must be CCW, holes CW), self-crossing loops or ribs, holes outside or touching/overlapping the
+    outer loop or other holes, invalid attachment/landmarks/rib parent cycles, and invalid shape or
+    budget parameters, naming the offending field and problem.
+  - **Trace cleanup (`BladeOutline.simplified`, `BladeOutline.resampled`):** simplifies dense
+    outlines and rib polylines to a stated `Millimeters` error while preserving pinned landmarks,
+    winding, and non-crossing topology, or resamples loops and ribs to a target `Millimeters`
+    spacing while preserving sharp corners.
+  - **Constrained meshing and LODs (`BladeMeshBudget`):** planarizes the boundary, holes, and rib
+    tree (synthesizing a midrib from attachment to tip when `ribs` is empty) and builds a 2D
+    Constrained Delaunay Triangulation with interior quality refinement so rib creases land on mesh
+    edges and asymmetric outlines are never mirrored. `lod0` (default budget 500 tris) keeps all
+    slits and holes as real geometry; `lod1` (default budget 120 tris) keeps deep slits and the
+    largest holes; `lod2` (default budget 6 tris) emits a 2–6 triangle outer-envelope or radial-fan
+    silhouette. `lod1` and `lod2` uniformly scale around the `(0, 0, 0)` stalk attachment to
+    preserve `lod0.area`.
+  - **Measurable 3D shaping (`BladeShape`, `blade-midrib-arc`):** shapes vertices using physical
+    `Meters` and `Degrees` inputs only — an arc-length-parameterized 3D `midrib-curve` (`(list
+    Point3)`), `fold-angle` along primary ribs, `lateral-fold-angle` along primary laterals,
+    circular-arc `cupping` (radial around interior attachment for peltate leaves, transverse across
+    the midrib otherwise), and `margin-wave-amplitude` / `margin-wave-wavelength` in metres with
+    exponential inward decay `λ / (2π)`.
+  - **Stable blade coordinates `(u, v)`:** `v` normalizes blade-local `y` across `[min-y, max-y]`
+    along the attachment-to-tip axis, and `u` normalizes signed offset from the midrib centerline
+    against the left and right horizontal spans of the outer loop's 2D convex hull (`0.5` on the
+    midrib, `0.0` at the left outer hull, `1.0` at the right outer hull). Because the convex hull
+    bridges slits and ignores interior holes, vertices on lobes, slit margins, and hole rims keep
+    identical `(u, v)` coordinates across hole/slit variations and across all three LODs.
 - `plant-skeleton.bx`: skeleton, wood-mesh, and attachment assembler (`build-plant-skeleton-and-attachments`)
   preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and 32-byte `PlantAttachment`
   table formats. Woody trees and shrubs delegate branching, radii, sag, and phyllotactic leaf sites
@@ -231,6 +266,10 @@ rows unchanged:
 - `brix/stdlib/graphics3d/tests/plant-model.bx` checks all nine presets, phyllotaxis modes, wood
   `plant-data` attributes, organ & attachment tables, AO gradients, bare woody trees, age stages,
   determinism across 1/4/8-thread worker pools, and the 20k-leaf single-core `< 10 ms` grow target.
+- `brix/stdlib/graphics3d/tests/plant-blade.bx` checks simple, raw-trace, deeply lobed sagittate,
+  peltate, asymmetric, and holed/slit Monstera-like blades, `BladeOutlineError` validation on bad
+  inputs, millimetre simplification and resampling error bounds, rib edges, stable `(u, v)`
+  coordinates, triangle budgets, area preservation across LODs, and deterministic output.
 - `brix/stdlib/graphics3d/tests/plants.bx` checks per-vertex color columns, `MeshLevels`,
   `PlantModel` geometry integrity, per-LOD triangle budget enforcement (including extreme parameters,
   a 20k-leaf budgeted tree, and wood-over-budget behavior), monotonic wood & leaf LOD reduction,
