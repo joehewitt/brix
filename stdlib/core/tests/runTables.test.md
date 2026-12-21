@@ -7978,6 +7978,52 @@ for-all 6 4
 11 6 9
 ```
 
+### A field written through a match arm advances its table's revision.
+
+```brix
+(import /core/arena)
+(import /core/table)
+
+(main
+  (let arena (call Arena 8192))
+  (finally
+    (call (. arena release))
+  )
+  (let fixed (call (of Table Node) 1))
+  (let grown (call (of Table Node) arena 1))
+  (= ([] fixed 0) (call (. Node leaf) 7))
+  (call (. grown append) (call (. Node leaf) 7))
+  (for (in nodes (list fixed grown))
+    (let before (. nodes revision))
+    (match? ([] nodes 0)
+      (case (call .leaf leaf)
+        (= (. leaf value) 8)
+      )
+    )
+    (print (- (. nodes revision) before))
+  )
+)
+
+(type + Leaf (is Tuple)
+  (prop + value U32)
+)
+
+(type + Pair (is Tuple)
+  (prop + start U32)
+  (prop + count U32)
+)
+
+(type + Node (is Union)
+  (variant leaf Leaf)
+  (variant pair Pair)
+)
+```
+
+```output
+1
+1
+```
+
 ### Growable Arena Table.revision tracks append, extend, in-place, for-all, truncate, rewind, copy-from, clear, and restore-storage.
 
 ```brix

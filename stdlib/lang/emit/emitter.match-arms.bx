@@ -2153,10 +2153,10 @@
     (param field UnionField)
     (param rhs SyntaxId)
     ; A field of the case of a row a name stands for written in its cell: the value is read,
-    ; converted to the field's type and stored; where the table grows the table is checked first and
-    ; its mutation generation counted on after, unless the row's storage was checked where the case
-    ; was read. An assigning operator reads the field through the row first. A row of a finished
-    ; table is not written.
+    ; converted to the field's type and stored, and the table's revision advances; where the table
+    ; grows the table is checked first and its mutation generation counted on after, unless the row's
+    ; storage was checked where the case was read. An assigning operator reads the field through the
+    ; row first. A row of a finished table is not written.
     (if (!= (call intrinsic (. ([] case-cursors cursor) type)) .table-row)
       (call refuse .refused-statement id)
       (return (call Assignment))
@@ -2180,8 +2180,12 @@
     (let located (call case-row lhs cursor))
     (let cell (call case-cell lhs cursor located field stored))
     (call store-row-cell lhs cell (. stored layout) (. value operand) (. located meta))
-    (if (not (. ([] case-cursors cursor) checked))
-      (call invalidate-marks lhs (. located meta))
+    (let held ([] case-cursors cursor))
+    (if (. held checked)
+      (call count-checked-write lhs (. held row) (call layout-of (. held type) lhs))
+      (else
+        (call invalidate-marks lhs (. located meta))
+      )
     )
     (return (call Assignment (call Typed (. value operand) (. stored type)) given))
   )
