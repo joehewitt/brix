@@ -31,7 +31,7 @@ pass it directly to `Instances.mesh` (or `Instances.plant`):
 (call (. PlantModel grow) (call (. PlantProfile branching) (:height 2.05meters) (:trunk-diameter 0.11meters) (:architecture (. ArchitectureModel rauh)) (:branch-angle 40°) (:leaf-density 1.35)) 202u64 0 arena)
 ```
 
-The kit is split across four modules re-exported from `/graphics3d/plants` and `/graphics3d`:
+The kit is split across five modules re-exported from `/graphics3d/plants` and `/graphics3d`:
 
 - `plant-profile.bx`: `PlantProfile` blocks (`PlantSize`, `TrunkProfile`, `BarkProfile`,
   `ShootProfile`, `GrowthProfile`, `CrownProfile`, `FrondProfile`, `LeafForm`, `LeafPosture`,
@@ -103,7 +103,15 @@ The kit is split across four modules re-exported from `/graphics3d/plants` and `
       Roux, Aubréville, Troll, Leeuwenberg, Champagnat, Corner, Tomlinson).
     - Palubicki, W., Horel, K., Longay, S., Runions, A., Lane, B., Měch, R., & Prusinkiewicz, P.
       (2009). Self-organizing tree models for image synthesis. *ACM Transactions on Graphics*,
-      28(3), Article 58 (apical dominance `λ`, shedding threshold, tropism, pipe exponent).
+      28(3), Article 58, 1–10 (self-organising shadow propagation, Borchert–Honda vigour allocation
+      with apical dominance `λ`, shedding threshold, tropism, pipe exponent).
+    - Borchert, R., & Honda, H. (1984). Control of development in the bifurcating branch system of
+      *Tabebuia rosea*: a computer simulation. *Botanical Gazette*, 145(2), 184–195 (basipetal
+      light flux summation and acropetal vigour allocation).
+    - Shinozaki, K., Yoda, K., Hozumi, K., & Kira, T. (1964). A quantitative analysis of plant
+      form — the pipe model theory. I. Basic analyses & II. Further evidence of the theory and its
+      application in forest ecology. *Japanese Journal of Ecology*, 14(3), 97–105 & 14(4),
+      133–139 (bottom-up pipe-model radius accumulation).
     - Dransfield, J., Uhl, N. W., Asmussen, C. B., Baker, W. J., Harley, M. M., & Lewis, C. E.
       (2008). *Genera Palmarum: The Evolution and Classification of Palms*. Kew Publishing
       (induplicate vs reduplicate folding, costapalmate hastula, crownshafts, persistent leaf
@@ -126,18 +134,31 @@ The kit is split across four modules re-exported from `/graphics3d/plants` and `
       branching, thick smooth grey stems, spiral 18–34 cm obovate leaves with intramarginal
       venation) follow *Genera Palmarum*, PalmTraits 1.0, PROTA4U, Missouri Botanical Garden,
       NTBG, World Agroforestry, and UF/IFAS Extension species monographs.
+- `plant-growth.bx`: deterministic self-organising woody growth simulation (`grow-woody-tree`,
+  `WoodyGrowthResult`, `GrownNode`, `TwigNode`, `GrownWindGroup`, `GrownLeafSite`,
+  `clear-plant-growth-cache`, `plant-growth-cache-count`) following Palubicki et al. (2009) and
+  Hallé–Oldeman architectural models (`rauh`, `scarrone`, `massart`, `roux`, `aubreville`, `troll`,
+  `leeuwenberg`, `champagnat`). Each growth cycle deposits canopy occupancy into a voxel shadow
+  grid, propagates shade top-down, sums live-bud light basipetally, allocates vigour acropetally
+  via Borchert–Honda with `apical-dominance` `λ` and lateral-position weights, steers growing
+  metamers by light gradients and tropism, spawns architectural buds (including multi-stem low
+  forks, equal 2–3-way Leeuwenberg forks, and Champagnat basal reiteration), and sheds shaded
+  interior twigs (`order >= 2`). Post-passes compute exact bottom-up pipe-model radii
+  (`r^n = Σ r_i^n` using `growth.pipe-exponent`), cantilever gravity sag from `wood-density` and
+  `flexibility`, real cycle-prefix `age-stage` snapshots (`0..3`), phyllotactic leaf attachment
+  sites with voxel-grid light exposure, and retained `TwigNode`s (`frame`, `length`, `radius`,
+  `age`, `light-exposure`, `wind-group`) for shoot organs. Results are cached thread-safely on
+  `(profile-hash, seed, age-stage, organ-area)`.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds
   finalization.
-- `plant-skeleton.bx`: stand-in skeleton and attachment builder growing directly from the reshaped
-  `PlantProfile` (`ArchitectureModel`, `TrunkProfile`, `ShootProfile`, `GrowthProfile`,
-  `FrondProfile`), preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and
-  32-byte `PlantAttachment` table formats. Handles acaulescent tufts/rosettes, caulescent monocots
-  (leaning ringed trunks with spiral crown fronds or stem-attached blades), and woody branching
-  trees/shrubs (trunks, welded continuation leaders, lateral scaffolds, secondary shoots, bottom-up
-  pipe-model radii using `growth.pipe-exponent`, and cycle-count truncation for `age-stage`) while
-  awaiting the self-organising growth core and monocot generator.
+- `plant-skeleton.bx`: skeleton, wood-mesh, and attachment assembler (`build-plant-skeleton-and-attachments`)
+  preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and 32-byte `PlantAttachment`
+  table formats. Woody trees and shrubs delegate branching, radii, sag, and phyllotactic leaf sites
+  to `plant-growth.bx` and order attachments by exposure-stratified bit-reversed 3D Morton curves;
+  acaulescent tufts/rosettes and caulescent monocots (`corner`, `tomlinson`) build directly in
+  `plant-skeleton.bx`.
 - `plant-model.bx`: `PlantModel` (`Closable`, arena-backed tables, `provenance:
   PlantProfileProvenance`, `PlantShell` <= 64 tris, `PlantMetrics` with elliptical crown footprint
   LAI, `PlantLodStats`, `lod0-stats`, `lod1-stats`, `lod2-stats`, `lod-stats(lod)`,
@@ -225,6 +246,10 @@ rows unchanged:
   botanical `PlantProfile` specimens plus a side-by-side LOD0/LOD1/LOD2 row) using `ForwardRenderer`
   and writes a PNG to the path passed on the command line (default
   `.tmp/plant-specimen-sheet/specimen-sheet.png`).
+- `brix/examples/graphics3d/plant-acceptance.bx` renders the 10-shot acceptance suite and metrics
+  report for any generic preset or any of the six reference species (`plinia-cauliflora`,
+  `cocos-nucifera`, `bismarckia-nobilis`, `mangifera-indica`, `musa-acuminata`, `plumeria-rubra`).
+- `graphics3d/plant-grow` benchmarks cold and cached woody growth across shrubs and canopy trees.
 
 ## Gardens, Sky And Frame Timings
 
