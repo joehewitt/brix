@@ -282,20 +282,43 @@
   (param row SQLiteRow)
   (param images (? AIImageStore))
   (param videos (? AIVideoStore))
-  (match (call (. row string) 1)
+  (call decode-part
+    (call AIPartRow
+      (block
+        (arg (call (. row string) 1))
+        (arg (call (. row string) 2))
+        (arg (call (. row optional-string) 3))
+        (arg (call (. row optional-string) 4))
+        (arg (call (. row int) 5))
+        (arg (call (. row optional-string) 6))
+        (arg (call (. row optional-string) 7))
+        (arg (call (. row optional-string) 8))
+        (arg (call (. row optional-string) 9))
+      )
+    )
+    images
+    videos
+  )
+)
+
+(fn-expr + decode-part AIMessagePart (?! Error)
+  (param row AIPartRow)
+  (param images (? AIImageStore) (= null))
+  (param videos (? AIVideoStore) (= null))
+  (match (. row kind)
     (case "text"
-      (call AITextPart id (call (. row string) 6) (call (. row optional-string) 3) (call decode-citations data))
+      (call AITextPart id (?? (. row text) "") (. row ref) (call decode-citations data))
     )
     (case "reasoning"
-      (call AIReasoningPart id (call (. row string) 6) (call (. row optional-string) 3) signature is-marked (!= (/and/ flags ai-part-titled) 0))
+      (call AIReasoningPart id (?? (. row text) "") (. row ref) signature is-marked (!= (/and/ flags ai-part-titled) 0))
     )
     (case "web-search"
       (call AIWebSearchPart
         (block
           (arg id)
-          (arg (call (. row string) 6))
-          (arg (call decode-search-status (call (. row string) 4)))
-          (arg (call (. row optional-string) 3))
+          (arg (?? (. row text) ""))
+          (arg (call decode-search-status (?? (. row name) "")))
+          (arg (. row ref))
         )
       )
     )
@@ -312,13 +335,13 @@
       (call AIVideoPart id (?? (call (?. videos located) (call decode-video media)) (call decode-video media)))
     )
     (case "tool-call"
-      (call AIToolCallPart id (call (. row string) 3) (call (. row string) 4) (?? data (as null JSON)) signature)
+      (call AIToolCallPart id (?? (. row ref) "") (?? (. row name) "") (?? data (as null JSON)) signature)
     )
     (case "tool-result"
       (call AIToolResultPart
         (block
           (arg id)
-          (arg (call (. row string) 3))
+          (arg (?? (. row ref) ""))
           (arg output)
           (arg result-text)
           (arg is-marked)
@@ -327,20 +350,20 @@
       )
     )
     (case "refusal"
-      (call AIRefusalPart id (call (. row string) 6))
+      (call AIRefusalPart id (?? (. row text) ""))
     )
     (case "extension"
-      (call AIExtensionPart id (call (. row string) 3) (call (. row string) 4) (?? data (as null JSON)))
+      (call AIExtensionPart id (?? (. row ref) "") (?? (. row name) "") (?? data (as null JSON)))
     )
     (throw (call Error "A saved message part is not recognized"))
   )
   (where
-    (lazy id (call (. row string) 2))
-    (lazy flags (call (. row int) 5))
+    (lazy id (. row id))
+    (lazy flags (. row flags))
     (lazy is-marked (!= (/and/ flags ai-part-mark) 0))
-    (lazy data (call json-value row 7 (!= (/and/ flags ai-part-raw-data) 0)))
-    (lazy media (call json-value row 8 false))
-    (lazy signature (call json-value row 9 (!= (/and/ flags ai-part-raw-signature) 0)))
+    (lazy data (call json-text-value (. row data) (!= (/and/ flags ai-part-raw-data) 0)))
+    (lazy media (call json-text-value (. row media) false))
+    (lazy signature (call json-text-value (. row signature) (!= (/and/ flags ai-part-raw-signature) 0)))
     (lazy output (?? data (as null JSON)))
     (lazy result-text
       (block
@@ -348,7 +371,7 @@
           (call json-string output)
         )
         (default
-          (call (. row optional-string) 6)
+          (. row text)
         )
       )
     )
@@ -379,9 +402,8 @@
   )
 )
 
-(fn-expr _ json-value (? JSON) (?! Error)
-  (param row SQLiteRow)
-  (param index Size)
+(fn-expr _ json-text-value (? JSON) (?! Error)
+  (param text (? String))
   (param is-raw Bool)
   (case? (== text null)
     null
@@ -391,9 +413,6 @@
   )
   (default
     (call parse-saved-json text "A saved message part")
-  )
-  (where
-    (lazy text (call (. row optional-string) index))
   )
 )
 
@@ -415,7 +434,7 @@
   (only-if (call to-json (call (of List JSON) (in (call encode-citation each) citations))) (if citations))
 )
 
-(fn-expr _ decode-role _ (?! Error)
+(fn-expr + decode-role _ (?! Error)
   (param name String)
   (match name
     (case "developer"
@@ -492,7 +511,7 @@
   )
 )
 
-(fn-do _ encode-file _
+(fn-do + encode-file _
   (param file AIFile)
   (let fields
     (call (of Map String JSON)
@@ -509,7 +528,7 @@
   (return fields)
 )
 
-(fn-do _ decode-file AIFile (?! Error)
+(fn-do + decode-file AIFile (?! Error)
   (param value (? JSON))
   (let fields (call saved-object "A saved file" value))
   (let file
@@ -584,7 +603,7 @@
   )
 )
 
-(fn-expr _ encode-image _
+(fn-expr + encode-image _
   (param image AIImage)
   (call (of Map String JSON)
     (block
@@ -596,7 +615,7 @@
   )
 )
 
-(fn-expr _ decode-image _ (?! Error)
+(fn-expr + decode-image _ (?! Error)
   (param value (? JSON))
   (call AIImage
     (block
@@ -611,7 +630,7 @@
   )
 )
 
-(fn-do _ encode-audio _
+(fn-do + encode-audio _
   (param audio AIAudio)
   (let fields
     (call (of Map String JSON)
@@ -629,7 +648,7 @@
   (return fields)
 )
 
-(fn-expr _ decode-audio _ (?! Error)
+(fn-expr + decode-audio _ (?! Error)
   (param value (? JSON))
   (call AIAudio
     (block
@@ -645,7 +664,7 @@
   )
 )
 
-(fn-do _ encode-video _
+(fn-do + encode-video _
   (param video AIVideo)
   (let fields
     (call (of Map String JSON)
@@ -670,7 +689,7 @@
   (return fields)
 )
 
-(fn-expr _ decode-video _ (?! Error)
+(fn-expr + decode-video _ (?! Error)
   (param value (? JSON))
   (call AIVideo
     (block
@@ -719,7 +738,7 @@
   (return fields)
 )
 
-(fn-expr _ decode-usage _
+(fn-expr + decode-usage _
   (param fields (map String JSON))
   (call AIUsage
     (block
@@ -750,7 +769,7 @@
   )
 )
 
-(fn-expr _ decode-finish-reason AIFinishReason (?! Error)
+(fn-expr + decode-finish-reason AIFinishReason (?! Error)
   (param value JSON)
   (match value
     (case "stop"
@@ -796,7 +815,7 @@
   (return fields)
 )
 
-(fn-expr _ decode-error _ (?! Error)
+(fn-expr + decode-error _ (?! Error)
   (param fields (map String JSON))
   (call AIError
     (block

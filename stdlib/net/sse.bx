@@ -7,19 +7,22 @@
   (prop + data String)
   (prop + id String)
   (prop + retry Int)
+  (prop + comment String)
   (fn-do + This _
     (param data String)
     (param event _ (= ""))
     (param id _ (= ""))
     (param retry _ (= 0))
+    (param comment _ (= ""))
   )
   (fn-to-expr + String
     (call (. "" join) lines)
     (where
       (lazy lines
         (block
+          (spread? (only-if (in (str ": " each "\n") (call (. comment split) "\n")) (if comment)))
           (item? (only-if (str "event: " event "\n") (if event)))
-          (spread (in (str "data: " each "\n") (call (. data split) "\n")))
+          (spread? (only-if (in (str "data: " each "\n") (call (. data split) "\n")) (if (or data (not comment)))))
           (item? (only-if (str "id: " id "\n") (if id)))
           (item? (only-if (str "retry: " retry "\n") (if retry)))
           (item "\n")
@@ -27,6 +30,11 @@
       )
     )
   )
+)
+
+(fn-expr + sse-comment ServerSentEvent
+  (param text String (= "keepalive"))
+  (call ServerSentEvent "" "" "" 0 text)
 )
 
 (fn-do + server-sent-events (stream ServerSentEvent)
