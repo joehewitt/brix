@@ -19,6 +19,7 @@
   (= cases (call (. cases then) "Fallback Chain Through Every Taxon Level" fallback-chain-tests))
   (= cases (call (. cases then) "Failing And Invalid Geometry Modules With Arena Rewind" failing-modules-tests))
   (= cases (call (. cases then) "General Palm Crownshaft Composition And Measured Specimen" palm-composition-and-measured-tests))
+  (= cases (call (. cases then) "Frond Patches Keep The Plant Type" frond-patch-tests))
   (return cases)
 )
 
@@ -651,5 +652,32 @@
   (call (. t expect) "specimen resolution marks is-specimen true" true (. (. ms-a resolution) is-specimen))
   (call (. t check) "different measured outlines produce different organ areas" (> (. (. ([] (. ms-b organs) 0) lod0) area) (. (. ([] (. ms-a organs) 0) lod0) area)))
   (call (. t check) "different measurements produce different cache keys" (!= (. ms-a cache-key) (. ms-b cache-key)))
+  (return t)
+)
+
+(fn-do _ frond-patch-tests TestCase
+  (param t TestCase)
+  (let ginger
+    (call PlantProfile
+      (block
+        (:habit (. GrowthHabit forb))
+        (:size (call PlantSize (call (. DistanceRange fixed) 3meters)))
+        (:leaf (call LeafForm (:shape (. LeafShape lanceolate)) (:venation (. VenationClass parallel))))
+      )
+    )
+  )
+  (let red (call RGBA 0.5 0.1 0.1 1.0))
+  (let family (call plant-data-module "red-stalks" (. PlantRank family) "Rubraceae" (call PlantProfilePatch (:petiole-color red))))
+  (let species (call plant-data-module "broad-blades" (. PlantRank species) "Rubra lata" (call PlantProfilePatch (:leaf-shape (. LeafShape oblong)))))
+  (let mods (call extend-modules (list family species)))
+
+  (let plain (call (. PlantModel resolve) ginger (call (. PlantTaxon named) "Rubraceae") mods))
+  (let plain-frond (!! (. (. plain profile) frond)))
+  (call (. t expect) "a stalk colour leaves a ginger a ginger" "strap-monocot" (. plain module-id))
+  (call (. t expect) "a stalk colour leaves the form strap" (. FrondForm strap) (. plain-frond form))
+  (call (. t expect) "the stalk colour is applied" red (. plain-frond petiole-color))
+
+  (let broad (call (. PlantModel resolve) ginger (call (. PlantTaxon from-lineage) (list "Rubraceae" "Rubra lata")) mods))
+  (call (. t expect) "a later leaf shape still picks the form" "banana" (. broad module-id))
   (return t)
 )
