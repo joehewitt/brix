@@ -20,6 +20,7 @@
   (= cases (call (. cases then) "Twenty Thousand Leaf Tree Grow" twenty-thousand-leaf-tree-tests))
   (= cases (call (. cases then) "Woody Growth Height And Spread Across Models And Sizes" woody-height-and-spread-tests))
   (= cases (call (. cases then) "Fine Twig Crown For A Specimen Mango" fine-twig-crown-tests))
+  (= cases (call (. cases then) "Growth Cache Tells Supplied Values From Derived Ones" growth-cache-tests))
   (return cases)
 )
 
@@ -767,5 +768,20 @@
   (call clear-plant-growth-cache)
   (let again (use (call (. PlantModel grow) specimen 1u64 0 null)))
   (call (. t expect) "specimen mango is deterministic" (. sm checksum) (. again checksum))
+  (return t)
+)
+
+(fn-do + growth-cache-tests TestCase
+  (param t TestCase)
+  (let derived (call PlantProfile (:habit (. GrowthHabit tree)) (:size (call PlantSize (call DistanceRange 3meters 6meters)))))
+  (let supplied (= (. derived growth) (call GrowthProfile (:stop-height 4.5meters))))
+  (call (. t expect) "both trees resolve to one profile hash" (. (call (. derived resolved)) hash) (. (call (. supplied resolved)) hash))
+  (call clear-plant-growth-cache)
+  (let alone (use (call (. PlantModel grow) supplied 1u64)))
+  (call clear-plant-growth-cache)
+  (let first (use (call (. PlantModel grow) derived 1u64)))
+  (let second (use (call (. PlantModel grow) supplied 1u64)))
+  (call (. t check) "the two trees differ" (!= (. first checksum) (. alone checksum)))
+  (call (. t expect) "growing the other tree first changes nothing" (. alone checksum) (. second checksum))
   (return t)
 )

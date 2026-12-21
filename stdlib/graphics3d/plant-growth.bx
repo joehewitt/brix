@@ -86,6 +86,7 @@
   (prop + age-stage Index)
   (prop + organ-area-bits U32)
   (prop + organ-extent-bits U32)
+  (prop + supplied-bits U32)
   (prop + result WoodyGrowthResult)
 )
 
@@ -113,12 +114,13 @@
   (param age-stage Index)
   (param organ-area-bits U32)
   (param organ-extent-bits U32)
+  (param supplied-bits U32)
   (let found (? WoodyGrowthResult) null)
   (do-use growth-cache-lock
     (let n (. growth-cache-entries length))
     (for (in i (..< 0 n))
       (let e ([] growth-cache-entries i))
-      (if (and (== (. e profile-hash) profile-hash) (== (. e seed) seed) (== (. e age-stage) age-stage) (== (. e organ-area-bits) organ-area-bits) (== (. e organ-extent-bits) organ-extent-bits))
+      (if (and (== (. e profile-hash) profile-hash) (== (. e seed) seed) (== (. e age-stage) age-stage) (== (. e organ-area-bits) organ-area-bits) (== (. e organ-extent-bits) organ-extent-bits) (== (. e supplied-bits) supplied-bits))
         (= found (. e result))
         (break)
       )
@@ -133,12 +135,13 @@
   (param age-stage Index)
   (param organ-area-bits U32)
   (param organ-extent-bits U32)
+  (param supplied-bits U32)
   (param result WoodyGrowthResult)
   (do-use growth-cache-lock
     (let n (. growth-cache-entries length))
     (for (in i (..< 0 n))
       (let e ([] growth-cache-entries i))
-      (if (and (== (. e profile-hash) profile-hash) (== (. e seed) seed) (== (. e age-stage) age-stage) (== (. e organ-area-bits) organ-area-bits) (== (. e organ-extent-bits) organ-extent-bits))
+      (if (and (== (. e profile-hash) profile-hash) (== (. e seed) seed) (== (. e age-stage) age-stage) (== (. e organ-area-bits) organ-area-bits) (== (. e organ-extent-bits) organ-extent-bits) (== (. e supplied-bits) supplied-bits))
         (return)
       )
     )
@@ -149,7 +152,7 @@
       )
       (= growth-cache-entries trimmed)
     )
-    (+= growth-cache-entries (call GrowthCacheEntry profile-hash seed age-stage organ-area-bits organ-extent-bits result))
+    (+= growth-cache-entries (call GrowthCacheEntry profile-hash seed age-stage organ-area-bits organ-extent-bits supplied-bits result))
   )
 )
 
@@ -2064,7 +2067,11 @@
   (param organ-extent F32 (= 0.0f32))
   (let oa-bits (call (of bits U32) organ-area))
   (let oe-bits (call (of bits U32) organ-extent))
-  (let cached (call lookup-growth-cache profile-hash seed age-stage oa-bits oe-bits))
+  (let has-stop-height (== (. provenance stop-height) (. FieldSource supplied)))
+  (let has-blade-count (== (. provenance blade-count) (. FieldSource supplied)))
+  (let has-target-lai (== (. provenance target-lai) (. FieldSource supplied)))
+  (let supplied-bits U32 (+ (if-expr has-stop-height 1u32 0u32) (if-expr has-blade-count 2u32 0u32) (if-expr has-target-lai 4u32 0u32)))
+  (let cached (call lookup-growth-cache profile-hash seed age-stage oa-bits oe-bits supplied-bits))
   (if cached
     (return cached)
   )
@@ -2098,7 +2105,7 @@
   (let h-hi (call plant-meters-f32 (. (. (. profile size) height) high)))
   (let full-height (call max (if-expr (> tied-height 0.0f32) (call plant-clamp-f32 tied-height h-lo h-hi) (call plant-meters-f32 h-sample)) 0.12f32))
   (let stop-h
-    (if-expr (== (. provenance stop-height) (. FieldSource supplied))
+    (if-expr has-stop-height
       (call max (call plant-meters-f32 (?? (. growth stop-height) h-sample)) 0.12f32)
       full-height
     )
@@ -2785,12 +2792,12 @@
       (let eff-org-area (call max organ-area 1.0e-5f32))
       (let whole-leaf-area (* eff-org-area (as leaflets-per F32)))
       (let target-whole Size 1)
-      (if (== (. provenance blade-count) (. FieldSource supplied))
+      (if has-blade-count
         (let stage-scale (call plant-clamp-f32 (* age-h-ratio age-h-ratio) 0.08f32 1.0f32))
         (= target-whole (call max (as (call round (* (as (?? (. leaf blade-count) 60) F32) stage-scale)) Size) 1))
         (else
           (let base-lai (as (?? (. crown target-lai) (call (. (. profile habit) default-target-lai) (. crown shape))) F32))
-          (let eff-lai (if-expr (== (. provenance target-lai) (. FieldSource supplied)) (* base-lai density) (call plant-clamp-f32 (* base-lai density) 0.12f32 8.5f32)))
+          (let eff-lai (if-expr has-target-lai (* base-lai density) (call plant-clamp-f32 (* base-lai density) 0.12f32 8.5f32)))
           (= target-whole (call max (as (call round (/ (* grown-area eff-lai) whole-leaf-area)) Size) 1))
           (if (. spec leaf-tips-only)
             (let tip-cap (* leafy-count 36))
@@ -2806,7 +2813,7 @@
         (= target-whole 0)
       )
       (let raw-att (* target-whole leaflets-per))
-      (let cap-att (if-expr (== (. provenance blade-count) (. FieldSource supplied)) 120000 growth-max-auto-attachments))
+      (let cap-att (if-expr has-blade-count 120000 growth-max-auto-attachments))
       (let area-comp 1.0f32)
       (if (> raw-att cap-att)
         (= area-comp (call plant-clamp-f32 (call sqrt (/ (as raw-att F32) (as cap-att F32))) 1.0f32 2.25f32))
@@ -2852,6 +2859,6 @@
       actual-crown-r
     )
   )
-  (call store-growth-cache profile-hash seed age-stage oa-bits oe-bits result)
+  (call store-growth-cache profile-hash seed age-stage oa-bits oe-bits supplied-bits result)
   (return result)
 )
