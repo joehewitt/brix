@@ -37,14 +37,14 @@
   (= cases (call (. cases then) "Widener If-Conversion Guarded Store And Consecutive Hammocks" if-conversion-and-guarded-store-tests))
   (= cases (call (. cases then) "Widener Early Continue Reduction And Guarded Struct Store" early-continue-reduction-struct-tests))
   (= cases (call (. cases then) "Widener Unsplittable Struct And Unconvertible Branch" negative-preservation-tests))
-  (= cases (call (. cases then) "Widener C1 Contiguous 4x32 Saxpy Vectorization" c1-saxpy-widening-tests))
-  (= cases (call (. cases then) "Widener C1 Int Float Math Bitwise And Pass Cast" c1-ops-and-pass-cast-tests))
-  (= cases (call (. cases then) "Widener C4 Strided 4x32 LD2 LD3 LD4 And Partial RMW" c4-strided-group-widening-tests))
-  (= cases (call (. cases then) "Widener C3 Reductions Float 8-Way Strided MinMax Int And Mixed Writes" c3-reduction-widening-tests))
-  (= cases (call (. cases then) "Widener C2 Masks Conditionals Strided RMW And Masked Reductions" c2-masks-conditionals-and-masked-reductions-tests))
-  (= cases (call (. cases then) "Widener C6 Mixed Lane Width Narrow Widen And F32x4 Structs" c6-mixed-lane-width-tests))
-  (= cases (call (. cases then) "Widener C7 Uniform Branches And Uniform Inner Loops" c7-uniform-branches-and-inner-loops-tests))
-  (= cases (call (. cases then) "Widener C8 Gathers Predicated Hammocks And 64 To F32 Casts" c8-gathers-predicated-hammocks-and-64-to-f32-tests))
+  (= cases (call (. cases then) "Widener Contiguous 4x32 Saxpy Vectorization" saxpy-widening-tests))
+  (= cases (call (. cases then) "Widener Int Float Math Bitwise And Pass Cast" ops-and-pass-cast-tests))
+  (= cases (call (. cases then) "Widener Strided 4x32 LD2 LD3 LD4 And Partial RMW" strided-group-widening-tests))
+  (= cases (call (. cases then) "Widener Reductions Float 8-Way Strided MinMax Int And Mixed Writes" reduction-widening-tests))
+  (= cases (call (. cases then) "Widener Masks Conditionals Strided RMW And Masked Reductions" masks-conditionals-and-masked-reductions-tests))
+  (= cases (call (. cases then) "Widener Mixed Lane Width Narrow Widen And F32x4 Structs" mixed-lane-width-tests))
+  (= cases (call (. cases then) "Widener Uniform Branches And Uniform Inner Loops" uniform-branches-and-inner-loops-tests))
+  (= cases (call (. cases then) "Widener Gathers Predicated Hammocks And 64 To F32 Casts" gathers-predicated-hammocks-and-64-to-f32-tests))
   (= cases (call (. cases then) "Widener Gather Hoisting LD1 Lane And Adjacent Fusion" gather-hoisting-and-ld1-lane-tests))
   (return cases)
 )
@@ -422,7 +422,7 @@
   (let lowered (call (. widener lower) ir inliner))
   (let post-counts (call (. widener analyze) lowered inliner))
   (call (. t expect) "post-B3 vec3 region widenable" 1u32 (. post-counts widenable))
-  (call (. t expect) "post-B3 vec3 widened by C4" 1u32 (. post-counts widened))
+  (call (. t expect) "post-B3 vec3 widened" 1u32 (. post-counts widened))
   (call (. t expect) "post-B3 vec3 zero needs-lowering" 0u32 (. post-counts needs-lowering))
   (call (. t expect) "post-B3 vec3 zero blocked" 0u32 (. post-counts blocked))
   (let reg ([] (. widener regions) 0))
@@ -660,7 +660,7 @@
   (let lowered (call (. widener lower) ir inliner))
   (let post-counts (call (. widener analyze) lowered inliner))
   (call (. t expect) "post-B3 consecutive hammocks widenable" 1u32 (. post-counts widenable))
-  (call (. t expect) "post-B3 masked region widened by C2" 1u32 (. post-counts widened))
+  (call (. t expect) "post-B3 masked region widened" 1u32 (. post-counts widened))
   (let reg ([] (. widener regions) 0))
   (call (. t expect) "post-B3 consecutive hammocks single block" 1 (. reg blocks length))
   (call (. t expect) "post-B3 consecutive hammocks zero varying branches" 0 (. reg varying-branches length))
@@ -758,7 +758,7 @@
   (let lowered (call (. widener lower) ir inliner))
   (let post-counts (call (. widener analyze) lowered inliner))
   (call (. t expect) "early-continue reduction without strip blocked after lower" 1u32 (. post-counts blocked))
-  (call (. t expect) "early-continue reduction not widened by C1" 0u32 (. post-counts widened))
+  (call (. t expect) "early-continue reduction not widened" 0u32 (. post-counts widened))
   (let reg ([] (. widener regions) 0))
   (call (. t expect) "early-continue single block" 1 (. reg blocks length))
   (call (. t expect) "early-continue zero struct roots" 0 (. reg struct-roots length))
@@ -897,7 +897,7 @@
   (return t)
 )
 
-(fn-do _ c1-saxpy-widening-tests TestCase
+(fn-do _ saxpy-widening-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
@@ -1027,7 +1027,7 @@
   (return t)
 )
 
-(fn-do _ c1-ops-and-pass-cast-tests TestCase
+(fn-do _ ops-and-pass-cast-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
@@ -1145,7 +1145,7 @@
   (return (tuple gloads gfields gstores))
 )
 
-(fn-do _ c4-strided-group-widening-tests TestCase
+(fn-do _ strided-group-widening-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
@@ -1440,7 +1440,7 @@
   (return 0u64)
 )
 
-(fn-do _ c3-reduction-widening-tests TestCase
+(fn-do _ reduction-widening-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
@@ -1760,7 +1760,7 @@
   (return n)
 )
 
-(fn-do _ c2-masks-conditionals-and-masked-reductions-tests TestCase
+(fn-do _ masks-conditionals-and-masked-reductions-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
@@ -2089,7 +2089,7 @@
   (return t)
 )
 
-(fn-do _ c6-mixed-lane-width-tests TestCase
+(fn-do _ mixed-lane-width-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
@@ -2519,7 +2519,7 @@
   (return count)
 )
 
-(fn-do _ c7-uniform-branches-and-inner-loops-tests TestCase
+(fn-do _ uniform-branches-and-inner-loops-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
@@ -3096,7 +3096,7 @@
   (return count)
 )
 
-(fn-do _ c8-gathers-predicated-hammocks-and-64-to-f32-tests TestCase
+(fn-do _ gathers-predicated-hammocks-and-64-to-f32-tests TestCase
   (param t TestCase)
   (let env (call WidenerEnv))
   (finally
