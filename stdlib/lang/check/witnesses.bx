@@ -36,6 +36,24 @@
   (prop + value TypeId)
 )
 
+(fn-do + note-witness-protos _
+  (param session Session)
+  (param first-call Size)
+  (let facts (. session facts))
+  (let instances (. session instances))
+  (let types (. session types))
+  (for (in position (..< first-call (. facts calls length)))
+    (let callee (. ([] (. facts calls) position) callee))
+    (if (== callee no-instance)
+      (continue)
+    )
+    (let receiver (. ([] (. instances rows) callee) self-type))
+    (if (and (!= receiver no-type) (!= receiver invalid-type) (== (call (. types intrinsic-of) receiver) .interface))
+      (call (. facts record-witness-proto) callee)
+    )
+  )
+)
+
 (type + WitnessTables
   ; The tables of what answers the functions of interfaces for each type converted to one. One
   ; that is `finding` only interns the functions that answer, as a type pass that types on many
@@ -140,16 +158,7 @@
     (let types-before types-scanned)
     (let funcs-before funcs-scanned)
     (let protos-before protos-scanned)
-    (for (in position (..< calls-scanned (. facts calls length)))
-      (let callee (. ([] (. facts calls) position) callee))
-      (if (== callee no-instance)
-        (continue)
-      )
-      (let receiver (. ([] (. instances rows) callee) self-type))
-      (if (and (!= receiver no-type) (!= receiver invalid-type) (== (call (. types intrinsic-of) receiver) .interface))
-        (call (. facts record-witness-proto) callee)
-      )
-    )
+    (call note-witness-protos session calls-scanned)
     (= calls-scanned (. facts calls length))
     (if (and finding (. session shared))
       (call share-witnesses)

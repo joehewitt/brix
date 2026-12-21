@@ -177,6 +177,13 @@
   (call (. instances move-syntax) module moved)
   (call (. session retarget) next)
   (let marks (call (. session seal-marks)))
+  (let call-count (. facts calls length))
+  (let proto-count (. facts witness-protos length))
+  (let tables (call ClassTables session))
+  (finally
+    (call (. tables release))
+  )
+  (call (. tables list-known))
   (call (. instances touched clear))
   (= (. instances records-touched) true)
   (finally
@@ -189,6 +196,10 @@
   (call retype-defaults session edited defaults wide)
   (call retype session)
   (= (. instances records-touched) false)
+  (call note-witness-protos session call-count)
+  (return-if "interface answers" (if (or (!= (. facts witness-protos length) proto-count) (call adds-answers facts marks))))
+  (return-if "class tables" (if (call (. tables has-added))))
+  (return-if "effect swaps" (if (call expand-swaps session)))
   (return? (call (. facts replace-machines) retired machine-count union-count))
   (return-if "added instances" (if (not (call settled-added instances made))))
   (return-if "event plan" (if (!= (call plan-size facts) planned)))
@@ -608,6 +619,16 @@
   (return true)
 )
 
+(fn-expr _ adds-answers Bool
+  (param facts Facts)
+  (param marks SealMarks)
+  (or tables-added compared-added (!= (. facts witness-funcs length) (. marks witness-funcs)))
+  (where
+    (lazy tables-added (or (!= (. facts witness-tables length) (. marks witness-tables)) (!= (. facts dynamic-witnesses length) (. marks dynamic-witnesses))))
+    (lazy compared-added (!= (. facts equalities length) (. marks equalities)))
+  )
+)
+
 (fn-do _ settled-added Bool
   (param instances Instances)
   (param start Size)
@@ -665,7 +686,10 @@
     (if (call check-used-classes session)
       (continue)
     )
-    (return)
+    (call settle-properties session)
+    (if (== (. instances worklist-next) (. instances worklist length))
+      (return)
+    )
   )
 )
 
@@ -1368,6 +1392,7 @@
     (let slot (call slot-for key))
     (= (. slot touched) uses)
     (= refusal (if-expr (not (. slot session)) "first build" (call retype-edit (. slot session) next true)))
+    (probe-log typing.retype (text: "retyped " (?? refusal "in place")))
     (if (not refusal)
       (call (. (!! (. slot program)) release))
       (= (. slot program) next)
