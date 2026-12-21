@@ -709,3 +709,34 @@ true true true true true true true true
 ```output
 (3, 0, 0, 0) (0, 4, 0, 0) (0, 0, 7, -1) (5, 2, 12, 4)
 ```
+
+### Named arguments given out of order reach their own lanes and are evaluated as written.
+
+```brix
+(import /core/intrinsics)
+(import /core/lanes)
+
+(fn-do + note F32
+  (param name String)
+  (param value F32)
+  (print name)
+  (return value)
+)
+
+(main
+  (let v (call F32x4 (:w (call note "w" 4.0f32)) (:x (call note "x" 1.0f32)) (:z 3.0f32) (:y 2.0f32)))
+  (print v)
+  (print (call (. v shuffle) (:i3 0) (:i2 1) (:i1 2) (:i0 3)))
+  (print (call select (:when-false v) (:when-true (call F32x4 0.0f32)) (:mask (call (. v greater) 2.0f32))))
+  (print (call fma (:c 1.0) (:b 3.0) (:a 2.0)))
+)
+```
+
+```output
+w
+x
+(1, 2, 3, 4)
+(4, 3, 2, 1)
+(1, 2, 0, 0)
+7
+```
