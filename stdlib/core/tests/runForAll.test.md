@@ -3514,3 +3514,62 @@ Table is stale after Arena reset
 2040
 Table is stale after Arena reset
 ```
+
+### A table row bound to a local is read while another container is written
+
+```brix
+(import /core/table)
+
+(type + Point (is Struct)
+  (prop + x F64)
+  (prop + y F64)
+)
+
+(fn-do + add-fields _
+  (param points (of Table Point))
+  (param out (of Array F64))
+  (for-all (in i (..< 0 (. out length)))
+    (let p ([] points i))
+    (= ([] out i) (+ (. p x) (. p y)))
+  )
+)
+
+(fn-do + copy-heights _
+  (param source (of TableSpan Point))
+  (param target (of TableSpan Point))
+  (for-all (in i (..< 0 (. target length)))
+    (let p ([] source i))
+    (if (> (. p x) 2)
+      (= (. ([] target i) x) (. p y))
+    )
+  )
+)
+
+(main
+  (let points (call (of Table Point) 9))
+  (for (in i (..< 0 9))
+    (= ([] points i) (call Point (as i F64) 10))
+  )
+  (let out (call (of Array F64) 9))
+  (call add-fields points out)
+  (print (call (. ", " join) out))
+  (let copy (call (of Table Point) 9))
+  (call copy-heights ([] points (..< 0 9)) ([] copy (..< 0 9)))
+  (print (call (. ", " join) (. copy x)))
+  (let attempt
+    (do-new
+      (call copy-heights ([] points (..< 0 8)) ([] points (..< 1 9)))
+      (on-failure failure
+        (print (as failure String))
+      )
+    )
+  )
+  (call (. attempt wait))
+)
+```
+
+```output
+10, 11, 12, 13, 14, 15, 16, 17, 18
+0, 0, 0, 10, 10, 10, 10, 10, 10
+for-all containers share overlapping storage
+```

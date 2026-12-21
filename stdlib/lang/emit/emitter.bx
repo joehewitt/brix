@@ -1412,7 +1412,7 @@
   (prop _ last-poll-stop IRBlockId (= no-block))
   (prop _ last-poll-resume IRBlockId (= no-block))
   (prop _ probe-countdown LocalId (= no-local))
-  (prop _ in-for-all-body Bool (= false))
+  (prop _ for-all-body SyntaxId (= 0))
   (prop _ loops (list EmittedLoop))
   (prop _ open-cleanups (list OpenCleanup))
   (prop _ stack-bindings (list StackBinding))
@@ -3903,6 +3903,9 @@
     (let type (call (. facts slot-type) (. unit instance) offset))
     (if (or (== type no-type) (== type invalid-type))
       (call refuse .refused-statement id)
+      (return)
+    )
+    (if (and (== annotation 0) (call bind-for-all-row name slot value))
       (return)
     )
     (let layout (call layout-of type id))
@@ -22822,7 +22825,7 @@
     )
   )
   (fn-expr _ is-unpolled Bool
-    (or in-for-all-body (!= (/and/ (call effects-here) (/or/ (. CompilationEffect no-safepoint) (. CompilationEffect for-all-pass))) 0))
+    (or (!= for-all-body 0) (!= (/and/ (call effects-here) (/or/ (. CompilationEffect no-safepoint) (. CompilationEffect for-all-pass))) 0))
   )
   (fn-do _ read-instance _
     (param read InstanceId)
