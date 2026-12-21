@@ -3422,3 +3422,95 @@ Set out of bounds (3 / 3)
 0 0 67
 4 5 6 7
 ```
+
+### A later header that grows or resets an earlier table does not leave the loop on old storage
+
+```brix
+(import /core/arena)
+(import /core/table)
+
+(type + Point (is Struct)
+  (prop + x F64)
+)
+
+(fn-do + make-points (of Table Point)
+  (param arena Arena)
+  (let points (call (of Table Point) arena))
+  (for (in i (..< 0 8))
+    (call (. points append) (call Point 1))
+  )
+  (return points)
+)
+
+(fn-do + change Size
+  (param points (of Table Point))
+  (param arena Arena)
+  (param resets Bool)
+  (if resets
+    (call (. arena release))
+    (else
+      (for (in i (..< 0 1000))
+        (call (. points append) (call Point 2))
+      )
+    )
+  )
+  (return 8)
+)
+
+(fn-do + fill-rows _
+  (param points (of Table Point))
+  (param arena Arena)
+  (param resets Bool)
+  (for-all (in p points)
+    (and-for (in i (..< 0 (call change points arena resets)))
+      (= (. p x) 5)
+    )
+  )
+)
+
+(fn-do + fill-counted _
+  (param points (of Table Point))
+  (param arena Arena)
+  (param resets Bool)
+  (for-all (in i (..< 0 (. points length)))
+    (and-for (in j (..< 0 (call change points arena resets)))
+      (= (. ([] points i) x) 5)
+    )
+  )
+)
+
+(fn-do + check _
+  (param fill (fn-type Void (param points (of Table Point)) (param arena Arena) (param resets Bool)))
+  (let arena (call Arena 4096))
+  (let points (call make-points arena))
+  (call fill points arena false)
+  (let total 0.0)
+  (for (in p points)
+    (+= total (. p x))
+  )
+  (print total)
+  (let seen (call (of Array String) 1))
+  (let attempt
+    (do-new
+      (call fill points arena true)
+      (on-failure failure
+        (= ([] seen 0) (as failure String))
+      )
+    )
+  )
+  (call (. attempt wait))
+  (print ([] seen 0))
+)
+
+(main
+  (call check fill-rows)
+  (call check fill-counted)
+)
+```
+
+```output
+2040
+Table is stale after Arena reset
+2040
+Table is stale after Arena reset
+```
