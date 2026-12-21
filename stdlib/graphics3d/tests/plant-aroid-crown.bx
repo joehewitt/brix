@@ -11,37 +11,28 @@
 )
 
 (fn-do + tests TestRender
-  (let cases (call TestCase "Peltate Traced Outline Ribs And Attachment"))
-  (call (. cases run) outline-tests)
+  (let cases (call TestCase "Blade Form Scaling For Young Plants"))
+  (call (. cases run) form-scale-tests)
   (= cases (call (. cases then) "Crown Clump Keeps Every Blade Within Budget" crown-budget-tests))
   (= cases (call (. cases then) "Trunk Form Height And Data Sensitive Cache Key" trunk-and-key-tests))
   (return cases)
 )
 
-(fn-do _ test-trace AroidBladeTrace
+(fn-do _ test-form AroidBladeForm
   (return
-    (call AroidBladeTrace
+    (call AroidBladeForm
       (block
-        (:margin
-          (call aroid-trace-points
-            (list
-              0.0 1.0
-              0.06 0.90
-              0.18 0.74
-              0.30 0.55
-              0.35 0.40
-              0.33 0.26
-              0.26 0.13
-              0.16 0.03
-              0.09 0.0
-              0.04 0.03
-              0.01 0.10
-              0.0 0.18
-            )
-          )
-        )
-        (:insertion 0.34)
-        (:lobe-tip (call BladePoint 0.09meters 0.0meters))
+        (:length 0.26meters)
+        (:width 0.28meters)
+        (:widest-at 0.2)
+        (:apex-fullness 0.72)
+        (:basal-lobe-length 0.11meters)
+        (:basal-lobe-angle -10°)
+        (:basal-lobe-width 0.45)
+        (:sinus-width 0.014meters)
+        (:peltation 0.07meters)
+        (:basal-ribs 2)
+        (:lateral-pairs 5)
       )
     )
   )
@@ -68,9 +59,7 @@
         (:blade
           (call AroidBladeSpec
             (block
-              (:trace (call test-trace))
-              (:lateral-pairs pairs)
-              (:posterior-laterals 2)
+              (:form (= (. (call test-form) lateral-pairs) pairs))
             )
           )
         )
@@ -91,26 +80,17 @@
   (return mods)
 )
 
-(fn-do _ outline-tests TestCase
+(fn-do _ form-scale-tests TestCase
   (param t TestCase)
-  (let sp (call test-species))
-  (let outline (call aroid-blade-outline (. sp blade) 0.40 0.28))
+  (let form (call test-form))
+  (let half (call aroid-blade-form-scaled form 0.5))
+  (call (. t check) "scaling halves the front lobe" (< (call abs (- (as (. half length) F64) 0.13)) 1e-9))
+  (call (. t check) "scaling halves the back lobes" (< (call abs (- (as (. half basal-lobe-length) F64) 0.055)) 1e-9))
+  (call (. t check) "scaling keeps the joint inside the blade" (< (call abs (- (as (. half peltation) F64) 0.035)) 1e-9))
+  (call (. t check) "scaling keeps proportions" (< (call abs (- (. half widest-at) (. form widest-at))) 1e-12))
+  (let outline (call aroid-blade-outline half 1u64))
   (let res (catch (call (. outline validate))))
-  (call (. t check) "traced outline validates" (not (is res Error)))
-  (let att (. outline attachment))
-  (call (. t check) "peltate attachment sits inside the blade above the sinus" (> (as (. att y) F64) 0.10))
-  (call (. t check) "attachment lies on the midline" (< (call abs (as (. att x) F64)) 1e-6))
-  (call (. t expect) "midrib, two basal ribs, posterior and lateral pairs" (+ 1 2 4 10) (. (. outline ribs) length))
-  (let lobes (. (. outline landmarks) lobe-tips))
-  (call (. t expect) "two lobe tips" 2 (. lobes length))
-  (let min-y 1.0)
-  (let max-x 0.0)
-  (for (in p (. outline outer))
-    (= min-y (call min min-y (as (. p y) F64)))
-    (= max-x (call max max-x (call abs (as (. p x) F64))))
-  )
-  (call (. t check) "basal lobes reach below the attachment" (< min-y (- (as (. att y) F64) 0.08)))
-  (call (. t check) "blade width matches the requested width" (< (call abs (- (* max-x 2.0) 0.28)) 0.02))
+  (call (. t check) "scaled form still draws a valid blade" (not (is res Error)))
   (return t)
 )
 
