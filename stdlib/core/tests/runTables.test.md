@@ -1678,6 +1678,38 @@ Table range source is too short
 58 58
 ```
 
+### An indexed table loop that assigns a local keeps its value.
+
+```brix
+(import /core/table)
+(blank)
+
+(fn-do _ any-wide Bool
+  (param table (of Table Node))
+  (let found false)
+  (for (in i (..< 0 (. table length)))
+    (let row ([] table i))
+    (if (> (. row width) 0.5f32)
+      (= found true)
+    )
+  )
+  (return found)
+)
+
+(main
+  (let table (call (of Table Node) 4 (:with (call Node (* (as each F32) 0.2f32)))))
+  (print (call any-wide table))
+)
+
+(type + Node (is Struct)
+  (prop + width F32)
+)
+```
+
+```output
+true
+```
+
 ### Iterating a span yields live row cursors with span-relative indexes.
 
 ```brix
