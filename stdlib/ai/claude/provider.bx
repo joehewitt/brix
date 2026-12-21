@@ -1,5 +1,6 @@
 (import ./continuation)
 (import ./history)
+(import ./history-log)
 (import ./subagents)
 (import ./tasks)
 (import ./tool-host)
@@ -240,8 +241,9 @@
   )
   (fn-do + caught-up (? (list AIMessagePart)) (?! Error)
     (param parts (list AIMessagePart))
-    (let base (only-if (call variables) (if variables)))
-    (return (call claude-caught-up parts working-directory (call claude-history-home base)))
+    (let home (call claude-history-home (only-if (call variables) (if variables))))
+    (let directory working-directory)
+    (return (call claude-read-apart (=> () (call claude-caught-up parts directory home))))
   )
   (fn-do _ hosted-stream (stream AIEvent)
     (param request AIRequest)
@@ -353,35 +355,15 @@
     (let home (call claude-history-home base))
     (let marks (call claude-marks (. request messages)))
     (let planned (. plan point))
-    (let point (only-if (call claude-resolve-point planned marks working-directory home) (if planned)))
-    (let stranded (and point (call claude-is-stranded point working-directory home)))
-    (let raw-merges (if-expr stranded (list (call ClaudeMark (!! planned))) (. plan merges)))
-    (let resolved-merges
-      (block
-        (case? stranded
-          (list (call ClaudeMark (!! point)))
-        )
-        (case? (. plan merges)
-          (call claude-resolve-marks (. plan merges) working-directory home)
-        )
-        (default
-          null
-        )
-      )
+    (let prepared (call ClaudePreparation plan))
+    (if (or planned (. plan merges))
+      (= prepared (call claude-prepare-apart plan marks working-directory home))
+      (blank)
+      (let started (call reusable plan settings))
+      (return-if (call (. started ask) prompt original) (if started))
     )
-    (let resume
-      (block
-        (case? resolved-merges
-          (call ClaudeResume (call claude-merge-history resolved-merges home))
-        )
-        (case? point
-          (call ClaudeResume point (. plan forks))
-        )
-        (default
-          plan
-        )
-      )
-    )
+    (let resume (. prepared resume))
+    (let raw-merges (. prepared merges))
     (let origin (if-expr raw-merges (. ([] raw-merges (- (. raw-merges length) 1)) point) planned))
     (let arguments
       (call claude-arguments
@@ -419,6 +401,22 @@
     (return-if null (if (or (not point) (. plan forks) (!= (. plan merges) null))))
     (blank)
     (return (call (. links reusable) (. point session) settings))
+  )
+)
+
+(fn-do _ claude-prepare-apart ClaudePreparation (?! AIError)
+  (param plan ClaudeResume)
+  (param marks (list ClaudeMark))
+  (param directory (? String))
+  (param home Path)
+  (return
+    (call claude-read-apart (=> () (call claude-prepare-resume plan marks directory home))
+      (block
+        (on-error (: failure Error)
+          (throw (if-expr (is failure AIError) (as failure AIError) (call AIError (. AIErrorKind unknown) (str "Claude Code's history could not be read: " failure))))
+        )
+      )
+    )
   )
 )
 
@@ -630,8 +628,13 @@
     (return-if (if (not (. decoder needs-compaction-summary))))
     (let sid (. decoder session-id))
     (return-if (if (not sid)))
-    (let found (call claude-session-compactions sid (. provider working-directory) history-home))
-    (return-if (if (== (. found length) 0)))
+    (blank)
+    (let boundaries (. decoder awaited-boundaries))
+    (let directory (. provider working-directory))
+    (let home history-home)
+    (let found (catch? (call claude-read-apart (=> () (call claude-session-compactions sid directory home boundaries)))))
+    (return-if (if (or (not found) (!= (. decoder session-id) sid))))
+    (blank)
     (for (in event (call (. decoder apply-compaction-summaries) found))
       (do
         (inline (call (?. turn deliver) event))

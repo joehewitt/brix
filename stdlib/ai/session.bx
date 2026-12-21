@@ -833,8 +833,13 @@
     )
     (return request)
   )
+  (fn-do + begin-catch-up _
+    (do-new
+      (call catch-up)
+    )
+  )
   (fn-do + catch-up _
-    (return-if (if (or is-busy (not (. messages length)))))
+    (return-if (if (or is-closed (. document is-closed) is-busy (not (. messages length)))))
     (blank)
     (let last ([] messages (- (. messages length) 1)))
     (return-if (if (or (!= (. last role) (. AIMessageRole assistant)) (== (. last finish-reason) null))))
@@ -848,7 +853,8 @@
         )
       )
     )
-    (return-if (if (not merged)))
+    (return-if (if (or (not merged) is-closed (. document is-closed) is-busy (== (. messages length) 0))))
+    (return-if (if (!= (as ([] messages (- (. messages length) 1)) Pointer) (as last Pointer))))
     (blank)
     (let revised (call revised-chat-message last merged))
     (= ([] messages (- (. messages length) 1)) revised)
