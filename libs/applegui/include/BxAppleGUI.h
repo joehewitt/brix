@@ -88,6 +88,7 @@ extern "C" void brixGuiAppScheduleStop(void* app, uint64_t delayNanoseconds);
 extern "C" void brixGuiAppSetTitle(void* app, const char* title);
 extern "C" void brixGuiAppSetQuitCallback(void* app, BxGuiActionCallback callback, void* context);
 extern "C" void brixGuiAppSetBackgroundCallback(void* app, BxGuiActionCallback callback, void* context);
+extern "C" void brixGuiAppSetForegroundCallback(void* app, BxGuiActionCallback callback, void* context);
 extern "C" void brixGuiAppSetOpenCallback(void* app, BxGuiOpenCallback callback, void* context);
 extern "C" void brixGuiAppSetKeepsDisplayAwake(void* app, bool keeps);
 extern "C" uint32_t brixGuiSystemAppearance(void);

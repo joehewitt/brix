@@ -1,4 +1,5 @@
 #include "BxAppleGUI/BxAppleGUI.h"
+#include "BxAppleGUI/BxFileDialog.h"
 #include "BxAppleGUI/BxGuiInputCoalescer.h"
 #include "BxAppleGUI/BxMetalRenderer.h"
 #include "BxCore/BxCore.h"
@@ -105,6 +106,9 @@ static BxGuiActionCallback guiAppQuitCallback = nullptr;
 static void* guiAppQuitContext = nullptr;
 static BxGuiActionCallback guiAppBackgroundCallback = nullptr;
 static void* guiAppBackgroundContext = nullptr;
+static BxGuiActionCallback guiAppForegroundCallback = nullptr;
+static void* guiAppForegroundContext = nullptr;
+static bool guiAppInBackground = false;
 static BxGuiActionCallback guiAppSystemCallback = nullptr;
 static void* guiAppSystemContext = nullptr;
 static bool guiSystemObserving = false;
@@ -1664,6 +1668,7 @@ guiDismissScreen(BxGuiWindowHost* screen) {
     UIWindowScene* windowScene = (UIWindowScene*)scene;
     guiActiveScene = windowScene;
     guiActiveSceneDelegate = self;
+    guiAppInBackground = scene.activationState == UISceneActivationStateBackground;
     guiAppVisibility.store(BxGuiPresentationUnoccluded);
     guiApplyKeepsDisplayAwake();
     guiEnsureAppWindow(windowScene);
@@ -1714,10 +1719,17 @@ guiDismissScreen(BxGuiWindowHost* screen) {
 - (void)sceneWillEnterForeground:(UIScene*)scene {
     guiAppVisibility.store(BxGuiPresentationOccluded);
     guiFrameSchedulerResume();
+    if (guiAppInBackground) {
+        guiAppInBackground = false;
+        if (guiAppForegroundCallback) {
+            guiScheduleActionCallback(guiAppForegroundCallback, guiAppForegroundContext);
+        }
+    }
 }
 
 - (void)sceneDidEnterBackground:(UIScene*)scene {
     guiAppVisibility.store(BxGuiPresentationHidden);
+    guiAppInBackground = true;
     guiScheduleBackgroundCallback([UIApplication sharedApplication]);
 }
 
@@ -3038,6 +3050,9 @@ brixGuiAppRelease(void* ptr) {
     guiAppQuitContext = nullptr;
     guiAppBackgroundCallback = nullptr;
     guiAppBackgroundContext = nullptr;
+    guiAppForegroundCallback = nullptr;
+    guiAppForegroundContext = nullptr;
+    guiAppInBackground = false;
     guiAppSystemCallback = nullptr;
     guiAppSystemContext = nullptr;
     CFBridgingRelease(ptr);
@@ -3121,6 +3136,12 @@ extern "C" void
 brixGuiAppSetBackgroundCallback(void* ptr, BxGuiActionCallback callback, void* context) {
     guiAppBackgroundCallback = callback;
     guiAppBackgroundContext = context;
+}
+
+extern "C" void
+brixGuiAppSetForegroundCallback(void* ptr, BxGuiActionCallback callback, void* context) {
+    guiAppForegroundCallback = callback;
+    guiAppForegroundContext = context;
 }
 
 extern "C" void
@@ -8174,3 +8195,65 @@ extern "C" void brixGuiQuickLookExtensionFinish(
     void* completion,
     const char* errorMessage
 ) {}
+
+struct BxGuiEmptyFileDialogRecord : BxGuiCallbackRecord {
+    BxGuiEmptyFileDialogRecord(BxFileDialogCallback aCallback, void* aContext):
+        BxGuiCallbackRecord(aContext),
+        callback(aCallback)
+    {}
+    BxFileDialogCallback callback;
+};
+
+static void
+guiRunEmptyFileDialogCallback(void* closure) {
+    BxGuiEmptyFileDialogRecord* record = static_cast<BxGuiEmptyFileDialogRecord*>(closure);
+    if (!brixProcessTerminationRequested() && record->callback) {
+        record->callback(record->context, nullptr, 0);
+    }
+    guiFinishCallbackTask(record);
+}
+
+static void
+guiScheduleEmptyFileDialogCallback(BxFileDialogCallback callback, void* context) {
+    if (!callback) {
+        return;
+    }
+    BxGuiEmptyFileDialogRecord* record = new BxGuiEmptyFileDialogRecord(callback, context);
+    if (!brixScheduleMainTaskFromNative(guiRunEmptyFileDialogCallback, record)) {
+        delete record;
+    }
+}
+
+extern "C" void* brixFileDialogSave(
+    void* window,
+    const char* name,
+    const char* const* types,
+    int32_t typeCount,
+    const char* directory,
+    const char* message,
+    const char* prompt,
+    BxFileDialogCallback callback,
+    void* context
+) {
+    guiScheduleEmptyFileDialogCallback(callback, context);
+    return nullptr;
+}
+
+extern "C" void* brixFileDialogOpen(
+    void* window,
+    const char* const* types,
+    int32_t typeCount,
+    const char* directory,
+    bool allowsMultiple,
+    bool choosesFiles,
+    bool choosesDirectories,
+    const char* message,
+    const char* prompt,
+    BxFileDialogCallback callback,
+    void* context
+) {
+    guiScheduleEmptyFileDialogCallback(callback, context);
+    return nullptr;
+}
+
+extern "C" void brixFileDialogRelease(void* dialog) {}

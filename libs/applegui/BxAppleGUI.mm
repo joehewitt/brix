@@ -1356,6 +1356,9 @@ static BxGuiActionCallback guiAppQuitCallback = nullptr;
 static void* guiAppQuitContext = nullptr;
 static BxGuiActionCallback guiAppBackgroundCallback = nullptr;
 static void* guiAppBackgroundContext = nullptr;
+static BxGuiActionCallback guiAppForegroundCallback = nullptr;
+static void* guiAppForegroundContext = nullptr;
+static bool guiAppInBackground = false;
 static BxGuiOpenCallback guiAppOpenCallback = nullptr;
 static void* guiAppOpenContext = nullptr;
 static BxGuiActionCallback guiAppSystemCallback = nullptr;
@@ -1380,10 +1383,17 @@ static NSInteger guiStatusItemCount = 0;
 
 - (void)applicationDidBecomeActive:(NSNotification*)notification {
     guiApplyKeepsDisplayAwake();
+    if (guiAppInBackground) {
+        guiAppInBackground = false;
+        if (guiAppForegroundCallback) {
+            guiScheduleActionCallback(guiAppForegroundCallback, guiAppForegroundContext, 0);
+        }
+    }
 }
 
 - (void)applicationDidResignActive:(NSNotification*)notification {
     guiApplyKeepsDisplayAwake();
+    guiAppInBackground = true;
     if (guiAppBackgroundCallback) {
         guiScheduleActionCallback(guiAppBackgroundCallback, guiAppBackgroundContext, 0);
     }
@@ -6525,6 +6535,9 @@ brixGuiAppRelease(void* ptr) {
         guiAppQuitContext = nullptr;
         guiAppBackgroundCallback = nullptr;
         guiAppBackgroundContext = nullptr;
+        guiAppForegroundCallback = nullptr;
+        guiAppForegroundContext = nullptr;
+        guiAppInBackground = false;
         guiAppOpenCallback = nullptr;
         guiAppOpenContext = nullptr;
         guiAppSystemCallback = nullptr;
@@ -6904,6 +6917,12 @@ extern "C" void
 brixGuiAppSetBackgroundCallback(void* app, BxGuiActionCallback callback, void* context) {
     guiAppBackgroundCallback = callback;
     guiAppBackgroundContext = context;
+}
+
+extern "C" void
+brixGuiAppSetForegroundCallback(void* app, BxGuiActionCallback callback, void* context) {
+    guiAppForegroundCallback = callback;
+    guiAppForegroundContext = context;
 }
 
 extern "C" void

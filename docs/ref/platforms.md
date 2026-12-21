@@ -10,10 +10,10 @@ the platforms its native library is built for.
 | Drawing: CoreGraphics, CoreText, ImageIO, Metal | `graphics`, and `gui` and everything that draws | yes | yes | no |
 | Apple UI: AppKit, UIKit | `gui` | yes | yes | no |
 | Audio: CoreAudio, AudioToolbox | `media` | yes | yes | no |
-| OpenSSL | `net/socket` and the network modules above it, `crypto` | yes | no | yes |
+| OpenSSL | `net/socket` and the network modules above it, `crypto` | yes | yes | yes |
 | SQLite | `data/sqlite`, and the chat history in `ai` | yes | yes | yes |
 | PCRE2 | `regex`, and find and replace in `code` | yes | yes | no |
-| Tree-sitter | `code/syntax` | yes | no | no |
+| Tree-sitter | `code/syntax` | yes | yes | no |
 | Terminal emulation | `os/terminal-emulator` | yes | no | no |
 | WebKit | `gui/web-view`, `gui/web-sign-in` | yes | no | no |
 | AVFoundation | `graphics/movie`, `media/media-asset`, `media/video-player` | yes | yes | no |

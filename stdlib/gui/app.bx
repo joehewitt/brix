@@ -19,6 +19,7 @@
   (prop + title _ (= (?? main-bundle-name "")))
   (prop + keeps-display-awake _ (= false))
   (prop + is-quitting _ (= false))
+  (prop + is-backgrounded _ (= false))
   (prop + state (? AppState))
   (prop + native (? Pointer))
   (prop + first-window (? Window))
@@ -28,6 +29,8 @@
   (prop + vector-geometry-table _ (:= (call VectorGeometryTable)))
   (prop + accents (? GUIAccents))
   (event + open-requested (list Path))
+  (event + backgrounded App)
+  (event + foregrounded App)
   (prop _ has-run _ (= false))
   (blank)
   (depends title-changed title)
@@ -40,6 +43,13 @@
       (block
         (arg (!! native))
         (arg (as gui-app-native-background GuiAppCallback))
+        (arg (as this Pointer))
+      )
+    )
+    (call C:brixGuiAppSetForegroundCallback
+      (block
+        (arg (!! native))
+        (arg (as gui-app-native-foreground GuiAppCallback))
         (arg (as this Pointer))
       )
     )
@@ -383,10 +393,20 @@
 
 (fn-do _ gui-app-native-background _
   (param app-pointer Pointer)
-  (let store (. (call (of gc-object-from-pointer App) app-pointer) state))
+  (let app (call (of gc-object-from-pointer App) app-pointer))
+  (= (. app is-backgrounded) true)
+  (let store (. app state))
   (if store
     (call (. store flush))
   )
+  (<- (. app backgrounded) app)
+)
+
+(fn-do _ gui-app-native-foreground _
+  (param app-pointer Pointer)
+  (let app (call (of gc-object-from-pointer App) app-pointer))
+  (= (. app is-backgrounded) false)
+  (<- (. app foregrounded) app)
 )
 
 (fn-do _ gui-app-native-system _

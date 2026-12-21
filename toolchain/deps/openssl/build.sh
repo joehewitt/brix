@@ -14,6 +14,38 @@ if [ -n "${TARGET_SYSROOT:-}" ]; then
     ./Configure linux-aarch64 no-module no-shared no-tests --prefix="$INSTALLED" --libdir=lib --openssldir=/etc/ssl
     make -j"$JOBS" build_libs
     make install_dev DESTDIR="$STAGED"
+elif [ -n "${SDKROOT:-}" ] && [ -n "${TARGET_TRIPLE:-}" ]; then
+    mkdir -p "$TOOLS"
+    cat > "$TOOLS/$TARGET_TRIPLE-cc" <<EOF
+#!/bin/sh
+n=\$#
+while [ "\$n" -gt 0 ]; do
+    arg=\$1
+    shift
+    n=\$((n - 1))
+    case "\$arg" in
+        -mios-version-min=*|-miphoneos-version-min=*|-miphonesimulator-version-min=*) ;;
+        *) set -- "\$@" "\$arg" ;;
+    esac
+done
+exec clang -target '$TARGET_TRIPLE' -isysroot '$SDKROOT' "\$@"
+EOF
+    chmod +x "$TOOLS/$TARGET_TRIPLE-cc"
+    export PATH="$TOOLS:$PATH" CC="$TARGET_TRIPLE-cc"
+    case "$TARGET_TRIPLE" in
+        *-ios*-simulator)
+            target=iossimulator-arm64-xcrun
+            ;;
+        *-ios*)
+            target=ios64-xcrun
+            ;;
+        *)
+            target=darwin64-arm64-cc
+            ;;
+    esac
+    ./Configure "$target" CC="$TARGET_TRIPLE-cc" no-module no-shared no-tests --prefix="$INSTALLED" --libdir=lib --openssldir=/etc/ssl
+    make -j"$JOBS" build_libs
+    make install_dev DESTDIR="$STAGED"
 else
     ./Configure darwin64-arm64-cc no-module no-shared no-tests --prefix="$INSTALLED" --libdir=lib --openssldir=/etc/ssl
     make -j"$JOBS"

@@ -1,8 +1,8 @@
 set -euo pipefail
 
 objects="$PWD/objects"
-cflags=(-O3 -std=gnu11 -target arm64-apple-macos -D_DARWIN_C_SOURCE -w)
-cxxflags=(-O3 -std=c++17 -target arm64-apple-macos -D_DARWIN_C_SOURCE -w)
+cflags=(-O3 -std=gnu11 -target "${TARGET_TRIPLE:-arm64-apple-macos}" ${SDKROOT:+-isysroot "$SDKROOT"} -D_DARWIN_C_SOURCE -w)
+cxxflags=(-O3 -std=c++17 -target "${TARGET_TRIPLE:-arm64-apple-macos}" ${SDKROOT:+-isysroot "$SDKROOT"} -D_DARWIN_C_SOURCE -w)
 
 grammars=(
     "c tree-sitter-c src queries"
