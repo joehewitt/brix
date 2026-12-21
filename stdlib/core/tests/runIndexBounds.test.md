@@ -537,3 +537,39 @@ Exception: Index out of bounds
       (print ([] p -1))
              ^^^^^^^^^
 ```
+
+### An index that wraps past the largest I64 is still out of bounds in a loop.
+
+```brix
+(fn-do _ total I64
+  (param data (of Array I64))
+  (param seeds (of Array I64))
+  (param other I64)
+  (let size (. data length))
+  (let sum 0)
+  (for (in seed seeds)
+    (let index (+ (as (/zrshift/ seed 1) I64) 1))
+    (if (and (< (/zrshift/ other 1) size) (< index size))
+      (+= sum ([] data index))
+    )
+  )
+  (return sum)
+)
+
+(main
+  (let data (call (of Array I64) 4))
+  (call (. data fill) 11)
+  (let seeds (call (of Array I64) 2))
+  (print (call total data seeds 1))
+  (= ([] seeds 1) -1)
+  (print (call total data seeds 1))
+)
+```
+
+```output
+22
+```
+
+```error
+Index out of bounds (-9223372036854775808 / 4)
+```
