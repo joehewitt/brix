@@ -164,8 +164,7 @@
   (finally
     (call (. flat close))
   )
-  (call (. t expect) "flat normals keep handle index" (. smooth handle index) (. flat handle index))
-  (call (. t expect) "flat normals bump handle generation" (+ (. smooth handle generation) 1) (. flat handle generation))
+  (call (. t check) "flat normals take a handle of their own" (!= (. smooth handle index) (. flat handle index)))
   (call (. t expect) "flat normals split 4 triangles to 12 vertices" 12 (. flat vertex-count))
   (call verify-mesh-integrity t "pyramid flat" flat)
 
@@ -173,7 +172,14 @@
   (finally
     (call (. resmooth close))
   )
-  (call (. t expect) "second replacement bumps generation again" (+ (. smooth handle generation) 2) (. resmooth handle generation))
+  (call (. t check) "smooth normals take a handle of their own" (and (!= (. smooth handle index) (. resmooth handle index)) (!= (. flat handle index) (. resmooth handle index))))
+
+  (let replacement (call (. (call MeshBuilder) finish-replacing) (. smooth handle)))
+  (finally
+    (call (. replacement close))
+  )
+  (call (. t expect) "an explicit replacement keeps the handle index" (. smooth handle index) (. replacement handle index))
+  (call (. t expect) "an explicit replacement bumps the handle generation" (+ (. smooth handle generation) 1) (. replacement handle generation))
   (return t)
 )
 
