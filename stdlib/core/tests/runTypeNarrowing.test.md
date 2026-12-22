@@ -4327,3 +4327,92 @@ nest false
 task
 stopped true
 ```
+
+### Cases of a union that a test ruled out are ruled out no longer where an assignment that may have run may leave one of them.
+
+```brix
+(main
+  (call after-if 1)
+  (call after-if 2)
+  (call in-loop 2)
+  (call in-cleanup 2)
+)
+
+(type + Choice (is Union)
+  (variant Int)
+  (variant String)
+  (variant Bool)
+)
+
+(fn-expr + choose Choice
+  (param n Int)
+  (case? (== n 0)
+    5
+  )
+  (case? (== n 1)
+    "one"
+  )
+  (default
+    true
+  )
+)
+
+(fn-do + show _
+  (param label String)
+  (param choice Choice)
+  (print (str label " " choice))
+)
+
+(fn-do + after-if _
+  (param n Int)
+  (let choice (call choose n))
+  (return-if (if (is choice Int)))
+  (if (== n 2)
+    (= choice (call choose 0))
+  )
+  (if (is choice String)
+    (call show "text" choice)
+    (else
+      (call show "other" choice)
+    )
+  )
+)
+
+(fn-do + in-loop _
+  (param n Int)
+  (let choice (call choose n))
+  (return-if (if (is choice Int)))
+  (for (in _ (..< 0 2))
+    (if (is choice String)
+      (call show "text" choice)
+      (else
+        (call show "loop" choice)
+      )
+    )
+    (= choice (call choose 0))
+  )
+)
+
+(fn-do + in-cleanup _
+  (param n Int)
+  (let choice (call choose n))
+  (return-if (if (is choice Int)))
+  (finally
+    (if (is choice String)
+      (call show "text" choice)
+      (else
+        (call show "cleanup" choice)
+      )
+    )
+  )
+  (= choice (call choose 0))
+)
+```
+
+```output
+text one
+other 5
+loop true
+loop 5
+cleanup 5
+```

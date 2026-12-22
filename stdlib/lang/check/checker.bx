@@ -7310,8 +7310,26 @@
         (= held plain)
       )
     )
-    (if (!= held (call settled-now (. row key)))
+    (if (or (!= held (call settled-now (. row key))) (call strays row held))
       (call (. frame push-assigned) (. row key) plain)
+    )
+  )
+  (fn-expr _ strays Bool
+    (param row Narrowed)
+    (param held TypeId)
+    ; Whether an assignment that left a union read as `held` may have left it a case that what is
+    ; known of it now rules out.
+    (case? (== known 0)
+      false
+    )
+    (case? (== (. row cases) 0)
+      (== (call (. types intrinsic-of) held) .union)
+    )
+    (default
+      (!= (/and/ (. row cases) (/xor/ known (. U64 max))) 0)
+    )
+    (where
+      (lazy known (call (. frame narrowed-cases) (. row key)))
     )
   )
   (fn-do _ pop-conditional _
