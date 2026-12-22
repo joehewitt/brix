@@ -268,6 +268,10 @@ value, construction, storage, or initialization timing. The rule requires an exp
 compiler evidence; it does not infer a type from an initializer that would be removed.
 Generic declarations and defaults without equivalent construction evidence are left alone.
 
+A property of a type that implements `Codable` is never reported. Its written default is part of the
+encoded form: a field with one is left out when it holds that value and may be missing when it is
+read, and a field without one is required. Keep the `(= 0)` there.
+
 Finding:
 
 ```brix

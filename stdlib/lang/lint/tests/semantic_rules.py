@@ -9,7 +9,8 @@ from common import ROOT
 from testing import support
 
 LINTER = [os.path.join(ROOT, 'bin', 'brix'), 'lint']
-RULES = ('style/no-redundant-context-cast', 'style/prefer-constructor-initializer')
+RULES = ('style/no-redundant-context-cast', 'style/no-redundant-default-initializer',
+         'style/prefer-constructor-initializer')
 LINT_SECONDS = 300
 
 FIXTURE = '''(main
@@ -23,6 +24,10 @@ FIXTURE = '''(main
   (print (call (. (call (of Holder Byte) 7) wide)))
   (print (. (call (of Holder U32) 9) item))
   (print (. (call Steps 2) first value))
+  (print (. (call Plain) plain-count))
+  (print (. (call Coded) coded-count))
+  (print (. (call CodedBase) base-count))
+  (print (. (call CodedChild) child-count))
 )
 
 (type + (of Holder Item)
@@ -61,6 +66,43 @@ FIXTURE = '''(main
   (fn-do + This _
     (param value _)
   )
+)
+
+(type + Plain (is Tuple)
+  (prop + plain-count Int (= 0))
+  (prop + plain-ready Bool (= false))
+  (prop + plain-label String (= ""))
+  (prop + plain-names (list String) (= (call (of List String))))
+)
+
+(type + Coded (is Tuple)
+  (implements Codable)
+  (prop + coded-count Int (= 0))
+  (prop + coded-ready Bool (= false))
+  (prop + coded-label String (= ""))
+  (prop + coded-note (? String) (= null))
+  (prop + coded-names (list String) (= (call (of List String))))
+)
+
+(type + CodedBase
+  (implements Codable)
+  (prop + base-count Int (= 0))
+  (fn-do + (of encode-to Encoder) _
+    (param encoder Encoder)
+    (call (. encoder field) "base-count" base-count 0)
+  )
+  (fn-expr + (of decode-from Decoder) This :static
+    (param decoder Decoder)
+    (call This)
+  )
+  (fn-do + (of describe-to Describer) _ :static
+    (param describer Describer)
+    (call (. describer symbol) "base")
+  )
+)
+
+(type + CodedChild (is CodedBase)
+  (prop + child-count Int (= 0))
 )
 '''
 
@@ -121,6 +163,27 @@ class SemanticRules(unittest.TestCase):
         rule = 'style/prefer-constructor-initializer'
         self.assertEqual(self.statuses(rule, '    (= label (call Text (str size)))'), {'actionable'})
         self.assertEqual(self.statuses(rule, '    (= first (call add-step "Check"))'), {'review'})
+
+    def test_a_default_that_repeats_the_types_own_is_redundant(self):
+        rule = 'style/no-redundant-default-initializer'
+        for text in ('  (prop + plain-count Int (= 0))',
+                     '  (prop + plain-ready Bool (= false))',
+                     '  (prop + plain-label String (= ""))',
+                     '  (prop + plain-names (list String) (= (call (of List String))))'):
+            with self.subTest(text=text):
+                self.assertEqual(self.statuses(rule, text), {'actionable'})
+
+    def test_a_default_of_a_codable_type_is_not_redundant(self):
+        rule = 'style/no-redundant-default-initializer'
+        for text in ('  (prop + coded-count Int (= 0))',
+                     '  (prop + coded-ready Bool (= false))',
+                     '  (prop + coded-label String (= ""))',
+                     '  (prop + coded-note (? String) (= null))',
+                     '  (prop + coded-names (list String) (= (call (of List String))))',
+                     '  (prop + base-count Int (= 0))',
+                     '  (prop + child-count Int (= 0))'):
+            with self.subTest(text=text):
+                self.assertEqual(self.statuses(rule, text), set())
 
 
 if __name__ == '__main__':

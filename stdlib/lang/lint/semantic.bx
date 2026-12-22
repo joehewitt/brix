@@ -313,6 +313,7 @@
       (+= scanned false)
     )
     (let declares (map U64 SyntaxId))
+    (let codable (call (. session types well-known-type) "core/type" "Codable"))
     (for (in fact (. session lint declared-values))
       (let row ([] (. session instances rows) (. fact instance)))
       (let module ([] (. program modules) (. row module)))
@@ -324,7 +325,7 @@
         (= ([] scanned (. row module)) true)
         (call note-declares (. module tree) (. row module) declares)
       )
-      (if (or (not (call traces-default session fact declares)) (not (call writes-default session fact)))
+      (if (or (not (call traces-default session fact declares codable)) (not (call writes-default session fact)))
         (continue)
       )
       (let value ([] (. module tree nodes loc) (. fact value)))
@@ -369,11 +370,12 @@
     (param session Session)
     (param fact DeclaredValueFact)
     (param declares (map U64 SyntaxId))
+    (param codable TypeId)
     ; Whether a declared value is traced for being the default of its type: a local of a function no
     ; type parameters write, declared alone with its type written by name; a global that is no local
-    ; of a task, a thread or a stack; or a property a class that takes no type parameters stores and
-    ; writes without annotations, typed for that class, which takes no property of its name from a
-    ; class above it.
+    ; of a task, a thread or a stack; or a property a class that takes no type parameters and is not
+    ; `Codable` stores and writes without annotations, typed for that class, which takes no property
+    ; of its name from a class above it.
     (let row ([] (. session instances rows) (. fact instance)))
     (let module ([] (. session program modules) (. row module)))
     (if (== (. fact property) 0)
@@ -398,6 +400,9 @@
         )
         (let ref (call class-ref (. session types) (. row self-type)))
         (if (or (!= (. ref module) (. row module)) (!= (. ref decl) (. property owner)))
+          (return false)
+        )
+        (if (call (. session types implements-type) (. row self-type) codable)
           (return false)
         )
         (let base (call (. session types base-of) (. row self-type)))
