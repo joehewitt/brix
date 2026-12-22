@@ -10,17 +10,20 @@
 (import /math/f32)
 (import /units)
 
+(prop _ mesh-index-lock Mutex (= (call Mutex)))
 (prop _ next-mesh-index U32 (= 1))
 
 (type-line + MeshHandle (is (tuple (: index U32) (: generation U32))))
 
 (fn-do + allocate-mesh-handle MeshHandle
-  (let index next-mesh-index)
-  (+= next-mesh-index 1)
-  (if (== next-mesh-index 0)
-    (= next-mesh-index 1)
+  (do-use mesh-index-lock
+    (let index next-mesh-index)
+    (+= next-mesh-index 1)
+    (if (== next-mesh-index 0)
+      (= next-mesh-index 1)
+    )
+    (return (call MeshHandle index 1))
   )
-  (return (call MeshHandle index 1))
 )
 
 (fn-do + next-mesh-generation MeshHandle
