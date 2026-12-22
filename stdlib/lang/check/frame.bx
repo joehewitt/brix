@@ -205,6 +205,18 @@
   (prop + stores U64)
 )
 
+(type + ExitWatch (is Struct)
+  ; What a frame knows where code that runs on every way out of a region is written, as a cleanup
+  ; is, and where what was settled since begins in the frame's log (`settled-log`).
+  (blank)
+  (prop + narrowings ScratchMark)
+  (prop + settled Size)
+  (prop + members MemberState)
+  (prop + forgotten U32)
+  (prop + calls Size)
+  (prop + conversions Size)
+)
+
 (type + Surround (is Tuple)
   ; What the code being checked runs under: the compilation effects in force, the statement that
   ; entered the zone it is in, and how many `catch`es and error transformers hold it.
@@ -257,6 +269,8 @@
   (prop + member-declared (list TypeId))
   (prop _ kept-members (list NarrowingKey))
   (prop _ shared-slots (list SlotId))
+  (prop _ watching Size (= 0))
+  (prop + settled-log (list Narrowed))
   (prop + transforms (list ErrorTransform))
   (prop _ transform-chains (list TypeId))
   (prop _ transform-starts (list Size))
@@ -318,6 +332,8 @@
     (call (. member-declared clear))
     (call (. kept-members clear))
     (call (. shared-slots clear))
+    (= watching 0)
+    (call (. settled-log clear))
     (call (. transforms clear))
     (call (. transform-chains clear))
     (call (. transform-starts clear))
@@ -984,8 +1000,48 @@
     (param key NarrowingKey)
     (param projected TypeId)
     (param cases U64 (= 0))
-    ; What an assignment leaves a key as, which holds past the end of the region it is made in.
-    (call (. scratch push-narrowing) (call Narrowed key projected cases true))
+    ; What an assignment leaves a key as, which holds past the end of the region it is made in. It is
+    ; logged while an exit is watched.
+    (let settled (call Narrowed key projected cases true))
+    (call (. scratch push-narrowing) settled)
+    (if (!= watching 0)
+      (+= settled-log settled)
+    )
+  )
+  (fn-do + watch-exits ExitWatch
+    ; Logs, from here until `end-watches`, everything the flow settles: a region left early leaves
+    ; what was settled by then, which what it settles later may hide.
+    (+= watching 1)
+    (return
+      (call ExitWatch
+        (block
+          (arg (. scratch narrowings mark))
+          (arg (. settled-log length))
+          (arg (call save-members))
+          (arg forgotten)
+          (arg (. facts calls length))
+          (arg (. facts conversions length))
+        )
+      )
+    )
+  )
+  (fn-do + return-to _
+    (param watch ExitWatch)
+    ; Goes back to what was known where a watch began. Of properties nothing is known where
+    ; anything forgot them since, and what is known is in doubt where a call since may have.
+    (call pop-narrowing (. watch narrowings))
+    (= members-narrowed (and (. watch members narrowed) (== forgotten (. watch forgotten))))
+    (= members-floor (. watch members floor))
+    (= members-doubted (. watch members unsure))
+    (= members-calls (. watch calls))
+    (= members-conversions (. watch conversions))
+  )
+  (fn-do + end-watches _
+    (param count Size)
+    (-= watching count)
+    (if (== watching 0)
+      (call (. settled-log clear))
+    )
   )
   (fn-expr + is-evaluated Bool
     (param slot SlotId)

@@ -1740,6 +1740,11 @@
           (call check-closure-rows (. declaration body))
         )
         (let body-symbol (call (. tree symbol-of) (. declaration body)))
+        (let began
+          (scope (if-expr handles (call (. frame watch-exits)) null)
+            (lazy handles (and (== (. declaration kind) .task-decl) (call (. tree has-handlers) (. declaration syntax))))
+          )
+        )
         (if (and body-symbol (!= declared no-type))
           (= value (call infer-with-expected (. declaration body) declared))
           (else
@@ -1772,8 +1777,8 @@
             (if (call discards-result)
               (= value no-type)
             )
-            (if (== (. declaration kind) .task-decl)
-              (call check-task-handlers (. declaration syntax))
+            (if began
+              (call check-task-handlers (. declaration syntax) began)
             )
           )
         )
@@ -4429,6 +4434,7 @@
     (let final-leave SyntaxId 0)
     (let finals (list SyntaxId))
     (let limits (list SyntaxId))
+    (let exits (list ExitWatch))
     (let open 0)
     (let parent (call content-parent block))
     (let attributes (and (!= parent no-type) (!= (call (. element-bodies find) block) null)))
@@ -4457,6 +4463,7 @@
       (if (call (. tree is-finally) statement)
         (+= finals statement)
         (+= limits 0)
+        (+= exits (call (. frame watch-exits)))
         (continue)
       )
       (if (and attributes (call (. tree is-handler-line) statement) (call wraps-default block))
@@ -4596,9 +4603,7 @@
         (= dead (and leaves (== parent no-type)))
       )
     )
-    (for (in position (..< 0 (. finals length)))
-      (call check-finally ([] finals position) ([] limits position))
-    )
+    (call check-finals finals limits exits)
     (call settle-elements awaiting)
     (if leaves
       (call (. facts mark-leaving) instance block)
@@ -4729,6 +4734,54 @@
       )
     )
     (call (. frame diagnose) id .stated (call (. program store-atom) text))
+  )
+  (fn-do _ check-finals _
+    (param finals (list SyntaxId))
+    (param limits (list SyntaxId))
+    (param exits (list ExitWatch))
+    ; Checks the cleanups of a block where it ends, newest first, as they run. The block may be left
+    ; anywhere after the row a cleanup is written on, so the cleanup knows only what holds on every
+    ; way from there (`join-exits`), which includes what the cleanups run before it assign. What the
+    ; flow knew where the block ends holds after them, but for what they settled or forgot.
+    (return-if (if (== (. finals length) 0)))
+    (blank)
+    (let first (. ([] exits 0) narrowings))
+    (let ended (list Narrowed))
+    (++= ended (call (. scratch narrowings since) first))
+    (let members (call (. frame save-members)))
+    (let forgotten (. frame forgotten))
+    (let settled (list (list Narrowed)))
+    (let position (. finals length))
+    (while (!= position 0)
+      (-= position 1)
+      (call join-exits ([] exits position) (. frame settled-log length))
+      (let mark (. scratch narrowings mark))
+      (call check-finally ([] finals position) ([] limits position))
+      (+= settled (call (. frame assigned-since) mark))
+    )
+    (call (. frame end-watches) (. exits length))
+    (call (. frame pop-narrowing) first)
+    (for (in row ended)
+      (call (. scratch push-narrowing) row)
+    )
+    (for (in rows settled)
+      (call (. frame keep-assigned) rows)
+    )
+    (call (. frame restore-members) members)
+    (if (!= (. frame forgotten) forgotten)
+      (call (. frame forget-members))
+    )
+    (call (. frame doubt-members))
+  )
+  (fn-do _ join-exits _
+    (param watch ExitWatch)
+    (param end Size)
+    ; Takes the flow to what holds on every way out of a region watched since `watch`: what was known
+    ; there, but for what anything logged before `end` settled otherwise.
+    (call (. frame return-to) watch)
+    (for (in position (..< (. watch settled) end))
+      (call widen-key ([] (. frame settled-log) position))
+    )
   )
   (fn-do _ check-finally _
     (param statement SyntaxId)
@@ -7243,17 +7296,22 @@
     ; known now is known no longer: a local is what its declaration says, and a member or a path
     ; is not narrowed. What the paths through the region agree on is made known before this.
     (for (in row settled)
-      (let held (. row type))
-      (let plain no-type)
-      (if (not (call is-member-key (. row key)))
-        (= plain (call slot-known (call key-slot (. row key))))
-        (if (== held no-type)
-          (= held plain)
-        )
+      (call widen-key row)
+    )
+  )
+  (fn-do _ widen-key _
+    (param row Narrowed)
+    ; Forgets what is known of a key where an assignment that may have run left it otherwise.
+    (let held (. row type))
+    (let plain no-type)
+    (if (not (call is-member-key (. row key)))
+      (= plain (call slot-known (call key-slot (. row key))))
+      (if (== held no-type)
+        (= held plain)
       )
-      (if (!= held (call settled-now (. row key)))
-        (call (. frame push-assigned) (. row key) plain)
-      )
+    )
+    (if (!= held (call settled-now (. row key)))
+      (call (. frame push-assigned) (. row key) plain)
     )
   )
   (fn-do _ pop-conditional _
@@ -8855,15 +8913,17 @@
   )
   (fn-do _ check-task-handlers _
     (param task SyntaxId)
+    (param watch ExitWatch)
     ; The handlers written after a task's block run in the task, after its cleanups, when a panic
     ; of the type each names ends it, and bind that panic: each names `Panic` or a type derived
-    ; from it, and takes no errors it replaced.
+    ; from it, and takes no errors it replaced. The panic may end the block anywhere, so a handler
+    ; knows only what holds on every way out of it, which `watch` was begun before (`join-exits`).
     (match? ([] (. tree nodes) task)
       (case (call .node-do-task-block row)
-        (if (!= (. row catchers count) 0)
-          (call (. frame forget-members))
-        )
+        (call (. frame forget-members))
+        (let end (. frame settled-log length))
         (for (in catcher ([] (. tree children) (. row catchers)))
+          (call join-exits watch end)
           (match? ([] (. tree nodes) catcher)
             (case (call .node-catcher handler)
               (if (!= (. handler previous count) 0)
@@ -8893,6 +8953,7 @@
             )
           )
         )
+        (call (. frame end-watches) 1)
       )
     )
   )

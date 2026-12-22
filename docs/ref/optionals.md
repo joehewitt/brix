@@ -369,6 +369,9 @@ Exception: Operator "+" is not defined for I64? and I64
   start keeps it: `Narrowing of 'value' is used in the loop but does not hold when the loop
   repeats`.
 - **A function value that assigns the local.** Calling one ends it. Other calls do not.
+- **Cleanups.** A `finally` form runs however its block is left, so in it a local is narrowed only
+  when it is narrowed where the form is written and every assignment after that keeps it. An
+  `on-failure` arm sees in the same way what was known where its task began.
 - **Properties.** A property read by name, or through `this`, is narrowed by the same tests, but
   any call, print or loop ends it, since it could change the property. So do assigning it and
   reading a lazy property. A getter is never narrowed.

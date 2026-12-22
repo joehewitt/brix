@@ -4158,3 +4158,172 @@ Exception: @no-return is not supported on getters
 ```output
 :80
 ```
+
+### A cleanup may run before an assignment written after it, so the local keeps its declared type there.
+
+```brix
+(main
+  (call attempt false)
+  (call attempt true)
+)
+
+(type + Thing
+  (fn-do + close _
+    (print "closed")
+  )
+)
+
+(fn-do + attempt _
+  (param reaches Bool)
+  (let held (? Thing) null)
+  (finally
+    (print (str "cleanup " (== held null)))
+    (call (?. held close))
+  )
+  (return-if (if (not reaches)))
+  (let made (call Thing))
+  (= held made)
+  (print "reached")
+)
+```
+
+```output
+cleanup true
+reached
+cleanup false
+closed
+```
+
+```brix compile-error
+(main
+  (call attempt false)
+)
+
+(type + Thing
+  (fn-do + close _
+    (print "closed")
+  )
+)
+
+(fn-do + attempt _
+  (param reaches Bool)
+  (let held (? Thing) null)
+  (finally
+    (call (. held close))
+  )
+  (return-if (if (not reaches)))
+  (= held (call Thing))
+)
+```
+
+```output
+Exception: Method "close" is called on Thing?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:16>
+        (call (. held close))
+        ^^^^^^^^^^^^^^^^^^^^^
+```
+
+### A cleanup and an `on-failure` arm know what was known where the cleanup is written or the task begins, unless something that may run before them changed it.
+
+Cleanups run newest first, so one knows what those written after it assigned.
+
+```brix
+(main
+  (call keep (call Thing "kept") true)
+  (call keep null true)
+  (call test null)
+  (call test (call Thing "tested"))
+  (call clear true)
+  (call clear false)
+  (call nest true)
+  (call nest false)
+  (let held (? Thing) null)
+  (let task
+    (do-new
+      (print "task")
+      (throw (call Panic "stopped") (if true))
+      (= held (call Thing "late"))
+      (on-failure failure
+        (print (str (. failure message) " " (== held null)))
+      )
+    )
+  )
+  (call (. task wait))
+)
+
+(type + Thing
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+  )
+  (fn-do + close _
+    (print (str "close " name))
+  )
+)
+
+(fn-do + keep _
+  (param held (? Thing))
+  (param leaves Bool)
+  (return-if (if (not held)))
+  (finally
+    (call (. held close))
+  )
+  (return-if (if leaves))
+  (= held (call Thing "other"))
+)
+
+(fn-do + test _
+  (param held (? Thing))
+  (finally
+    (print (str "test " (== held null)))
+  )
+  (return-if (if (not held)))
+  (print (. held name))
+)
+
+(fn-do + clear _
+  (param clears Bool)
+  (let held (? Thing) null)
+  (= held (call Thing "first"))
+  (finally
+    (print (str "clear " (== held null)))
+  )
+  (finally
+    (if clears
+      (= held null)
+    )
+  )
+  (print (. held name))
+)
+
+(fn-do + nest _
+  (param leaves Bool)
+  (let held (? Thing) null)
+  (= held (call Thing "outer"))
+  (finally
+    (print (str "nest " (== held null)))
+  )
+  (do
+    (= held null)
+    (return-if (if leaves))
+    (= held (call Thing "inner"))
+  )
+  (print (. held name))
+)
+```
+
+```output
+close kept
+test true
+tested
+test false
+first
+clear true
+first
+clear false
+nest true
+inner
+nest false
+task
+stopped true
+```

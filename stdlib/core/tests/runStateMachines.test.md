@@ -7472,3 +7472,45 @@ true
 42
 42
 ```
+
+### A case's cleanups run newest first, so none knows what one written before it assigns.
+
+```brix compile-error
+(main
+  (let player (call Player))
+  (<- (. player plays) null)
+  (<- (. player stops) true)
+)
+
+(type + Track
+  (fn-do + close _
+    (print "closed")
+  )
+)
+
+(type + Player
+  (event + plays (? Track))
+  (event + stops Bool)
+  (prop + phase _
+    (machine
+      (state idle)
+      (state (call playing track) (trigger for track plays)
+        (finally
+          (= track (call Track))
+        )
+        (finally
+          (call (. track close))
+        )
+        (then idle (trigger on stops))
+      )
+    )
+  )
+)
+```
+
+```output
+Exception: Method "close" is called on Track?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:25>
+              (call (. track close))
+              ^^^^^^^^^^^^^^^^^^^^^^
+```
