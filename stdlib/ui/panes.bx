@@ -664,9 +664,20 @@
       )
     )
   )
+  (fn-expr + is-passive Bool
+    (param view String)
+    (has passive view)
+  )
   (fn-expr + is-focusable Bool
     (param view String)
-    (not (has passive view))
+    (or (not (call is-passive view)) (call is-on-stage view))
+  )
+  (fn-expr + is-on-stage Bool
+    (param view String)
+    (and (!= place null) (call pane-on-stage place))
+    (where
+      (lazy place (call locate view))
+    )
   )
   (fn-expr + shows-view Bool
     (param view String)
@@ -1356,7 +1367,7 @@
     )
     (let owned (call layout))
     (for (in view (++ (call visible-in (. owned workspace root)) (call visible-in (. owned center root)) (call visible-in (. owned bottom root))))
-      (if (and (call is-role view) (call is-focusable view))
+      (if (call is-role view)
         (let visit (call PaneVisit (if-expr (== ([] roles view) (. PaneViewScope app)) "" current) view))
         (if (not (call some ordered (:where (call same-visit each visit))))
           (+= ordered visit)
@@ -3589,6 +3600,11 @@
 (fn-expr _ pane-in-drawer Bool
   (param place PaneLocation)
   (or (== (. place scope) (. PaneScope workspace)) (== (. place region kind) (. PaneRegionKind center)))
+)
+
+(fn-expr _ pane-on-stage Bool
+  (param place PaneLocation)
+  (or (call pane-in-drawer place) (== (. place region kind) (. PaneRegionKind bottom)))
 )
 
 (fn-expr _ pane-front-for (? Bool)
