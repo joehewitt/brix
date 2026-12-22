@@ -257,6 +257,15 @@
   (fn-expr + pyramid-cap-bytes I64 :get
     (call stat (. MetalStat pyramid-cap-bytes))
   )
+  (fn-expr + chunk-path-count I64 :get
+    (call stat (. MetalStat chunk-path-count))
+  )
+  (fn-expr + fill-segment-store-count I64 :get
+    (call stat (. MetalStat fill-segment-store-count))
+  )
+  (fn-expr + fill-segment-store-bytes I64 :get
+    (call stat (. MetalStat fill-segment-store-bytes))
+  )
   (fn-expr + run-count _ :get
     (call stat (. MetalStat run-count))
   )
@@ -657,6 +666,7 @@
     (param shader-arg-count Size)
     (param states (of CPointer Void))
     (param state-count Size)
+    (param transient Bool (= false))
     (return
       (call C:brixGuiMetalChunkPaths
         (block
@@ -679,6 +689,7 @@
           (arg shader-arg-count)
           (arg states)
           (arg state-count)
+          (arg transient)
         )
       )
     )
@@ -1061,6 +1072,11 @@
   (call C:brixGuiMetalWarmUp)
 )
 
+(fn-do + release-metal-sprite _
+  (param serial U64)
+  (call C:brixGuiMetalSpriteRelease serial)
+)
+
 (type _ MetalStat (is I32)
   (variant encode-nanos (= 0))
   (variant walk-nanos (= 1))
@@ -1105,6 +1121,9 @@
   (variant tile-bytes (= 40))
   (variant pyramid-tile-bytes (= 41))
   (variant pyramid-cap-bytes (= 42))
+  (variant chunk-path-count (= 43))
+  (variant fill-segment-store-count (= 44))
+  (variant fill-segment-store-bytes (= 45))
 )
 
 (type-line + MetalTileRejection (is (tuple (: key U64) (: generation U32) (: tiles U32))))

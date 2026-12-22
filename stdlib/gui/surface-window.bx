@@ -351,6 +351,9 @@
       (= (. window-clock is-display-linked) is-steady)
       (call (. window-clock tick) last-frame-target-time last-frame-refresh-interval)
       (call tick)
+      (if (call (. scene take-raster-settle) (as last-frame-target-time U64))
+        (call (. super schedule-render))
+      )
       (let frame (use (call WindowFrame this)))
       (let committed (call update-frame))
       (= (. frame committed) committed)
@@ -363,7 +366,11 @@
           (else-if is-starved
             (= clock-due (+ stepped-at effective-refresh))
           )
+          (else-if settle-wait
+            (= clock-due (+ last-frame-target-time (as settle-wait Nanoseconds)))
+          )
         )
+        (lazy settle-wait (. scene raster-settle-wait))
       )
       (else
         (= clock-due null)
@@ -536,6 +543,7 @@
     (if (or (!= (. renderer width) (. view width)) (!= (. renderer height) (. view height)) (!= (. renderer scale) backing-scale))
       (call resize-renderer)
     )
+    (= (. scene frame-time) (as last-frame-target-time U64))
     (call (. scene maintain) this backing-scale (?? background transparent))
     (call (. scene damage-pending-textures))
     (call (. renderer present-into) surface)

@@ -130,6 +130,9 @@ enum BxGuiMetalStatField {
     BxGuiMetalStatTileBytes = 40,
     BxGuiMetalStatPyramidTileBytes = 41,
     BxGuiMetalStatPyramidCapBytes = 42,
+    BxGuiMetalStatChunkPathCount = 43,
+    BxGuiMetalStatFillSegmentStoreCount = 44,
+    BxGuiMetalStatFillSegmentStoreBytes = 45,
 };
 
 enum BxGuiMetalTilePool {
@@ -307,7 +310,8 @@ extern "C" int64_t brixGuiMetalChunkPaths(
     const double* shaderArgs,
     uint64_t shaderArgCount,
     const void* stateBytes,
-    uint64_t stateCount
+    uint64_t stateCount,
+    bool transient
 );
 extern "C" void brixGuiMetalPacketAppendTile(
     void* renderer,
@@ -386,6 +390,7 @@ extern "C" int64_t brixGuiMetalRendererPyramidTileLimit(void* renderer, int32_t 
 extern "C" int64_t brixGuiMetalPacketCommitTiles(void* renderer);
 extern "C" void brixGuiMetalChunkRelease(void* renderer, uint64_t retainedKey);
 extern "C" void brixGuiMetalChunkReleaseAll(void* renderer);
+extern "C" void brixGuiMetalSpriteRelease(uint64_t serial);
 
 // Record-time extraction through the supported BxGraphics API. The packed return is
 // generation<<32 | index; run data survives atlas eviction and is refcounted by chunks.

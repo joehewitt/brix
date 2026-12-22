@@ -577,8 +577,8 @@ static const uint32_t kImageTextureSingleLimit = 2048;
 static const uint32_t kImageTextureSizeLimit = 16384;
 static const uint64_t kImageTextureUploadFrameBytes = 32ull * 1024 * 1024;
 static const uint32_t kImageTilePreviewSize = 1024;
-static const uint32_t kImageTileContent = 508;
-static const uint32_t kImageTileGutter = 2;
+static const uint32_t kImageTileContent = 504;
+static const uint32_t kImageTileGutter = 4;
 static const uint32_t kImageTileSize = kImageTileContent + kImageTileGutter * 2;
 static const uint32_t kInstanceAffine = 0x1000u;
 static const uint32_t kInstanceEdges = 0x1f00u;
@@ -1095,6 +1095,7 @@ struct ChunkPathSet {
     uint64_t key = 0;
     uint32_t generation = 0;
     uint32_t serial = 0;
+    bool transient = false;
     FillGeometryRecord geometry;
     PodBuffer<float> palette;
     PodBuffer<BxGuiMetalGradient> gradients;
@@ -1349,6 +1350,12 @@ struct FillSlot {
     id<MTLBuffer> dabDraws = nil;
 };
 
+struct FillSegmentSlot {
+    id<MTLBuffer> buffer = nil;
+    size_t uploaded = 0;
+    int64_t lastUsedFrame = -1;
+};
+
 enum FillKernel : uint32_t {
     FillKernelInit = 0,
     FillKernelCount,
@@ -1475,6 +1482,7 @@ struct MetalRenderer {
     std::vector<ImageTextureTile> imageTilePool;
     std::vector<ImageTileJob> imageTileJobs;
     std::vector<uint64_t> releasedCanvases;
+    std::vector<uint64_t> releasedSprites;
     bool hasTileDamage = false;
     double tileDamage[4] = {};
     double takenTileDamage[4] = {};
@@ -1523,16 +1531,17 @@ struct MetalRenderer {
     std::vector<ChunkPathSet> chunkPaths;
     std::unordered_map<uint64_t, uint32_t> chunkPathByKey;
     std::vector<uint32_t> freeChunkPaths;
+    std::vector<uint32_t> transientChunkPaths;
+    size_t transientSegmentFloor = 0;
+    bool retainedAfterTransient = false;
     uint32_t chunkPathSerial = 0;
     std::vector<uint8_t> chunkPathVerbs;
     std::vector<double> chunkPathCoords;
     PodBuffer<FillSegmentGPU> fillSegments;
     PodBuffer<FillSegmentGPU> fillCompactScratch;
     id<MTLBuffer> fillSegmentBuffer = nil;
-    id<MTLBuffer> fillSegmentPool[3] = {nil, nil, nil};
+    FillSegmentSlot fillSegmentPool[3];
     uint32_t fillSegmentPoolIndex = 0;
-    int64_t fillSegmentPoolRotatedFrame = -1;
-    size_t fillSegmentsUploaded = 0;
     size_t fillDeadSegments = 0;
     FillGeometryRecord fillBuild;
     uint32_t fillBuildIndex = 0;
@@ -1893,6 +1902,18 @@ static float4 blendResult(float4 source, float coverage, float4 dest, uint mode)
         return mix(dest, blendColors(source, dest, mode), coverage);
     }
     return blendColors(source * coverage, dest, mode);
+}
+
+static float imageLanczosWeight(float t) {
+    t = abs(t);
+    if (t < 1e-5) {
+        return 1.0;
+    }
+    if (t >= 2.0) {
+        return 0.0;
+    }
+    float pt = M_PI_F * t;
+    return 2.0 * sin(pt) * sin(0.5 * pt) / (pt * pt);
 }
 
 vertex VertexOut brixGuiMetalVertex(
@@ -3306,29 +3327,58 @@ kernel void brixGuiMetalImageMip(
     texture2d<float, access::read> source [[texture(0)]],
     texture2d<float, access::write> target [[texture(1)]],
     constant uint4& region [[buffer(0)]],
+    constant uint& extended [[buffer(1)]],
     uint2 id [[thread_position_in_grid]]
 ) {
     uint2 texel = region.xy + id;
     if (texel.x >= region.z || texel.y >= region.w) {
         return;
     }
-    float2 ratio = float2(source.get_width(), source.get_height()) /
-        float2(target.get_width(), target.get_height());
-    float2 low = float2(texel) * ratio;
-    float2 high = float2(texel + 1) * ratio;
-    uint2 first = uint2(floor(low));
-    uint2 last = min(uint2(ceil(high)), uint2(source.get_width(), source.get_height()));
-    float4 sum = 0;
-    float total = 0;
-    for (uint y = first.y; y < last.y; ++y) {
-        float wy = min(high.y, float(y + 1)) - max(low.y, float(y));
-        for (uint x = first.x; x < last.x; ++x) {
-            float weight = wy * (min(high.x, float(x + 1)) - max(low.x, float(x)));
-            sum += source.read(uint2(x, y)) * weight;
-            total += weight;
-        }
+    int2 sourceSize = int2(source.get_width(), source.get_height());
+    float2 ratio = float2(sourceSize) / float2(target.get_width(), target.get_height());
+    float2 center = (float2(texel) + 0.5) * ratio;
+    float2 radius = 2.0 * ratio;
+    int2 first = int2(floor(center - radius - 0.5));
+    int2 last = int2(ceil(center + radius - 0.5));
+    int countX = min(last.x - first.x + 1, 14);
+    int countY = min(last.y - first.y + 1, 14);
+    float wx[14];
+    float wy[14];
+    float sumX = 0.0;
+    for (int i = 0; i < countX; ++i) {
+        float w = imageLanczosWeight((float(first.x + i) + 0.5 - center.x) / ratio.x);
+        wx[i] = w;
+        sumX += w;
     }
-    target.write(total > 0 ? sum / total : float4(0), texel);
+    float sumY = 0.0;
+    for (int j = 0; j < countY; ++j) {
+        float w = imageLanczosWeight((float(first.y + j) + 0.5 - center.y) / ratio.y);
+        wy[j] = w;
+        sumY += w;
+    }
+    float4 sum = 0.0;
+    for (int j = 0; j < countY; ++j) {
+        float weightY = wy[j];
+        if (abs(weightY) <= 1e-6) {
+            continue;
+        }
+        uint row = uint(clamp(first.y + j, 0, sourceSize.y - 1));
+        float4 rowSum = 0.0;
+        for (int i = 0; i < countX; ++i) {
+            float weightX = wx[i];
+            if (abs(weightX) <= 1e-6) {
+                continue;
+            }
+            uint column = uint(clamp(first.x + i, 0, sourceSize.x - 1));
+            rowSum += source.read(uint2(column, row)) * weightX;
+        }
+        sum += rowSum * weightY;
+    }
+    float total = sumX * sumY;
+    float4 color = abs(total) > 1e-6 ? sum / total : float4(0.0);
+    float alpha = saturate(color.a);
+    float3 rgb = extended != 0u ? (alpha > 0.0 ? color.rgb : float3(0.0)) : clamp(color.rgb, 0.0, alpha);
+    target.write(float4(rgb, alpha), texel);
 }
 
 struct ImageTileParams {
@@ -4080,6 +4130,49 @@ static bool stackOverlaps(float3 stack) {
     return stack.x > max(stack.z - stack.y, 0.0) + 1e-3;
 }
 
+static bool spansSplit(float3 rising, float3 falling) {
+    float2 gap = rising.yz - falling.yz;
+    return min(gap.x, gap.y) > 1e-3 || max(gap.x, gap.y) < -1e-3;
+}
+
+static bool edgesCross(
+    float2 local,
+    device const float4* pieces,
+    uint start,
+    ulong leftMask,
+    ulong insideMask
+) {
+    float4 rising = float4(1.0, 0.0, 0.0, 0.0);
+    float4 falling = float4(1.0, 0.0, 0.0, 0.0);
+    ulong mask = leftMask | insideMask;
+    while (mask != 0ul) {
+        uint index = uint(ctz(mask));
+        mask &= mask - 1ul;
+        float4 piece = pieces[start + index];
+        bool rises = piece.w > piece.y;
+        float4 edge = (rises ? piece : piece.zwxy) - local.xyxy;
+        float slope = (edge.z - edge.x) / (edge.w - edge.y);
+        float low = max(edge.y, 0.0);
+        float high = min(edge.w, 1.0);
+        float lowX = saturate(edge.x + (low - edge.y) * slope);
+        float highX = saturate(edge.x + (high - edge.y) * slope);
+        float4 known = rises ? rising : falling;
+        if (low < known.x) {
+            known.xz = float2(low, lowX);
+        }
+        if (high > known.y) {
+            known.yw = float2(high, highX);
+        }
+        if (rises) {
+            rising = known;
+        } else {
+            falling = known;
+        }
+    }
+    float2 order = rising.zw - falling.zw;
+    return min(order.x, order.y) < -1e-3 && max(order.x, order.y) > 1e-3;
+}
+
 constant uint kStackLimit = 8u;
 constant uint kStackRows = 16u;
 constant uint kStackTouching = 64u;
@@ -4336,18 +4429,17 @@ static float stackedCoverageEight(
 
 static float stackedCoverage(
     uint fillRule,
-    uint tile,
+    float backdropLevel,
+    float baseLevel,
     float2 local,
     device const float4* pieces,
     uint start,
     uint count,
-    device const int* backdrops,
     float touchedLow,
     float touchedHigh
 ) {
     constexpr float invRows = 1.0 / float(kStackRows);
     constexpr float rows = float(kStackRows);
-    float baseLevel = float(backdrops[tile]);
     float baseCoverage = resolveCoverage(baseLevel, fillRule);
     float coverage = 0.0;
     uint firstRow = uint(clamp(floor(touchedLow * rows), 0.0, rows));
@@ -4362,8 +4454,12 @@ static float stackedCoverage(
     uint touched = 0u;
     for (uint i = 0; i < count && touched <= kStackTouching; ++i) {
         float4 piece = pieces[start + i];
-        if (max(piece.y, piece.w) <= local.y || min(piece.y, piece.w) >= local.y + 1.0 ||
-            min(piece.x, piece.z) >= local.x + 1.0) {
+        float minY = min(piece.y, piece.w);
+        float maxY = max(piece.y, piece.w);
+        if (maxY <= local.y || minY >= local.y + 1.0 || min(piece.x, piece.z) >= local.x + 1.0) {
+            continue;
+        }
+        if (max(piece.x, piece.z) <= local.x && minY <= local.y && maxY >= local.y + 1.0) {
             continue;
         }
         if (touched < kStackTouching) {
@@ -4373,10 +4469,11 @@ static float stackedCoverage(
     }
     bool listed = touched <= kStackTouching;
     uint scanned = listed ? touched : count;
+    float startLevel = listed ? baseLevel : backdropLevel;
     for (uint row = firstRow; row < lastRow; ++row) {
         float top = local.y + float(row) * invRows;
         float bottom = top + invRows;
-        float level = baseLevel;
+        float level = startLevel;
         float edges[kStackLimit];
         float steps[kStackLimit];
         uint found = 0;
@@ -4442,8 +4539,9 @@ static float tileCoverage(
     device const int* backdrops,
     constant FillParams& params
 ) {
-    float baseLevel = float(backdrops[tile]);
-    float winding = baseLevel;
+    float backdropLevel = float(backdrops[tile]);
+    float baseLevel = backdropLevel;
+    float winding = backdropLevel;
     uint start = min(starts[tile], params.pieceCapacity);
     uint count = min(counts[tile], params.pieceCapacity - start);
     float3 rising = float3(0.0, 1.0, 0.0);
@@ -4497,7 +4595,11 @@ static float tileCoverage(
             falling = float3(falling.x - dy, min(falling.y, low), max(falling.z, high));
         }
     }
-    if (!stackOverlaps(rising) && !stackOverlaps(falling)) {
+    bool canCross = rising.x > 0.0 && falling.x > 0.0 &&
+        (abs(baseLevel) == 1.0 || (fillRule != 0u && baseLevel != 0.0));
+    bool crosses = canCross && (overflowMask || spansSplit(rising, falling) ||
+        (insideCount > 1u && edgesCross(local, pieces, start, leftMask, insideMask)));
+    if (!crosses && !stackOverlaps(rising) && !stackOverlaps(falling)) {
         return resolveCoverage(winding, fillRule);
     }
     if (!overflowMask && insideCount <= 4u) {
@@ -4527,7 +4629,17 @@ static float tileCoverage(
             touchedHigh
         );
     }
-    return stackedCoverage(fillRule, tile, local, pieces, start, count, backdrops, touchedLow, touchedHigh);
+    return stackedCoverage(
+        fillRule,
+        backdropLevel,
+        baseLevel,
+        local,
+        pieces,
+        start,
+        count,
+        touchedLow,
+        touchedHigh
+    );
 }
 
 static float coverageFactor(
@@ -4851,33 +4963,129 @@ fragment float4 brixGuiMetalMaskFragment(
     return float4(color.rgb * alpha, alpha);
 }
 
-static float4 imageAreaSample(texture2d<float> texture, float2 uv, float2 spread, bool wraps) {
-    float2 base = float2(texture.get_width(), texture.get_height());
-    float lod = floor(log2(max(max(spread.x * base.x, spread.y * base.y), 1.0)));
-    uint level = uint(min(lod, float(texture.get_num_mip_levels() - 1u)));
-    int2 size = int2(texture.get_width(level), texture.get_height(level));
-    float2 reach = min(spread * float2(size) * 0.5, 2.0);
-    float2 center = uv * float2(size);
-    float2 low = center - reach;
-    float2 high = center + reach;
-    int2 first = int2(floor(low));
-    int2 last = int2(ceil(high));
-    float4 sum = 0.0;
-    float total = 0.0;
-    for (int y = first.y; y < last.y; ++y) {
-        float wy = min(high.y, float(y + 1)) - max(low.y, float(y));
-        int row = wraps ? ((y % size.y) + size.y) % size.y : clamp(y, 0, size.y - 1);
-        for (int x = first.x; x < last.x; ++x) {
-            float weight = wy * (min(high.x, float(x + 1)) - max(low.x, float(x)));
-            int column = wraps ? ((x % size.x) + size.x) % size.x : clamp(x, 0, size.x - 1);
-            sum += texture.read(uint2(column, row), level) * weight;
-            total += weight;
-        }
+static float2 imageLanczosPair(int k0, float w0, float w1) {
+    float sum = w0 + w1;
+    if (abs(sum) <= 1e-6) {
+        return float2(float(k0) + 0.5, 0.0);
     }
-    return total > 0.0 ? sum / total : float4(0.0);
+    return float2(float(k0) + 0.5 + w1 / sum, sum);
 }
 
-static float4 imageTextureSample(texture2d<float> texture, float2 uv, uint kind, bool affine) {
+static void imageLanczosAxis(float center, float spread, thread float4& coords, thread float4& weights) {
+    int k = int(floor(center - 0.5));
+    int m0 = int(floor(center - spread - 0.5));
+    int m3 = int(ceil(center + spread - 0.5));
+    float2 t0 = imageLanczosPair(
+        m0 - 1,
+        min(imageLanczosWeight((float(m0) - 0.5 - center) / spread), 0.0),
+        min(imageLanczosWeight((float(m0) + 0.5 - center) / spread), 0.0)
+    );
+    float2 t1 = imageLanczosPair(
+        k - 1,
+        k - 1 > m0 ? max(imageLanczosWeight((float(k) - 0.5 - center) / spread), 0.0) : 0.0,
+        max(imageLanczosWeight((float(k) + 0.5 - center) / spread), 0.0)
+    );
+    float2 t2 = imageLanczosPair(
+        k + 1,
+        k + 1 < m3 ? max(imageLanczosWeight((float(k) + 1.5 - center) / spread), 0.0) : 0.0,
+        k + 2 < m3 ? max(imageLanczosWeight((float(k) + 2.5 - center) / spread), 0.0) : 0.0
+    );
+    float2 t3 = imageLanczosPair(
+        m3,
+        min(imageLanczosWeight((float(m3) + 0.5 - center) / spread), 0.0),
+        min(imageLanczosWeight((float(m3) + 1.5 - center) / spread), 0.0)
+    );
+    coords = float4(t0.x, t1.x, t2.x, t3.x);
+    weights = float4(t0.y, t1.y, t2.y, t3.y);
+}
+
+static float4 imageLanczosSample(
+    texture2d<float> texture,
+    float2 uv,
+    float2 scale,
+    bool wraps,
+    bool extended,
+    bool alignCorners
+) {
+    constexpr sampler clamped(
+        coord::normalized,
+        address::clamp_to_edge,
+        filter::linear,
+        mip_filter::nearest
+    );
+    constexpr sampler repeating(
+        coord::normalized,
+        address::repeat,
+        filter::linear,
+        mip_filter::nearest
+    );
+    float2 base = float2(texture.get_width(), texture.get_height());
+    float2 sampleUV = uv;
+    float2 sampleScale = scale;
+    if (alignCorners) {
+        float2 dstSize = base / max(scale, float2(1e-6));
+        if (scale.x > 1.0 + 1e-4 && dstSize.x >= 2.0) {
+            float ratioX = (base.x - 1.0) / (dstSize.x - 1.0);
+            sampleUV.x = (0.5 + (uv.x * dstSize.x - 0.5) * ratioX) / base.x;
+            sampleScale.x = ratioX;
+        }
+        if (scale.y > 1.0 + 1e-4 && dstSize.y >= 2.0) {
+            float ratioY = (base.y - 1.0) / (dstSize.y - 1.0);
+            sampleUV.y = (0.5 + (uv.y * dstSize.y - 0.5) * ratioY) / base.y;
+            sampleScale.y = ratioY;
+        }
+    }
+    float lod = floor(log2(max(max(sampleScale.x, sampleScale.y), 1.0)));
+    uint mipLevel = uint(min(lod, float(texture.get_num_mip_levels() - 1u)));
+    float2 mipSize = float2(texture.get_width(mipLevel), texture.get_height(mipLevel));
+    float2 spread = clamp(sampleScale * mipSize / base, 1.0, 2.0);
+    float2 center = sampleUV * mipSize;
+    float4 coordsX;
+    float4 weightsX;
+    float4 coordsY;
+    float4 weightsY;
+    imageLanczosAxis(center.x, spread.x, coordsX, weightsX);
+    imageLanczosAxis(center.y, spread.y, coordsY, weightsY);
+    coordsX /= mipSize.x;
+    coordsY /= mipSize.y;
+    float4 sum = 0.0;
+    float totalX = weightsX.x + weightsX.y + weightsX.z + weightsX.w;
+    float totalY = weightsY.x + weightsY.y + weightsY.z + weightsY.w;
+    for (int j = 0; j < 4; ++j) {
+        float wy = weightsY[j];
+        if (abs(wy) <= 1e-6) {
+            continue;
+        }
+        float v = coordsY[j];
+        float4 row = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            float wx = weightsX[i];
+            if (abs(wx) <= 1e-6) {
+                continue;
+            }
+            float2 coord = float2(coordsX[i], v);
+            float4 sample = wraps
+                ? texture.sample(repeating, coord, level(float(mipLevel)))
+                : texture.sample(clamped, coord, level(float(mipLevel)));
+            row += sample * wx;
+        }
+        sum += row * wy;
+    }
+    float total = totalX * totalY;
+    float4 color = abs(total) > 1e-6 ? sum / total : float4(0.0);
+    float alpha = saturate(color.a);
+    float3 rgb = extended ? (alpha > 0.0 ? color.rgb : float3(0.0)) : clamp(color.rgb, 0.0, alpha);
+    return float4(rgb, alpha);
+}
+
+static float4 imageTextureSample(
+    texture2d<float> texture,
+    float2 uv,
+    uint kind,
+    bool affine,
+    bool extended,
+    bool alignCorners
+) {
     constexpr sampler trilinear(
         coord::normalized,
         address::clamp_to_edge,
@@ -4906,7 +5114,10 @@ static float4 imageTextureSample(texture2d<float> texture, float2 uv, uint kind,
     if (kind == 9u) {
         uv = fract(uv);
     }
-    if (max(footprint.x, footprint.y) < 1.0) {
+    float2 tx = dx * size;
+    float2 ty = dy * size;
+    float2 scale = float2(length(float2(tx.x, ty.x)), length(float2(tx.y, ty.y)));
+    if (max(scale.x, scale.y) <= 1.0 + 1e-4) {
         float2 texel = wraps ? uv * size : clamp(uv * size, 0.5, size - 0.5);
         float2 base = floor(texel - 0.5);
         uint2 step = uint2(floor((texel - 0.5 - base) * 8.0 + 0.5));
@@ -4915,7 +5126,14 @@ static float4 imageTextureSample(texture2d<float> texture, float2 uv, uint kind,
             ? texture.sample(repeating, uv, level(0.0))
             : texture.sample(trilinear, uv, level(0.0));
     }
-    return imageAreaSample(texture, uv, abs(dx) + abs(dy), wraps);
+    return imageLanczosSample(
+        texture,
+        uv,
+        scale,
+        wraps,
+        extended,
+        !wraps && ((kind == 7u && alignCorners) || kind == 9u)
+    );
 }
 
 fragment float4 brixGuiMetalRGBAFragment(
@@ -4944,10 +5162,18 @@ fragment float4 brixGuiMetalRGBAFragment(
     );
     float2 uv = in.uvBase + (in.local / (in.halfSize * 2.0) + 0.5) * in.uvSize;
     uint imageKind = in.kind & 0xffu;
-    float4 sampled = (imageKind >= 7u && imageKind <= 10u
-        ? imageTextureSample(texture, uv, imageKind, (in.kind & kInstanceAffine) != 0u)
-        : texture.sample(textureSampler, uv)) * in.opacity;
     uint imageSpace = in.kind >> kInstanceSpaceShift;
+    uint edges = (in.kind >> 8u) & 0xfu;
+    float4 sampled = (imageKind >= 7u && imageKind <= 10u
+        ? imageTextureSample(
+            texture,
+            uv,
+            imageKind,
+            (in.kind & kInstanceAffine) != 0u,
+            kBrixExtendedOutput || imageSpace >= 2u,
+            edges == 0xfu
+        )
+        : texture.sample(textureSampler, uv)) * in.opacity;
     if (imageSpace != kBrixOutputSpace && sampled.a > 0.0) {
         float3 converted = brixConvertColor(sampled.rgb / sampled.a, imageSpace, kBrixOutputSpace);
         sampled.rgb = (kBrixExtendedOutput ? converted : saturate(converted)) * sampled.a;
@@ -4957,13 +5183,13 @@ fragment float4 brixGuiMetalRGBAFragment(
     }
     float edge = 1.0;
     if (imageKind >= 7u && imageKind <= 10u) {
-        uint edges = (in.kind >> 8u) & 0xfu;
         float2 low = in.local + in.halfSize;
         float2 high = in.halfSize - in.local;
-        float left = (edges & 1u) != 0u ? saturate(low.x + 0.5) : step(0.0, low.x);
-        float top = (edges & 2u) != 0u ? saturate(low.y + 0.5) : step(0.0, low.y);
-        float right = (edges & 4u) != 0u ? saturate(high.x + 0.5) : step(0.0, high.x);
-        float bottom = (edges & 8u) != 0u ? saturate(high.y + 0.5) : step(0.0, high.y);
+        float2 edgeStep = max(abs(dfdx(in.local)) + abs(dfdy(in.local)), float2(1e-6));
+        float left = (edges & 1u) != 0u ? saturate(0.5 + low.x / edgeStep.x) : step(0.0, low.x);
+        float top = (edges & 2u) != 0u ? saturate(0.5 + low.y / edgeStep.y) : step(0.0, low.y);
+        float right = (edges & 4u) != 0u ? saturate(0.5 + high.x / edgeStep.x) : step(0.0, high.x);
+        float bottom = (edges & 8u) != 0u ? saturate(0.5 + high.y / edgeStep.y) : step(0.0, high.y);
         edge = left * top * right * bottom;
     }
     float inside = edge * step(in.contentMask.x, in.pixelPosition.x) *
@@ -11464,22 +11690,55 @@ static void fillCompactSegments(MetalRenderer* renderer) {
     renderer->fillSegments.swap(compacted);
     compacted.clear();
     renderer->fillDeadSegments = 0;
-    if (renderer->fillSegmentPoolRotatedFrame != renderer->frameCount) {
-        renderer->fillSegmentPoolIndex = (renderer->fillSegmentPoolIndex + 1) % 3;
-        renderer->fillSegmentBuffer = renderer->fillSegmentPool[renderer->fillSegmentPoolIndex];
-        renderer->fillSegmentPoolRotatedFrame = renderer->frameCount;
+    for (FillSegmentSlot& slot : renderer->fillSegmentPool) {
+        slot.uploaded = 0;
     }
-    renderer->fillSegmentsUploaded = 0;
+    if (!renderer->transientChunkPaths.empty()) {
+        renderer->retainedAfterTransient = true;
+    }
 }
 
 static bool fillUploadSegments(MetalRenderer* renderer) {
     size_t count = renderer->fillSegments.size();
-    if (renderer->fillSegmentBuffer && renderer->fillSegmentsUploaded == count) {
-        return true;
+    size_t retained = (!renderer->transientChunkPaths.empty() && !renderer->retainedAfterTransient)
+        ? std::min(renderer->transientSegmentFloor, count)
+        : count;
+    bool hasTransient = count > retained;
+    if (!hasTransient) {
+        for (uint32_t offset = 0; offset < 3; ++offset) {
+            uint32_t index = (renderer->fillSegmentPoolIndex + offset) % 3;
+            FillSegmentSlot& candidate = renderer->fillSegmentPool[index];
+            if (candidate.buffer && candidate.uploaded == count) {
+                renderer->fillSegmentPoolIndex = index;
+                renderer->fillSegmentBuffer = candidate.buffer;
+                return true;
+            }
+        }
+    }
+    int64_t completed = renderer->completedFrame.load();
+    int best = -1;
+    for (uint32_t offset = 0; offset < 3; ++offset) {
+        uint32_t index = (renderer->fillSegmentPoolIndex + offset) % 3;
+        FillSegmentSlot& candidate = renderer->fillSegmentPool[index];
+        if (candidate.lastUsedFrame > completed) {
+            continue;
+        }
+        if (best < 0) {
+            best = static_cast<int>(index);
+            continue;
+        }
+        const FillSegmentSlot& held = renderer->fillSegmentPool[best];
+        if (candidate.uploaded > held.uploaded ||
+                (candidate.uploaded == held.uploaded &&
+                    (candidate.buffer ? candidate.buffer.length : 0) >
+                    (held.buffer ? held.buffer.length : 0))) {
+            best = static_cast<int>(index);
+        }
     }
     size_t bytes = std::max<size_t>(count, 1) * sizeof(FillSegmentGPU);
-    if (!renderer->fillSegmentBuffer || renderer->fillSegmentBuffer.length < bytes) {
-        size_t capacity = renderer->fillSegmentBuffer ? renderer->fillSegmentBuffer.length : 65536;
+    if (best < 0) {
+        uint32_t index = (renderer->fillSegmentPoolIndex + 1) % 3;
+        size_t capacity = 65536;
         while (capacity < bytes) {
             capacity *= 2;
         }
@@ -11488,19 +11747,47 @@ static bool fillUploadSegments(MetalRenderer* renderer) {
         if (!replacement) {
             return false;
         }
-        memcpy(replacement.contents, renderer->fillSegments.data(), count * sizeof(FillSegmentGPU));
+        if (count) {
+            memcpy(replacement.contents, renderer->fillSegments.data(), count * sizeof(FillSegmentGPU));
+        }
+        FillSegmentSlot& slot = renderer->fillSegmentPool[index];
+        slot.buffer = replacement;
+        slot.uploaded = retained;
+        slot.lastUsedFrame = -1;
+        renderer->fillSegmentPoolIndex = index;
         renderer->fillSegmentBuffer = replacement;
-        renderer->fillSegmentPool[renderer->fillSegmentPoolIndex] = replacement;
+        countAllocation(renderer);
+        return true;
+    }
+    FillSegmentSlot& slot = renderer->fillSegmentPool[best];
+    if (!slot.buffer || slot.buffer.length < bytes) {
+        size_t capacity = slot.buffer ? slot.buffer.length : 65536;
+        while (capacity < bytes) {
+            capacity *= 2;
+        }
+        id<MTLBuffer> replacement = [renderer->device newBufferWithLength:capacity
+                                                                   options:MTLResourceStorageModeShared];
+        if (!replacement) {
+            return false;
+        }
+        if (count) {
+            memcpy(replacement.contents, renderer->fillSegments.data(), count * sizeof(FillSegmentGPU));
+        }
+        slot.buffer = replacement;
         countAllocation(renderer);
     } else {
-        size_t uploaded = renderer->fillSegmentsUploaded;
-        memcpy(
-            static_cast<FillSegmentGPU*>(renderer->fillSegmentBuffer.contents) + uploaded,
-            renderer->fillSegments.data() + uploaded,
-            (count - uploaded) * sizeof(FillSegmentGPU)
-        );
+        size_t uploaded = std::min(slot.uploaded, retained);
+        if (count > uploaded) {
+            memcpy(
+                static_cast<FillSegmentGPU*>(slot.buffer.contents) + uploaded,
+                renderer->fillSegments.data() + uploaded,
+                (count - uploaded) * sizeof(FillSegmentGPU)
+            );
+        }
     }
-    renderer->fillSegmentsUploaded = count;
+    slot.uploaded = retained;
+    renderer->fillSegmentPoolIndex = static_cast<uint32_t>(best);
+    renderer->fillSegmentBuffer = slot.buffer;
     return true;
 }
 
@@ -13566,6 +13853,15 @@ static void releaseRendererResources(MetalRenderer* renderer) {
         releaseShaderPipelines(entry.second);
     }
     renderer->backdropTextures.clear();
+    renderer->transientChunkPaths.clear();
+    renderer->transientSegmentFloor = 0;
+    renderer->retainedAfterTransient = false;
+    for (FillSegmentSlot& slot : renderer->fillSegmentPool) {
+        slot.buffer = nil;
+        slot.uploaded = 0;
+        slot.lastUsedFrame = -1;
+    }
+    renderer->fillSegmentBuffer = nil;
     releasePresentQueue(renderer);
     renderer->presentationLayer = nil;
     renderer->presentationWindow = nullptr;
@@ -13621,6 +13917,16 @@ extern "C" void brixGuiMetalWarmUp(void) {
 
 static std::mutex gRenderersMutex;
 static std::vector<MetalRenderer*> gRenderers;
+
+extern "C" void brixGuiMetalSpriteRelease(uint64_t serial) {
+    if (!serial) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(gRenderersMutex);
+    for (MetalRenderer* renderer : gRenderers) {
+        renderer->releasedSprites.push_back(serial);
+    }
+}
 
 extern "C" void brixGuiMetalReleaseIdle(void) {
     if (!brixGraphicsMetalReleaseIdleQueue()) {
@@ -13729,6 +14035,7 @@ extern "C" void* brixGuiMetalRendererCreate(
     renderer->imageAtlas.bytesPerPixel = 4;
     renderer->presentationState = std::make_shared<PresentationState>();
     renderer->presentationState->records.resize(2048);
+    ensureUnitRect(renderer);
     watchCanvasReleases(renderer);
     {
         std::lock_guard<std::mutex> lock(gRenderersMutex);
@@ -14617,13 +14924,17 @@ static void encodeImageMips(
             double ratioX = sourceWidth / targetWidth;
             double ratioY = sourceHeight / targetHeight;
             uint32_t* bounds = region.bounds;
-            bounds[0] = static_cast<uint32_t>(floor(bounds[0] / ratioX));
-            bounds[1] = static_cast<uint32_t>(floor(bounds[1] / ratioY));
-            bounds[2] = std::min(targetWidth, static_cast<uint32_t>(ceil(bounds[2] / ratioX)));
-            bounds[3] = std::min(targetHeight, static_cast<uint32_t>(ceil(bounds[3] / ratioY)));
             if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) {
                 continue;
             }
+            uint32_t left = static_cast<uint32_t>(floor(bounds[0] / ratioX));
+            uint32_t top = static_cast<uint32_t>(floor(bounds[1] / ratioY));
+            uint32_t right = static_cast<uint32_t>(ceil(bounds[2] / ratioX));
+            uint32_t bottom = static_cast<uint32_t>(ceil(bounds[3] / ratioY));
+            bounds[0] = left > 2 ? left - 2 : 0;
+            bounds[1] = top > 2 ? top - 2 : 0;
+            bounds[2] = std::min(targetWidth, right + 2);
+            bounds[3] = std::min(targetHeight, bottom + 2);
             if (!encoder) {
                 encoder = [commandBuffer computeCommandEncoder];
                 [encoder setComputePipelineState:renderer->shared->imageMipKernel];
@@ -14631,9 +14942,11 @@ static void encodeImageMips(
                 [encoder memoryBarrierWithScope:MTLBarrierScopeTextures];
             }
             encoded = true;
+            uint32_t extended = tile.texture.pixelFormat == MTLPixelFormatRGBA16Float ? 1u : 0u;
             [encoder setTexture:imageTileLevel(tile, level - 1) atIndex:0];
             [encoder setTexture:imageTileLevel(tile, level) atIndex:1];
             [encoder setBytes:bounds length:sizeof(region.bounds) atIndex:0];
+            [encoder setBytes:&extended length:sizeof(extended) atIndex:1];
             [encoder dispatchThreadgroups:MTLSizeMake((bounds[2] - bounds[0] + 15) / 16, (bounds[3] - bounds[1] + 15) / 16, 1)
                     threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
         }
@@ -15194,6 +15507,8 @@ extern "C" double brixGuiMetalRendererTileDamageValue(void* pointer, int32_t ind
 
 static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before, uint32_t protectedHandle);
 static void settleTileOverflows(MetalRenderer* renderer);
+static void releaseSpriteTiles(MetalRenderer* renderer);
+static void releaseTransientChunkPaths(MetalRenderer* renderer);
 
 extern "C" void brixGuiMetalPacketBegin(void* pointer) {
     MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
@@ -15223,6 +15538,8 @@ extern "C" void brixGuiMetalPacketBegin(void* pointer) {
     renderer->frameTextureUploadBytes = 0;
     renderer->frameTileBytes = 0;
     releaseCanvasTextures(renderer);
+    releaseSpriteTiles(renderer);
+    releaseTransientChunkPaths(renderer);
     renderer->maskSequence = 0;
     renderer->currentPacket = &renderer->packets[renderer->packetIndex];
     renderer->currentPacket->bytes.clear();
@@ -16288,6 +16605,31 @@ static void releaseTileRecord(MetalRenderer* renderer, uint32_t handle) {
     renderer->freeTiles.push_back(handle);
 }
 
+static void releaseSpriteTiles(MetalRenderer* renderer) {
+    std::vector<uint64_t> released;
+    {
+        std::lock_guard<std::mutex> lock(gRenderersMutex);
+        released.swap(renderer->releasedSprites);
+    }
+    if (released.empty()) {
+        return;
+    }
+    std::sort(released.begin(), released.end());
+    released.erase(std::unique(released.begin(), released.end()), released.end());
+    const uint64_t spriteBit = 1ull << 62;
+    const uint64_t serialMask = (1ull << 54) - 1;
+    for (size_t index = 0; index < renderer->tiles.size(); ++index) {
+        const TileRecord& tile = renderer->tiles[index];
+        if (!tile.texture || (tile.key & spriteBit) == 0) {
+            continue;
+        }
+        uint64_t serial = (tile.key >> 8) & serialMask;
+        if (std::binary_search(released.begin(), released.end(), serial)) {
+            releaseTileRecord(renderer, static_cast<uint32_t>(index));
+        }
+    }
+}
+
 static int64_t pyramidKeepFrame(MetalRenderer* renderer, int64_t before) {
     return renderer->lastWindowFrame >= 0 ? std::min(before, renderer->lastWindowFrame) : before;
 }
@@ -16328,16 +16670,45 @@ static uint32_t oldestPyramidTile(
         oldestTile(renderer, true, false, before, protectedHandle, reservedBefore);
 }
 
+struct TileEviction {
+    uint32_t rank;
+    int64_t frame;
+    uint32_t handle;
+};
+
 static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before, uint32_t protectedHandle) {
-    while (renderer->tileBytes > budget) {
-        uint32_t victim = oldestPyramidTile(renderer, pyramidKeepFrame(renderer, before), protectedHandle);
-        if (victim == UINT32_MAX) {
-            victim = oldestTile(renderer, false, false, before, protectedHandle);
+    if (renderer->tileBytes <= budget) {
+        return;
+    }
+    int64_t keep = pyramidKeepFrame(renderer, before);
+    std::vector<TileEviction> victims;
+    victims.reserve(renderer->tiles.size());
+    for (size_t index = 0; index < renderer->tiles.size(); ++index) {
+        const TileRecord& tile = renderer->tiles[index];
+        if (!tile.texture || index == protectedHandle) {
+            continue;
         }
-        if (victim == UINT32_MAX) {
+        if (tile.pyramid ? tile.lastUsedFrame >= keep : tile.lastUsedFrame >= before) {
+            continue;
+        }
+        uint32_t rank = tile.pyramid ? (tile.settle ? 0u : 1u) : 2u;
+        victims.push_back(TileEviction{rank, tile.lastUsedFrame, static_cast<uint32_t>(index)});
+    }
+    std::sort(victims.begin(), victims.end(), [](const TileEviction& left, const TileEviction& right) {
+        if (left.rank != right.rank) {
+            return left.rank < right.rank;
+        }
+        if (left.frame != right.frame) {
+            return left.frame < right.frame;
+        }
+        return left.handle < right.handle;
+    });
+    uint64_t target = budget - budget / 8;
+    for (const TileEviction& victim : victims) {
+        if (renderer->tileBytes <= target) {
             return;
         }
-        releaseTileRecord(renderer, victim);
+        releaseTileRecord(renderer, victim.handle);
     }
 }
 
@@ -16731,6 +17102,9 @@ extern "C" void brixGuiMetalChunkReleaseAll(void* pointer) {
             releaseChunkPathSet(renderer, static_cast<uint32_t>(index));
         }
     }
+    renderer->transientChunkPaths.clear();
+    renderer->transientSegmentFloor = 0;
+    renderer->retainedAfterTransient = false;
 }
 
 static bool encodeFrame(
@@ -17171,6 +17545,9 @@ static bool encodeFrame(
         dispatch_semaphore_signal(inflight);
     }];
     [commandBuffer commit];
+    if (hadFill) {
+        renderer->fillSegmentPool[renderer->fillSegmentPoolIndex].lastUsedFrame = frameId;
+    }
     renderer->committedBuffers[static_cast<size_t>(frameId) & 3] = commandBuffer;
     renderer->committedFrames[static_cast<size_t>(frameId) & 3] = frameId;
     if (defersPresent) {
@@ -17217,6 +17594,7 @@ static int64_t commitPacket(
         renderer->encodeDamageAreas.clear();
     }
     bool encoded = false;
+    bool hadTransient = !renderer->transientChunkPaths.empty();
     renderer->skippedPendingShader = false;
     renderer->tileGlyphsDeferred = false;
     renderer->tileGlyphsMissing = false;
@@ -17238,7 +17616,8 @@ static int64_t commitPacket(
             tiles
         );
     }
-    renderer->canReencode = !tiles && encoded && !renderer->presentationLayer;
+    releaseTransientChunkPaths(renderer);
+    renderer->canReencode = !tiles && !hadTransient && encoded && !renderer->presentationLayer;
     if (!encoded) {
         return -1;
     }
@@ -17280,6 +17659,7 @@ extern "C" int64_t brixGuiMetalPacketCommitTiles(void* pointer) {
     }
     if (renderer->tileCopies.empty() || !ensureTileStaging(renderer)) {
         abandonTileCopies(renderer, false);
+        releaseTransientChunkPaths(renderer);
         renderer->currentPacket = nullptr;
         dispatch_semaphore_signal(renderer->inflight);
         return -1;
@@ -17392,6 +17772,21 @@ extern "C" int64_t brixGuiMetalRendererStatValue(void* pointer, int32_t field) {
     }
     if (field == BxGuiMetalStatPyramidCapBytes) {
         return static_cast<int64_t>(pyramidBudgetBytes());
+    }
+    if (field == BxGuiMetalStatChunkPathCount) {
+        return static_cast<int64_t>(renderer->chunkPathByKey.size());
+    }
+    if (field == BxGuiMetalStatFillSegmentStoreCount) {
+        return static_cast<int64_t>(renderer->fillSegments.size());
+    }
+    if (field == BxGuiMetalStatFillSegmentStoreBytes) {
+        uint64_t bytes =
+            static_cast<uint64_t>(renderer->fillSegments.capacity()) * sizeof(FillSegmentGPU) +
+            static_cast<uint64_t>(renderer->fillCompactScratch.capacity()) * sizeof(FillSegmentGPU);
+        for (const FillSegmentSlot& slot : renderer->fillSegmentPool) {
+            bytes += slot.buffer ? slot.buffer.length : 0;
+        }
+        return static_cast<int64_t>(bytes);
     }
     if (field == BxGuiMetalStatFillOverflows) {
         return static_cast<int64_t>(renderer->fillOverflows.load());
@@ -18380,6 +18775,9 @@ extern "C" void brixGuiMetalPathBegin(void* pointer, uint32_t index, uint32_t ge
     if (renderer->fillBuilding) {
         fillAbandonBuild(renderer);
     }
+    if (!renderer->transientChunkPaths.empty()) {
+        renderer->retainedAfterTransient = true;
+    }
     renderer->fillBuild.generation = generation;
     renderer->fillBuildIndex = index;
     renderer->fillBuilding = true;
@@ -18701,6 +19099,9 @@ static void sweepBrushDabs(MetalRenderer* renderer) {
 
 static void releaseChunkPathSet(MetalRenderer* renderer, uint32_t slot) {
     ChunkPathSet& set = renderer->chunkPaths[slot];
+    if (set.transient) {
+        renderer->retainedAfterTransient = true;
+    }
     releaseBrushDabs(set.geometry);
     for (const FillPathRecord& path : set.geometry.paths) {
         renderer->fillDeadSegments += path.segmentCount;
@@ -18708,6 +19109,41 @@ static void releaseChunkPathSet(MetalRenderer* renderer, uint32_t slot) {
     renderer->chunkPathByKey.erase(set.key);
     set = ChunkPathSet();
     renderer->freeChunkPaths.push_back(slot);
+}
+
+static void releaseTransientChunkPaths(MetalRenderer* renderer) {
+    if (renderer->transientChunkPaths.empty()) {
+        return;
+    }
+    if (!renderer->retainedAfterTransient) {
+        for (uint32_t slot : renderer->transientChunkPaths) {
+            if (slot >= renderer->chunkPaths.size()) {
+                continue;
+            }
+            ChunkPathSet& set = renderer->chunkPaths[slot];
+            if (!set.serial || !set.transient) {
+                continue;
+            }
+            releaseBrushDabs(set.geometry);
+            renderer->chunkPathByKey.erase(set.key);
+            set = ChunkPathSet();
+            renderer->freeChunkPaths.push_back(slot);
+        }
+        if (renderer->transientSegmentFloor <= renderer->fillSegments.size()) {
+            renderer->fillSegments.setSize(renderer->transientSegmentFloor);
+        }
+    } else {
+        for (uint32_t slot : renderer->transientChunkPaths) {
+            if (slot < renderer->chunkPaths.size() &&
+                    renderer->chunkPaths[slot].serial &&
+                    renderer->chunkPaths[slot].transient) {
+                releaseChunkPathSet(renderer, slot);
+            }
+        }
+    }
+    renderer->transientChunkPaths.clear();
+    renderer->transientSegmentFloor = 0;
+    renderer->retainedAfterTransient = false;
 }
 
 static bool isShaderPaint(const BxGuiMetalGradient* gradients, uint64_t gradientCount, uint64_t index) {
@@ -18780,7 +19216,8 @@ extern "C" int64_t brixGuiMetalChunkPaths(
     const double* shaderArgs,
     uint64_t shaderArgCount,
     const void* stateBytes,
-    uint64_t stateCount
+    uint64_t stateCount,
+    bool transient
 ) {
     MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
     const BxGuiMetalDisplayItem* items =
@@ -18795,6 +19232,7 @@ extern "C" int64_t brixGuiMetalChunkPaths(
         return -1;
     }
     uint32_t slot;
+    bool isNewSlot = false;
     auto found = renderer->chunkPathByKey.find(key);
     if (found != renderer->chunkPathByKey.end()) {
         slot = found->second;
@@ -18806,13 +19244,18 @@ extern "C" int64_t brixGuiMetalChunkPaths(
         slot = renderer->freeChunkPaths.back();
         renderer->freeChunkPaths.pop_back();
         renderer->chunkPathByKey[key] = slot;
+        isNewSlot = true;
     } else {
         ensureVectorCapacity(renderer, renderer->chunkPaths, renderer->chunkPaths.size() + 1);
         slot = static_cast<uint32_t>(renderer->chunkPaths.size());
         renderer->chunkPaths.emplace_back();
         renderer->chunkPathByKey[key] = slot;
+        isNewSlot = true;
     }
     ChunkPathSet& set = renderer->chunkPaths[slot];
+    if (set.transient) {
+        renderer->retainedAfterTransient = true;
+    }
     for (const FillPathRecord& path : set.geometry.paths) {
         renderer->fillDeadSegments += path.segmentCount;
     }
@@ -18829,6 +19272,22 @@ extern "C" int64_t brixGuiMetalChunkPaths(
     renderer->fillBuild.resident = false;
     renderer->fillBuild.hasBrushes = false;
     fillCompactSegments(renderer);
+    bool markTransient = transient && (isNewSlot || set.transient);
+    if (markTransient) {
+        if (renderer->transientChunkPaths.empty()) {
+            renderer->transientSegmentFloor = renderer->fillSegments.size();
+            renderer->retainedAfterTransient = false;
+        }
+        if (!set.transient) {
+            set.transient = true;
+            renderer->transientChunkPaths.push_back(slot);
+        }
+    } else {
+        set.transient = false;
+        if (!renderer->transientChunkPaths.empty()) {
+            renderer->retainedAfterTransient = true;
+        }
+    }
     renderer->fillBuilding = true;
     set.key = key;
     set.stopsExpandSerial = 0;

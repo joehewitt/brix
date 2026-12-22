@@ -136,7 +136,7 @@ Both thresholds are `DisplayScene` properties, 132,000 and 66,000 by default.
 
 The scene has no clock. The host sets `frame-time` each frame. When `raster-settle-wait` is not
 null, the host requests a frame that far ahead, and calls `take-raster-settle` when it arrives.
-`Window` does all three.
+`Window` and `SurfaceWindow` do all three.
 
 **Drawing.** Each visible cell draws from one source: its own tile, or else a cover displayed
 within 2.83×.
@@ -188,8 +188,12 @@ texture's slots. Each tile draws only the items its cull selection touches.
 - **Eviction:** first settle tiles, then other pyramid tiles, then sprites and CPU tiles. The
   tiles the last window frame drew are never taken. Each reservation also passes `tile-reserve`
   a frame and keeps the tiles reserved since then: goal wants keep what was reserved since the
-  goal began, and wants ahead of the view keep the last 120 frames' tiles. Without that, two
-  wanted tiles that do not fit together evict each other every frame.
+  goal began, wants ahead of the view keep the last 120 frames' tiles, and visible wants keep the
+  last 16 frames' tiles. Without that, two wanted tiles that do not fit together evict each other
+  every frame, and a settle grid that takes several frames to fill evicts its own first tiles.
+- **Low water:** once the tiles pass the budget, one sorted pass frees them in that order, oldest
+  first, down to seven eighths of the budget. A full cache of many small sprites then does not
+  scan every tile again for each new one.
 - **Stats:** `Window.tile-bytes`, `pyramid-tile-bytes` and `pyramid-cap-bytes`.
 
 `stdlib/gui/parity/raster-tile-parity.bx` checks tiles against direct drawing offscreen: 1:1 at
