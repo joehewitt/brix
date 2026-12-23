@@ -401,8 +401,8 @@
   (let lit-lum (call display-p3-luminance (. lit-px xyz)))
   (call (. t check) "sun shadows darken occluded ground under physical atmosphere" (and (> shadow-lum 0.002) (< shadow-lum (* lit-lum 0.35))))
   (call (. t check) "shadowed ground receives cool sky ambient relative to sunlit ground" (< (call red-blue-ratio (. shadow-px xyz)) (call red-blue-ratio (. lit-px xyz))))
-  (call (. t check) "shadowed pixel writes high ambient fraction in HDR alpha" (> (. shadow-px w) 0.9f32))
-  (call (. t check) "sunlit pixel writes lower ambient fraction in HDR alpha" (< (. lit-px w) 0.4f32))
+  (call (. t check) "shadowed pixel leaves little of its light out of ambient occlusion in HDR alpha" (< (. shadow-px w) 0.1f32))
+  (call (. t check) "sunlit pixel leaves most of its light out of ambient occlusion in HDR alpha" (> (. lit-px w) 0.6f32))
   (return t)
 )
 
@@ -603,7 +603,7 @@
   (let horizon-sky (* (call (. (. ref-model sky-table) sample-sky-only) view-dir) exp-scale))
   (call (. t check) "distant wall at 3x visibility converges closely to horizon sky color" (< (call vec3-rel-err (. far-px xyz) horizon-sky) 0.03))
   (call (. t check) "aerial perspective shifts distant wall monotonically toward sky color" (and (< (call vec3-max-diff (. far-px xyz) horizon-sky) (call vec3-max-diff (. mid-px xyz) horizon-sky)) (< (call vec3-max-diff (. mid-px xyz) horizon-sky) (call vec3-max-diff (. near-px xyz) horizon-sky))))
-  (call (. t check) "heavily hazed distant wall attenuates ambient alpha toward zero" (< (. far-px w) 0.05f32))
+  (call (. t check) "heavily hazed distant wall leaves nearly all its light out of ambient occlusion" (> (. far-px w) 0.95f32))
 
   (= (. renderer aerial-perspective) false)
   (call (. renderer render) scene cam tgt 64 64 true view)

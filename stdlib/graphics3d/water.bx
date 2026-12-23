@@ -1,0 +1,77 @@
+(import ./atmosphere)
+(import ./space)
+(import ./vec)
+(import /core/intrinsics)
+(import /graphics/color)
+(import /math)
+(import /units)
+
+(prop _ ripples-per-tile F64 (= 48.0))
+(prop _ ripple-loop-cycles F64 (= 256.0))
+(prop _ gravity F64 (= 9.81))
+(prop _ two-pi F64 (= 6.283185307179586))
+(prop _ bed-hidden-extinction F64 (= 3.0))
+
+(type + WaterSurface (is Tuple)
+  (prop + shallow-color RGBA (= (call RGBA 0.30 0.43 0.35 1.0)))
+  (prop + deep-color RGBA (= (call RGBA 0.08 0.22 0.20 1.0)))
+  (prop + clarity Meters (= 1.6meters))
+  (prop + depth (? Meters) (= null))
+  (prop + shore-fade Meters (= 0.06meters))
+  (prop + roughness F64 (= 0.06))
+  (prop + ripple-size Meters (= 0.9meters))
+  (prop + ripple-strength F64 (= 1.0))
+  (prop + ripple-speed F64 (= 1.0))
+)
+
+(type + WaterUniform (is Struct)
+  (prop + shallow Vec4)
+  (prop + deep Vec4)
+  (prop + ripple Vec4)
+  (prop + offset Vec4)
+)
+
+(fn-expr + empty-water-uniform WaterUniform @inline
+  (call WaterUniform (call (. Vec4 zero)) (call (. Vec4 zero)) (call (. Vec4 zero)) (call (. Vec4 zero)))
+)
+
+(fn-expr _ positive-meters F64 @inline
+  (param length Meters)
+  (param name String)
+  (before
+    (throw (call Panic (str "A water surface needs a positive, finite " name ", got " (as length F64) " m")) (if (not (and (call is-finite (as length F64)) (> (as length F64) 0.0)))))
+  )
+  (as length F64)
+)
+
+(fn-expr _ wrapped F64 @inline
+  (param value F64)
+  (- value (call floor value))
+)
+
+(fn-do + water-uniform WaterUniform
+  (param water WaterSurface)
+  (param time F64)
+  (param world-origin Point3)
+  (param uniform-depth (? Meters) (= null))
+  (let clarity (call positive-meters (. water clarity) "clarity"))
+  (let ripple-size (call positive-meters (. water ripple-size) "ripple size"))
+  (let tile (* ripple-size ripples-per-tile))
+  (let roughness (call clamp (. water roughness) 0.04 1.0))
+  (let speed (* (. water ripple-speed) (call sqrt (/ gravity (* two-pi ripple-size)))))
+  (let cycles (* ripple-loop-cycles (call wrapped (/ (* time speed) ripple-loop-cycles))))
+  (let constant-depth (?? (. water depth) uniform-depth))
+  (return
+    (call WaterUniform
+      (call Vec4 (call srgb-rgba-to-linear-p3 (. water shallow-color)) (as (/ bed-hidden-extinction clarity) F32))
+      (call Vec4 (call srgb-rgba-to-linear-p3 (. water deep-color)) (as (* roughness roughness roughness roughness) F32))
+      (call Vec4 (as (/ 1.0 tile) F32) (as (call clamp (. water ripple-strength) 0.0 8.0) F32) (as cycles F32) (if-expr constant-depth (as (call max (as constant-depth F64) 0.0) F32) -1.0f32))
+      (call Vec4
+        (as (call wrapped (/ (as (. world-origin x) F64) tile)) F32)
+        (as (call wrapped (/ (as (. world-origin y) F64) tile)) F32)
+        (as (/ 1.0 (call max (as (. water shore-fade) F64) 1.0e-4)) F32)
+        0.0f32
+      )
+    )
+  )
+)
