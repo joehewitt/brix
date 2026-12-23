@@ -4206,3 +4206,196 @@ Exception: Names in a list pattern can be declared from a list, as in "(let (lis
       (= (list x y) (list 3 4))
          ^^^^^^^^^^
 ```
+
+### A list literal whose managed tuples exceed a 64 KB stack frame compiles and preserves every element.
+
+```brix
+(type _ Vec8 (is Tuple)
+  (prop + a F64 (= 1.0))
+  (prop + b F64 (= 2.0))
+  (prop + c F64 (= 3.0))
+  (prop + d F64 (= 4.0))
+  (prop + e F64 (= 5.0))
+  (prop + f F64 (= 6.0))
+  (prop + g F64 (= 7.0))
+  (prop + h F64 (= 8.0))
+)
+
+(type _ Block512 (is Tuple)
+  (prop + a Vec8 (= (call Vec8)))
+  (prop + b Vec8 (= (call Vec8)))
+  (prop + c Vec8 (= (call Vec8)))
+  (prop + d Vec8 (= (call Vec8)))
+  (prop + e Vec8 (= (call Vec8)))
+  (prop + f Vec8 (= (call Vec8)))
+  (prop + g Vec8 (= (call Vec8)))
+  (prop + h Vec8 (= (call Vec8)))
+)
+
+(type _ Big2K (is Tuple)
+  (prop + a Block512 (= (call Block512)))
+  (prop + b Block512 (= (call Block512)))
+  (prop + c Block512 (= (call Block512)))
+  (prop + d Block512 (= (call Block512)))
+)
+
+(type _ Entry (is Tuple)
+  (prop + name String)
+  (prop + payload Big2K)
+)
+
+(fn-expr _ make-big Big2K
+  (param v F64)
+  (call Big2K (call Block512 (call Vec8 v)))
+)
+
+(prop _ entries (list Entry)
+  (=
+    (list
+      (call Entry "e0" (call make-big 0.0))
+      (call Entry "e1" (call make-big 1.0))
+      (call Entry "e2" (call make-big 2.0))
+      (call Entry "e3" (call make-big 3.0))
+      (call Entry "e4" (call make-big 4.0))
+      (call Entry "e5" (call make-big 5.0))
+      (call Entry "e6" (call make-big 6.0))
+      (call Entry "e7" (call make-big 7.0))
+      (call Entry "e8" (call make-big 8.0))
+      (call Entry "e9" (call make-big 9.0))
+      (call Entry "e10" (call make-big 10.0))
+      (call Entry "e11" (call make-big 11.0))
+      (call Entry "e12" (call make-big 12.0))
+      (call Entry "e13" (call make-big 13.0))
+      (call Entry "e14" (call make-big 14.0))
+      (call Entry "e15" (call make-big 15.0))
+      (call Entry "e16" (call make-big 16.0))
+      (call Entry "e17" (call make-big 17.0))
+      (call Entry "e18" (call make-big 18.0))
+      (call Entry "e19" (call make-big 19.0))
+      (call Entry "e20" (call make-big 20.0))
+      (call Entry "e21" (call make-big 21.0))
+      (call Entry "e22" (call make-big 22.0))
+      (call Entry "e23" (call make-big 23.0))
+      (call Entry "e24" (call make-big 24.0))
+      (call Entry "e25" (call make-big 25.0))
+      (call Entry "e26" (call make-big 26.0))
+      (call Entry "e27" (call make-big 27.0))
+      (call Entry "e28" (call make-big 28.0))
+      (call Entry "e29" (call make-big 29.0))
+      (call Entry "e30" (call make-big 30.0))
+      (call Entry "e31" (call make-big 31.0))
+      (call Entry "e32" (call make-big 32.0))
+      (call Entry "e33" (call make-big 33.0))
+      (call Entry "e34" (call make-big 34.0))
+      (call Entry "e35" (call make-big 35.0))
+      (call Entry "e36" (call make-big 36.0))
+      (call Entry "e37" (call make-big 37.0))
+      (call Entry "e38" (call make-big 38.0))
+      (call Entry "e39" (call make-big 39.0))
+    )
+  )
+)
+
+(main
+  (print (. entries length))
+  (print (str (. ([] entries 0) name) " " (. ([] entries 0) payload a a a)))
+  (print (str (. ([] entries 19) name) " " (. ([] entries 19) payload a a a)))
+  (print (str (. ([] entries 39) name) " " (. ([] entries 39) payload a a a)))
+)
+```
+
+```output
+40
+e0 0
+e19 19
+e39 39
+```
+
+### A managed tuple larger than 64 KB copies through calls, fields, and lists.
+
+```brix
+(type _ Vec8 (is Tuple)
+  (prop + a F64 (= 1.0))
+  (prop + b F64 (= 2.0))
+  (prop + c F64 (= 3.0))
+  (prop + d F64 (= 4.0))
+  (prop + e F64 (= 5.0))
+  (prop + f F64 (= 6.0))
+  (prop + g F64 (= 7.0))
+  (prop + h F64 (= 8.0))
+)
+
+(type _ Block512 (is Tuple)
+  (prop + a Vec8 (= (call Vec8)))
+  (prop + b Vec8 (= (call Vec8)))
+  (prop + c Vec8 (= (call Vec8)))
+  (prop + d Vec8 (= (call Vec8)))
+  (prop + e Vec8 (= (call Vec8)))
+  (prop + f Vec8 (= (call Vec8)))
+  (prop + g Vec8 (= (call Vec8)))
+  (prop + h Vec8 (= (call Vec8)))
+)
+
+(type _ Block4K (is Tuple)
+  (prop + a Block512 (= (call Block512)))
+  (prop + b Block512 (= (call Block512)))
+  (prop + c Block512 (= (call Block512)))
+  (prop + d Block512 (= (call Block512)))
+  (prop + e Block512 (= (call Block512)))
+  (prop + f Block512 (= (call Block512)))
+  (prop + g Block512 (= (call Block512)))
+  (prop + h Block512 (= (call Block512)))
+)
+
+(type _ Block32K (is Tuple)
+  (prop + a Block4K (= (call Block4K)))
+  (prop + b Block4K (= (call Block4K)))
+  (prop + c Block4K (= (call Block4K)))
+  (prop + d Block4K (= (call Block4K)))
+  (prop + e Block4K (= (call Block4K)))
+  (prop + f Block4K (= (call Block4K)))
+  (prop + g Block4K (= (call Block4K)))
+  (prop + h Block4K (= (call Block4K)))
+)
+
+(type _ GiantManaged (is Tuple)
+  (prop + head String (= "start"))
+  (prop + a Block32K (= (call Block32K)))
+  (prop + b Block32K (= (call Block32K)))
+  (prop + c Block4K (= (call Block4K)))
+  (prop + tail String (= "end"))
+)
+
+(type _ Holder
+  (prop + item GiantManaged (= (call GiantManaged)))
+)
+
+(fn-expr _ make-block4k Block4K
+  (call Block4K)
+)
+
+(fn-expr _ make-block32k Block32K
+  (call Block32K (call make-block4k) (call make-block4k) (call make-block4k) (call make-block4k) (call make-block4k) (call make-block4k) (call make-block4k) (call make-block4k))
+)
+
+(fn-expr _ roundtrip GiantManaged
+  (param x GiantManaged)
+  x
+)
+
+(main
+  (let g (call GiantManaged "alpha" (call make-block32k) (call make-block32k) (call make-block4k) "omega"))
+  (let h (call Holder))
+  (= (. h item) g)
+  (let items (list g (call roundtrip (. h item))))
+  (print (. items length))
+  (print (str (. ([] items 0) head) " " (. ([] items 0) tail)))
+  (print (str (. ([] items 1) head) " " (. ([] items 1) tail) " " (. ([] items 1) c h h h)))
+)
+```
+
+```output
+2
+alpha omega
+alpha omega 8
+```

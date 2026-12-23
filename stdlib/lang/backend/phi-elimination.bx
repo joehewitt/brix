@@ -223,6 +223,7 @@
     (let kind (. PhiSource unsupported))
     (let name no-string)
     (let type no-mir-type)
+    (let int-bits U64)
     (match? ([] (. function operands) source)
       (case .vreg-operand
         (= kind (. PhiSource register))
@@ -230,8 +231,9 @@
       (case .preg-operand
         (= kind (. PhiSource register))
       )
-      (case .int-operand
+      (case (call .int-operand operand)
         (= kind (. PhiSource int))
+        (= int-bits (. operand value bits))
       )
       (case (call .frame-object-operand operand)
         (= kind (. PhiSource frame-object))
@@ -250,7 +252,7 @@
         )
       )
       (else-if (== kind (. PhiSource int))
-        (call (. builder mov) destination source)
+        (call (. builder move-immediate) destination int-bits)
       )
       (else-if (== kind (. PhiSource frame-object))
         (call (. builder load) destination source type)
