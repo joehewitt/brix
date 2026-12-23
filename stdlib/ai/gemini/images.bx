@@ -223,17 +223,10 @@
 (fn-do + gemini-parse-image-response GeminiImageResult (?! AIError)
   (param root (map String JSON))
   (param options (? AIImageOptions) (= null))
-  (let candidates (call json-array ([] root "candidates")))
-  (if (or (not candidates) (not (. candidates length)))
-    (let feedback (call json-object ([] root "promptFeedback")))
-    (let block-reason (call json-string (?[] feedback "blockReason")))
-    (if block-reason
-      (throw (call AIError (. AIErrorKind invalid-request) (str "Gemini blocked the request: " block-reason)))
-    )
-    (throw (call AIError (. AIErrorKind invalid-response) "Gemini finished the request without an image"))
-  )
-  (let candidate (call json-object ([] candidates 0)))
-  (let content (call json-object (?[] candidate "content")))
+  (let candidate (call gemini-candidate root))
+  (throw (call AIError (. AIErrorKind invalid-response) "Gemini finished the request without an image") (if (not candidate)))
+  (blank)
+  (let content (call json-object ([] candidate "content")))
   (let parts (call json-array (?[] content "parts")))
   (let images (call (of List AIImage)))
   (let notes (call (of List String)))
@@ -262,7 +255,7 @@
     )
   )
   (if (not (. images length))
-    (let finish-reason (call json-string (?[] candidate "finishReason")))
+    (let finish-reason (call json-string ([] candidate "finishReason")))
     (if (and finish-reason (call gemini-is-rejected-finish finish-reason))
       (let detail (if-expr (> (. notes length) 0) (str ": " (call (. " " join) notes)) ""))
       (throw (call AIError (. AIErrorKind invalid-request) (str "Gemini rejected the image request (" finish-reason ")" detail)))
@@ -272,8 +265,7 @@
     )
     (throw (call AIError (. AIErrorKind invalid-response) "Gemini finished the request without an image"))
   )
-  (let usage (call gemini-image-usage (call json-object ([] root "usageMetadata"))))
-  (return (call GeminiImageResult images usage))
+  (return (call GeminiImageResult images (call gemini-usage root)))
 )
 
 (fn-expr _ gemini-response-mime-enum (? String)
@@ -293,25 +285,6 @@
   (throw (call AIError (. AIErrorKind invalid-response) "Gemini returned invalid base64 image data") (on-error SyntaxError))
   (blank)
   (call decode-base64 payload)
-)
-
-(fn-expr _ gemini-is-rejected-finish Bool
-  (param reason String)
-  (or (== reason "SAFETY") (== reason "IMAGE_SAFETY") (== reason "PROHIBITED_CONTENT") (== reason "IMAGE_PROHIBITED_CONTENT") (== reason "RECITATION") (== reason "IMAGE_RECITATION") (== reason "BLOCKLIST") (== reason "SPII"))
-)
-
-(fn-expr _ gemini-image-usage (? AIUsage)
-  (param value (? (map String JSON)))
-  (only-if
-    (call AIUsage
-      (block
-        (:input-tokens (call json-size ([] value "promptTokenCount")))
-        (:output-tokens (call json-size ([] value "candidatesTokenCount")))
-        (:total-tokens (call json-size ([] value "totalTokenCount")))
-      )
-    )
-    (if value)
-  )
 )
 
 (fn-expr _ gemini-blank-image AIImage
