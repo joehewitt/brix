@@ -589,6 +589,14 @@ set wind sway per layer alongside `species.leaf-optics`.
   bounding radius, 3 shadow-map texels diameter). `brix/stdlib/graphics3d/tests/gpu-culling.bx`
   checks threshold-zero and `DrawDistance.unlimited` parity, CPU reference agreement, fade band
   behavior, and pixel semantics across resize, MSAA, TAA, and `Graphics3DView`.
+- `Graphics3DView.most-pixel-scale` (`(? F64)`, default `null`) caps the view's render-target
+  pixel scale while never dropping below `1.0` and never exceeding `max(device-scale, canvas.scale)`.
+  With `null`, output and target size are unchanged; changing it marks the view dirty, resizes the
+  `SharedSurface` swapchain ring and render target (including settle steps) to the capped scale,
+  and draws the finished surface smoothly (`ImageSampling.smooth`) to fill `content-bounds`.
+  Because `PlantModel` default LOD thresholds, terrain patch LOD (`target-quad-pixels`), and
+  `cull-threshold` are measured in render-target pixels (pixel height), capping the pixel scale
+  makes level of detail and screen-size culling coarser in proportion to the reduced pixel height.
 - `ForwardRenderer.last-timings` and `Graphics3DView.last-timings` are `FrameTimings`: `settle-ns`,
   `cull-ns` (classify and gather), `shadow-cull-ns` (the same for every shadow cascade),
   `encode-ns`, `gpu-ns` (GPU time of the whole frame), `shadow-gpu-ns` (the shadow passes' share

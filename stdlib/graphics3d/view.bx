@@ -67,6 +67,7 @@
   (prop + orbit-sensitivity F64 (= 0.007))
   (prop + culling-enabled Bool (= true))
   (prop + sample-count (? Size) (= null))
+  (prop + most-pixel-scale (? F64) (= null))
   (prop + exposure (? Exposure) (= null))
   (prop + tone-map (? ToneMap) (= (. ToneMap aces)))
   (prop + antialiasing (? TemporalAntialiasing) (= (call TemporalAntialiasing)))
@@ -135,7 +136,7 @@
   (fn-expr + is-settling Bool :get
     taa-settling
   )
-  (depends mark-dirty scene camera scene-revision culling-enabled sample-count exposure tone-map antialiasing ambient-occlusion bloom vignette auto-exposure depth-of-field accumulation specular-antialiasing aerial-perspective leaf-shading generator-ao leaf-normal-bending dithering output-color-space edr-headroom lod0-threshold lod1-threshold cull-threshold)
+  (depends mark-dirty scene camera scene-revision culling-enabled sample-count most-pixel-scale exposure tone-map antialiasing ambient-occlusion bloom vignette auto-exposure depth-of-field accumulation specular-antialiasing aerial-perspective leaf-shading generator-ao leaf-normal-bending dithering output-color-space edr-headroom lod0-threshold lod1-threshold cull-threshold)
   (subscribe-for (on _ frames (whenever #taa-settling))
     (call step-settle)
   )
@@ -195,7 +196,7 @@
     )
     (call (. active-scene settle))
     (call sync-terrain-watchers active-scene)
-    (let effective-scale (call max 1.0 (call max device-scale (. canvas scale))))
+    (let effective-scale (call effective-pixel-scale (. canvas scale)))
     (let pixel-w (as (call max 1.0 (call round (* (. content width) effective-scale))) I32))
     (let pixel-h (as (call max 1.0 (call round (* (. content height) effective-scale))) I32))
     (let raw-samples (?? sample-count 2))
@@ -469,6 +470,23 @@
     )
     (if (call has-pending-terrain-updates active-scene)
       (call mark-dirty)
+    )
+  )
+  (fn-expr _ effective-pixel-scale F64
+    (param canvas-scale F64)
+    (match most-pixel-scale
+      (case= null
+        raw
+      )
+      (case? (== it it)
+        (call max 1.0 (call min raw it))
+      )
+      (default
+        raw
+      )
+    )
+    (where
+      (lazy raw (call max 1.0 (call max device-scale canvas-scale)))
     )
   )
   (fn-do _ is-auto-exposure-active Bool
