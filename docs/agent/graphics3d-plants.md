@@ -111,9 +111,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `LeafShape.oblanceolate`, `reniform`, `falcate`, and `peltate`, `LeafTip.cuspidate`,
     `LeafBase.oblique` and `sagittate`, and `LeafMargin.serrulate`, `doubly-serrate`, and `sinuate`
     all alter leaf outline or 3D organ geometry; `BarkRecipe` supplies bark colors, roughness, and
-    age blend. `FlowerProfile` shapes flower heads on cane shoots, petiolate crowns and tank
-    rosettes only (see `plant-heads.bx` below); on every other plant it is a stored botanical trait
-    hint, as `FruitProfile` is everywhere, because those organ meshes are not yet generated.
+    age blend. `FlowerProfile` shapes flower heads on cane shoots, petiolate crowns, tank rosettes
+    and soft herbs only (see `plant-heads.bx` below); on every other plant it is a stored botanical
+    trait hint, as `FruitProfile` is everywhere, because those organ meshes are not yet generated.
   - **Botanical sources for the schema and six reference species:**
     - Hallé, F., Oldeman, R. A. A., & Tomlinson, P. B. (1978). *Tropical Trees and Forests: An
       Architectural Analysis*. Springer-Verlag (architectural models: Rauh, Scarrone, Massart,
@@ -224,7 +224,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     midrib, `0.0` at the left outer hull, `1.0` at the right outer hull). Because the convex hull
     bridges slits and ignores interior holes, vertices on lobes, slit margins, and hole rims keep
     identical `(u, v)` coordinates across hole/slit variations and across all three LODs.
-- `plant-heads.bx`: the flower heads that cane shoots, petiolate crowns and tank rosettes share.
+- `plant-heads.bx`: the flower heads that cane shoots, petiolate crowns, tank rosettes and soft
+  herbs share.
   `resolve-flower-head` turns a `FlowerProfile` into a `FlowerHeadSpec`, and `mount-flower-head`
   draws it at the end of a stem at all three detail levels.
   - **Kinds:** `inflorescence` picks the shape, and types missing here draw nothing:
@@ -236,11 +237,17 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `bract-star` | Upright star of long bracts that open wider toward the bottom |
     | `spadix` | Upright spadix in front of one curved spathe |
     | `plume`, `spike`, `raceme`, `panicle`, `cyme` | Plume of petals |
+    | `solitary` | One open blossom: a ring of petals around an eye |
+    | `glomerule` | Round button of tightly packed florets |
 
   - **Shape:** `carriage` holds the head `erect`, `nodding` or `pendant`. `head-length`,
     `stalk-length`, `bract-length`, `bract-count` and `bract-spread` default per kind. On a spadix,
     `head-length` is the spadix, `bract-length` the spathe, `bract-color` colors the spathe and
-    `color` the spadix.
+    `color` the spadix. On a blossom, `flower-size` is its width, `bract-count` the petals (3–12),
+    `bract-spread` how far they open, `color` and `bract-tip-color` their base and tip, and
+    `bract-color` the eye. On a button, `flower-size` is its width, `head-length` its height,
+    `bract-count` the florets, `bract-length` the length of a floret and `bract-color` the shade
+    underneath.
   - **Spathe:** `FlowerProfile.spathe` (`SpatheProfile`: `width` as a share of its length, basal
     `lobes`, `wrap` around the spadix, `lean`, `curl` and `fold`) has the presets `flat-heart` (the
     default), `hooded` and `funnel`.
@@ -249,7 +256,10 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     and stems: `satin` is thin and glows most against the sun, `waxy` is glossier and glows less,
     and `fleshy` lets no light through. Plumes default to `satin` and the rest to `waxy`.
   - **Detail levels:** heads thin their bracts at LOD1. At LOD2 a star keeps a few wide bracts, a
-    spathe a few triangles, and cones and plumes become a tapered silhouette.
+    spathe a few triangles, and cones and plumes become a tapered silhouette. A blossom becomes a
+    flat star at LOD1 and a square at LOD2, a button becomes a plain ball, and both drop stalks
+    shorter than 6 cm at LOD2. Plumes with a `flower-size` below 1 cm draw simpler florets at every
+    level.
 - `plant-cane.bx`: cane shoots (`CaneShootPlantGenerator`), the generator for caulescent monocots
   that are neither palms nor bananas: gingers, spiral gingers, heliconias, cordylines and dracaenas.
   A `CaneSpecies` holds the traits: `clump` (`CaneClumpSpec`: shoots, footprint, age mix), `stem`
@@ -303,6 +313,47 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `flowers` names a kind that `plant-heads.bx` draws. Offsets flower at half `flowering-share`.
   - **Detail levels:** a leaf has about 150, 22 and 5 triangles. LOD1 keeps every leaf, and LOD2
     about 85% of them.
+- `plant-herb.bx`: soft herbs (`SoftHerbGenerator`), plants with green or tinted fleshy stems
+  instead of wood and bark. A `HerbSpecies` holds `habit`, `height`, `spread`, `stem`
+  (`HerbStemSpec`), `leaves` (`HerbLeafSpec`), `blade` (`HerbBladeSpec`), `clover`
+  (`HerbCloverSpec`), `appearance` and `flowers`. `height` is the foliage height, and flowers stand
+  above it: the profile's `size.height` covers both. `soft-herb-module(rank, name, species)` plans a
+  taxon with one.
+  - **Habits:** `habit` (`HerbHabit`) picks how the plant fills its space:
+
+    | `HerbHabit` | Growth | Generic species |
+    | --- | --- | --- |
+    | `leafy-bush` | Many branching stems fill a rounded mound | `leafy-herb-bush`, `painted-herb-bush`, `plume-herb-bush`, `wing-leaf-bush` |
+    | `creeping-mat` | Rooted stems creep over bare ground until leaves cover it | `creeping-herb-mat`, `fleck-flower-mat` |
+    | `trailing-runner` | Lax stems arch out from a crown and run along the ground | `trailing-herb-runner` |
+    | `clover-cluster` | Thin petioles rise from a crown, each with a whorl of leaflets | `button-clover`, `four-leaf-clover` |
+
+  - **Stems:** `color`, `tip-color` and the optional `node-color` tint the stems from base to tip
+    and at the joints, and leaf stalks take `tip-color`. `count`, `lean`, `arch`, `sway` and the
+    `branch-` fields shape them. `crown-radius` is where they start, except on a mat, whose stems
+    root wherever cover is thinnest. On a clover, `count` and branching do nothing, `color` tints
+    the foot of the petioles, and `HerbCloverSpec.petiole-color` tints their tops.
+  - **Leaves:** `phyllotaxis`, `internode` and `bare` place the leaves, `angle` opens them from the
+    stem, and `light-seeking` turns their faces up. `inner-share` is the share of shaded leaves kept
+    inside a bush, and `cover` the leaf layers that a mat or runner may stack over the same ground.
+    `limit` caps the leaves, and a plant too big for them branches less. `HerbCloverSpec.leaves` and
+    `leaflets` (3–6) count the leaves of a clover and the leaflets on each.
+  - **Blades:** `shape` is `oval`, `lance`, `notched-heart` or `asymmetric-wing`, and `margin` is
+    `smooth`, `wavy`, `scalloped` or `serrated`, with `margin-count` teeth a side (at most 11, or 7
+    on blades under 8 cm) and `margin-depth` as a share of the blade's half width. `widest-at` moves
+    the widest point, `lobes` hangs basal lobes below the stalk, `notch` cuts the tip of a heart,
+    and `skew` sets how lopsided a wing is.
+    Every blade carries the blade coordinates described in "Leaf Inks And Pattern Pictures" at all
+    three detail levels, and each clover leaflet carries the whole picture. `herb-leaf-picture`
+    paints simple pictures: a `centre` patch, a `heart` accent, a pair of stripes from `band-low` to
+    `band-high`, a `chevron`, and an accent at the `foot`.
+  - **Flower heads:** `solitary` scatters open blossoms, `glomerule` buttons and `plume` spikes. A
+    terminal `position` puts them on the stem tips and `axillary` along the stems; on a clover they
+    rise from the crown. `head-count` sets how many, or `flowering-share` the share of places that
+    flower. Only `age-stage` 0 and 1 flower.
+  - **Detail levels:** a leaf has 16–130 triangles at LOD0, depending on its size and margin, 4–18
+    at LOD1 and 2–6 at LOD2. A smooth clover leaflet has 28 or 36, then 6 and 2. The leafiest plants
+    keep about half their leaves at LOD1 and a third at LOD2, drawn larger to hold the same cover.
 - `plant-skeleton.bx`: skeleton, wood-mesh, and attachment assembler (`build-plant-skeleton-and-attachments`)
   preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and 32-byte `PlantAttachment`
   table formats. Woody trees and shrubs delegate branching, radii, sag, and phyllotactic leaf sites
@@ -363,11 +414,11 @@ its hue comes from `LeafTraits`. To color the top face, or draw markings on it, 
   three detail levels share them, so marks keep their place when the level changes. Coarse levels
   have simpler outlines: paint borders and washes past the margin instead of stopping at it.
 - **Where to set them:** on `PlantProfile.appearance`, for every plant. A species module (cane
-  shoot, petiolate crown or tank rosette) supplies its own colors and leaf tissue, and then the
-  `traits`, `ink-color` and `pattern` (with its mark and accent settings) of the profile passed to
-  `PlantModel.grow` win over it. `traits` win part by part: a face left equal to the habit preset's
-  keeps the species' face, so a purple underside can be set alone. `CaneSpecies` and `TankSpecies`
-  also take inks and a pattern on their own `appearance`.
+  shoot, petiolate crown, tank rosette or soft herb) supplies its own colors and leaf tissue, and
+  then the `traits`, `ink-color` and `pattern` (with its mark and accent settings) of the profile
+  passed to `PlantModel.grow` win over it. `traits` win part by part: a face left equal to the habit
+  preset's keeps the species' face, so a purple underside can be set alone. `CaneSpecies`,
+  `TankSpecies` and `HerbSpecies` also take inks and a pattern on their own `appearance`.
 - **Lifetime:** the picture is a plain value that profiles can share. The renderer uploads it with
   the first draw of a `PlantModel` and frees the texture with the model's other buffers after
   `close`. `leaf-memory-bytes` counts it. Models without a picture upload and sample nothing.
@@ -453,9 +504,9 @@ rows unchanged:
   and writes a PNG to the path passed on the command line (default
   `.tmp/plant-specimen-sheet/specimen-sheet.png`).
 - `brix/examples/graphics3d/plant-acceptance.bx` renders the 10-shot acceptance suite and metrics
-  report for any generic preset, any `CaneSpecies`, `CrownSpecies` or `TankSpecies` preset, or any
-  of the six reference species (`plinia-cauliflora`, `cocos-nucifera`, `bismarckia-nobilis`,
-  `mangifera-indica`, `musa-acuminata`, `plumeria-rubra`).
+  report for any generic preset, any `CaneSpecies`, `CrownSpecies`, `TankSpecies` or `HerbSpecies`
+  preset, or any of the six reference species (`plinia-cauliflora`, `cocos-nucifera`,
+  `bismarckia-nobilis`, `mangifera-indica`, `musa-acuminata`, `plumeria-rubra`).
 - `graphics3d/plant-grow` benchmarks cold and cached woody growth across shrubs and canopy trees.
 
 ## Gardens, Sky And Frame Timings
