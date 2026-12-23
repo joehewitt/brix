@@ -1239,3 +1239,147 @@ holder
 true
 true
 ```
+
+### regalloc: large tuple paired stores under full GPR pressure keep address scratch separate from spill reloads
+
+```brix
+(type _ Pair (is Tuple)
+  (prop + low I64 (= 0))
+  (prop + high I64 (= 0))
+)
+
+(type _ Flags8 (is Tuple)
+  (prop + b0 Bool (= false))
+  (prop + b1 Bool (= false))
+  (prop + b2 Bool (= false))
+  (prop + b3 Bool (= false))
+  (prop + b4 Bool (= false))
+  (prop + b5 Bool (= false))
+  (prop + b6 Bool (= false))
+  (prop + b7 Bool (= false))
+)
+
+(type _ Eight (is Tuple)
+  (prop + p0 Pair (= (call Pair)))
+  (prop + p1 Pair (= (call Pair)))
+  (prop + p2 Pair (= (call Pair)))
+  (prop + p3 Pair (= (call Pair)))
+)
+
+(type _ BigSpec (is Tuple)
+  (prop + name String (= "init"))
+  (prop + f0 Flags8 (= (call Flags8)))
+  (prop + f1 Flags8 (= (call Flags8)))
+  (prop + f2 Flags8 (= (call Flags8)))
+  (prop + f3 Flags8 (= (call Flags8)))
+  (prop + a Eight (= (call Eight)))
+  (prop + b Eight (= (call Eight)))
+  (prop + c Eight (= (call Eight)))
+  (prop + d Eight (= (call Eight)))
+  (prop + source String (= ""))
+)
+
+(type _ Pad64 (is Tuple)
+  (prop + x0 F64 (= 0.0))
+  (prop + x1 F64 (= 0.0))
+  (prop + x2 F64 (= 0.0))
+  (prop + x3 F64 (= 0.0))
+  (prop + x4 F64 (= 0.0))
+  (prop + x5 F64 (= 0.0))
+  (prop + x6 F64 (= 0.0))
+  (prop + x7 F64 (= 0.0))
+)
+
+(type _ Pad256 (is Tuple)
+  (prop + a Pad64 (= (call Pad64)))
+  (prop + b Pad64 (= (call Pad64)))
+  (prop + c Pad64 (= (call Pad64)))
+  (prop + d Pad64 (= (call Pad64)))
+)
+
+(type _ Pad1024 (is Tuple)
+  (prop + a Pad256 (= (call Pad256)))
+  (prop + b Pad256 (= (call Pad256)))
+  (prop + c Pad256 (= (call Pad256)))
+  (prop + d Pad256 (= (call Pad256)))
+)
+
+(type _ BigProfile (is Tuple)
+  (prop + tag I64 (= 0))
+  (prop + p0 Pad1024 (= (call Pad1024)))
+  (prop + p1 Pad1024 (= (call Pad1024)))
+  (prop + p2 Pad1024 (= (call Pad1024)))
+)
+
+(type _ Context (is Tuple)
+  (prop + profile BigProfile (= (call BigProfile)))
+  (prop + supplied BigProfile (= (call BigProfile)))
+)
+
+(type _ Gen (is Interface)
+  (fn-expr + check-value I64 :get)
+)
+
+(type _ Holder (is Tuple)
+  (implements Gen)
+  (prop + spec BigSpec)
+  (prop + tag I64 (= 1))
+  (fn-expr + check-value I64 :get
+    (+ (. spec a p0 high) (. spec a p1 high))
+  )
+)
+
+(type _ Plan (is Tuple)
+  (prop + generator Gen)
+  (prop + profile BigProfile)
+)
+
+(fn-do _ sheet BigProfile
+  (param spec BigSpec)
+  (param base BigProfile)
+  (param supplied BigProfile)
+  (let p base)
+  (if (== (. spec name) "never")
+    (= p supplied)
+  )
+  (= p (= (. p tag) (+ (. spec a p0 low) (. spec d p3 high))))
+  (return p)
+)
+
+(fn-do _ plan-named Plan
+  (param name String)
+  (param given BigSpec)
+  (param context Context)
+  (let spec given)
+  (if (== name "changed")
+    (= spec (= (. spec name) "Y"))
+  )
+  (return (call Plan (call Holder spec) (call sheet spec (. context profile) (. context supplied))))
+)
+
+(fn-expr _ sample-spec BigSpec
+  (call BigSpec
+    (block
+      (:name "base")
+      (:a (call Eight (call Pair 10 13) (call Pair 4 6) (call Pair 20 21) (call Pair 22 23)))
+      (:b (call Eight (call Pair 30 31) (call Pair 32 33) (call Pair 34 35) (call Pair 36 37)))
+      (:c (call Eight (call Pair 40 41) (call Pair 42 43) (call Pair 44 45) (call Pair 46 47)))
+      (:d (call Eight (call Pair 50 51) (call Pair 52 53) (call Pair 54 55) (call Pair 56 57)))
+    )
+  )
+)
+
+(main
+  (for (in name (list "kept" "changed"))
+    (let context (call Context))
+    (let plan (call plan-named name (call sample-spec) context))
+    (let s (. (as (. plan generator) Holder) spec))
+    (print (str name " " (. s name) " a0=" (. s a p0 low) "-" (. s a p0 high) " a1=" (. s a p1 low) "-" (. s a p1 high) " b0=" (. s b p0 low) "-" (. s b p0 high) " c0=" (. s c p0 low) "-" (. s c p0 high) " d3=" (. s d p3 low) "-" (. s d p3 high) " tag=" (. plan profile tag)))
+  )
+)
+```
+
+```output
+kept base a0=10-13 a1=4-6 b0=30-31 c0=40-41 d3=56-57 tag=67
+changed Y a0=10-13 a1=4-6 b0=30-31 c0=40-41 d3=56-57 tag=67
+```
