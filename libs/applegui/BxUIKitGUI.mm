@@ -899,6 +899,8 @@ struct BxGuiTouchClaim {
     std::vector<BxGuiTouchClaim> pendingTouchClaims;
     BxGuiPanRecognizer* rootPan;
     BxGuiPinchRecognizer* rootPinch;
+    BxGuiPanRecognizer* coverPan;
+    BxGuiPinchRecognizer* coverPinch;
     uint64_t panPointerId;
     CFTimeInterval momentumUntil;
     uint64_t momentumPointerId;
@@ -961,6 +963,7 @@ struct BxGuiTouchClaim {
 @interface BxGuiWindowHost () {
 @public
     BxGuiPopupLayerView* popupLayer;
+    UIView* coverLayer;
     NSMutableArray<BxGuiPopupHost*>* popupHosts;
     BxGuiMenuAnchorButton* menuAnchor;
     UIContextMenuInteraction* contextMenuInteraction;
@@ -994,8 +997,14 @@ struct BxGuiTouchClaim {
 @interface BxGuiWindowHost (BxGuiGestures)
 
 - (void)installRootGestures:(UIView*)view;
+- (void)installCoverGestures:(UIView*)view;
 
 @end
+
+static bool guiIsCovered(BxGuiWindowHost* guiWindow);
+static bool guiCoverHidesBars(BxGuiWindowHost* guiWindow);
+static void guiAlignCoverLayer(BxGuiWindowHost* guiWindow);
+static void guiReleaseCoverLayer(BxGuiWindowHost* guiWindow);
 
 @implementation BxGuiTouchForwardingView
 
@@ -1074,12 +1083,18 @@ struct BxGuiTouchClaim {
 
 - (BOOL)prefersStatusBarHidden {
     BxGuiWindowHost* screen = self.screen;
-    return screen ? screen->statusBarHidden : YES;
+    if (!screen) {
+        return YES;
+    }
+    return guiIsCovered(screen) ? guiCoverHidesBars(screen) : screen->statusBarHidden;
 }
 
 - (BOOL)prefersHomeIndicatorAutoHidden {
     BxGuiWindowHost* screen = self.screen;
-    return screen ? screen->homeIndicatorAutoHidden : NO;
+    if (!screen) {
+        return NO;
+    }
+    return guiIsCovered(screen) ? guiCoverHidesBars(screen) : screen->homeIndicatorAutoHidden;
 }
 
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures {
@@ -1094,7 +1109,10 @@ struct BxGuiTouchClaim {
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
     BxGuiWindowHost* screen = self.screen;
-    return screen ? screen->statusBarStyle : UIStatusBarStyleDefault;
+    if (!screen) {
+        return UIStatusBarStyleDefault;
+    }
+    return guiIsCovered(screen) ? UIStatusBarStyleLightContent : screen->statusBarStyle;
 }
 
 - (void)viewWillTransitionToSize:(CGSize)size
@@ -1385,6 +1403,7 @@ guiDismissScreen(BxGuiWindowHost* screen) {
     installedTrailingBarItems = nil;
     installedLeadingEntries = nil;
     installedTrailingEntries = nil;
+    guiReleaseCoverLayer(self);
     rootView.guiWindow = nil;
     keyboardTracker = nil;
     rootPan = nil;
@@ -1429,6 +1448,7 @@ guiDismissScreen(BxGuiWindowHost* screen) {
         contentWidth = bounds.size.width;
         contentHeight = bounds.size.height;
     }
+    guiAlignCoverLayer(self);
     [self safeAreaDidChange];
     if (resized) {
         guiScheduleSizeCallback(self);
@@ -2268,6 +2288,8 @@ guiTopPresenter(void) {
     }
     appeared = true;
     warming = false;
+    coverLayer.hidden = NO;
+    guiAlignCoverLayer(self);
     [self restorePresentation];
     [self safeAreaDidChange];
     if (renderScheduled) {
@@ -2368,6 +2390,7 @@ guiTopPresenter(void) {
 
 - (void)screenDidDisappear {
     appeared = false;
+    coverLayer.hidden = YES;
     guiFrameSchedulerCancel(self);
     [self dispatchScreenEvent:kGuiScreenEventDisappeared value:0];
     guiSettleScreenPresentations();
@@ -4624,6 +4647,16 @@ brixGuiWindowRequestFrame(void* ptr, BxGuiActionCallback callback, void* context
 }
 
 extern "C" void
+brixGuiWindowWakeFrame(void* ptr) {
+    [getWindow(ptr) wakeFrame];
+}
+
+extern "C" bool
+brixGuiWindowPresentsCanvas(void* window) {
+    return false;
+}
+
+extern "C" void
 brixGuiWindowCancelFrame(void* ptr) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
     if (guiWindow) {
@@ -5164,6 +5197,7 @@ struct BxGuiTouchContext {
 };
 
 static BxGuiTouchContext guiTouchContextAt(BxGuiWindowHost* guiWindow, UIView* hit, CGPoint rootPoint);
+static UIView* guiBrixHitTest(BxGuiWindowHost* guiWindow, CGPoint rootPoint);
 
 @implementation BxGuiScrollHostView
 
@@ -5186,7 +5220,7 @@ static BxGuiTouchContext guiTouchContextAt(BxGuiWindowHost* guiWindow, UIView* h
         if (!(host->scrollOptions & scrolls)) {
             return NO;
         }
-        BxGuiTouchContext context = guiTouchContextAt(guiWindow, [root hitTest:start withEvent:nil], start);
+        BxGuiTouchContext context = guiTouchContextAt(guiWindow, guiBrixHitTest(guiWindow, start), start);
         if (!(context.allows & (horizontal ? kGuiTouchAllowsPanX : kGuiTouchAllowsPanY))) {
             return NO;
         }
@@ -5709,11 +5743,12 @@ static BxGuiTouchContext
 guiTouchContextAt(BxGuiWindowHost* guiWindow, UIView* hit, CGPoint rootPoint) {
     BxGuiTouchContext context = {kGuiTouchAllowsAll, false};
     UIView* root = guiWindow ? guiWindow->rootView : nil;
-    if (!root || ![hit isDescendantOfView:root]) {
+    UIView* cover = guiWindow ? guiWindow->coverLayer : nil;
+    if (!root || !([hit isDescendantOfView:root] || (cover && [hit isDescendantOfView:cover]))) {
         return context;
     }
     std::vector<BxGuiBoxHost*> hosts;
-    for (UIView* cursor = hit; cursor && cursor != root; cursor = cursor.superview) {
+    for (UIView* cursor = hit; cursor && cursor != root && cursor != cover; cursor = cursor.superview) {
         if (![cursor isKindOfClass:[BxGuiBoxClipView class]]) {
             continue;
         }
@@ -5739,6 +5774,19 @@ guiTouchContextAt(BxGuiWindowHost* guiWindow, UIView* hit, CGPoint rootPoint) {
         }
     }
     return context;
+}
+
+static UIView*
+guiBrixHitTest(BxGuiWindowHost* guiWindow, CGPoint rootPoint) {
+    UIView* root = guiWindow->rootView;
+    UIView* cover = guiWindow->coverLayer;
+    if (cover && cover.superview && !cover.hidden) {
+        UIView* hit = [cover hitTest:[cover convertPoint:rootPoint fromView:root] withEvent:nil];
+        if (hit) {
+            return hit;
+        }
+    }
+    return [root hitTest:rootPoint withEvent:nil];
 }
 
 static bool
@@ -5835,19 +5883,40 @@ brixGuiWindowCommitTouchClaims(void* ptr) {
 
 @implementation BxGuiWindowHost (BxGuiGestures)
 
-- (void)installRootGestures:(UIView*)view {
+- (BxGuiPanRecognizer*)addPanRecognizerTo:(UIView*)view {
     BxGuiPanRecognizer* pan = [[BxGuiPanRecognizer alloc] initWithTarget:self action:@selector(rootPanChanged:)];
     pan.delegate = self;
     pan.cancelsTouchesInView = NO;
     pan.delaysTouchesEnded = NO;
+    [view addGestureRecognizer:pan];
+    return pan;
+}
+
+- (BxGuiPinchRecognizer*)addPinchRecognizerTo:(UIView*)view {
     BxGuiPinchRecognizer* pinch = [[BxGuiPinchRecognizer alloc] initWithTarget:self action:@selector(rootPinchChanged:)];
     pinch.delegate = self;
     pinch.cancelsTouchesInView = NO;
     pinch.delaysTouchesEnded = NO;
-    [view addGestureRecognizer:pan];
     [view addGestureRecognizer:pinch];
-    rootPan = pan;
-    rootPinch = pinch;
+    return pinch;
+}
+
+- (void)installRootGestures:(UIView*)view {
+    rootPan = [self addPanRecognizerTo:view];
+    rootPinch = [self addPinchRecognizerTo:view];
+}
+
+- (void)installCoverGestures:(UIView*)view {
+    coverPan = [self addPanRecognizerTo:view];
+    coverPinch = [self addPinchRecognizerTo:view];
+}
+
+- (bool)isBrixPan:(UIGestureRecognizer*)recognizer {
+    return recognizer && (recognizer == rootPan || recognizer == coverPan);
+}
+
+- (bool)isBrixPinch:(UIGestureRecognizer*)recognizer {
+    return recognizer && (recognizer == rootPinch || recognizer == coverPinch);
 }
 
 - (void)dispatchGestureKind:(uint32_t)kind
@@ -6000,7 +6069,8 @@ brixGuiWindowCommitTouchClaims(void* ptr) {
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer shouldReceiveTouch:(UITouch*)touch {
-    if (recognizer != rootPan && recognizer != rootPinch) {
+    bool isPan = [self isBrixPan:recognizer];
+    if (!isPan && ![self isBrixPinch:recognizer]) {
         return YES;
     }
     UIView* root = rootView;
@@ -6013,7 +6083,7 @@ brixGuiWindowCommitTouchClaims(void* ptr) {
     if (context.inScroller && context.allows != 0) {
         return NO;
     }
-    if (recognizer == rootPan) {
+    if (isPan) {
         [self interruptMomentumAt:point time:touch.timestamp];
     }
     return YES;
@@ -6024,20 +6094,21 @@ brixGuiWindowCommitTouchClaims(void* ptr) {
     if (closed || !root) {
         return NO;
     }
-    if (recognizer == rootPan) {
-        CGPoint translation = [rootPan translationInView:root];
-        CGPoint location = [rootPan locationInView:root];
+    if ([self isBrixPan:recognizer]) {
+        UIPanGestureRecognizer* pan = static_cast<UIPanGestureRecognizer*>(recognizer);
+        CGPoint translation = [pan translationInView:root];
+        CGPoint location = [pan locationInView:root];
         CGPoint start = CGPointMake(location.x - translation.x, location.y - translation.y);
-        BxGuiTouchContext context = guiTouchContextAt(self, [root hitTest:start withEvent:nil], start);
+        BxGuiTouchContext context = guiTouchContextAt(self, guiBrixHitTest(self, start), start);
         if (context.allows == 0) {
             return YES;
         }
         bool horizontal = std::fabs(translation.x) > std::fabs(translation.y);
         return !context.inScroller && (context.allows & (horizontal ? kGuiTouchAllowsPanX : kGuiTouchAllowsPanY)) != 0;
     }
-    if (recognizer == rootPinch) {
-        CGPoint location = [rootPinch locationInView:root];
-        BxGuiTouchContext context = guiTouchContextAt(self, [root hitTest:location withEvent:nil], location);
+    if ([self isBrixPinch:recognizer]) {
+        CGPoint location = [recognizer locationInView:root];
+        BxGuiTouchContext context = guiTouchContextAt(self, guiBrixHitTest(self, location), location);
         return context.allows == 0 || (!context.inScroller && (context.allows & kGuiTouchAllowsZoom) != 0);
     }
     return YES;
@@ -6045,12 +6116,13 @@ brixGuiWindowCommitTouchClaims(void* ptr) {
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer*)other {
-    return (recognizer == rootPan && other == rootPinch) || (recognizer == rootPinch && other == rootPan);
+    return ([self isBrixPan:recognizer] && [self isBrixPinch:other]) ||
+        ([self isBrixPinch:recognizer] && [self isBrixPan:other]);
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer*)recognizer
     shouldRequireFailureOfGestureRecognizer:(UIGestureRecognizer*)other {
-    return recognizer == rootPan && [other isKindOfClass:[UIScreenEdgePanGestureRecognizer class]];
+    return [self isBrixPan:recognizer] && [other isKindOfClass:[UIScreenEdgePanGestureRecognizer class]];
 }
 
 @end
@@ -6368,6 +6440,8 @@ brixGuiWindowPeerHasFocus(void* ptr, void* peer) {
     bool shown;
     bool passesPointer;
     bool hasShadow;
+    bool coversChrome;
+    bool hidesStatusBar;
     std::atomic<bool> presentationPending;
 }
 
@@ -6424,10 +6498,111 @@ guiPopupLayer(BxGuiWindowHost* guiWindow) {
     return layer;
 }
 
+static BxGuiPopupHost*
+guiCoveringPopup(BxGuiWindowHost* guiWindow) {
+    for (BxGuiPopupHost* popup in guiWindow->popupHosts.reverseObjectEnumerator) {
+        if (popup->shown && popup->coversChrome) {
+            return popup;
+        }
+    }
+    return nil;
+}
+
+static bool
+guiIsCovered(BxGuiWindowHost* guiWindow) {
+    return guiCoveringPopup(guiWindow) != nil;
+}
+
+static bool
+guiCoverHidesBars(BxGuiWindowHost* guiWindow) {
+    BxGuiPopupHost* popup = guiCoveringPopup(guiWindow);
+    return popup && popup->hidesStatusBar;
+}
+
+static void
+guiCoverChanged(BxGuiWindowHost* guiWindow) {
+    UIViewController* controller = guiWindow ? guiWindow->controller : nil;
+    if (!controller) {
+        return;
+    }
+    guiPerformUIKit(^{
+        [UIView animateWithDuration:0.25 animations:^{
+            [controller setNeedsStatusBarAppearanceUpdate];
+        }];
+        [controller setNeedsUpdateOfHomeIndicatorAutoHidden];
+    });
+}
+
+static void
+guiAlignCoverLayer(BxGuiWindowHost* guiWindow) {
+    UIView* layer = guiWindow ? guiWindow->coverLayer : nil;
+    UIView* root = guiWindow ? guiWindow->rootView : nil;
+    UIView* window = layer.superview;
+    if (!layer || !root || !window || root.window != window) {
+        return;
+    }
+    CGRect frame = [root convertRect:root.bounds toView:window];
+    if (CGRectEqualToRect(layer.frame, frame)) {
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.frame = frame;
+    [CATransaction commit];
+}
+
+static UIView*
+guiCoverLayer(BxGuiWindowHost* guiWindow) {
+    UIView* root = guiWindow ? guiWindow->rootView : nil;
+    UIWindow* window = root.window;
+    if (!window || guiWindow->closed) {
+        return nil;
+    }
+    UIView* layer = guiWindow->coverLayer;
+    if (!layer) {
+        layer = [[BxGuiPopupLayerView alloc] initWithFrame:root.bounds];
+        layer.opaque = NO;
+        layer.backgroundColor = nil;
+        layer.multipleTouchEnabled = YES;
+        layer.isAccessibilityElement = NO;
+        [guiWindow installCoverGestures:layer];
+        guiWindow->coverLayer = layer;
+    }
+    if (layer.superview != window || window.subviews.lastObject != layer) {
+        [window addSubview:layer];
+    }
+    guiAlignCoverLayer(guiWindow);
+    return layer;
+}
+
+static void
+guiReleaseCoverLayer(BxGuiWindowHost* guiWindow) {
+    [guiWindow->coverLayer removeFromSuperview];
+    guiWindow->coverLayer = nil;
+    guiWindow->coverPan = nil;
+    guiWindow->coverPinch = nil;
+}
+
+static bool
+guiPopupWantsCover(BxGuiPopupHost* popup) {
+    if (popup->coversChrome) {
+        return true;
+    }
+    for (BxGuiPopupHost* other in popup->guiWindow->popupHosts) {
+        if (other == popup) {
+            return false;
+        }
+        if (other->shown && other->coversChrome) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void
 guiPopupAttach(BxGuiPopupHost* popup) {
     BxGuiWindowHost* guiWindow = popup->guiWindow;
-    BxGuiPopupLayerView* layer = guiPopupLayer(guiWindow);
+    UIView* layer = guiPopupWantsCover(popup) ? guiCoverLayer(guiWindow) : guiPopupLayer(guiWindow);
     if (!layer || popup->view.superview == layer) {
         return;
     }
@@ -6530,6 +6705,9 @@ guiPopupApplyShadow(BxGuiPopupHost* popup) {
     shown = false;
     view.hidden = YES;
     [view removeFromSuperview];
+    if (coversChrome) {
+        guiCoverChanged(guiWindow);
+    }
 }
 
 @end
@@ -6723,6 +6901,9 @@ brixGuiPopupSetShown(void* ptr, bool shown) {
     popup->view.layer.contentsScale = popup->guiWindow->scale;
     guiPopupAttach(popup);
     popup->view.hidden = NO;
+    if (popup->coversChrome) {
+        guiCoverChanged(popup->guiWindow);
+    }
     guiResumePendingFocus(popup->guiWindow);
 }
 
@@ -6755,6 +6936,22 @@ brixGuiPopupSetPassesPointer(void* ptr, bool passesPointer) {
     if (popup) {
         popup->passesPointer = passesPointer;
     }
+}
+
+extern "C" void
+brixGuiPopupSetCoversChrome(void* ptr, bool covers, bool hidesStatusBar) {
+    BxGuiPopupHost* popup = getPopup(ptr);
+    bool hides = covers && hidesStatusBar;
+    if (!popup || (popup->coversChrome == covers && popup->hidesStatusBar == hides)) {
+        return;
+    }
+    popup->coversChrome = covers;
+    popup->hidesStatusBar = hides;
+    if (!guiPopupIsLive(popup) || !popup->shown) {
+        return;
+    }
+    guiPopupAttach(popup);
+    guiCoverChanged(popup->guiWindow);
 }
 
 extern "C" void brixGuiPopupSetConstrained(void* popup, bool constrained) {}
@@ -6814,36 +7011,55 @@ brixGuiWindowGetScreenBound(void* ptr, uint32_t component) {
     }
 }
 
+static CGRect
+guiWindowContentRect(BxGuiWindowHost* guiWindow, bool safe) {
+    CGRect content = CGRectMake(0, 0, guiWindow->contentWidth, guiWindow->contentHeight);
+    return safe ? UIEdgeInsetsInsetRect(content, guiWindow->safeInsets) : content;
+}
+
+static CGRect
+guiWindowCoverRect(BxGuiWindowHost* guiWindow, bool safe) {
+    UIView* root = guiWindow->rootView;
+    UIWindow* window = root.window;
+    if (!window) {
+        return guiWindowContentRect(guiWindow, safe);
+    }
+    CGRect screen = safe ? UIEdgeInsetsInsetRect(window.bounds, window.safeAreaInsets) : window.bounds;
+    return [root convertRect:screen fromView:window];
+}
+
+static double
+guiRectComponent(CGRect rect, uint32_t component) {
+    switch (component) {
+        case 0: return CGRectGetMinX(rect);
+        case 1: return CGRectGetMinY(rect);
+        case 2: return std::max<CGFloat>(0, CGRectGetWidth(rect));
+        default: return std::max<CGFloat>(0, CGRectGetHeight(rect));
+    }
+}
+
 extern "C" double
 brixGuiWindowGetFullScreenBound(void* ptr, uint32_t component) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
-    if (!guiWindow) {
-        return 0;
-    }
-    switch (component) {
-        case 2: return guiWindow->contentWidth;
-        case 3: return guiWindow->contentHeight;
-        default: return 0;
-    }
+    return guiWindow ? guiRectComponent(guiWindowContentRect(guiWindow, false), component) : 0;
 }
 
 extern "C" double
 brixGuiWindowGetSafeScreenBound(void* ptr, uint32_t component) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
-    if (!guiWindow) {
-        return 0;
-    }
-    CGRect safe = UIEdgeInsetsInsetRect(
-        CGRectMake(0, 0, guiWindow->contentWidth, guiWindow->contentHeight),
-        guiWindow->safeInsets
-    );
-    switch (component) {
-        case 0: return CGRectGetMinX(safe);
-        case 1: return CGRectGetMinY(safe);
-        case 2: return std::max<CGFloat>(0, CGRectGetWidth(safe));
-        case 3: return std::max<CGFloat>(0, CGRectGetHeight(safe));
-        default: return 0;
-    }
+    return guiWindow ? guiRectComponent(guiWindowContentRect(guiWindow, true), component) : 0;
+}
+
+extern "C" double
+brixGuiWindowGetCoverBound(void* ptr, uint32_t component) {
+    BxGuiWindowHost* guiWindow = getWindow(ptr);
+    return guiWindow ? guiRectComponent(guiWindowCoverRect(guiWindow, false), component) : 0;
+}
+
+extern "C" double
+brixGuiWindowGetCoverSafeBound(void* ptr, uint32_t component) {
+    BxGuiWindowHost* guiWindow = getWindow(ptr);
+    return guiWindow ? guiRectComponent(guiWindowCoverRect(guiWindow, true), component) : 0;
 }
 
 static NSString* const kGuiClipboardFileURLType = @"public.file-url";

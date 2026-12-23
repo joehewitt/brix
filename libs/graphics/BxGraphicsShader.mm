@@ -819,6 +819,13 @@ brixGraphicsMetalReleaseIdleQueue() {
     return true;
 }
 
+extern "C" void
+brixGraphicsMetalRenewQueue() {
+    std::lock_guard<std::mutex> lock(bxGraphicsShaderQueueMutex);
+    [bxGraphicsShaderQueue release];
+    bxGraphicsShaderQueue = nil;
+}
+
 static id<MTLLibrary>
 bxGraphicsShaderLibrary(const std::string& source, std::string& message) {
     NSError* error = nil;

@@ -259,6 +259,8 @@ extern "C" void brixGuiWindowRequestFrame(
     uint64_t notBeforeNanoseconds
 );
 extern "C" void brixGuiWindowCancelFrame(void* window);
+extern "C" void brixGuiWindowWakeFrame(void* window);
+extern "C" bool brixGuiWindowPresentsCanvas(void* window);
 extern "C" uint64_t brixGuiWindowGetLastFrameTargetTimeNanoseconds(void* window);
 extern "C" uint64_t brixGuiWindowGetLastFrameRefreshIntervalNanoseconds(void* window);
 extern "C" double brixGuiWindowGetLastFrameEventTime(void* window);
@@ -446,12 +448,15 @@ extern "C" void brixGuiPopupSetShown(void* popup, bool shown);
 extern "C" bool brixGuiPopupIsShown(void* popup);
 extern "C" void brixGuiPopupOrderFront(void* popup);
 extern "C" void brixGuiPopupSetPassesPointer(void* popup, bool passesPointer);
+extern "C" void brixGuiPopupSetCoversChrome(void* popup, bool covers, bool hidesStatusBar);
 extern "C" void brixGuiPopupSetConstrained(void* popup, bool constrained);
 extern "C" void brixGuiPopupCommitFrame(void* popup, void* canvas);
 extern "C" double brixGuiPopupGetScreenBound(void* popup, uint32_t component);
 extern "C" double brixGuiWindowGetScreenBound(void* window, uint32_t component);
 extern "C" double brixGuiWindowGetFullScreenBound(void* window, uint32_t component);
 extern "C" double brixGuiWindowGetSafeScreenBound(void* window, uint32_t component);
+extern "C" double brixGuiWindowGetCoverBound(void* window, uint32_t component);
+extern "C" double brixGuiWindowGetCoverSafeBound(void* window, uint32_t component);
 extern "C" void brixGuiWindowSetInterfaceOrientations(void* window, uint32_t orientations);
 extern "C" void brixGuiWindowSetStatusBarHidden(void* window, bool hidden);
 extern "C" void brixGuiWindowSetStatusBarStyle(void* window, uint32_t style);

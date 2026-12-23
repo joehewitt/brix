@@ -289,6 +289,7 @@
 (type + ChatImageOpener (is Interface)
   (fn-do + open-image _
     (param image AIImage)
+    (param tile ChatImage)
   )
 )
 
@@ -327,7 +328,7 @@
   (subscribe-for (on event click)
     (let opener (call (of ancestor ChatImageOpener)))
     (if opener
-      (call (. opener open-image) image)
+      (call (. opener open-image) image this)
       (call (. event cancel))
     )
   )
@@ -515,6 +516,41 @@
   )
   (let id (call (?. images id) image))
   (return (only-if (call (. (!! images) path) id) (if id)))
+)
+
+(fn-expr + chat-image-photo Photo
+  (param image AIImage)
+  (param images (? AIImageStore))
+  (param preview (? Image) (= null))
+  (call Photo
+    (block
+      (arg (=> () (call chat-load-image image images)))
+      (arg "")
+      (arg "")
+      (arg preview)
+    )
+  )
+)
+
+(fn-do _ chat-load-image (? Image)
+  (param image AIImage)
+  (param images (? AIImageStore))
+  (let path (call chat-image-path image images))
+  (return-if null (if (not path)))
+  (return (catch? (call load-image path)))
+)
+
+(fn-do + chat-viewer-pictures (list AIImage)
+  (param messages (list AIChatMessage))
+  (let found (call (of List AIImage)))
+  (for (in message messages)
+    (for (in part (. message parts))
+      (if (= (| (: image AIImagePart)) part)
+        (+= found (. image image))
+      )
+    )
+  )
+  (return found)
 )
 
 (fn-expr + chat-steer-text String

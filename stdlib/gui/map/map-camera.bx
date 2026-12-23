@@ -1,4 +1,5 @@
 (import /geo)
+(import /graphics/matrix)
 (import /graphics/point)
 (import /graphics/primitives)
 (import /gui/pan-zoom-viewport)
@@ -24,6 +25,9 @@
   )
   (fn-expr + rotation Radians :get
     (as (- bearing) Radians)
+  )
+  (fn-expr + is-finite Bool :get
+    (and (call is-placed (. center lat)) (call is-placed (. center lng)) (call is-placed zoom) (call is-placed bearing))
   )
   (fn-expr + with-center MapCamera
     (param place Coordinate)
@@ -94,6 +98,11 @@
       (lazy shift-y (/ (- (* back-cos view-y) (* back-sin view-x)) scale))
     )
   )
+)
+
+(fn-expr _ is-placed Bool
+  (param value F64)
+  (<= (call abs value) 1000000.0)
 )
 
 (type + MapPadding (is Tuple)
@@ -174,6 +183,25 @@
     (where
       (lazy dx (* (- (. center x) (. other center x)) scale))
       (lazy dy (* (- (. center y) (. other center y)) scale))
+    )
+  )
+  (fn-expr + matrix-to Matrix
+    (param other MapProjection)
+    (call Matrix
+      (block
+        (arg along)
+        (arg across)
+        (arg (- across))
+        (arg along)
+        (arg (- (. spot x) (- (* along (. middle x)) (* across (. middle y)))))
+        (arg (- (. spot y) (+ (* across (. middle x)) (* along (. middle y)))))
+      )
+    )
+    (where
+      (lazy ratio (/ (. other scale) scale))
+      (lazy along (* ratio (+ (* (. other cosa) cosa) (* (. other sina) sina))))
+      (lazy across (* ratio (- (* (. other sina) cosa) (* (. other cosa) sina))))
+      (lazy spot (call (. other to-view) center))
     )
   )
   (fn-expr + matches Bool

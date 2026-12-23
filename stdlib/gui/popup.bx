@@ -57,6 +57,7 @@
   (prop + placement (? Placement) (= null))
   (prop + modal _ (= false))
   (prop + pointer-transparent _ (= false))
+  (prop + covers-chrome _ (= false))
   (prop + popup-stacking PopupStacking (= (. PopupStacking auto)))
   (prop + popup-focus PopupFocus (= (. PopupFocus none)))
   (prop + outside-press-dismiss _ (= true))
@@ -74,6 +75,7 @@
   (style-domains placement (domain layout))
   (style-domains modal (domain layout))
   (style-domains pointer-transparent (domain paint))
+  (style-domains covers-chrome (domain paint))
 )
 
 (style GUIPopupShorthands
@@ -143,6 +145,11 @@
     (= placement (call ScreenPlacement))
   )
   (blank)
+  (rule cover-window
+    (= placement (call CoverWindowPlacement))
+    (= covers-chrome true)
+  )
+  (blank)
   (rule corner
     (param corner Corner (= (. Corner bottom-right)))
     (= placement (call CornerPlacement corner))
@@ -181,6 +188,7 @@
   (prop + open-point Point)
   (prop + opened-by-press _ (= false))
   (prop + holds-popup _ (= false))
+  (prop + hides-status-bar _ (= false))
   (prop + anchor-origin _ (= (call Point 0.5 0.5)))
   (prop + is-presentation-layer _ (=> true))
   (prop + painted-shadow _ (=> null))
@@ -196,6 +204,8 @@
   (prop _ toggled-by-press _ (= false))
   (event _ showing Bool)
   (event _ dismissing DismissReason)
+  (blank)
+  (depends invalidate-paint hides-status-bar)
   (content
     (state is-closed
       (then is-open (trigger on showing))
@@ -527,6 +537,7 @@
     (call C:brixGuiPopupSetFrame native (* (. frame x) zoom) (* (. frame y) zoom) (. size width) (. size height))
     (call C:brixGuiPopupSetShadow native (!= (. popup $shadow) null))
     (call C:brixGuiPopupSetPassesPointer native (. popup $pointer-transparent))
+    (call C:brixGuiPopupSetCoversChrome native (. popup $covers-chrome) (. popup hides-status-bar))
     (if (and committed (not rendered-metal))
       (call C:brixGuiPopupCommitFrame native (. (!! surface) native))
     )

@@ -2,7 +2,8 @@
 
 `DisplayScene` is the renderer-owned retained representation of a painted `Box` tree. Every
 `Window` frame goes through it: the Metal path encodes the committed scene with `frame-metal`, and
-the fallback path replays it into a retained CoreGraphics surface with `frame`.
+the fallback path, on platforms that can show one, replays it into a retained CoreGraphics surface
+with `frame`.
 
 ## Frame phases
 
@@ -186,11 +187,13 @@ texture's slots. Each tile draws only the items its cull selection touches.
   level coarser. It checks every frame and keeps the coarser level until the level or the
   surface changes.
 - **Eviction:** first settle tiles, then other pyramid tiles, then sprites and CPU tiles. The
-  tiles the last window frame drew are never taken. Each reservation also passes `tile-reserve`
-  a frame and keeps the tiles reserved since then: goal wants keep what was reserved since the
-  goal began, wants ahead of the view keep the last 120 frames' tiles, and visible wants keep the
-  last 16 frames' tiles. Without that, two wanted tiles that do not fit together evict each other
-  every frame, and a settle grid that takes several frames to fill evicts its own first tiles.
+  tiles of every kind that the last window frame drew are never taken, even when they pass the
+  budget: a visible tile that is evicted has to be rendered again the next frame, and evicts
+  another. Each reservation also passes `tile-reserve` a frame and keeps the tiles reserved since
+  then: goal wants keep what was reserved since the goal began, wants ahead of the view keep the
+  last 120 frames' tiles, and visible wants keep the last 16 frames' tiles. Without that, two
+  wanted tiles that do not fit together evict each other every frame, and a settle grid that takes
+  several frames to fill evicts its own first tiles.
 - **Low water:** once the tiles pass the budget, one sorted pass frees them in that order, oldest
   first, down to seven eighths of the budget. A full cache of many small sprites then does not
   scan every tile again for each new one.
@@ -199,6 +202,56 @@ texture's slots. Each tile draws only the items its cull selection touches.
 `stdlib/gui/parity/raster-tile-parity.bx` checks tiles against direct drawing offscreen: 1:1 at
 whole-pixel and fractional offsets, exact landing, between levels, settled, text in tile frames,
 and paper grain.
+
+## Sprites
+
+A `DisplaySprite` is a recorded picture that the GPU keeps as a texture and that any number of
+sprite items draw. Its key holds the sprite's serial and its scale step, a quarter octave apart, and
+its texture is valid for the sprite's `version`.
+
+**Pages.** Sprites of up to 512 pixels a side share 1024 × 1024 pages, each cut into square cells of
+one size, so sprites side by side draw in one call and small ones waste no texture alignment. A page
+is freed with its last sprite. Larger sprites have a texture each.
+
+**What draws.** A sprite item draws its own step when that is rendered. Otherwise it draws the
+nearest step of the same version, up to 12 steps away, and failing that the nearest step of an older
+version. `DisplaySprite.is-awaited` is true while a visible sprite has nothing at all to draw, which
+lets an owner keep its previous picture up until the new one is ready. To change a picture without a
+gap, record it again into the same sprite.
+
+**Pacing.** `render-sprites`, at the start of `frame-metal`, renders what the frame wants in this
+order until the budget is spent:
+1. visible sprites with nothing to draw;
+2. visible sprites that a nearby step or older version stands in for;
+3. sprites outside the surface, up to half the budget and while the tiles are under three quarters
+   of theirs.
+
+The budget is in fill segments and follows measured GPU time, aiming at 5 ms a frame. At least one
+sprite always renders. What is left over adds damage to its own area, so frames keep coming until
+all of it is drawn. A chunk whose sprites are all rendered is not looked at again until its paths or
+the renderer's `tile-epoch` change.
+
+**Trimming.** Once sprites hold more than half the tile budget, those no frame has drawn for 120
+frames are freed, oldest first, down to three eighths of it.
+
+## GPU failures
+
+A frame can fail after it is encoded: the GPU can run out of memory, time out, or be refused to an app
+in the background. The window must always paint again afterwards.
+
+- **Failed commands:** each command buffer's status is read when it completes. After an error the
+  renderer marks that packet's tiles as not rendered, frees unused tiles, images and piece memory,
+  makes a new command queue if the errors repeat or access was revoked, and asks the window for a
+  full redraw. The wait before it doubles from 16 ms to about 1 s while errors go on.
+- **No drawable:** the frame still renders into the retained target, and the window is asked for
+  another frame to present it.
+- **Rejected packets:** `Window` tries again with the same growing wait, and makes a new renderer
+  after six failures in a row. It leaves Metal for the CoreGraphics surface only when the platform
+  shows that surface in the window, which macOS does and iOS does not.
+- **Piece memory:** the fill pipeline's piece buffer follows what recent frames needed, within a
+  share of the device's memory, and shrinks after a spike. A frame that overflows at that limit
+  draws what fits and does not ask for another.
+- **Stats:** `failed-commands` and `missed-presents` on `MetalOffscreenRenderer`.
 
 ## Frame times
 

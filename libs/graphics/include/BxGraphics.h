@@ -188,6 +188,7 @@ extern "C" const char* brixGraphicsShaderDabSource();
 extern "C" void* brixGraphicsMetalDevice();
 extern "C" void* brixGraphicsMetalCommandBuffer();
 extern "C" bool brixGraphicsMetalReleaseIdleQueue();
+extern "C" void brixGraphicsMetalRenewQueue();
 extern "C" void* brixGraphicsCanvasGPUTexture(void* canvas, bool mipmaps);
 extern "C" bool brixGraphicsCanvasIsGPUResident(void* canvas);
 extern "C" bool brixGraphicsCanvasRender(

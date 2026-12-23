@@ -907,6 +907,9 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, assign) void* renderContext;
 @property(nonatomic, assign) void* renderContextRoot;
 @property(nonatomic, assign) BxGuiActionCallback renderCallback;
+@property(nonatomic, assign) void* wakeContext;
+@property(nonatomic, assign) void* wakeContextRoot;
+@property(nonatomic, assign) BxGuiActionCallback wakeCallback;
 @property(nonatomic, assign) void* backingScaleContext;
 @property(nonatomic, assign) void* backingScaleContextRoot;
 @property(nonatomic, assign) BxGuiActionCallback backingScaleCallback;
@@ -3764,6 +3767,7 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     [self restoreStoplights];
     [self finishFrameUpdate];
     [self cancelRenderFrame];
+    [self releaseWakeCallback];
     if (self.backingScaleContextRoot) {
         brixRemoveRoot(self.backingScaleContextRoot);
         self.backingScaleContextRoot = nullptr;
@@ -3817,6 +3821,7 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     [self closePopups];
     [self finishFrameUpdate];
     [self cancelRenderFrame];
+    [self releaseWakeCallback];
     [self dispatchWindowEventKind:6 key:0 nativeKeyCode:0 modifiers:0 isRepeat:NO];
     inputStreamState->cancel();
 }
@@ -5036,6 +5041,16 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     void* unusedRoot = nullptr;
     BOOL shouldRequest = NO;
 
+    if (!self.closed && (self.wakeCallback != callback || self.wakeContext != context)) {
+        void* oldWakeRoot = self.wakeContextRoot;
+        self.wakeCallback = callback;
+        self.wakeContext = context;
+        self.wakeContextRoot = context ? brixAddRoot(static_cast<char*>(context)) : nullptr;
+        if (oldWakeRoot) {
+            brixRemoveRoot(oldWakeRoot);
+        }
+    }
+
     @synchronized(self) {
         oldRoot = self.renderContextRoot;
         if (self.closed) {
@@ -5063,6 +5078,22 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     }
     if (shouldRequest) {
         guiFrameSchedulerRequestWhenRunning(self);
+    }
+}
+
+- (void)wakeFrame {
+    if (!self.closed && self.wakeCallback) {
+        [self requestRenderFrameWithCallback:self.wakeCallback context:self.wakeContext notBefore:0];
+    }
+}
+
+- (void)releaseWakeCallback {
+    void* oldRoot = self.wakeContextRoot;
+    self.wakeCallback = nullptr;
+    self.wakeContext = nullptr;
+    self.wakeContextRoot = nullptr;
+    if (oldRoot) {
+        brixRemoveRoot(oldRoot);
     }
 }
 
@@ -8008,6 +8039,7 @@ brixGuiWindowClose(void* ptr) {
     guiWindow.closed = YES;
     guiWindow->inputStreamState->cancel();
     [guiWindow cancelRenderFrame];
+    [guiWindow releaseWakeCallback];
     if (guiWindow.embedded) {
         NSPopover* popover = guiWindow.popover;
         guiWindow.popover = nil;
@@ -9623,6 +9655,19 @@ brixGuiWindowRequestFrame(void* ptr, BxGuiActionCallback callback, void* context
 }
 
 extern "C" void
+brixGuiWindowWakeFrame(void* ptr) {
+    BxGuiWindowHost* guiWindow = getWindow(ptr);
+    if (guiWindow) {
+        [guiWindow wakeFrame];
+    }
+}
+
+extern "C" bool
+brixGuiWindowPresentsCanvas(void* window) {
+    return true;
+}
+
+extern "C" void
 brixGuiWindowCancelFrame(void* ptr) {
     BxGuiWindowHost* guiWindow = getWindow(ptr);
     if (guiWindow) {
@@ -10853,6 +10898,8 @@ brixGuiPopupSetPassesPointer(void* ptr, bool passesPointer) {
     [popup.panel setIgnoresMouseEvents:passesPointer];
 }
 
+extern "C" void brixGuiPopupSetCoversChrome(void* popup, bool covers, bool hidesStatusBar) {}
+
 extern "C" void
 brixGuiPopupSetConstrained(void* ptr, bool constrained) {
     BxGuiPopupHost* popup = getPopup(ptr);
@@ -10946,6 +10993,16 @@ brixGuiWindowGetFullScreenBound(void* ptr, uint32_t component) {
 
 extern "C" double
 brixGuiWindowGetSafeScreenBound(void* ptr, uint32_t component) {
+    return guiWindowScreenBound(ptr, component, BxGuiScreenArea::safe);
+}
+
+extern "C" double
+brixGuiWindowGetCoverBound(void* ptr, uint32_t component) {
+    return guiWindowScreenBound(ptr, component, BxGuiScreenArea::whole);
+}
+
+extern "C" double
+brixGuiWindowGetCoverSafeBound(void* ptr, uint32_t component) {
     return guiWindowScreenBound(ptr, component, BxGuiScreenArea::safe);
 }
 

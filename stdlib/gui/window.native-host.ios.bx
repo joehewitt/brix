@@ -11,6 +11,55 @@
 (type + WindowNativeHost (facet-of Window)
   (prop _ keyboard-scroller (? Box))
   (prop _ keyboard-focus (? Box))
+  (fn-expr + cover-frame Rect :get
+    (call cover-rect false)
+  )
+  (fn-expr + cover-safe-area Insets :get
+    (. insets clamped)
+    (where
+      (lazy insets
+        (call Insets
+          (block
+            (arg (- (. safe top) (. whole top)))
+            (arg (- (. whole right) (. safe right)))
+            (arg (- (. whole bottom) (. safe bottom)))
+            (arg (- (. safe left) (. whole left)))
+          )
+        )
+      )
+      (lazy safe (call cover-rect true))
+      (lazy whole (call cover-rect false))
+    )
+  )
+  (fn-do _ cover-rect Rect
+    (param is-safe Bool)
+    (let handle native)
+    (return-if bounds (if (not handle)))
+    (blank)
+    (let zoom effective-zoom)
+    (if is-safe
+      (return
+        (call Rect
+          (block
+            (arg (/ (call C:brixGuiWindowGetCoverSafeBound handle 0) zoom))
+            (arg (/ (call C:brixGuiWindowGetCoverSafeBound handle 1) zoom))
+            (arg (/ (call C:brixGuiWindowGetCoverSafeBound handle 2) zoom))
+            (arg (/ (call C:brixGuiWindowGetCoverSafeBound handle 3) zoom))
+          )
+        )
+      )
+    )
+    (return
+      (call Rect
+        (block
+          (arg (/ (call C:brixGuiWindowGetCoverBound handle 0) zoom))
+          (arg (/ (call C:brixGuiWindowGetCoverBound handle 1) zoom))
+          (arg (/ (call C:brixGuiWindowGetCoverBound handle 2) zoom))
+          (arg (/ (call C:brixGuiWindowGetCoverBound handle 3) zoom))
+        )
+      )
+    )
+  )
   (fn-do ^ pull-native-scroll-hosts _
     (let count (. native-artifacts length))
     (for (in index (..< 0 count))

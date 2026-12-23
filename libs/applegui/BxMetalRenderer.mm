@@ -502,6 +502,23 @@ struct TileRecord {
     int64_t reservedFrame = -1;
     bool pyramid = false;
     bool settle = false;
+    uint32_t page = UINT32_MAX;
+    uint32_t cell = 0;
+    uint32_t x = 0;
+    uint32_t y = 0;
+};
+
+static const uint32_t kSpriteCells[] = {16, 24, 32, 48, 64, 96, 128, 170, 256, 340, 512};
+static const uint32_t kSpriteCellLimit = 512;
+static const uint32_t kSpritePageSide = 1024;
+static const int32_t kSpriteStepReach = 12;
+static const int64_t kSpriteRestFrames = 120;
+
+struct SpritePage {
+    id<MTLTexture> texture = nil;
+    uint32_t cell = 0;
+    uint32_t live = 0;
+    std::vector<uint16_t> freeCells;
 };
 
 struct TileRejection {
@@ -567,6 +584,17 @@ static void watchMemoryPressure() {
 static const size_t kRetiredTileLimit = 4;
 static const size_t kTileRejectionLimit = 256;
 
+static const uint64_t kFillPieceFloor = 1ull << 20;
+static const int64_t kFillPieceQuietFrames = 240;
+
+static uint64_t fillPieceLimit() {
+    static const uint64_t limit = std::max<uint64_t>(
+        kFillPieceFloor * 2,
+        deviceMemoryShare(24, 1024ull * 1024 * 1024) / 16
+    );
+    return limit;
+}
+
 static const int kAtlasSize = 1024;
 static const double kGlyphPenSteps = 1024;
 static const int kGlyphAtlasPages = 4;
@@ -584,6 +612,7 @@ static const uint32_t kInstanceAffine = 0x1000u;
 static const uint32_t kInstanceEdges = 0x1f00u;
 static const uint32_t kInstanceTemplate = 0x2000u;
 static const uint32_t kInstanceLinear = 0x4000u;
+static const uint32_t kInstanceCell = 0x8000u;
 static const uint32_t kInstanceSpaceShift = 16;
 
 static uint32_t imageOpKind(const ImageOp& op, uint32_t kind) {
@@ -770,7 +799,22 @@ struct PresentGate {
     void (*setPending)(void*, bool) = nullptr;
     uint64_t (*frameFired)(void*) = nullptr;
     void (*noteReady)(void*, uint64_t, uint64_t) = nullptr;
+    void (*wakeFrame)(void*) = nullptr;
 };
+
+struct GpuRecovery {
+    std::atomic<int32_t> failures{0};
+    std::atomic<int64_t> failedCommands{0};
+    std::atomic<int64_t> missedPresents{0};
+    std::atomic<bool> redraws{false};
+    std::atomic<bool> sheds{false};
+    std::atomic<bool> renewsQueue{false};
+    std::atomic<bool> wakes{false};
+    std::atomic<int64_t> failedTileFrames[4]{{-1}, {-1}, {-1}, {-1}};
+};
+
+constexpr int64_t kRecoveryPauseNanos = 16000000;
+constexpr int32_t kRecoveryPauseDoublings = 6;
 
 constexpr size_t kPresentDamageHistory = 8;
 constexpr size_t kMaxDamageAreas = 4;
@@ -1447,6 +1491,10 @@ struct MetalRenderer {
     std::unordered_map<uint64_t, uint32_t> tileByKey;
     std::vector<uint32_t> freeTiles;
     std::vector<RetiredTexture> retiredTiles;
+    std::vector<SpritePage> spritePages;
+    int64_t tileEpoch = 0;
+    int64_t evictionStalledFrame = -1;
+    int64_t spriteTrimFrame = 0;
     uint64_t tileBytes = 0;
     uint64_t pyramidBytes = 0;
     int64_t lastWindowFrame = -1;
@@ -1458,6 +1506,8 @@ struct MetalRenderer {
     std::atomic<int64_t> tileOverflowFrames[4]{{-1}, {-1}, {-1}, {-1}};
     int64_t tileOverflowSeen[4] = {-1, -1, -1, -1};
     std::atomic<int64_t> tileGpuNanos{0};
+    std::atomic<int64_t> tileGpuSegments{0};
+    int64_t tileSegments = 0;
     int64_t tilesRendered = 0;
     std::atomic<int64_t> completedFrame{-1};
     std::array<id<MTLCommandBuffer>, 4> committedBuffers;
@@ -1500,6 +1550,8 @@ struct MetalRenderer {
     bool presentationWasUnoccluded = false;
     dispatch_queue_t presentQueue = nullptr;
     std::shared_ptr<PresentGate> presentGate;
+    std::shared_ptr<GpuRecovery> recovery = std::make_shared<GpuRecovery>();
+    int64_t failedTileSeen[4] = {-1, -1, -1, -1};
     int32_t attachStatus = 0;
     int32_t maximumFramesPerSecond = 0;
     uint64_t presentCount = 0;
@@ -1587,10 +1639,12 @@ struct MetalRenderer {
     id<MTLBuffer> fillVisibleTiles = nil;
     id<MTLBuffer> fillOpaqueTiles = nil;
     id<MTLBuffer> fillArgs = nil;
-    uint32_t fillPieceCapacity = 0;
+    int64_t fillQuietFrames = 0;
     FillParamsGPU fillParams = {};
     bool fillActive = false;
-    std::atomic<uint64_t> fillPieceHigh{0};
+    std::atomic<uint64_t> fillPieceDensity{0};
+    std::atomic<uint64_t> fillPieceDemand{0};
+    std::atomic<int64_t> fillPieceDemandFrame{0};
     std::atomic<bool> fillRedraw{false};
     std::atomic<bool> glyphRedraw{false};
     std::atomic<int64_t> fillFramesPending{0};
@@ -1758,6 +1812,7 @@ constant uint kInstanceAffine = 0x1000u;
 constant uint kInstanceEdges = 0x1f00u;
 constant uint kInstanceTemplate = 0x2000u;
 constant uint kInstanceLinear = 0x4000u;
+constant uint kInstanceCell = 0x8000u;
 constant uint kInstanceSpaceShift = 16u;
 
 static float4 unpackColor(uint color) {
@@ -5136,6 +5191,79 @@ static float4 imageTextureSample(
     );
 }
 
+static float4 spriteCellSample(
+    texture2d<float> texture,
+    float2 uv,
+    float2 origin,
+    float2 extent,
+    uint kind,
+    bool extended
+) {
+    constexpr sampler clamped(
+        coord::normalized,
+        address::clamp_to_edge,
+        filter::linear
+    );
+    float2 full = float2(texture.get_width(), texture.get_height());
+    float2 size = extent * full;
+    float2 corner = origin * full;
+    float2 low = float2(0.5);
+    float2 high = max(size - 0.5, low);
+    float2 dx = dfdx(uv) * size;
+    float2 dy = dfdy(uv) * size;
+    float2 texel = uv * size;
+    if (kind == 8u) {
+        float2 footprint = max(abs(dx) + abs(dy), float2(1e-6));
+        float2 seam = floor(texel + 0.5);
+        texel = seam + clamp((texel - seam) / footprint, -0.5, 0.5);
+        return texture.sample(clamped, (corner + clamp(texel, low, high)) / full, level(0.0));
+    }
+    float2 scale = float2(length(float2(dx.x, dy.x)), length(float2(dx.y, dy.y)));
+    if (max(scale.x, scale.y) <= 1.0 + 1e-4) {
+        texel = clamp(texel, low, high);
+        float2 base = floor(texel - 0.5);
+        uint2 step = uint2(floor((texel - 0.5 - base) * 8.0 + 0.5));
+        texel = base + 0.5 + float2(kImageTaps[step.x], kImageTaps[step.y]);
+        return texture.sample(clamped, (corner + clamp(texel, low, high)) / full, level(0.0));
+    }
+    float2 shown = size / max(scale, float2(1e-6));
+    if (scale.x > 1.0 + 1e-4 && shown.x >= 2.0) {
+        scale.x = (size.x - 1.0) / (shown.x - 1.0);
+        texel.x = 0.5 + (uv.x * shown.x - 0.5) * scale.x;
+    }
+    if (scale.y > 1.0 + 1e-4 && shown.y >= 2.0) {
+        scale.y = (size.y - 1.0) / (shown.y - 1.0);
+        texel.y = 0.5 + (uv.y * shown.y - 0.5) * scale.y;
+    }
+    float2 spread = clamp(scale, 1.0, 2.0);
+    float4 coordsX;
+    float4 weightsX;
+    float4 coordsY;
+    float4 weightsY;
+    imageLanczosAxis(texel.x, spread.x, coordsX, weightsX);
+    imageLanczosAxis(texel.y, spread.y, coordsY, weightsY);
+    coordsX = (corner.x + clamp(coordsX, low.x, high.x)) / full.x;
+    coordsY = (corner.y + clamp(coordsY, low.y, high.y)) / full.y;
+    float4 sum = 0.0;
+    for (int j = 0; j < 4; ++j) {
+        if (abs(weightsY[j]) <= 1e-6) {
+            continue;
+        }
+        float4 row = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            if (abs(weightsX[i]) > 1e-6) {
+                row += texture.sample(clamped, float2(coordsX[i], coordsY[j]), level(0.0)) * weightsX[i];
+            }
+        }
+        sum += row * weightsY[j];
+    }
+    float total = dot(weightsX, float4(1.0)) * dot(weightsY, float4(1.0));
+    float4 color = abs(total) > 1e-6 ? sum / total : float4(0.0);
+    float alpha = saturate(color.a);
+    float3 rgb = extended ? (alpha > 0.0 ? color.rgb : float3(0.0)) : clamp(color.rgb, 0.0, alpha);
+    return float4(rgb, alpha);
+}
+
 fragment float4 brixGuiMetalRGBAFragment(
     VertexOut in [[stage_in]],
     texture2d<float> texture [[texture(0)]],
@@ -5164,7 +5292,16 @@ fragment float4 brixGuiMetalRGBAFragment(
     uint imageKind = in.kind & 0xffu;
     uint imageSpace = in.kind >> kInstanceSpaceShift;
     uint edges = (in.kind >> 8u) & 0xfu;
-    float4 sampled = (imageKind >= 7u && imageKind <= 10u
+    float4 sampled = ((in.kind & kInstanceCell) != 0u
+        ? spriteCellSample(
+            texture,
+            in.local / (in.halfSize * 2.0) + 0.5,
+            in.uvBase,
+            in.uvSize,
+            imageKind,
+            kBrixExtendedOutput || imageSpace >= 2u
+        )
+        : imageKind >= 7u && imageKind <= 10u
         ? imageTextureSample(
             texture,
             uv,
@@ -10982,6 +11119,35 @@ static void expandFrame(ExpandState& state, const FrameOp& op, const FrameHold& 
     );
 }
 
+static uint32_t spriteTile(MetalRenderer* renderer, uint64_t key, uint32_t generation, bool exact) {
+    auto found = renderer->tileByKey.find(key);
+    if (found == renderer->tileByKey.end()) {
+        return UINT32_MAX;
+    }
+    const TileRecord& tile = renderer->tiles[found->second];
+    return tile.texture && (tile.generation == generation || !exact) && tile.renderedFrame >= 0 &&
+        tile.texture.pixelFormat == renderer->layerFormat ? found->second : UINT32_MAX;
+}
+
+static uint32_t drawnSpriteTile(MetalRenderer* renderer, uint64_t key, uint32_t generation) {
+    const uint64_t sprite = key & ~255ull;
+    const int32_t step = static_cast<int32_t>(key & 255);
+    for (bool exact : {true, false}) {
+        for (int32_t distance = 0; distance <= kSpriteStepReach; ++distance) {
+            for (int32_t near : {step + distance, step - distance}) {
+                if (near < 0 || near > 255) {
+                    continue;
+                }
+                uint32_t held = spriteTile(renderer, sprite | static_cast<uint64_t>(near), generation, exact);
+                if (held != UINT32_MAX) {
+                    return held;
+                }
+            }
+        }
+    }
+    return UINT32_MAX;
+}
+
 static void expandPacket(MetalRenderer* renderer, FramePacket* packet, FrameStats& stats, bool tiles) {
     renderer->fillOrder.clear();
     renderer->batchRects.clear();
@@ -11148,16 +11314,12 @@ static void expandPacket(MetalRenderer* renderer, FramePacket* packet, FrameStat
         } else if (kind == PacketOpSprite) {
             SpriteOp op;
             if (!readPacketValue(cursor, end, op)) break;
-            auto found = renderer->tileByKey.find(op.key);
-            if (found == renderer->tileByKey.end()) {
+            uint32_t held = drawnSpriteTile(renderer, op.key, op.generation);
+            if (held == UINT32_MAX) {
                 ++stats.skippedOps;
                 continue;
             }
-            TileRecord& tile = renderer->tiles[found->second];
-            if (tile.texture == nil || tile.generation != op.generation || tile.renderedFrame < 0) {
-                ++stats.skippedOps;
-                continue;
-            }
+            TileRecord& tile = renderer->tiles[held];
             tile.lastUsedFrame = renderer->frameCount;
             const double* m = state.matrix;
             double scale = renderer->scale;
@@ -11186,12 +11348,20 @@ static void expandPacket(MetalRenderer* renderer, FramePacket* packet, FrameStat
             instance.rect[3] = static_cast<float>(axisU[1]);
             instance.params[0] = static_cast<float>(axisV[0]);
             instance.params[1] = static_cast<float>(axisV[1]);
+            instance.kind = (op.sampling ? 8u : 7u) | (0xfu << 8) | kInstanceAffine;
             instance.params[2] = 0;
             instance.params[3] = 0;
             float uvSize[2] = {1, 1};
+            if (tile.page != UINT32_MAX) {
+                const float side = static_cast<float>(kSpritePageSide);
+                instance.kind |= kInstanceCell;
+                instance.params[2] = static_cast<float>(tile.x) / side;
+                instance.params[3] = static_cast<float>(tile.y) / side;
+                uvSize[0] = static_cast<float>(tile.pixelWidth) / side;
+                uvSize[1] = static_cast<float>(tile.pixelHeight) / side;
+            }
             memcpy(instance.padding, uvSize, sizeof(uvSize));
             instance.color = 0xffffffffu;
-            instance.kind = (op.sampling ? 8u : 7u) | (0xfu << 8) | kInstanceAffine;
             instance.opacity = op.opacity;
             emitInstance(state, PipelineRGBA, tile.texture, instance);
         } else if (kind == PacketOpGlyphRun) {
@@ -11862,6 +12032,34 @@ static bool fillUploadCoverage(MetalRenderer* renderer, FillSlot& slot) {
     return true;
 }
 
+static bool fillEnsurePieces(MetalRenderer* renderer, uint64_t pieces) {
+    const uint64_t pieceBytes = 16;
+    id<MTLBuffer> held = renderer->fillPieces;
+    bool isRoomy = held.length > kFillPieceFloor * pieceBytes && held.length >= pieces * pieceBytes * 4;
+    renderer->fillQuietFrames = isRoomy ? renderer->fillQuietFrames + 1 : 0;
+    if (renderer->fillQuietFrames >= kFillPieceQuietFrames) {
+        renderer->fillQuietFrames = 0;
+        renderer->fillPieces = nil;
+    }
+    if (renderer->fillPieces.length >= pieces * pieceBytes) {
+        return true;
+    }
+    uint64_t capacity = 65536;
+    while (capacity < pieces) {
+        capacity *= 2;
+    }
+    renderer->fillPieces = nil;
+    for (; capacity >= 65536; capacity /= 2) {
+        renderer->fillPieces = [renderer->device newBufferWithLength:capacity * pieceBytes
+                                                             options:MTLResourceStorageModePrivate];
+        if (renderer->fillPieces) {
+            countAllocation(renderer);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool fillPrepare(MetalRenderer* renderer, FrameStats& stats) {
     renderer->fillActive = false;
     size_t drawCapacity = renderer->fillDraws.size();
@@ -12011,16 +12209,17 @@ static bool fillPrepare(MetalRenderer* renderer, FrameStats& stats) {
     uint32_t gridWidth = static_cast<uint32_t>(std::max(renderer->pixelWidth, 0) + 15) / 16;
     uint32_t gridHeight = static_cast<uint32_t>(std::max(renderer->pixelHeight, 0) + 15) / 16;
     uint64_t cells = static_cast<uint64_t>(gridWidth) * gridHeight;
+    if (renderer->frameCount - renderer->fillPieceDemandFrame.load() > kFillPieceQuietFrames) {
+        renderer->fillPieceDemand.store(0);
+    }
+    uint64_t density = std::min<uint64_t>(renderer->fillPieceDensity.load() * 5 / 4 + 1, 48);
     uint64_t estimate = std::max<uint64_t>({
-        renderer->fillPieceHigh.load() * 5 / 4,
-        segmentTotal * 48,
+        std::min<uint64_t>(segmentTotal * 48, kFillPieceFloor),
+        segmentTotal * density,
+        renderer->fillPieceDemand.load() * 5 / 4,
         65536,
     });
-    estimate = std::min<uint64_t>(estimate, 1ull << 26);
-    renderer->fillPieceCapacity = std::max<uint32_t>(
-        renderer->fillPieceCapacity,
-        static_cast<uint32_t>(estimate)
-    );
+    estimate = std::min<uint64_t>(estimate, fillPieceLimit());
     const MTLResourceOptions gpu = MTLResourceStorageModePrivate;
     size_t tileBytes = static_cast<size_t>(tileTotal) * 4;
     if (!fillEnsureBuffer(renderer, renderer->fillTileDraws, tileBytes, gpu) ||
@@ -12036,12 +12235,7 @@ static bool fillPrepare(MetalRenderer* renderer, FrameStats& stats) {
         !fillEnsureBuffer(renderer, renderer->fillTileBounds, static_cast<size_t>(tileTotal) * 2, gpu) ||
         !fillEnsureBuffer(renderer, renderer->fillOccluders, static_cast<size_t>(cells) * 4, gpu) ||
         !fillEnsureBuffer(renderer, renderer->fillArgs, batchCount * 32, gpu) ||
-        !fillEnsureBuffer(
-            renderer,
-            renderer->fillPieces,
-            static_cast<size_t>(renderer->fillPieceCapacity) * 16,
-            gpu
-        )) {
+        !fillEnsurePieces(renderer, estimate)) {
         return false;
     }
     memset(slot.ranges.contents, 0, batchCount * 16);
@@ -13629,6 +13823,64 @@ static void detachPresentGate(MetalRenderer* renderer) {
     gate->setPending = nullptr;
     gate->frameFired = nullptr;
     gate->noteReady = nullptr;
+    gate->wakeFrame = nullptr;
+}
+
+static void requestRecoveryFrame(
+    const std::shared_ptr<PresentGate>& gate,
+    const std::shared_ptr<GpuRecovery>& recovery
+) {
+    if (!gate) {
+        recovery->redraws.store(true);
+        return;
+    }
+    if (recovery->wakes.exchange(true)) {
+        return;
+    }
+    int32_t doublings = std::min(recovery->failures.load(), kRecoveryPauseDoublings);
+    std::shared_ptr<PresentGate> heldGate = gate;
+    std::shared_ptr<GpuRecovery> held = recovery;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, kRecoveryPauseNanos << doublings),
+        dispatch_get_main_queue(),
+        ^{
+            held->wakes.store(false);
+            held->redraws.store(true);
+            if (heldGate->window && heldGate->wakeFrame) {
+                heldGate->wakeFrame(heldGate->window);
+            }
+        }
+    );
+}
+
+static bool noteCompletedCommands(
+    id<MTLCommandBuffer> commandBuffer,
+    const std::shared_ptr<PresentGate>& gate,
+    const std::shared_ptr<GpuRecovery>& recovery
+) {
+    if (commandBuffer.status != MTLCommandBufferStatusError) {
+        recovery->failures.store(0);
+        return true;
+    }
+    recovery->failedCommands.fetch_add(1);
+    NSInteger code = commandBuffer.error.code;
+    if (code != MTLCommandBufferErrorNotPermitted) {
+        int32_t failures = recovery->failures.fetch_add(1) + 1;
+        recovery->sheds.store(true);
+        if (code == MTLCommandBufferErrorAccessRevoked || failures > 1) {
+            recovery->renewsQueue.store(true);
+        }
+    }
+    requestRecoveryFrame(gate, recovery);
+    return false;
+}
+
+static void notePresentMissed(
+    const std::shared_ptr<PresentGate>& gate,
+    const std::shared_ptr<GpuRecovery>& recovery
+) {
+    recovery->missedPresents.fetch_add(1);
+    requestRecoveryFrame(gate, recovery);
 }
 
 static void waitForPresenter(MetalRenderer* renderer) {
@@ -13701,6 +13953,7 @@ static void enqueuePresent(MetalRenderer* renderer, int64_t frameId, int64_t ser
     std::shared_ptr<PresentGate> gate = renderer->presentGate;
     std::shared_ptr<PresentationState> state = renderer->presentationState;
     std::shared_ptr<PresentDamage> damage = renderer->presentDamage;
+    std::shared_ptr<GpuRecovery> recovery = renderer->recovery;
     CAMetalLayer* layer = renderer->presentationLayer;
     id<MTLTexture> source = renderer->target;
     uint64_t fired = presentFiredNanos(gate);
@@ -13734,7 +13987,12 @@ static void enqueuePresent(MetalRenderer* renderer, int64_t frameId, int64_t ser
                 watchPresentation(state, drawable, frameId);
                 [commandBuffer presentDrawable:drawable];
                 reportPresentReady(gate, fired, commandBuffer);
+                [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
+                    noteCompletedCommands(done, gate, recovery);
+                }];
                 [commandBuffer commit];
+            } else if (!texture) {
+                notePresentMissed(gate, recovery);
             }
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -13808,6 +14066,7 @@ static void releaseRendererResources(MetalRenderer* renderer) {
         tile.texture = nil;
     }
     renderer->retiredTiles.clear();
+    renderer->spritePages.clear();
     renderer->tileStaging = nil;
     for (RunRecord& run : renderer->runs) {
         for (CTFontRef font : run.fonts) {
@@ -14063,6 +14322,9 @@ extern "C" void brixGuiMetalRendererFinish(void* pointer) {
         return;
     }
     waitForPresenter(renderer);
+    for (id<MTLCommandBuffer> committed : renderer->committedBuffers) {
+        [committed waitUntilCompleted];
+    }
     id<MTLCommandBuffer> commandBuffer = rendererCommandBuffer();
     [commandBuffer commit];
     [commandBuffer waitUntilCompleted];
@@ -14215,7 +14477,8 @@ static int32_t attachPresentation(
     int32_t (*visibility)(void*),
     void (*setPending)(void*, bool),
     uint64_t (*frameFired)(void*),
-    void (*noteReady)(void*, uint64_t, uint64_t)
+    void (*noteReady)(void*, uint64_t, uint64_t),
+    void (*wakeFrame)(void*)
 ) {
     if (!renderer) {
         return 0;
@@ -14267,6 +14530,7 @@ static int32_t attachPresentation(
         renderer->presentGate->setPending = setPending;
         renderer->presentGate->frameFired = frameFired;
         renderer->presentGate->noteReady = noteReady;
+        renderer->presentGate->wakeFrame = wakeFrame;
     }
     renderer->attachStatus = 1;
     renderer->maximumFramesPerSecond = framesPerSecond;
@@ -14284,8 +14548,16 @@ extern "C" int32_t brixGuiMetalRendererAttachWindow(void* pointer, void* window)
         brixGuiWindowPresentationVisibility,
         brixGuiWindowSetPresentationPending,
         brixGuiWindowFrameFiredNanoseconds,
-        brixGuiWindowNoteFrameReady
+        brixGuiWindowNoteFrameReady,
+        brixGuiWindowWakeFrame
     );
+}
+
+static void wakePopupFrame(void* popup) {
+    void* window = brixGuiPopupGetWindow(popup);
+    if (window) {
+        brixGuiWindowWakeFrame(window);
+    }
 }
 
 extern "C" int32_t brixGuiMetalRendererAttachPopup(void* pointer, void* popup) {
@@ -14300,7 +14572,8 @@ extern "C" int32_t brixGuiMetalRendererAttachPopup(void* pointer, void* popup) {
         brixGuiPopupPresentationVisibility,
         brixGuiPopupSetPresentationPending,
         nullptr,
-        nullptr
+        nullptr,
+        wakePopupFrame
     );
 }
 
@@ -15507,8 +15780,19 @@ extern "C" double brixGuiMetalRendererTileDamageValue(void* pointer, int32_t ind
 
 static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before, uint32_t protectedHandle);
 static void settleTileOverflows(MetalRenderer* renderer);
+static void settleFailedTiles(MetalRenderer* renderer);
 static void releaseSpriteTiles(MetalRenderer* renderer);
 static void releaseTransientChunkPaths(MetalRenderer* renderer);
+
+static void shedMemory(MetalRenderer* renderer) {
+    renderer->evictionStalledFrame = -1;
+    evictTiles(renderer, 0, renderer->frameCount - 1, UINT32_MAX);
+    evictImageTextures(renderer, 0, renderer->frameCount - 1, 0, true);
+    renderer->retiredTiles.clear();
+    if (renderer->fillPieces.length > kFillPieceFloor * sizeof(float) * 4) {
+        renderer->fillPieces = nil;
+    }
+}
 
 extern "C" void brixGuiMetalPacketBegin(void* pointer) {
     MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
@@ -15522,11 +15806,14 @@ extern "C" void brixGuiMetalPacketBegin(void* pointer) {
         renderer->fillRedraw.store(true);
     }
     settleTileOverflows(renderer);
+    settleFailedTiles(renderer);
+    if (renderer->recovery->renewsQueue.exchange(false)) {
+        brixGraphicsMetalRenewQueue();
+    }
     uint64_t pressure = memoryPressureCount.load(std::memory_order_acquire);
-    if (pressure != renderer->memoryPressureSeen) {
+    if (renderer->recovery->sheds.exchange(false) || pressure != renderer->memoryPressureSeen) {
         renderer->memoryPressureSeen = pressure;
-        evictTiles(renderer, 0, renderer->frameCount - 1, UINT32_MAX);
-        evictImageTextures(renderer, 0, renderer->frameCount - 1, 0, true);
+        shedMemory(renderer);
     }
     renderer->packetIndex = (renderer->packetIndex + 1) % 3;
     renderer->fallbackTextures[renderer->packetIndex].clear();
@@ -16581,8 +16868,80 @@ static uint64_t formatTileBytes(size_t width, size_t height, MTLPixelFormat form
     return static_cast<uint64_t>(width) * height * bytes;
 }
 
+static uint64_t tileRecordBytes(MetalRenderer* renderer, const TileRecord& tile) {
+    if (tile.page == UINT32_MAX) {
+        return tileTextureBytes(tile.texture);
+    }
+    const SpritePage& page = renderer->spritePages[tile.page];
+    return formatTileBytes(page.cell, page.cell, page.texture.pixelFormat);
+}
+
+static bool takeSpriteCell(MetalRenderer* renderer, TileRecord& tile, uint32_t cell, MTLPixelFormat format) {
+    uint32_t open = UINT32_MAX;
+    uint32_t vacant = UINT32_MAX;
+    for (uint32_t index = 0; index < renderer->spritePages.size() && open == UINT32_MAX; ++index) {
+        const SpritePage& page = renderer->spritePages[index];
+        if (!page.texture) {
+            vacant = index;
+        } else if (page.cell == cell && page.texture.pixelFormat == format && !page.freeCells.empty()) {
+            open = index;
+        }
+    }
+    if (open == UINT32_MAX) {
+        MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
+            texture2DDescriptorWithPixelFormat:format
+                                         width:kSpritePageSide
+                                        height:kSpritePageSide
+                                     mipmapped:NO];
+        descriptor.usage = MTLTextureUsageShaderRead;
+        descriptor.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> texture = [renderer->device newTextureWithDescriptor:descriptor];
+        if (!texture) {
+            return false;
+        }
+        countAllocation(renderer);
+        if (vacant == UINT32_MAX) {
+            vacant = static_cast<uint32_t>(renderer->spritePages.size());
+            renderer->spritePages.push_back(SpritePage());
+        }
+        open = vacant;
+        SpritePage& page = renderer->spritePages[open];
+        page.texture = texture;
+        page.cell = cell;
+        page.live = 0;
+        uint32_t columns = kSpritePageSide / cell;
+        page.freeCells.clear();
+        for (uint32_t index = columns * columns; index > 0; --index) {
+            page.freeCells.push_back(static_cast<uint16_t>(index - 1));
+        }
+    }
+    SpritePage& page = renderer->spritePages[open];
+    uint32_t columns = kSpritePageSide / cell;
+    tile.page = open;
+    tile.cell = page.freeCells.back();
+    page.freeCells.pop_back();
+    ++page.live;
+    tile.x = tile.cell % columns * cell;
+    tile.y = tile.cell / columns * cell;
+    tile.texture = page.texture;
+    return true;
+}
+
+static void releaseSpriteCell(MetalRenderer* renderer, TileRecord& tile) {
+    if (tile.page == UINT32_MAX) {
+        return;
+    }
+    SpritePage& page = renderer->spritePages[tile.page];
+    page.freeCells.push_back(static_cast<uint16_t>(tile.cell));
+    if (--page.live == 0) {
+        page = SpritePage();
+    }
+    tile.page = UINT32_MAX;
+    tile.texture = nil;
+}
+
 static void untrackTileBytes(MetalRenderer* renderer, const TileRecord& tile) {
-    uint64_t bytes = tileTextureBytes(tile.texture);
+    uint64_t bytes = tileRecordBytes(renderer, tile);
     renderer->tileBytes -= std::min(renderer->tileBytes, bytes);
     if (tile.pyramid) {
         renderer->pyramidBytes -= std::min(renderer->pyramidBytes, bytes);
@@ -16590,7 +16949,7 @@ static void untrackTileBytes(MetalRenderer* renderer, const TileRecord& tile) {
 }
 
 static void trackTileBytes(MetalRenderer* renderer, const TileRecord& tile) {
-    uint64_t bytes = tileTextureBytes(tile.texture);
+    uint64_t bytes = tileRecordBytes(renderer, tile);
     renderer->tileBytes += bytes;
     if (tile.pyramid) {
         renderer->pyramidBytes += bytes;
@@ -16600,7 +16959,9 @@ static void trackTileBytes(MetalRenderer* renderer, const TileRecord& tile) {
 static void releaseTileRecord(MetalRenderer* renderer, uint32_t handle) {
     TileRecord& tile = renderer->tiles[handle];
     untrackTileBytes(renderer, tile);
+    releaseSpriteCell(renderer, tile);
     renderer->tileByKey.erase(tile.key);
+    ++renderer->tileEpoch;
     tile = TileRecord();
     renderer->freeTiles.push_back(handle);
 }
@@ -16681,6 +17042,9 @@ static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before,
         return;
     }
     int64_t keep = pyramidKeepFrame(renderer, before);
+    if (renderer->evictionStalledFrame == keep) {
+        return;
+    }
     std::vector<TileEviction> victims;
     victims.reserve(renderer->tiles.size());
     for (size_t index = 0; index < renderer->tiles.size(); ++index) {
@@ -16688,7 +17052,7 @@ static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before,
         if (!tile.texture || index == protectedHandle) {
             continue;
         }
-        if (tile.pyramid ? tile.lastUsedFrame >= keep : tile.lastUsedFrame >= before) {
+        if (tile.lastUsedFrame >= keep) {
             continue;
         }
         uint32_t rank = tile.pyramid ? (tile.settle ? 0u : 1u) : 2u;
@@ -16707,6 +17071,35 @@ static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before,
     for (const TileEviction& victim : victims) {
         if (renderer->tileBytes <= target) {
             return;
+        }
+        releaseTileRecord(renderer, victim.handle);
+    }
+    if (renderer->tileBytes > budget) {
+        renderer->evictionStalledFrame = keep;
+    }
+}
+
+static void trimSpriteTiles(MetalRenderer* renderer) {
+    uint64_t share = tileBudgetBytes() / 2;
+    uint64_t held = renderer->tileBytes - std::min(renderer->tileBytes, renderer->pyramidBytes);
+    if (held <= share || renderer->frameCount - renderer->spriteTrimFrame < kSpriteRestFrames / 4) {
+        return;
+    }
+    renderer->spriteTrimFrame = renderer->frameCount;
+    std::vector<TileEviction> victims;
+    for (size_t index = 0; index < renderer->tiles.size(); ++index) {
+        const TileRecord& tile = renderer->tiles[index];
+        if (tile.texture && !tile.pyramid && tile.lastUsedFrame < renderer->frameCount - kSpriteRestFrames) {
+            victims.push_back(TileEviction{0, tile.lastUsedFrame, static_cast<uint32_t>(index)});
+        }
+    }
+    std::sort(victims.begin(), victims.end(), [](const TileEviction& left, const TileEviction& right) {
+        return left.frame < right.frame;
+    });
+    for (const TileEviction& victim : victims) {
+        held = renderer->tileBytes - std::min(renderer->tileBytes, renderer->pyramidBytes);
+        if (held <= share / 4 * 3) {
+            break;
         }
         releaseTileRecord(renderer, victim.handle);
     }
@@ -16763,9 +17156,26 @@ static void settleTileOverflows(MetalRenderer* renderer) {
                 rejected.push_back(static_cast<uint32_t>(index));
             }
         }
+        ++renderer->tileEpoch;
         if (!rejected.empty()) {
             rejectPyramidTiles(renderer, rejected);
         }
+    }
+}
+
+static void settleFailedTiles(MetalRenderer* renderer) {
+    for (size_t slot = 0; slot < 4; ++slot) {
+        int64_t frame = renderer->recovery->failedTileFrames[slot].load();
+        if (frame < 0 || frame == renderer->failedTileSeen[slot]) {
+            continue;
+        }
+        renderer->failedTileSeen[slot] = frame;
+        for (TileRecord& tile : renderer->tiles) {
+            if (tile.renderedFrame == frame) {
+                tile.renderedFrame = -1;
+            }
+        }
+        ++renderer->tileEpoch;
     }
 }
 
@@ -16810,6 +17220,10 @@ extern "C" uint64_t brixGuiMetalTileUpsertCanvas(
 
     uint32_t handle = tileHandleFor(renderer, retainedKey);
     TileRecord& tile = renderer->tiles[handle];
+    if (tile.page != UINT32_MAX) {
+        untrackTileBytes(renderer, tile);
+        releaseSpriteCell(renderer, tile);
+    }
     id<MTLTexture> texture = nil;
     if (tile.texture && tile.texture.width == width && tile.texture.height == height &&
         tile.texture.storageMode == MTLStorageModeShared &&
@@ -16883,6 +17297,11 @@ extern "C" uint64_t brixGuiMetalTileLookupRendered(
 }
 
 
+extern "C" bool brixGuiMetalTileIsNearby(void* pointer, uint64_t retainedKey, uint32_t generation) {
+    MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
+    return renderer && drawnSpriteTile(renderer, retainedKey, generation) != UINT32_MAX;
+}
+
 extern "C" bool brixGuiMetalRendererPyramidFull(void* pointer) {
     MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
     return renderer && renderer->pyramidFull;
@@ -16955,7 +17374,7 @@ extern "C" uint64_t brixGuiMetalTileReserve(
         renderer->pyramidFull = false;
         auto existing = renderer->tileByKey.find(retainedKey);
         uint32_t held = existing != renderer->tileByKey.end() ? existing->second : UINT32_MAX;
-        uint64_t holding = held != UINT32_MAX ? tileTextureBytes(renderer->tiles[held].texture) : 0;
+        uint64_t holding = held != UINT32_MAX ? tileRecordBytes(renderer, renderer->tiles[held]) : 0;
         uint64_t needed = formatTileBytes(width, height, format);
         uint64_t budget = pyramidBudgetBytes();
         uint64_t room = budget + holding > needed ? budget + holding - needed : 0;
@@ -16974,8 +17393,33 @@ extern "C" uint64_t brixGuiMetalTileReserve(
         trackTileBytes(renderer, tile);
     }
     tile.settle = pyramid && settle;
+    uint32_t side = static_cast<uint32_t>(std::max(width, height));
+    bool sharesPage = !pyramid && side <= kSpriteCellLimit;
+    uint32_t cell = 0;
+    if (sharesPage) {
+        cell = *std::lower_bound(std::begin(kSpriteCells), std::end(kSpriteCells), side);
+    }
+    if (tile.page != UINT32_MAX && (!sharesPage || renderer->spritePages[tile.page].cell != cell ||
+            tile.texture.pixelFormat != format)) {
+        untrackTileBytes(renderer, tile);
+        releaseSpriteCell(renderer, tile);
+    }
     id<MTLTexture> texture = nil;
-    if (tile.texture && tile.texture.width == width && tile.texture.height == height &&
+    if (sharesPage) {
+        if (tile.page == UINT32_MAX) {
+            untrackTileBytes(renderer, tile);
+            retireTileTexture(renderer, tile.texture, tile.lastUsedFrame);
+            tile.texture = nil;
+            if (!takeSpriteCell(renderer, tile, cell, format)) {
+                renderer->tileByKey.erase(retainedKey);
+                tile = TileRecord();
+                renderer->freeTiles.push_back(handle);
+                return 0;
+            }
+            trackTileBytes(renderer, tile);
+        }
+        texture = tile.texture;
+    } else if (tile.texture && tile.texture.width == width && tile.texture.height == height &&
         tile.texture.pixelFormat == format && tile.texture.storageMode == MTLStorageModePrivate &&
         isTileFrameComplete(renderer, tile.lastUsedFrame)) {
         texture = tile.texture;
@@ -17008,6 +17452,9 @@ extern "C" uint64_t brixGuiMetalTileReserve(
         tile.texture = texture;
         trackTileBytes(renderer, tile);
     }
+    if (tile.renderedFrame >= 0 && tile.generation != generation) {
+        ++renderer->tileEpoch;
+    }
     tile.texture = texture;
     tile.key = retainedKey;
     tile.generation = generation;
@@ -17024,6 +17471,9 @@ extern "C" uint64_t brixGuiMetalTileReserve(
         static_cast<uint32_t>(slotX),
         static_cast<uint32_t>(slotY),
     });
+    if (!pyramid) {
+        trimSpriteTiles(renderer);
+    }
     evictTiles(renderer, tileBudgetBytes(), renderer->frameCount, handle);
     return handle + 1;
 }
@@ -17067,6 +17517,7 @@ static void abandonTileCopies(MetalRenderer* renderer, bool counted) {
         tile.generation = 0;
         tile.renderedFrame = -1;
     }
+    ++renderer->tileEpoch;
     renderer->tileCopies.clear();
 }
 
@@ -17327,21 +17778,18 @@ static bool encodeFrame(
     bool defersPresent = canPresent && renderer->presentQueue &&
         !renderer->presentationLayer.presentsWithTransaction;
     bool acquiresDrawable = canPresent && !defersPresent;
+    bool missesPresent = false;
     id<MTLTexture> mainTarget = tiles ? renderer->tileStaging : renderer->target;
     if (acquiresDrawable && !partial) {
         uint64_t waitStarted = nowNanos();
         drawable = [renderer->presentationLayer nextDrawable];
         drawableWaitNanos += nowNanos() - waitStarted;
-        if (!drawable) {
-            stats.drawableWaitNanos = drawableWaitNanos;
-            uint64_t elapsed = nowNanos() - encodeStarted;
-            stats.encodeNanos = elapsed > drawableWaitNanos
-                ? elapsed - drawableWaitNanos
-                : 0;
-            dispatch_semaphore_signal(renderer->inflight);
-            return false;
+        if (drawable) {
+            mainTarget = drawable.texture;
+        } else {
+            acquiresDrawable = false;
+            missesPresent = true;
         }
-        mainTarget = drawable.texture;
     }
     if (!fillEnsureDepth(renderer, mainTarget.width, mainTarget.height)) {
         dispatch_semaphore_signal(renderer->inflight);
@@ -17410,16 +17858,10 @@ static bool encodeFrame(
             uint64_t waitStarted = nowNanos();
             drawable = [renderer->presentationLayer nextDrawable];
             drawableWaitNanos += nowNanos() - waitStarted;
-            if (!drawable) {
-                stats.drawableWaitNanos = drawableWaitNanos;
-                uint64_t elapsed = nowNanos() - encodeStarted;
-                stats.encodeNanos = elapsed > drawableWaitNanos
-                    ? elapsed - drawableWaitNanos
-                    : 0;
-                dispatch_semaphore_signal(renderer->inflight);
-                return false;
-            }
+            missesPresent = !drawable;
         }
+    }
+    if (drawable) {
         std::vector<MTLScissorRect> copies = presentCopyAreas(
             *renderer->presentDamage,
             drawable.texture,
@@ -17446,7 +17888,7 @@ static bool encodeFrame(
                         toTexture:tile.texture
                  destinationSlice:0
                  destinationLevel:0
-                destinationOrigin:MTLOriginMake(0, 0, 0)];
+                destinationOrigin:MTLOriginMake(tile.x, tile.y, 0)];
         }
         [blit endEncoding];
     }
@@ -17496,14 +17938,22 @@ static bool encodeFrame(
         ++renderer->presentCount;
     }
     bool hadFill = renderer->fillActive;
+    uint64_t segments = static_cast<uint64_t>(std::max<int64_t>(stats.fillSegments, 0));
+    uint64_t pieceCapacity = renderer->fillParams.pieceCapacity;
     id<MTLBuffer> fillStats = hadFill ? renderer->fillSlots[renderer->packetIndex].stats : nil;
     if (hadFill) {
         renderer->fillFramesPending.fetch_add(1);
     }
     dispatch_semaphore_t inflight = renderer->inflight;
     PresentationState* presentationState = renderer->presentationState.get();
+    std::shared_ptr<PresentGate> gate = renderer->presentGate;
+    std::shared_ptr<GpuRecovery> recovery = renderer->recovery;
     bool tileFrame = tiles;
     [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        bool succeeded = noteCompletedCommands(completed, gate, recovery);
+        if (!succeeded && tileFrame) {
+            recovery->failedTileFrames[frameId & 3].store(frameId);
+        }
         double start = completed.GPUStartTime;
         double end = completed.GPUEndTime;
         int64_t gpuNanos = end >= start
@@ -17512,6 +17962,7 @@ static bool encodeFrame(
         renderer->frames[frameSlot].gpuNanos = gpuNanos;
         if (tileFrame && gpuNanos > 0) {
             renderer->tileGpuNanos.fetch_add(gpuNanos);
+            renderer->tileGpuSegments.fetch_add(static_cast<int64_t>(segments));
         }
         noteCompletedFrame(renderer, frameId);
         if (recordsPresentation) {
@@ -17523,19 +17974,31 @@ static bool encodeFrame(
                 record.gpuNanos = gpuNanos;
             }
         }
-        if (hadFill) {
+        if (hadFill && !succeeded) {
+            renderer->fillFramesPending.fetch_sub(1);
+        } else if (hadFill) {
             const uint32_t* values = static_cast<const uint32_t*>(fillStats.contents);
             FrameStats& frame = renderer->frames[frameSlot];
             frame.fillPieces = values[0];
             frame.fillLines = values[2];
             frame.fillOpaqueTiles = values[5];
             uint64_t pieces = values[0];
-            uint64_t high = renderer->fillPieceHigh.load();
-            while (pieces > high && !renderer->fillPieceHigh.compare_exchange_weak(high, pieces)) {
+            uint64_t density = segments ? std::min<uint64_t>((pieces + segments - 1) / segments, 48) : 0;
+            uint64_t known = renderer->fillPieceDensity.load();
+            while (segments >= 4096 && density > known &&
+                    !renderer->fillPieceDensity.compare_exchange_weak(known, density)) {
+            }
+            uint64_t demand = renderer->fillPieceDemand.load();
+            while (pieces > demand && !renderer->fillPieceDemand.compare_exchange_weak(demand, pieces)) {
+            }
+            if (pieces * 4 >= demand) {
+                renderer->fillPieceDemandFrame.store(frameId);
             }
             if (values[1]) {
                 renderer->fillOverflows.fetch_add(1);
-                renderer->fillRedraw.store(true);
+                if (pieceCapacity < fillPieceLimit()) {
+                    renderer->fillRedraw.store(true);
+                }
                 if (tileFrame) {
                     renderer->tileOverflowFrames[frameId & 3].store(frameId);
                 }
@@ -17550,6 +18013,9 @@ static bool encodeFrame(
     }
     renderer->committedBuffers[static_cast<size_t>(frameId) & 3] = commandBuffer;
     renderer->committedFrames[static_cast<size_t>(frameId) & 3] = frameId;
+    if (missesPresent) {
+        notePresentMissed(gate, recovery);
+    }
     if (defersPresent) {
         enqueuePresent(renderer, frameId, damageSerial);
         return true;
@@ -17620,6 +18086,9 @@ static int64_t commitPacket(
     renderer->canReencode = !tiles && !hadTransient && encoded && !renderer->presentationLayer;
     if (!encoded) {
         return -1;
+    }
+    if (tiles) {
+        renderer->tileSegments += stats.fillSegments;
     }
     uint64_t encodeElapsed = nowNanos() - encodeStarted;
     stats.encodeNanos = encodeElapsed > stats.drawableWaitNanos
@@ -17708,6 +18177,24 @@ extern "C" int64_t brixGuiMetalRendererStatValue(void* pointer, int32_t field) {
     if (field == BxGuiMetalStatTileGpuNanos) {
         return renderer->tileGpuNanos.load();
     }
+    if (field == BxGuiMetalStatTileGpuSegments) {
+        return renderer->tileGpuSegments.load();
+    }
+    if (field == BxGuiMetalStatTileSegments) {
+        return renderer->tileSegments;
+    }
+    if (field == BxGuiMetalStatTileCapBytes) {
+        return static_cast<int64_t>(tileBudgetBytes());
+    }
+    if (field == BxGuiMetalStatTileEpoch) {
+        return renderer->tileEpoch;
+    }
+    if (field == BxGuiMetalStatFailedCommands) {
+        return renderer->recovery->failedCommands.load();
+    }
+    if (field == BxGuiMetalStatMissedPresents) {
+        return renderer->recovery->missedPresents.load();
+    }
     if (field == BxGuiMetalStatTilesRendered) {
         return renderer->tilesRendered;
     }
@@ -17793,7 +18280,7 @@ extern "C" int64_t brixGuiMetalRendererStatValue(void* pointer, int32_t field) {
     }
     if (field == BxGuiMetalStatFillRedrawPending) {
         return renderer->fillRedraw.load() || renderer->glyphRedraw.load() ||
-            renderer->shaderCompiles->landed.load() ? 1 : 0;
+            renderer->shaderCompiles->landed.load() || renderer->recovery->redraws.load() ? 1 : 0;
     }
     if (field == BxGuiMetalStatFillFramesPending) {
         return renderer->fillFramesPending.load() + renderer->shaderCompiles->pending.load();
@@ -19557,5 +20044,6 @@ extern "C" bool brixGuiMetalRendererTakeFillRedraw(void* pointer) {
     bool landed = renderer->shaderCompiles->landed.exchange(false);
     bool lost = restoreTarget(renderer);
     bool glyphs = renderer->glyphRedraw.exchange(false);
-    return renderer->fillRedraw.exchange(false) || glyphs || landed || lost;
+    bool recovers = renderer->recovery->redraws.exchange(false);
+    return renderer->fillRedraw.exchange(false) || glyphs || landed || lost || recovers;
 }

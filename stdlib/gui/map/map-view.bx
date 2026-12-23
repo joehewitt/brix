@@ -9,17 +9,21 @@
 (import /gui)
 (import /math)
 (import /time/duration)
+(import /time/timer)
 (import /ui/input)
 (import /units)
 (import /units/distance)
 (blank)
 (prop + map-layer-overscan F64 (= 256))
+(prop _ map-settle-nanos U64 (= 120000000))
 (prop _ map-click-slop F64 (= 4))
 (prop _ map-wheel-rate F64 (= 0.15))
 (prop _ map-flight-curve F64 (= 1.42))
 (prop _ map-flight-speed F64 (= 1.2))
 (prop _ map-flight-shortest F64 (= 0.3))
 (prop _ map-flight-longest F64 (= 4.0))
+(prop _ map-glide-reach F64 (= 1.5))
+(prop _ map-glide-levels F64 (= 0.000001))
 
 (style-extend GUIDefaultTheme
   (using GUIBoxPaint)
@@ -118,18 +122,61 @@
   (fn-expr + content-transform _ :get
     shift
   )
+  (fn-expr + most-stretch F64 :get
+    1
+  )
   (fn-do + camera-changed _
     (param projection MapProjection)
     (let held recorded)
     (if (and held (call (. held matches) projection))
       (let offset (call (. held offset-to) projection))
       (if (and (<= (call abs (. offset x)) map-layer-overscan) (<= (call abs (. offset y)) map-layer-overscan))
-        (= shift (call matrix-from-translation offset))
-        (call invalidate-content-transform)
+        (call reuse (call matrix-from-translation offset))
+        (return)
+      )
+      (else-if (and held (call stretches held projection))
+        (let origin (. bounds top-left))
+        (let moved (call (. held matrix-to) projection))
+        (call reuse
+          (block
+            (arg
+              (call (. (call (. (call matrix-from-translation origin) concatenate) moved) concatenate)
+                (block
+                  (arg (call matrix-from-translation (- origin)))
+                )
+              )
+            )
+          )
+        )
         (return)
       )
     )
     (call redraw)
+  )
+  (fn-do + map-settled _
+    (param projection MapProjection)
+    (let held recorded)
+    (if (and shift held (not (call (. held matches) projection)))
+      (call redraw)
+    )
+  )
+  (fn-do _ reuse _
+    (param matrix Matrix)
+    (= shift matrix)
+    (call invalidate-content-transform)
+  )
+  (fn-expr _ stretches Bool
+    (param held MapProjection)
+    (param projection MapProjection)
+    (and (> most-stretch 1) (== (. held middle) (. projection middle)) (<= ratio most-stretch) (>= (* ratio most-stretch) 1) (<= (call abs (. nearest x)) (- (+ (. held middle x) map-layer-overscan) reach-x)) (<= (call abs (. nearest y)) (- (+ (. held middle y) map-layer-overscan) reach-y)))
+    (where
+      (lazy ratio (/ (. projection scale) (. held scale)))
+      (lazy nearest (- (call (. held to-view) (. projection center)) (. held middle)))
+      (lazy cosa (call abs (+ (* (. projection cosa) (. held cosa)) (* (. projection sina) (. held sina)))))
+      (lazy sina (call abs (- (* (. projection sina) (. held cosa)) (* (. projection cosa) (. held sina)))))
+      (lazy reach-x (/ (+ (* cosa (. held middle x)) (* sina (. held middle y))) ratio))
+      (lazy reach-y (/ (+ (* sina (. held middle x)) (* cosa (. held middle y))) ratio))
+    )
   )
   (fn-do + redraw _
     (= shift null)
@@ -197,13 +244,29 @@
   (prop + span F64)
   (prop + length F64)
   (prop + duration F64)
+  (prop + goal MapCamera)
+  (prop + is-level Bool)
   (prop + elapsed F64 (= 0))
   (fn-expr + of MapFlight :static
     (param from MapCamera)
     (param to MapCamera)
     (param width F64)
     (param tile-size F64)
-    (call MapFlight start finish from-width to-width (. from bearing) (+ (. from bearing) (call bearing-difference (. from bearing) (. to bearing))) span length duration)
+    (call MapFlight
+      (block
+        (arg start)
+        (arg finish)
+        (arg from-width)
+        (arg to-width)
+        (arg (. from bearing))
+        (arg (+ (. from bearing) (call bearing-difference (. from bearing) (. to bearing))))
+        (arg span)
+        (arg length)
+        (arg duration)
+        (arg to)
+        (arg is-level)
+      )
+    )
     (where
       (lazy start (call project (. from center)))
       (lazy aim (call project (. to center)))
@@ -214,18 +277,30 @@
       (lazy span (call (. start distance-to) finish))
       (lazy length (call map-flight-length from-width to-width span))
       (lazy duration (call clamp (/ length map-flight-speed) map-flight-shortest map-flight-longest))
+      (lazy is-level (and (<= (call abs (- (. from zoom) (. to zoom))) map-glide-levels) (<= span (* map-glide-reach to-width))))
     )
   )
   (fn-expr + camera-at MapCamera
     (param share F64)
     (param width F64)
     (param tile-size F64)
-    (call MapCamera (. (call unproject place) wrapped) (call log2 (/ width (* tile-size reach))) (+ from-bearing (* share (- to-bearing from-bearing))))
+    (case? (>= share 1)
+      goal
+    )
+    (default
+      (call MapCamera
+        (block
+          (arg (. (call unproject place) wrapped))
+          (arg (if-expr is-level (. goal zoom) (call log2 (/ width (* tile-size reach)))))
+          (arg (+ from-bearing (* share (- to-bearing from-bearing))))
+        )
+      )
+    )
     (where
       (lazy s (* share length))
       (lazy travel (call map-flight-travel from-width to-width span s))
       (lazy reach (call map-flight-width from-width to-width span s))
-      (lazy along (if-expr (> span 0) (/ travel span) share))
+      (lazy along (if-expr (and (> span 0) (not is-level)) (/ travel span) share))
       (lazy place (call MercatorPoint (+ (. start x) (* along (- (. finish x) (. start x)))) (+ (. start y) (* along (- (. finish y) (. start y))))))
     )
   )
@@ -251,6 +326,7 @@
   (prop + is-rotated _ (= false))
   (event + moved MapCamera)
   (event + clicked MapPointer)
+  (event + grabbed MapCamera)
   (event + hovering (? MapHit))
   (blank)
   (prop _ viewport _ (:= (call PanZoomViewport this)))
@@ -261,6 +337,8 @@
   (prop _ tool-owns _ (= false))
   (prop _ flight (? MapFlight) (= null))
   (prop _ credits _ (= ""))
+  (prop _ moved-at U64)
+  (prop _ settler (? Task) (= null))
   (blank)
   (depends adopt-camera camera)
   (depends sync-limits min-zoom max-zoom allows-rotation)
@@ -311,7 +389,7 @@
         )
       )
       (for (on event scroll)
-        (call stop-flight)
+        (call grab)
         (if (. event is-precise)
           (let ignored (call (. viewport handle-scroll) event))
           (else
@@ -321,7 +399,7 @@
         (call (. event cancel))
       )
       (for (on event magnify)
-        (call stop-flight)
+        (call grab)
         (if (call (. viewport handle-magnify) event)
           (call (. event cancel))
         )
@@ -372,6 +450,9 @@
   )
   (fn-expr + zoom F64 :get
     (. camera zoom)
+  )
+  (fn-expr + is-in-flight Bool :get
+    (!= flight null)
   )
   (fn-expr + to-view Point
     (param place Coordinate)
@@ -498,8 +579,36 @@
   )
   (fn-do + close _
     (call stop-flight)
+    (call (?. settler cancel-later))
+    (= settler null)
     (call (. viewport close))
     (call (. super close))
+  )
+  (fn-do _ grab _
+    (call stop-flight)
+    (<- grabbed camera)
+  )
+  (fn-do _ settle-later _
+    (= moved-at (call monotonic-time-nanoseconds))
+    (return-if (if settler))
+    (blank)
+    (= settler
+      (do-new
+        (let rested U64)
+        (while (< rested map-settle-nanos)
+          (call (. (as (- map-settle-nanos rested) Nanoseconds) wait))
+          (= rested (- (call monotonic-time-nanoseconds) moved-at))
+        )
+        (= settler null)
+        (call settle)
+      )
+    )
+  )
+  (fn-do _ settle _
+    (let view projection)
+    (for (in layer layers)
+      (call (. layer map-settled) view)
+    )
   )
   (fn-do _ stop-flight _
     (if flight
@@ -514,7 +623,18 @@
   )
   (fn-expr _ clamped-camera MapCamera
     (param value MapCamera)
-    (call MapCamera (. value center) (call clamp (. value zoom) min-zoom (call max min-zoom max-zoom)) (if-expr allows-rotation (. value bearing) 0))
+    (case? (not (. value is-finite))
+      (?? published (call MapCamera (call Coordinate 0 0) min-zoom))
+    )
+    (default
+      (call MapCamera
+        (block
+          (arg (. value center))
+          (arg (call clamp (. value zoom) min-zoom (call max min-zoom max-zoom)))
+          (arg (if-expr allows-rotation (. value bearing) 0))
+        )
+      )
+    )
   )
   (fn-do _ adopt-camera _
     (let known published)
@@ -532,6 +652,10 @@
       (return)
     )
     (let next (. view camera))
+    (if (not (. next is-finite))
+      (call (. viewport set-camera) (call (. (call clamped-camera next) to-pan-zoom) size tile-size))
+      (return)
+    )
     (= published next)
     (= camera next)
     (= is-rotated (. view is-turned))
@@ -540,6 +664,7 @@
       (call (. layer map-moved) view)
     )
     (call (. overlay camera-changed) view)
+    (call settle-later)
     (<- moved next)
   )
   (fn-do _ press _
@@ -560,6 +685,7 @@
       )
     )
     (if (== (. event click-count) 2)
+      (call grab)
       (call zoom-by (if-expr (. event modifiers option) -1.0 1.0) (. event point))
       (call (. event cancel))
       (return)
@@ -573,6 +699,9 @@
     (blank)
     (if (and (not is-dragging) (>= (call (. start distance) (. event point)) map-click-slop))
       (= is-dragging true)
+      (if (not tool-owns)
+        (call grab)
+      )
     )
     (if tool-owns
       (let current tool)
@@ -693,7 +822,7 @@
   (param w1 F64)
   (param span F64)
   (param side Int)
-  (call log (- (call sqrt (+ (* b b) 1)) b))
+  (if-expr (> b 0) (- (call log (+ (call sqrt (+ (* b b) 1)) b))) (call log (- (call sqrt (+ (* b b) 1)) b)))
   (where
     (lazy rho2 (* map-flight-curve map-flight-curve))
     (lazy width (if-expr (== side 0) w0 w1))

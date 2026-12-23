@@ -4,7 +4,6 @@
 (import ./chat-branching)
 (import ./chat-bubbles)
 (import ./chat-cards)
-(import ./chat-image-viewer)
 (import ./chat-memory)
 (import ./chat-options)
 (import ./chat-parts)
@@ -217,9 +216,7 @@
           )
         )
       )
-      (<> ChatImageViewer (id: viewer)
-        (= images (. #options images))
-      )
+      (<> PhotoViewer (id: viewer))
     )
   )
   (whenever-rule #gutter
@@ -470,14 +467,16 @@
   )
   (fn-do + open-image _
     (param image AIImage)
+    (param tile ChatImage)
     (let pictures (call chat-viewer-pictures (. session messages)))
-    (let index (call (. pictures find) image))
-    (if index
-      (call (. viewer present) pictures index)
-      (else
-        (call (. viewer present) (list image) 0)
-      )
+    (let found (call (. pictures find) image))
+    (let shown (if-expr (!= found null) pictures (list image)))
+    (let start (?? found 0))
+    (let photos (call (of List Photo)))
+    (for (in picture shown)
+      (+= photos (call chat-image-photo picture (. options images) (only-if (. tile shown) (if (== picture image)))))
     )
+    (call (. viewer present) photos start (=> (at) (only-if tile (if (== at start)))))
   )
   (fn-do + mounted _
     (call (. super mounted))

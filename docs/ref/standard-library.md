@@ -111,7 +111,7 @@ Durations, dates, clocks and timers. `/time` gathers every module except `/time/
   `(call Random 42u)` gives the same numbers on every run, `split` makes another from it, and
   `draw` gives its next raw `U64`. The `random` effect's doors are every draw from the system:
   `random-seed`, the draws `random` makes, and `random-bytes` in `/crypto`. `entropy-bytes`
-  gives bytes drawn through `random-seed`.
+  gives bytes drawn through `random-seed`, and `uuid-v4` a random UUID made from them.
 - `/math/fake-random`: `FakeRandom`, a fake for `random` that draws what `Random` does from its
   seed, so the same seed gives the same draws.
 - `/math/easing`: `Easing` and `CubicBezier`.
@@ -136,6 +136,24 @@ square as `MercatorPoint` and names map tiles as `TileId`, in the XYZ or TMS sch
 `tiles-covering` lists the tiles a turned view shows, nearest the center first. `LocalFrame` turns
 coordinates into meters east and north of an origin and back. `read-geojson` and `geojson-of` read
 and write GeoJSON points, lines, polygons, features and feature collections.
+
+`/geo/location-session`, imported on its own, reads the device's location and compass on iOS. A
+`LocationSession` keeps the latest `LocationFix` in `location` and the latest `HeadingReading` in
+`heading`, and sends each one as a `fix-received` or `heading-received` event. `start-location` and
+`start-heading` run apart, each with its own status and error, and `accuracy`, `distance-filter-m`
+and the other settings may change while they run. The first fix may be an old one the system kept,
+so check its `timestamp-ns`, which counts from the Unix epoch. A fix's altitude, speed and course
+are null when the device can't tell them, and `true-heading-deg` is null unless location updates
+run too. Headings follow the top of the app's window as it turns, and the iOS Simulator has none.
+On macOS the module compiles, but `start-location` fails, as a `MacApp` can't yet give the reason
+macOS shows when it asks for access.
+
+`start-location` asks for access when the user hasn't been asked, and `request-authorization` asks
+and waits for the answer. With `(:always true)` it then asks iOS for access at all times without
+waiting: iOS asks once and never reports a refusal, so watch `authorization` for `always`.
+`is-precise` is false when the user shares only an approximate location. To record in the
+background, set `allows-background-updates`, start while the app is in use, and list `location` in
+the `background-modes` of its `IOSApp`. Access while in use is enough for that.
 
 ### data
 
@@ -310,7 +328,7 @@ lists that create only the rows in view, and `/ui/app-state` for state saved bet
 
 ### gui
 
-Native desktop and mobile apps, written as markup and styled with style sheets. `/gui` gathers 78
+Native desktop and mobile apps, written as markup and styled with style sheets. `/gui` gathers 92
 modules and `/ui`:
 
 - **Apps and layout:** `App`, `Window`, `Box`, flex, flow and grid layouts, positions, themes and
@@ -320,7 +338,8 @@ modules and `/ui`:
   pickers, selects, combo boxes, segmented controls, progress bars and disclosures.
 - **Collections:** list boxes, tree boxes, column trees, thumbnail grids, virtual lists, tab bars,
   sidebars, toolbars and timelines.
-- **Overlays:** popups, popovers, menus, dialogs, tooltips, toasts and command palettes.
+- **Overlays:** popups, popovers, menus, dialogs, tooltips, toasts, command palettes and a
+  full-screen photo viewer.
 - **Motion and gestures:** animation, keyframes, swiping, pinching, dragging, zooming and resizing.
 - **The system:** the clipboard, file dialogs and status items.
 
@@ -376,6 +395,37 @@ divider between them. Both fill the group's height, `gui-toolbar-split-height`, 
 circle overlaps the primary's end by `gui-toolbar-split-overlap`, so each lights its whole side when
 hovered. It takes the primary's `title` and `action`, and slots for the primary's `leading` content,
 `tip` and `actions` (its tooltip and context menu) and for the chevron's `menu` and `menu-tip`.
+
+`PhotoViewer` shows photos full screen, as a phone's photo app does. Its `present` takes a list of
+`Photo`s, the index to start at and, optionally, a `PhotoOrigin` that gives the box each photo grows
+out of and shrinks back into. On the way, the photo is cropped as that box shows it, with its frame,
+its rounded clip and an `ImageView`'s `image-fit`, so it leaves and lands on the thumbnail exactly,
+and opens out to the whole photo uncropped. A photo's `source` is an `Image`, a `Path` it loads at
+no more than `max-pixel-size` pixels, or a `PhotoLoader` function. The viewer loads the photo shown
+and the ones beside it off the main thread and lets the others go, its `preview` stands in until a
+photo loads, and it holds each `Image` it is given until it closes. A swipe or an arrow key turns
+the page and sends `paged`, with a black gap between the photos. A pinch zooms, and a double tap or
+double click zooms in around that point and glides back out to fit. Zoomed in, a drag that reaches
+the photo's side carries on into the next or previous page, which opens at fit. At fit, the photo
+follows a drag down, shrinking around the finger as the backdrop fades, and the viewer closes when
+the drag would carry it far enough; otherwise the photo springs back. A tap shows or hides the
+status bar and the photo's `caption` and `detail`, which share a Liquid Glass pill centered at the
+top below the safe area, the caption in bold over the detail, each on one line cut short at its end,
+and which hides while the photo is zoomed in. On a Mac, where `has-close-button` is on by default, a
+× button beside the pill also closes the viewer, as do a click beside the photo and Escape.
+
+Swipes, pinches and zoomed pans follow the finger one to one and stretch past their ends by the
+rubber band that `swipe-rubber-band` computes. A swipe turns the page when its position, carried on
+by its speed, would pass halfway, and settles on a critically damped spring that starts at the
+finger's speed; a touch catches it mid-flight. `ImageZoomView`'s `page-gap` sets the gap between its
+pages, its `crop` clips what it paints to a rounded rect, and its `takes-scroll` function sees each
+scroll first and returns true to take it, as `PhotoViewer` does for a drag down. `VelocityTracker`
+estimates a finger's speed from its recent positions.
+
+`(• cover-window)` places any popup over its whole window. On iOS such a popup also covers the
+screen's tab and navigation bars, and its `hides-status-bar` hides the status bar and the home
+indicator, as `PhotoViewer` does while its controls are hidden. The window's `cover-frame` and
+`cover-safe-area` give the area it covers and the insets that keep controls clear of the system's.
 
 A `/gui/chat` workspace shows a chat in one of three ways, the `ChatPresentation` in its
 `presentation`: `transcript` (the default document transcript with tool groups and prompt folds),
@@ -454,6 +504,10 @@ depth, mattes and deferred delivery, and each `take-photo` with `PhotoSettings` 
 buttons and Camera Control into `shutter-event`s. `/media/photo-library` asks for photo library
 access and saves photos, RAW pairs, Live Photos and movies to the library.
 
+Depth needs a camera that measures it. On an iPhone or iPad with a LiDAR scanner, `camera-devices`
+lists a back camera of kind `lidar-depth`, whose depth is in absolute meters. A session asked for
+depth, in photos or as a stream, picks a format that delivers it unless `format` names one.
+
 On iOS 18, a session's `controls` put `CameraControl`s on the Camera Control button: the system zoom
 and exposure bias sliders, and sliders and pickers of the app's own. Each control's `value` follows
 the button and the app alike, and `is-overlay-active` is true while the button's overlay fills the
@@ -469,6 +523,27 @@ latest metric depth in meters, its confidence and the `CameraCalibration` that u
 with a `CameraPose` per frame, tracking state, scene depth into a `DepthMap` and `SceneMeshAnchor`
 meshes with optional classification. `/gui/world-tracking-view` shows its frames and maps world
 points to view points. On macOS and the iOS Simulator both come from a synthetic scene.
+
+`/media/audio-recorder` records the microphone to a file of its own. An `AudioRecorder` starts at a
+path where no file exists yet, pauses, resumes and stops, and `stop` gives an `AudioRecording` with
+its path, its duration and the `peaks` of its waveform; `cancel` deletes the file. While it records,
+`level` and each `metered` event hold an `AudioLevel` whose `peak` and `average` run from 0 to 1.
+`AudioRecorderSettings` choose the sample rate, channels, bit rate and `AudioFormat`. The `aac`
+format writes an `.m4a` file that can be read only once the recording stops, and `aac-stream` an
+`.aac` file that keeps what was recorded even if the program dies. `adts-duration` measures the
+bytes of such a file by its complete frames, leaving out one cut short at the end. `start` asks for
+microphone access when it is not yet settled, as `request-microphone-access` does. A failure comes
+as an `AudioRecorderError` in `error` and a `failed` event. A phone call or another app that takes
+the microphone makes the `state` `interrupted`, and the recording goes on when the system says it
+may, unless `resumes-after-interruption` is off. On iOS an app records in the background when its
+`IOSApp` lists `audio` in `background-modes`; without it, leaving the app interrupts the recording.
+An app bundle needs a `microphone-usage` text on either platform. `(call AudioRecorder true)`
+records a synthetic tone, with no microphone.
+
+`/media/content-type` gives the content type of an image, video or sound from its file extension
+with `media-content-type`, and `media-bare-extension` lowercases an extension and drops its dot.
+`/media/store` exports both, but importing `/media/content-type` alone brings in no storage or
+network code.
 
 ## AI
 
@@ -543,8 +618,10 @@ include numbers, points, colors and ranges.
 These libraries serve the toolchain rather than programs.
 
 - **lang** is the Brix compiler. Programs use one part of it: `/lang/product/mac-app` and
-  `/lang/product/ios-app` declare the app bundle a program builds into, with its name, id, icon
-  and document types.
+  `/lang/product/ios-app` declare the app bundle a program builds into, with its name, id, icon,
+  document types and usage texts (such as `microphone-usage`, `location-usage` and
+  `location-always-usage`), and on `IOSApp` its `background-modes`, such as
+  `(list "audio" "location")`.
 - **probes** reads the records that probes write, for `brix probes`. Writing probes needs no
   import; see Probes.
 - **test** is the library test modules use: `/test` declares test cases and how they report. See

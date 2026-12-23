@@ -48,9 +48,14 @@ Popup behavior lives in `GUIPopupStyle`, so class defaults, themes, and instance
 `placement`, `modal`, `pointer-transparent`, `popup-stacking` (`auto`, `hint`, `manual`),
 `popup-focus`, `outside-press-dismiss`, `outside-press-passes`, `escape-dismiss`,
 `focus-loss-dismiss`, `deactivate-dismiss`, `anchor-hidden-dismiss`, `hover-trigger`,
-`hover-delay`, and `context-trigger`. Shorthands include `below`, `above-center`, `beside`,
-`at-pointer`, `follow-pointer`, `cover-anchor`, `centered`, `fill-window`, `corner`, `modal`, and
-`passive`.
+`hover-delay`, `context-trigger`, and `covers-chrome`. Shorthands include `below`, `above-center`,
+`beside`, `at-pointer`, `follow-pointer`, `cover-anchor`, `centered`, `fill-window`,
+`cover-window`, `corner`, `modal`, and `passive`.
+
+`cover-window` places a popup over the window's `cover-frame` and sets `covers-chrome`. On iOS such
+a popup sits above the screen's tab and navigation bars, its touches drive the same pan and pinch
+gestures as the screen's, and its `hides-status-bar` hides the status bar and home indicator. Keep
+controls inside the window's `cover-safe-area`.
 
 ## Stacking rules
 
