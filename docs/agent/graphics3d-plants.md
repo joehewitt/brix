@@ -95,13 +95,14 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     LAI (`target-lai * crown.density`), and single-leaf area (`LeafShape.area-fill-factor`), and
     `PlantQuality`'s optional `lod0/1/2-max-triangles` and `prefix-scale-cap` scale automatically
     for dense crowns while honoring any explicit values supplied by the caller.
-  - **Viewing allowance:** `PlantQuality.allowance` (`PlantAllowance.garden` or `.specimen`,
-    default `garden`) says how the plant is viewed. Garden budgets are unchanged. A woody,
+  - **Viewing allowance:** `PlantQuality.allowance` (`PlantAllowance.garden`, `.specimen` or
+    `.tuft`, default `garden`) says how the plant is viewed. Garden budgets are unchanged. A woody,
     non-monocot `specimen` with no explicit `lod0/1/2-max-triangles` gets budgets sized to its
     grown leaf count (LOD0 `40000 + 27·leaves`, LOD1 `8000 + 5·leaves`, LOD2 `480 + 0.45·leaves`,
     clamped), so a single plant viewed up close draws every leaf at true size and keeps its crown
     outline and density across detail levels. `PlantProfile.grows-fine-twigs` is true only when
-    `growth.grows-twigs` holds and the allowance is `specimen`.
+    `growth.grows-twigs` holds and the allowance is `specimen`. `tuft` is for groundcover drifts;
+    see "Tufts For Drifts" below.
   - **Compound whole-leaf length:** `LeafForm.blade-length` (`(? DistanceRange)`, default `null`)
     and `LeafForm.whole-leaf-length` (`(? DistanceRange)`, default `null`) allow compound-leaf
     callers to pass the whole-leaf / rachis-plus-blade length directly; `resolved` derives leaflet
@@ -226,8 +227,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     identical `(u, v)` coordinates across hole/slit variations and across all three LODs.
 - `plant-heads.bx`: the flower heads that cane shoots, petiolate crowns, tank rosettes and soft
   herbs share.
-  `resolve-flower-head` turns a `FlowerProfile` into a `FlowerHeadSpec`, and `mount-flower-head`
-  draws it at the end of a stem at all three detail levels.
+  `resolve-flower-head` turns a `FlowerProfile` into a `FlowerHeadSpec`, and a `FlowerHeadMount`
+  over a plant's three wood levels draws it at the end of a stem at every level.
   - **Kinds:** `inflorescence` picks the shape, and types missing here draw nothing:
 
     | `InflorescenceType` | Head |
@@ -259,7 +260,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     spathe a few triangles, and cones and plumes become a tapered silhouette. A blossom becomes a
     flat star at LOD1 and a square at LOD2, a button becomes a plain ball, and both drop stalks
     shorter than 6 cm at LOD2. Plumes with a `flower-size` below 1 cm draw simpler florets at every
-    level.
+    level. On a tuft, each level takes the most detailed head that leaves room for the plant's other
+    heads, down to a three-sided silhouette in the head's own colors.
 - `plant-cane.bx`: cane shoots (`CaneShootPlantGenerator`), the generator for caulescent monocots
   that are neither palms nor bananas: gingers, spiral gingers, heliconias, cordylines and dracaenas.
   A `CaneSpecies` holds the traits: `clump` (`CaneClumpSpec`: shoots, footprint, age mix), `stem`
@@ -476,6 +478,41 @@ rows unchanged:
   derives thresholds automatically from `default-lod-thresholds(pixel-height)` based on leaf span
   and plant height; explicit per-node values override the automatic thresholds (and `MeshLevels`
   continues to use `ForwardRenderer.lod0-threshold` / `lod1-threshold` when unset).
+
+## Tufts For Drifts
+
+`(call (. PlantQuality tuft))` grows a plant light enough to repeat tens of thousands of times as
+groundcover. Set it as the profile's `quality` before the plant grows; the genus tables, inks,
+pattern pictures and seeds stay the same.
+
+- **Budget:** 1400, 280 and 56 triangles at LOD0, LOD1 and LOD2, with a `prefix-scale-cap` of 2.6.
+  Stems, petioles and flower heads count against it and take about half of a level or less on most
+  plants, and leaves fill the rest. Explicit `lod0/1/2-max-triangles` and `prefix-scale-cap` win. When only LOD0
+  is set, each coarser level gets a fifth of the one above; below about 1000 triangles, canes with
+  heads start to lose their leaves at LOD2.
+- **Plants it fits:** soft herbs, clovers, canes, petiolate crowns, tank rosettes, ferns, straps,
+  grass tufts and rosettes. Woody plants, palms and bananas keep their garden budgets.
+- **What changes:** generators build lighter organs from the start rather than thin a garden plant,
+  which would leave a few detailed leaves on bare stems.
+
+  | Plant | At tuft scale |
+  | --- | --- |
+  | Soft herb | Leaves of 4–6, 2–3 and 2 triangles; three-sided stems, fewer of them, none at LOD2 |
+  | Clover | Leaflets of 6, 2 and 1 triangles; petioles thin out at LOD1 and go at LOD2 |
+  | Cane | 2–5 shoots with fewer, slightly larger leaves; no blade tearing |
+  | Petiolate crown | Two blade variants, at most two suckers, heads on the main crown only |
+  | Tank rosette | Simpler blades of the same outline; the cup plug goes at LOD2 |
+  | Fern, strap, rosette | The most detailed organ level that fits each budget |
+
+- **Leaf marks:** leaf inks, pattern pictures, flushes and underside colors are drawn from blade
+  coordinates in the fragment shader, so they stay as sharp on a two-triangle leaf as on a garden
+  leaf.
+- **Instancing:** draw drifts as `Instances` of the `PlantModel`. Baking a tuft into `MeshLevels`
+  saves some draws, but loses the pattern pictures, per-leaf wind and in-level thinning. A tuft model
+  takes about 5–110 KB, and each has at most three attachment layers.
+- **Pool drifts:** draws follow the number of `Instances` nodes, not the number of rows. Put every
+  drift that shares a model into one node and let the spatial clusters cull it. One node per drift
+  multiplies draw calls and CPU encoding time.
 
 ## Verification And Specimen Sheet
 

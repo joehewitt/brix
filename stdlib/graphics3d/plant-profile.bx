@@ -2568,10 +2568,12 @@
 (type + PlantAllowance (is Union)
   (variant garden)
   (variant specimen)
+  (variant tuft)
   (fn-expr + title String :get
     (match this
       (case .garden "Garden")
       (case .specimen "Specimen")
+      (case .tuft "Tuft")
     )
   )
 )
@@ -2585,6 +2587,28 @@
   (prop + lod2-max-triangles (? Size) (= null))
   (prop + prefix-scale-cap (? F64) (= null))
   (prop + allowance PlantAllowance (= (. PlantAllowance garden)))
+  (fn-expr + tuft PlantQuality :static
+    (call PlantQuality (:allowance (. PlantAllowance tuft)))
+  )
+  (fn-expr + is-tuft Bool :get @inline
+    (== allowance (. PlantAllowance tuft))
+  )
+  (fn-expr + with-tuft-budget PlantQuality :get
+    (call PlantQuality leaf-budget-fraction seed-variants age-stages b0 b1 b2 (?? prefix-scale-cap 2.6) (. PlantAllowance tuft))
+    (where
+      (lazy b0 (?? lod0-max-triangles (call max 1400 (call max (?? lod1-max-triangles 0) (?? lod2-max-triangles 0)))))
+      (lazy b1 (?? lod1-max-triangles (call max (/ b0 5) (call max 8 (?? lod2-max-triangles 0)))))
+      (lazy b2 (?? lod2-max-triangles (call max (/ b1 5) 4)))
+    )
+  )
+  (fn-expr + max-triangles Size
+    (param lod Index)
+    (?? (if-expr (== lod 0) lod0-max-triangles (if-expr (== lod 1) lod1-max-triangles lod2-max-triangles)) 0)
+  )
+  (fn-expr + wood-triangles Size
+    (param lod Index)
+    (/ (call max-triangles lod) 2)
+  )
   (fn-do + validate _ (?! PlantProfileError)
     (call check-range-f64 "quality.leaf-budget-fraction" leaf-budget-fraction 0.05 4.0)
     (throw (call PlantProfileError "quality.seed-variants" (str "must be in [1, 32], got " seed-variants)) (if (or (< seed-variants 1) (> seed-variants 32))))
@@ -3445,9 +3469,11 @@
     (let spec-b0 Size (call clamp (as (call round (+ 40000.0 (* spec-leaves 27.0))) Size) 56000 6000000))
     (let spec-b1 Size (call clamp (as (call round (+ 8000.0 (* spec-leaves 5.0))) Size) 8000 1500000))
     (let spec-b2 Size (call clamp (as (call round (+ 480.0 (* spec-leaves 0.45))) Size) 480 120000))
-    (let q-b0 (?? (. quality lod0-max-triangles) (only-if spec-b0 (if is-specimen))))
-    (let q-b1 (?? (. quality lod1-max-triangles) (only-if spec-b1 (if is-specimen))))
-    (let q-b2 (?? (. quality lod2-max-triangles) (only-if spec-b2 (if is-specimen))))
+    (let is-tuft (and (. quality is-tuft) (or is-ac (and is-monocot (not is-banana-frond) (!= habit (. GrowthHabit palm))))))
+    (let allowed (if-expr is-tuft (. quality with-tuft-budget) quality))
+    (let q-b0 (?? (. allowed lod0-max-triangles) (only-if spec-b0 (if is-specimen))))
+    (let q-b1 (?? (. allowed lod1-max-triangles) (only-if spec-b1 (if is-specimen))))
+    (let q-b2 (?? (. allowed lod2-max-triangles) (only-if spec-b2 (if is-specimen))))
     (let lod-src (if-expr (and (!= (. quality lod0-max-triangles) null) (!= (. quality lod1-max-triangles) null) (!= (. quality lod2-max-triangles) null)) (. FieldSource supplied) (. FieldSource derived)))
     (let res-b0 (?? q-b0 def-b0))
     (let res-b1 (?? q-b1 (call clamp def-b1 8 res-b0)))
@@ -3461,7 +3487,7 @@
         (call clamp (* (call sqrt (call max (/ eff-cap-att (as est-lod2-leaves F64)) 1.0)) 0.55) 2.2 3.2)
       )
     )
-    (let res-cap (?? (. quality prefix-scale-cap) auto-cap))
+    (let res-cap (?? (. allowed prefix-scale-cap) auto-cap))
     (let res-quality (call PlantQuality (. quality leaf-budget-fraction) (. quality seed-variants) (. quality age-stages) res-b0 res-b1 res-b2 res-cap (. quality allowance)))
 
     (let res-profile
@@ -3689,8 +3715,14 @@
     (= h (call hash-opt-size h (. quality lod1-max-triangles)))
     (= h (call hash-opt-size h (. quality lod2-max-triangles)))
     (= h (call hash-opt-f64 h (. quality prefix-scale-cap)))
-    (if (== (. quality allowance) (. PlantAllowance specimen))
-      (= h (call hash-mix h 0x73706563u64))
+    (match (. quality allowance)
+      (case .garden)
+      (case .specimen
+        (= h (call hash-mix h 0x73706563u64))
+      )
+      (case .tuft
+        (= h (call hash-mix h 0x74756674u64))
+      )
     )
     (return (call hash-finalize h))
   )
