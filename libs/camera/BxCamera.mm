@@ -633,6 +633,9 @@ kindOf(AVCaptureDevice* device) {
     if ([type isEqualToString:AVCaptureDeviceTypeBuiltInTrueDepthCamera]) {
         return kBxCameraKindTrueDepth;
     }
+    if ([type isEqualToString:AVCaptureDeviceTypeBuiltInLiDARDepthCamera]) {
+        return kBxCameraKindLiDARDepth;
+    }
 #endif
     if (@available(macOS 14.0, iOS 17.0, *)) {
         if ([type isEqualToString:AVCaptureDeviceTypeExternal]) {
@@ -657,6 +660,7 @@ discoveryTypes() {
         AVCaptureDeviceTypeBuiltInDualWideCamera,
         AVCaptureDeviceTypeBuiltInTripleCamera,
         AVCaptureDeviceTypeBuiltInTrueDepthCamera,
+        AVCaptureDeviceTypeBuiltInLiDARDepthCamera,
     ]];
 #endif
     if (@available(macOS 14.0, iOS 17.0, *)) {
@@ -698,12 +702,28 @@ mirrorsPreview(AVCaptureDevice* device) {
 }
 
 static AVCaptureDevice*
-findDevice(const std::string& identifier, int32_t position) {
-    if (!identifier.empty()) {
-        AVCaptureDevice* found = [AVCaptureDevice deviceWithUniqueID:@(identifier.c_str())];
-        if (found) {
-            return found;
+deviceWithIdentifier(const std::string& identifier) {
+    if (identifier.empty()) {
+        return nil;
+    }
+    NSString* wanted = @(identifier.c_str());
+    AVCaptureDevice* found = [AVCaptureDevice deviceWithUniqueID:wanted];
+    if (found) {
+        return found;
+    }
+    for (AVCaptureDevice* candidate in discoverDevices()) {
+        if ([candidate.uniqueID isEqualToString:wanted]) {
+            return candidate;
         }
+    }
+    return nil;
+}
+
+static AVCaptureDevice*
+findDevice(const std::string& identifier, int32_t position) {
+    AVCaptureDevice* found = deviceWithIdentifier(identifier);
+    if (found) {
+        return found;
     }
     AVCaptureDevicePosition wanted = position == kBxCameraPositionFront ? AVCaptureDevicePositionFront
         : position == kBxCameraPositionBack ? AVCaptureDevicePositionBack
@@ -2237,6 +2257,9 @@ chooseDeviceFormat(BxCameraState& state, AVCaptureDevice* device, int32_t& chose
         return formats[static_cast<NSUInteger>(chosen)];
     }
     int32_t space = state.requestedSpace;
+#if TARGET_OS_IPHONE
+    bool wantsDepth = bxCameraPhotoWantsDepth(state) || bxCameraDepthIsEnabled(state);
+#endif
     double best = HUGE_VAL;
     for (NSUInteger index = 0; index < formats.count; ++index) {
         AVCaptureDeviceFormat* format = formats[index];
@@ -2274,6 +2297,9 @@ chooseDeviceFormat(BxCameraState& state, AVCaptureDevice* device, int32_t& chose
 #if TARGET_OS_IPHONE
         if (format.videoBinned) {
             score += 3;
+        }
+        if (wantsDepth && format.supportedDepthDataFormats.count == 0) {
+            score += 500;
         }
 #endif
         if (score < best) {
@@ -2962,6 +2988,25 @@ reconfigure(const std::shared_ptr<BxCameraState>& owner) {
     }
 }
 
+bool
+bxCameraReselectFormat(const std::shared_ptr<BxCameraState>& owner) {
+#if TARGET_OS_IPHONE
+    BxCameraState& state = *owner;
+    if (!state.wantsRunning || !state.device || bxCameraIsSynthetic(state)) {
+        return false;
+    }
+    int32_t index = -1;
+    if ([chooseDeviceFormat(state, state.device, index) isEqual:state.device.activeFormat]) {
+        return false;
+    }
+    reconfigure(owner);
+    return true;
+#else
+    (void)owner;
+    return false;
+#endif
+}
+
 template <typename Same>
 static bool
 controlsMatch(void* pointer, Same same) {
@@ -3051,7 +3096,7 @@ brixCameraGetAccess(void) {
 extern "C" int32_t
 brixCameraRequestAccess(void) {
     int ends[2];
-    if (!bxCameraOpenPipe(ends)) {
+    if (!bxOpenEventPipe(ends)) {
         return -1;
     }
     int writeEnd = ends[1];
@@ -3193,7 +3238,7 @@ brixCameraFormatsCopy(const char* device) {
         list->lenses = syntheticLenses(front);
         return list;
     }
-    AVCaptureDevice* found = identifier.empty() ? nil : [AVCaptureDevice deviceWithUniqueID:@(identifier.c_str())];
+    AVCaptureDevice* found = deviceWithIdentifier(identifier);
     if (!found) {
         return list;
     }
@@ -3295,7 +3340,7 @@ brixCameraSessionCreate(const char* device, int32_t position, bool synthetic) {
     handle->config = restingConfig();
     handle->taken.meter = restingMeter();
     int ends[2];
-    if (bxCameraOpenPipe(ends)) {
+    if (bxOpenEventPipe(ends)) {
         handle->eventRead = ends[0];
         state->eventWrite = ends[1];
     }
@@ -3359,20 +3404,7 @@ brixCameraSessionGetEventDescriptor(void* pointer) {
 
 extern "C" int32_t
 brixCameraSessionDrainEvents(int32_t descriptor) {
-    uint8_t bytes[64];
-    int32_t total = 0;
-    bool any = false;
-    while (true) {
-        ssize_t count = read(descriptor, bytes, sizeof(bytes));
-        if (count > 0) {
-            any = true;
-            total += static_cast<int32_t>(count);
-        } else if (count == 0) {
-            return any ? total : -1;
-        } else if (errno != EINTR) {
-            return total;
-        }
-    }
+    return bxDrainEventCount(descriptor);
 }
 
 extern "C" bool

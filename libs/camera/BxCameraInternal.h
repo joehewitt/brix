@@ -1,27 +1,15 @@
 #ifndef BX_CAMERA_INTERNAL_H
 #define BX_CAMERA_INTERNAL_H
 
+#include "BxEvents/BxEventPipe.h"
+
 #import <AVFoundation/AVFoundation.h>
 #include <dispatch/dispatch.h>
-#include <fcntl.h>
 #include <stdint.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <memory>
-
-inline bool
-bxCameraOpenPipe(int ends[2]) {
-    if (pipe(ends) != 0) {
-        return false;
-    }
-    for (int index = 0; index < 2; ++index) {
-        fcntl(ends[index], F_SETFD, FD_CLOEXEC);
-        fcntl(ends[index], F_SETFL, fcntl(ends[index], F_GETFL) | O_NONBLOCK);
-    }
-    fcntl(ends[1], F_SETNOSIGPIPE, 1);
-    return true;
-}
 
 struct BxCameraChangePipe {
     std::atomic<uint32_t> pending{0};
@@ -31,7 +19,7 @@ struct BxCameraChangePipe {
 
     BxCameraChangePipe() {
         int ends[2];
-        if (bxCameraOpenPipe(ends)) {
+        if (bxOpenEventPipe(ends)) {
             readEnd = ends[0];
             writeEnd = ends[1];
         }
@@ -91,8 +79,10 @@ uint64_t bxCameraFrameSerial(BxCameraState& state);
 int32_t bxCameraFrameWidth(BxCameraState& state);
 int32_t bxCameraFrameHeight(BxCameraState& state);
 double bxCameraCapability(BxCameraState& state, int32_t key);
+bool bxCameraReselectFormat(const std::shared_ptr<BxCameraState>& owner);
 
 std::shared_ptr<BxCameraPhoto> bxCameraPhotoCreate();
+bool bxCameraPhotoWantsDepth(BxCameraState& state);
 void bxCameraPhotoConfigure(const std::shared_ptr<BxCameraState>& owner, AVCaptureSession* session, AVCaptureDevice* device);
 void bxCameraPhotoTeardown(BxCameraState& state, AVCaptureSession* session);
 

@@ -1,0 +1,31 @@
+(import /BxEvents/BxEvents.h)
+(import /BxMedia/BxAudioRecorder.h)
+(import /os/file)
+(import /unistd.h)
+(blank)
+
+(type + MicrophoneAccess (is I32)
+  (variant not-determined (= 0))
+  (variant authorized (= 1))
+  (variant denied (= 2))
+  (variant restricted (= 3))
+)
+
+(fn-expr + microphone-access MicrophoneAccess
+  (as (call C:brixMicrophoneGetAccess) MicrophoneAccess)
+)
+
+(fn-do + request-microphone-access MicrophoneAccess
+  (let current (call microphone-access))
+  (return-if current (if (!= current (. MicrophoneAccess not-determined))))
+  (blank)
+  (let fd (call C:brixMicrophoneRequestAccess))
+  (return-if current (if (< fd 0)))
+  (blank)
+  (finally
+    (call C:brixReleaseEventDescriptor fd)
+    (call C:close fd)
+  )
+  (catch (call wait-until-readable fd))
+  (return (as (call C:brixMicrophoneFinishAccessRequest fd) MicrophoneAccess))
+)

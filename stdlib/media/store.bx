@@ -1,3 +1,4 @@
+(export ./content-type)
 (export ./media-id)
 (import /crypto/digest)
 (import /crypto/random)
@@ -527,55 +528,7 @@
   (if-expr (> (. clean-ext length) 0) (str bare "." clean-ext) bare)
   (where
     (lazy bare (call media-bare-hash hash))
-    (lazy clean-ext (call clean-extension ext))
-  )
-)
-
-(fn-expr + media-content-type String
-  (param ext String)
-  (match (call clean-extension ext)
-    (case "png"
-      "image/png"
-    )
-    (case "jpg"
-      "image/jpeg"
-    )
-    (case "jpeg"
-      "image/jpeg"
-    )
-    (case "webp"
-      "image/webp"
-    )
-    (case "gif"
-      "image/gif"
-    )
-    (case "mp4"
-      "video/mp4"
-    )
-    (case "mov"
-      "video/quicktime"
-    )
-    (case "webm"
-      "video/webm"
-    )
-    (case "wav"
-      "audio/wav"
-    )
-    (case "mp3"
-      "audio/mpeg"
-    )
-    (case "m4a"
-      "audio/mp4"
-    )
-    (case "ogg"
-      "audio/ogg"
-    )
-    (case "json"
-      "application/json"
-    )
-    (default
-      "application/octet-stream"
-    )
+    (lazy clean-ext (call media-bare-extension ext))
   )
 )
 
@@ -868,7 +821,7 @@
     (param ext String (= ""))
     (throw (call MediaStoreError (. MediaStoreErrorKind invalid-source) (str "Source media file does not exist: " source)) (if (not (. source is-file))))
     (let bare (call media-hash-file source))
-    (let clean-ext (call clean-extension (if-expr (> (. ext length) 0) ext (. source ext))))
+    (let clean-ext (call media-bare-extension (if-expr (> (. ext length) 0) ext (. source ext))))
     (let filename (call media-object-name bare clean-ext))
     (let full-hash (call media-full-hash bare))
     (if (not (. config is-remote))
@@ -1618,14 +1571,6 @@
   )
   (default
     (. Comparison equal)
-  )
-)
-
-(fn-expr _ clean-extension String
-  (param ext String)
-  (if-expr (call (. trimmed starts-with) ".") ([] trimmed (... 1)) trimmed)
-  (where
-    (lazy trimmed (. (call (. ext trim)) lowercased))
   )
 )
 

@@ -12,10 +12,10 @@
 #include <vector>
 
 static const int32_t kBxAudioSessionNone = -1;
-static const int32_t kBxAudioSessionPolicyCount = 3;
+static const int32_t kBxAudioSessionPolicyCount = 4;
 
 static std::mutex bxAudioSessionMutex;
-static int32_t bxAudioSessionHolds[kBxAudioSessionPolicyCount] = {0, 0, 0};
+static int32_t bxAudioSessionHolds[kBxAudioSessionPolicyCount] = {0, 0, 0, 0};
 static thread_local std::string bxAudioSessionError;
 
 static int32_t
@@ -35,6 +35,17 @@ static bool bxAudioSessionObserving = false;
 static bool bxAudioSessionInBackground = false;
 
 static bool
+bxAudioSessionActivate(std::string& error) {
+    NSError* failure = nil;
+    if ([[AVAudioSession sharedInstance] setActive:YES error:&failure]) {
+        return true;
+    }
+    error = std::string("Activating the audio session failed: ") +
+        (failure.localizedDescription.UTF8String ?: "unknown error");
+    return false;
+}
+
+static bool
 bxAudioSessionApply(int32_t policy, std::string& error) {
     AVAudioSession* session = [AVAudioSession sharedInstance];
     if (policy == kBxAudioSessionNone) {
@@ -44,25 +55,26 @@ bxAudioSessionApply(int32_t policy, std::string& error) {
     }
     NSError* failure = nil;
     bool applied = false;
-    if (policy == kBxAudioSessionRecord) {
+    if (policy == kBxAudioSessionRecord || policy == kBxAudioSessionMicrophone) {
+        bool filming = policy == kBxAudioSessionRecord;
         AVAudioSessionCategoryOptions options =
             AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetoothA2DP;
         applied = [session setCategory:AVAudioSessionCategoryPlayAndRecord
-                                  mode:AVAudioSessionModeVideoRecording
+                                  mode:filming ? AVAudioSessionModeVideoRecording : AVAudioSessionModeDefault
                                options:options
                                  error:&failure] &&
-            [session setAllowHapticsAndSystemSoundsDuringRecording:YES error:&failure];
+            [session setAllowHapticsAndSystemSoundsDuringRecording:filming error:&failure];
     } else if (policy == kBxAudioSessionPlayback) {
         applied = [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&failure];
     } else {
         applied = [session setCategory:AVAudioSessionCategoryAmbient mode:AVAudioSessionModeDefault options:0 error:&failure];
     }
-    if (applied) {
-        applied = [session setActive:YES error:&failure];
-    }
     if (!applied) {
-        error = std::string("Activating the audio session failed: ") +
+        error = std::string("Configuring the audio session failed: ") +
             (failure.localizedDescription.UTF8String ?: "unknown error");
+        return false;
+    }
+    if (!bxAudioSessionActivate(error)) {
         return false;
     }
     bxAudioSessionApplied = policy;
@@ -101,10 +113,7 @@ bxAudioSessionEnterForeground() {
 
 static void
 bxAudioSessionObserve(NSString* name, id object, void (^handler)(NSNotification*)) {
-    [[[NSNotificationCenter defaultCenter] addObserverForName:name
-                                                       object:object
-                                                        queue:nil
-                                                   usingBlock:handler] retain];
+    [[NSNotificationCenter defaultCenter] addObserverForName:name object:object queue:nil usingBlock:handler];
 }
 
 static void
@@ -142,11 +151,26 @@ bxAudioSessionAcquire(int32_t policy, std::string& error) {
         int32_t wanted = bxAudioSessionWanted();
         if (wanted != bxAudioSessionApplied && !bxAudioSessionApply(wanted, error)) {
             bxAudioSessionHolds[policy] -= 1;
+            std::string ignored;
+            bxAudioSessionApply(bxAudioSessionWanted(), ignored);
             return false;
         }
     }
 #endif
     return true;
+}
+
+bool
+bxAudioSessionReactivate(std::string& error) {
+#if TARGET_OS_IPHONE
+    std::lock_guard<std::mutex> lock(bxAudioSessionMutex);
+    @autoreleasepool {
+        return bxAudioSessionApplied == kBxAudioSessionNone || bxAudioSessionActivate(error);
+    }
+#else
+    (void)error;
+    return true;
+#endif
 }
 
 void

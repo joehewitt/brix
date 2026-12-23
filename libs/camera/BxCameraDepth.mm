@@ -77,6 +77,11 @@ configOf(BxCameraDepth& depth) {
     return depth.config;
 }
 
+bool
+bxCameraDepthIsEnabled(BxCameraState& state) {
+    return configOf(bxCameraDepthOf(state)).enabled;
+}
+
 static void
 releaseDepthBuffer(void* owner) {
     CVPixelBufferRef buffer = static_cast<CVPixelBufferRef>(owner);
@@ -586,7 +591,7 @@ brixCameraSessionConfigureDepth(void* session, bool enabled, bool filtering, boo
             return;
         }
         AVCaptureSession* capture = bxCameraCaptureSession(*owner);
-        if (!capture) {
+        if (!capture || bxCameraReselectFormat(owner)) {
             return;
         }
         [capture beginConfiguration];

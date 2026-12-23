@@ -1,5 +1,6 @@
 #include "include/BxAR.h"
 #include "BxARInternal.h"
+#include "BxEvents/BxEventPipe.h"
 #include "BxGraphics/BxGraphics.h"
 
 #import <CoreVideo/CoreVideo.h>
@@ -10,8 +11,6 @@
 #import <UIKit/UIKit.h>
 #endif
 #include <dispatch/dispatch.h>
-#include <errno.h>
-#include <fcntl.h>
 #include <mach/mach_time.h>
 #include <unistd.h>
 
@@ -987,12 +986,7 @@ brixARSessionCreate(bool synthetic) {
     );
     state->synthetic.store(synthetic || brixARPrefersSynthetic(), std::memory_order_release);
     int ends[2];
-    if (pipe(ends) == 0) {
-        for (int end : ends) {
-            fcntl(end, F_SETFD, FD_CLOEXEC);
-            fcntl(end, F_SETFL, fcntl(end, F_GETFL) | O_NONBLOCK);
-        }
-        fcntl(ends[1], F_SETNOSIGPIPE, 1);
+    if (bxOpenEventPipe(ends)) {
         handle->eventRead = ends[0];
         state->eventWrite = ends[1];
     }
@@ -1112,20 +1106,7 @@ brixARSessionGetEventDescriptor(void* pointer) {
 
 extern "C" int32_t
 brixARSessionDrainEvents(int32_t descriptor) {
-    uint8_t bytes[64];
-    int32_t total = 0;
-    bool any = false;
-    while (true) {
-        ssize_t count = read(descriptor, bytes, sizeof(bytes));
-        if (count > 0) {
-            any = true;
-            total += static_cast<int32_t>(count);
-        } else if (count == 0) {
-            return any ? total : -1;
-        } else if (errno != EINTR) {
-            return total;
-        }
-    }
+    return bxDrainEventCount(descriptor);
 }
 
 extern "C" bool

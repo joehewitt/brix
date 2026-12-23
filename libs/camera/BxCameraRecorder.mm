@@ -1536,7 +1536,7 @@ extern "C" int32_t
 brixCameraSessionStopRecording(void* session) {
     std::shared_ptr<BxCameraRecorder> recorder = bxCameraRecorderOf(session);
     int ends[2];
-    if (!recorder || !bxCameraOpenPipe(ends)) {
+    if (!recorder || !bxOpenEventPipe(ends)) {
         return -1;
     }
     int waiter = ends[1];

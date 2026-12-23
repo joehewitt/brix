@@ -162,6 +162,12 @@ bxCameraPhotoCreate() {
     return std::make_shared<BxCameraPhoto>();
 }
 
+bool
+bxCameraPhotoWantsDepth(BxCameraState& state) {
+    const BxPhotoConfig& config = bxCameraPhotoOf(state).config;
+    return config.enabled && (config.flags & kBxPhotoConfigDepth);
+}
+
 static std::shared_ptr<BxCameraState>
 ownerOf(void* session) {
     return session ? bxCameraOwner(session) : std::shared_ptr<BxCameraState>();
@@ -471,7 +477,7 @@ updateConfig(const std::shared_ptr<BxCameraState>& owner, const BxPhotoConfig& c
     }
     photo.config = config;
     AVCaptureSession* session = bxCameraCaptureSession(state);
-    if (session && !bxCameraIsSynthetic(state)) {
+    if (session && !bxCameraIsSynthetic(state) && !bxCameraReselectFormat(owner)) {
         [session beginConfiguration];
         applyConfig(owner, session, bxCameraCaptureDevice(state));
         [session commitConfiguration];

@@ -27,10 +27,11 @@ enum {
     kBxCameraKindDualWide = 4,
     kBxCameraKindTriple = 5,
     kBxCameraKindTrueDepth = 6,
-    kBxCameraKindExternal = 7,
-    kBxCameraKindContinuity = 8,
-    kBxCameraKindSynthetic = 9,
-    kBxCameraKindOther = 10,
+    kBxCameraKindLiDARDepth = 7,
+    kBxCameraKindExternal = 8,
+    kBxCameraKindContinuity = 9,
+    kBxCameraKindSynthetic = 10,
+    kBxCameraKindOther = 11,
 };
 
 enum {
