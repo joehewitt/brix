@@ -104,17 +104,53 @@
     "    <true/>"
     "    <key>NSPrincipalClass</key>"
     "    <string>NSApplication</string>"
-    (str exported-types imported-types "</dict>")
+    (str microphone-usage exported-types imported-types "</dict>")
     "</plist>"
   )
   (where
     (lazy document-types (if-expr (and claims-documents (. product document-types)) (str document-entries "\n") ""))
     (lazy document-entries (call document-types-plist (. product document-types)))
-    (lazy exported-types (if-expr (and claims-documents (. product exported-types)) (str (call type-declarations-plist "UTExportedTypeDeclarations" (. product exported-types)) "\n") ""))
-    (lazy imported-types (if-expr (and claims-documents (. product imported-types)) (str (call type-declarations-plist "UTImportedTypeDeclarations" (. product imported-types)) "\n") ""))
+    (lazy exported-types
+      (block
+        (case? (and claims-documents (. product exported-types))
+          (str (call type-declarations-plist "UTExportedTypeDeclarations" (. product exported-types)) "\n")
+        )
+        (default
+          ""
+        )
+      )
+    )
+    (lazy imported-types
+      (block
+        (case? (and claims-documents (. product imported-types))
+          (str (call type-declarations-plist "UTImportedTypeDeclarations" (. product imported-types)) "\n")
+        )
+        (default
+          ""
+        )
+      )
+    )
+    (lazy microphone-usage
+      (block
+        (case? (. product microphone-usage)
+          (str (call microphone-usage-plist (. product microphone-usage)) "\n")
+        )
+        (default
+          ""
+        )
+      )
+    )
     (lazy icon (if-expr (. product icon) (str (call icon-plist) "\n") ""))
     (lazy version (if-expr (. product version) (str (call version-plist (. product version)) "\n") ""))
     (lazy agent (if-expr (. product shows-in-dock) "" (str (call agent-plist) "\n")))
+  )
+)
+
+(fn-expr _ microphone-usage-plist _
+  (param usage String)
+  (paragraph
+    "    <key>NSMicrophoneUsageDescription</key>"
+    (str "    " (call plist-string usage))
   )
 )
 

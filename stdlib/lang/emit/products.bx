@@ -20,6 +20,26 @@
 (prop _ document-ranks (list String) (= (list "owner" "default" "alternate" "none")))
 (prop _ interface-orientations (list String) (= (list "portrait" "portrait-upside-down" "landscape-left" "landscape-right")))
 (prop _ default-interface-orientations (list String) (= (list "portrait" "landscape-left" "landscape-right")))
+(prop _ known-background-modes (list String)
+  (=
+    (call List
+      (block
+        (item "audio")
+        (item "bluetooth-central")
+        (item "bluetooth-peripheral")
+        (item "external-accessory")
+        (item "fetch")
+        (item "location")
+        (item "nearby-interaction")
+        (item "network-authentication")
+        (item "processing")
+        (item "push-to-talk")
+        (item "remote-notification")
+        (item "voip")
+      )
+    )
+  )
+)
 
 (type + AppProduct (is Tuple)
   (prop + id String)
@@ -33,11 +53,13 @@
   (prop + extension (? AppExtension))
   (prop + orientations (list String))
   (prop + status-bar-hidden Bool)
+  (prop + background-modes (list String))
   (prop + camera-usage (? String))
   (prop + microphone-usage (? String))
   (prop + photo-library-add-usage (? String))
   (prop + photo-library-usage (? String))
   (prop + location-usage (? String))
+  (prop + location-always-usage (? String))
 )
 
 (type + AppDocumentType (is Tuple)
@@ -241,11 +263,13 @@
     (let shows-in-dock (? Bool) null)
     (let orientations (? (list String)) null)
     (let status-bar-hidden (? Bool) null)
+    (let background-modes (? (list String)) null)
     (let camera-usage (? String) null)
     (let microphone-usage (? String) null)
     (let photo-library-add-usage (? String) null)
     (let photo-library-usage (? String) null)
     (let location-usage (? String) null)
+    (let location-always-usage (? String) null)
     (let document-types (list AppDocumentType))
     (let exported-types (list AppTypeDeclaration))
     (let imported-types (list AppTypeDeclaration))
@@ -280,6 +304,9 @@
                   (case= "status-bar-hidden"
                     (!= status-bar-hidden null)
                   )
+                  (case= "background-modes"
+                    (!= background-modes null)
+                  )
                   (case= "camera-usage"
                     (!= camera-usage null)
                   )
@@ -294,6 +321,9 @@
                   )
                   (case= "location-usage"
                     (!= location-usage null)
+                  )
+                  (case= "location-always-usage"
+                    (!= location-always-usage null)
                   )
                   (default
                     false
@@ -384,6 +414,9 @@
                     )
                   )
                 )
+                (else-if (== property "background-modes")
+                  (= background-modes (call background-mode-list module tree (. assignment rhs)))
+                )
                 (else-if (== property "camera-usage")
                   (= camera-usage (call string-value module tree (. assignment rhs) class-name property))
                 )
@@ -398,6 +431,19 @@
                 )
                 (else-if (== property "location-usage")
                   (= location-usage (call string-value module tree (. assignment rhs) class-name property))
+                )
+                (else-if (== property "location-always-usage")
+                  (= location-always-usage
+                    (call string-value
+                      (block
+                        (arg module)
+                        (arg tree)
+                        (arg (. assignment rhs))
+                        (arg class-name)
+                        (arg property)
+                      )
+                    )
+                  )
                 )
                 (else
                   (throw
@@ -467,11 +513,13 @@
           (arg null)
           (arg (?? orientations default-interface-orientations))
           (arg (?? status-bar-hidden true))
+          (arg (?? background-modes (call (of List String))))
           (arg camera-usage)
           (arg microphone-usage)
           (arg photo-library-add-usage)
           (arg photo-library-usage)
           (arg location-usage)
+          (arg location-always-usage)
         )
       )
     )
@@ -597,6 +645,8 @@
           (arg extension)
           (arg default-interface-orientations)
           (arg true)
+          (arg (call (of List String)))
+          (arg null)
           (arg null)
           (arg null)
           (arg null)
@@ -877,6 +927,33 @@
     (throw (call ProductError (call problem module value (str class-name "'s orientations name at least one of " known))) (if (== (. names length) 0)))
     (for (in name names)
       (throw (call ProductError (call problem module value (str class-name "'s orientations are " known ", and \"" name "\" is none of them"))) (if (== (call (. interface-orientations find) name) null)))
+    )
+    (return names)
+  )
+  (fn-do _ background-mode-list (list String) (?! ProductError)
+    (param module ModuleId)
+    (param tree AST)
+    (param value SyntaxId)
+    (let names (call string-list module tree value class-name "background-modes"))
+    (let known (call (. ", " join) known-background-modes))
+    (for (in name names)
+      (if (not (has known-background-modes name))
+        (throw
+          (call ProductError
+            (block
+              (arg
+                (call problem
+                  (block
+                    (arg module)
+                    (arg value)
+                    (arg (str class-name "'s background-modes are " known ", and \"" name "\" is none of them"))
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
     )
     (return names)
   )

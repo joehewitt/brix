@@ -128,7 +128,7 @@
     "            </array>"
     "        </dict>"
     "    </dict>"
-    "    <key>UIDeviceFamily</key>"
+    (str background-modes "    <key>UIDeviceFamily</key>")
     "    <array>"
     "        <integer>1</integer>"
     "        <integer>2</integer>"
@@ -156,6 +156,16 @@
   )
   (where
     (lazy icons (if-expr (. product icon) (str (call icons-plist) "\n") ""))
+    (lazy background-modes
+      (block
+        (case? (> (. product background-modes length) 0)
+          (str (call background-modes-plist (. product background-modes)) "\n")
+        )
+        (default
+          ""
+        )
+      )
+    )
     (lazy orientations (call orientations-plist (. product orientations)))
     (lazy usage-descriptions (call usage-descriptions-plist product))
   )
@@ -198,6 +208,19 @@
   (throw (call Error (call (. "\n" join) messages)))
 )
 
+(fn-expr _ background-modes-plist String
+  (param modes (list String))
+  (paragraph
+    "    <key>UIBackgroundModes</key>"
+    "    <array>"
+    (str items)
+    "    </array>"
+  )
+  (where
+    (lazy items (call (. "\n" join) (in (str "        " (call plist-string each)) modes)))
+  )
+)
+
 (fn-do _ usage-descriptions-plist String
   (param product AppProduct)
   (let lines (list String))
@@ -206,6 +229,7 @@
   (call append-usage lines "NSPhotoLibraryAddUsageDescription" (. product photo-library-add-usage))
   (call append-usage lines "NSPhotoLibraryUsageDescription" (. product photo-library-usage))
   (call append-usage lines "NSLocationWhenInUseUsageDescription" (. product location-usage))
+  (call append-usage lines "NSLocationAlwaysAndWhenInUseUsageDescription" (. product location-always-usage))
   (if (== (. lines length) 0)
     (return "")
   )
@@ -239,6 +263,12 @@
     )
     (case= "NSLocationWhenInUseUsageDescription"
       "location-usage"
+    )
+    (case= "NSLocationAlwaysAndWhenInUseUsageDescription"
+      "location-always-usage"
+    )
+    (case= "UIBackgroundModes"
+      "background-modes"
     )
     (case= "CFBundleIcons"
       "icon"
