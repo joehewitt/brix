@@ -56,6 +56,11 @@
   (prop + radius F64 (= 1.0))
 )
 
+(type + AmbientOcclusion (is Tuple)
+  (prop + intensity F64 (= 1.0))
+  (prop + radius Meters (= 0.5meters))
+)
+
 (type + Vignette (is Tuple)
   (prop + intensity F64 (= 1.0))
 )
@@ -599,6 +604,50 @@
     )
     (default
       (return (call (. Vec4 zero)))
+    )
+  )
+)
+
+(fn-do + view-depth-params Vec4
+  (param camera Camera)
+  (let near-m (as (. camera near) F64))
+  (let far-m (as (. camera far) F64))
+  (match (. camera projection)
+    (case .perspective
+      (if (call is-finite far-m)
+        (let inv-span (/ 1.0 (- far-m near-m)))
+        (return (call Vec4 (as (* near-m far-m inv-span) F32) 0.0f32 (as (* near-m inv-span) F32) 1.0f32))
+      )
+      (return (call Vec4 (as near-m F32) 0.0f32 0.0f32 1.0f32))
+    )
+    (default
+      (return (call Vec4 (as far-m F32) (as (- near-m far-m) F32) 1.0f32 0.0f32))
+    )
+  )
+)
+
+(fn-do + view-plane-params Vec4
+  (param camera Camera)
+  (param image-width F64)
+  (param image-height F64)
+  (let aspect (/ image-width image-height))
+  (let half-height
+    (match (. camera projection)
+      (case (call .orthographic ortho-height)
+        (* (as ortho-height F64) 0.5)
+      )
+      (default
+        (call tan (* (as (as (. camera fov) Radians) F64) 0.5))
+      )
+    )
+  )
+  (let half-width (* half-height aspect))
+  (return
+    (call Vec4
+      (as (/ (* 2.0 half-width) image-width) F32)
+      (as (/ (* 2.0 half-height) image-height) F32)
+      (as (* half-width (- (/ 1.0 image-width) 1.0)) F32)
+      (as (* half-height (- (/ 1.0 image-height) 1.0)) F32)
     )
   )
 )
