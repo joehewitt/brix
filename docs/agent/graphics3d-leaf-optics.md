@@ -87,6 +87,11 @@ cover in $[0, 1]$, and trichome `hairs` density in $[0, 1]$.
    `back-reflectance` is omitted (`null`), the front spectrum is mirrored. Any band where
    $\max(R_{\text{front}}, R_{\text{back}}) + T > 1$ is scaled proportionally so energy conservation
    always holds.
+4. **Colored top faces (`LeafOptics.with-front-color`):** Returns the same leaf with its front
+   diffuse reflectance replaced by a linear Display P3 color, spread over the spectrum by
+   `LeafSpectrum.from-display-p3`. The back reflectance and both faces' cuticle, roughness and
+   hairs stay. Transmittance is multiplied by $\sqrt{\rho_{\text{new}} / \rho_{\text{old}}}$ per
+   band and capped so that $R + T \le 0.97 + 0.03\,R$ on both faces.
 
 ## Spectral Reduction To Linear Display P3
 
@@ -97,6 +102,10 @@ for $(x, y) = (0.3127, 0.3290)$. `LeafSpectrum.to-display-p3` multiplies by the 
 for primaries $(0.680, 0.320)$, $(0.265, 0.690)$, $(0.150, 0.060)$ and clamps negative out-of-gamut
 channels to `0`. A flat spectrum $R(\lambda) \equiv c \ge 0$ reduces exactly to linear Display P3
 $(c, c, c)$.
+
+`LeafSpectrum.from-display-p3` goes the other way: it mixes three smooth bands, split at 480–510 nm
+and 575–605 nm, so that the spectrum reduces back to the given color. Bands are clamped to
+$[0, 1]$, so very bright, saturated colors come back slightly muted.
 
 ## Shared Thin-Slab BSDF Definition
 

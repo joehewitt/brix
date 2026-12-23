@@ -1653,24 +1653,20 @@
   (prop + h F64)
 )
 
-(prop _ blade-coord-steps F64 (= 32000.0))
-
 (fn-expr _ blade-coord-range BladeCoordRange
   (param blade CanonicalBlade)
-  (call BladeCoordRange (- (. blade min-x) pad) (- (. blade min-y) pad) (+ (- (. blade max-x) (. blade min-x)) (* 2.0 pad)) (+ (- (. blade max-y) (. blade min-y)) (* 2.0 pad)))
+  (call BladeCoordRange (/ width -2.0) (. blade min-y) width (call max (- (. blade max-y) (. blade min-y)) 1e-6))
   (where
-    (lazy pad (* 0.02 (. blade span)))
+    (lazy reach (call max (call max (- (. blade min-x)) (. blade max-x)) 1e-6))
+    (lazy width (/ reach 0.48))
   )
 )
 
-(fn-do _ pack-blade-coord F32
+(fn-expr _ blade-coord-at (tuple F64 F64) @inline
   (param range BladeCoordRange)
   (param x F64)
   (param y F64)
-  (let qx (call round (* (call clamp (/ (- x (. range x0)) (. range w)) 0.0 1.0) blade-coord-steps)))
-  (let qy (call round (* (call clamp (/ (- y (. range y0)) (. range h)) 0.0 1.0) blade-coord-steps)))
-  (let u (+ (* qx (+ blade-coord-steps 1.0)) qy))
-  (return (call (of bits F32) (+ 0x40800000u32 (as u U32))))
+  (tuple (/ (- x (. range x0)) (. range w)) (/ (- y (. range y0)) (. range h)))
 )
 
 (fn-do _ leaf-vein-from-rib LeafVein
@@ -1989,12 +1985,12 @@
   (param shape BladeShape)
   (param frames MidribFrameTable)
   (param cdt BladeCDTResult)
+  (param range BladeCoordRange)
   (param target-area F64)
   (param preserve-area Bool)
   (param arena Arena)
   (param families (? VeinFamilies) (= null))
   (param per-face Bool (= false))
-  (param coord-range (? BladeCoordRange) (= null))
   (let vcount (. (. cdt xs) length))
   (let tcount (. (. cdt triangles) length))
   (let pos-arr (call (of Array Vec3) vcount))
@@ -2030,6 +2026,7 @@
     (let r-frac (call clamp (/ (call sqrt (+ (* x2 x2) (* y2 y2))) max-rad) 0.0 1.0))
     (let t-grad (if-expr (. blade is-peltate) (as r-frac F32) (. uv y)))
     (let ao (as (call clamp (+ 0.62 (* 0.38 (call pow (as t-grad F64) 0.58))) 0.25 1.0) F32))
+    (let (tuple cu cv) (call blade-coord-at range x2 y2))
     (if families
       (let cap blade-vein-channel-cap)
       (let tp (. families taper))
@@ -2048,9 +2045,9 @@
       (= ([] rm-arr i) rim0)
       (let (tuple wm wa wb rim) (call vein-webbed m a b rim0 (. families web)))
       (= ([] uv-arr i) (call Vec2 (- -1.0f32 (call pack-blade-pair (/ wb cap) (/ rim cap))) (call pack-blade-pair (/ wa cap) (/ spot cap))))
-      (= ([] col-arr i) (call Vec4 t-grad (call pack-blade-pair (/ wm cap) 0.0) (if-expr coord-range (call pack-blade-coord coord-range x2 y2) 1.0f32) ao))
+      (= ([] col-arr i) (call Vec4 t-grad (call pack-blade-pair (/ wm cap) 0.0) (call (of bits F32) (+ 0x40800000u32 (call blade-coord-code cu cv))) ao))
       (else
-        (= ([] uv-arr i) (call Vec2 organ-part-blade 0.0f32))
+        (= ([] uv-arr i) (call organ-blade-uv (as cu F32) (as cv F32)))
         (= ([] col-arr i) (call Vec4 t-grad (. uv x) rib-shade (* ao rib-shade)))
       )
     )
@@ -3279,28 +3276,28 @@
 
   (let spot-r (if-expr veins (as (. veins attachment-spot) F64) 0.0))
   (let per-pixel (if-expr veins (. veins pixel-veins) false))
-  (let range (if-expr per-pixel (call blade-coord-range blade) null))
+  (let range (call blade-coord-range blade))
   (let (tuple cdt0 has-lat0) (call build-lod0-cdt blade shape frames (. budget lod0-max-triangles) spot-r (if-expr per-pixel null veins)))
   (let fam0 (if-expr veins (call build-vein-families blade veins has-lat0 true) null))
   (let pixels (if-expr per-pixel drawn-before null))
-  (if (and range (not pixels))
+  (if (and per-pixel (not pixels))
     (let drawn (call build-leaf-veins blade (!! veins) (call build-vein-families blade (!! veins) true true) range))
     (throw (call BladeOutlineError "veins" (str "must grow at most " leaf-vein-limit " veins on one blade, got " (. drawn length) "; widen the fine vein spacing")) (if (> (. drawn length) leaf-vein-limit)))
     (let art (call draw-leaf-veins drawn (. range w) (. range h) (= (. (. (!! veins) look) web) (. (!! veins) web))))
     (throw (call BladeOutlineError "veins" (str "must put at most " leaf-vein-cell-limit " vein segments in one cell, got " (. art fullest-cell) "; widen the fine vein spacing")) (if (> (. art fullest-cell) leaf-vein-cell-limit)))
     (= pixels art)
   )
-  (let lod0 (call build-organ-from-cdt blade shape frames cdt0 (. blade solid-area) false arena fam0 false range))
+  (let lod0 (call build-organ-from-cdt blade shape frames cdt0 range (. blade solid-area) false arena fam0))
   (let target-area (as (. lod0 area) F64))
 
   (let lat1 (if-expr veins has-lat0 false))
   (let (tuple cdt1 has-lat1) (call build-lod1-cdt blade (. budget lod1-max-triangles) lat1))
   (let fam1 (if-expr veins (call build-vein-families blade veins has-lat1 true) null))
-  (let lod1 (call build-organ-from-cdt blade shape frames cdt1 target-area true arena fam1 true range))
+  (let lod1 (call build-organ-from-cdt blade shape frames cdt1 range target-area true arena fam1 true))
 
   (let cdt2 (call build-lod2-cdt blade (. budget lod2-max-triangles)))
   (let fam2 (if-expr veins (call build-vein-families blade veins false false) null))
-  (let lod2 (call build-organ-from-cdt blade shape frames cdt2 target-area true arena fam2 true range))
+  (let lod2 (call build-organ-from-cdt blade shape frames cdt2 range target-area true arena fam2 true))
 
   (return (call OrganMeshLevels lod0 lod1 lod2 pixels))
 )

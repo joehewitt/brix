@@ -86,7 +86,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   - **Leaf extensions:** `LeafPosture` adds `cupping`, `margin-waviness`, and
     `margin-wave-frequency`; `LeafForm` adds `lobe-count` and `lobe-depth`; `VenationClass` adds
     `intramarginal` (`has-intramarginal-vein`, characteristic of Myrtaceae and Apocynaceae);
-    `LeafAppearance` adds `flush-color` and `midrib-color`.
+    `LeafAppearance` adds `flush-color` and `midrib-color`, plus the inks and pattern picture
+    described in "Leaf Inks And Pattern Pictures" below.
   - **LAI-driven crown foliage and scale-aware budgets:** `CrownProfile.target-lai` (`(? F64)`,
     default `null`) defaults from `GrowthHabit.default-target-lai(crown.shape)` (roughly 3.3–4.6
     for broadleaf trees, 5.0 for conifers, 3.5 for shrubs). When `LeafForm.blade-count` is unset on
@@ -262,6 +263,55 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
 
 `PlantModel.grow` is deterministic across runs and thread counts and builds a 20k-leaf tree in under
 10 ms on one core.
+
+## Leaf Inks And Pattern Pictures
+
+`base-color` and `tip-color` only vary the brightness and warmth of a leaf drawn with `LeafOptics`;
+its hue comes from `LeafTraits`. To color the top face, or draw markings on it, set these fields of
+`LeafAppearance`:
+
+| Field | Type | Default | Meaning |
+| --- | --- | ---: | --- |
+| `ink-color` | `(? RGBA)` | `null` | Color of the whole top face, such as purple, silver or chartreuse |
+| `pattern` | `(? LeafPatternPicture)` | `null` | Picture saying where marks, accents and shine go |
+| `mark-color` | `RGBA` | cream | Color painted where the picture is red |
+| `accent-color` | `RGBA` | burgundy | Color painted over the marks where the picture is green |
+| `variegation` | `F64` | `1.0` | Strength of the whole picture; `0` hides it |
+| `mark-depth` | `F64` | `0.0` | How much of the marks shows on the underside, from none to all |
+
+```text
+(let looks (call LeafAppearance
+  (:ink-color (call RGBA 0.30 0.08 0.32 1.0))
+  (:pattern (call LeafPatternPicture 256 512 pixels))
+  (:mark-color (call RGBA 0.72 0.76 0.74 1.0))
+))
+```
+
+- **Ink:** `PlantProfile.leaf-optics` applies `ink-color` with `LeafOptics.with-front-color`, so
+  the underside keeps the color its `LeafTraits` give it and light passing through is filtered by
+  the ink. The brightness steps between `base-color` and `tip-color` stay. Set
+  `leaf (. model leaf-optics)` on the node to get them; without `leaf`, the ink colors both faces.
+- **Picture:** `LeafPatternPicture(columns, rows, pixels)` takes 4 bytes per texel, row by row, so
+  the premultiplied pixels of a `RasterCanvas` painted in red, green and blue on opaque black fit
+  as they are. Red is the cover of the mark color, green the cover of the accent color, and blue
+  makes the face shinier for metallic marks; the fourth byte is ignored. Partial cover blends.
+  Both sizes must be powers of two up to `leaf-pattern-size-limit` (2048), otherwise
+  `PlantProfileError` is thrown. Mip levels are built once, on construction.
+- **Blade space:** `u` runs across the blade and `v` along it. `u = 0.5` is the base-to-tip axis,
+  and the blade's widest reach from that axis lands on `0.02` (left, seen from above with the tip
+  up) or `0.98` (right). `v = 0`, the first row, is the base of the blade and `v = 1` its tip.
+  For blades meshed from a `BladeOutline`, and for palmate and fan leaves, `v = 0` is the lowest
+  point of the blade, so basal lobes lie in the picture too. On compound leaves and fronds each
+  leaflet carries the whole picture. Both axes are linear in metres on the flat blade, and all
+  three detail levels share them, so marks keep their place when the level changes. Coarse levels
+  have simpler outlines: paint borders and washes past the margin instead of stopping at it.
+- **Where to set them:** on `PlantProfile.appearance`, or on `CaneSpecies.appearance` for cane
+  shoots, whose generator takes the whole appearance from the species. Aroid shoots take their
+  base and tip colors from the blade spec, and inks and pattern from the profile.
+- **Lifetime:** the picture is a plain value that profiles can share. The renderer uploads it with
+  the first draw of a `PlantModel` and frees the texture with the model's other buffers after
+  `close`. `leaf-memory-bytes` counts it. Models without a picture upload and sample nothing.
+- **Limit:** marks are drawn only on nodes that set `leaf`.
 
 ## GPU Expanded-Leaf Draws, Prefix Thinning And Per-Node Thresholds
 
