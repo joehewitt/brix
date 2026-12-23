@@ -1991,6 +1991,21 @@
   (param arena Arena)
   (param families (? VeinFamilies) (= null))
   (param per-face Bool (= false))
+  (return (!! (call try-build-organ-from-cdt blade shape frames cdt range target-area preserve-area arena families per-face 0.0)))
+)
+
+(fn-do _ try-build-organ-from-cdt (? OrganMesh)
+  (param blade CanonicalBlade)
+  (param shape BladeShape)
+  (param frames MidribFrameTable)
+  (param cdt BladeCDTResult)
+  (param range BladeCoordRange)
+  (param target-area F64)
+  (param preserve-area Bool)
+  (param arena Arena)
+  (param families (? VeinFamilies) (= null))
+  (param per-face Bool (= false))
+  (param min-area-share F64 (= 0.0))
   (let vcount (. (. cdt xs) length))
   (let tcount (. (. cdt triangles) length))
   (let pos-arr (call (of Array Vec3) vcount))
@@ -2061,6 +2076,10 @@
     (let p2 ([] pos-arr (. tri c)))
     (let face (call (. (- p1 p0) cross) (- p2 p0)))
     (+= raw-area (* 0.5 (as (. face length) F64)))
+  )
+
+  (if (and preserve-area (> min-area-share 0.0) (> target-area 1e-9) (< raw-area (* target-area min-area-share)))
+    (return null)
   )
 
   (if (and preserve-area (> target-area 1e-9) (> raw-area 1e-9))
@@ -2900,6 +2919,19 @@
   (return picked)
 )
 
+(prop _ lod1-min-area-share F64 (= 0.65))
+
+(fn-do _ cdt-area-2d F64
+  (param cdt BladeCDTResult)
+  (let xs (. cdt xs))
+  (let ys (. cdt ys))
+  (let total 0.0)
+  (for (in tri (. cdt triangles))
+    (+= total (* 0.5 (call abs (call orient2d ([] xs (. tri a)) ([] ys (. tri a)) ([] xs (. tri b)) ([] ys (. tri b)) ([] xs (. tri c)) ([] ys (. tri c))))))
+  )
+  (return total)
+)
+
 (fn-do _ build-lod1-cdt (tuple BladeCDTResult Bool)
   (param blade CanonicalBlade)
   (param budget Size)
@@ -2916,8 +2948,7 @@
   (let tol (* (. blade span) 0.014))
   (let target-edge (call max (* (. blade span) 0.24) (call sqrt (/ (* 2.6 (. blade solid-area)) (as (call max budget 8) F64)))))
   (let min-edge (call max (* target-edge 0.28) (* (. blade span) 0.02)))
-  (let best-cdt (call BladeCDTResult (call (of Array F64) 0) (call (of Array F64) 0) (call (of Array I32) 0) (call (of Array BladeTri2) 0)))
-  (let best-tris 1000000)
+  (let min-area (* (. blade solid-area) lod1-min-area-share))
 
   (for (in attempt (..< 0 8))
     (let cur-max-holes (call max (- max-holes (if-expr (> attempt 2) (- attempt 2) 0)) 0))
@@ -2928,17 +2959,13 @@
     (let refine-edge (if-expr (< attempt 2) target-edge 0.0))
     (let cdt (call triangulate-blade-pslg s-outer s-holes chains (call BladePt2 0.0 0.0) (. blade is-peltate) budget refine-edge min-edge))
     (let tc (. (. cdt triangles) length))
-    (if (and (> tc 0) (< tc best-tris))
-      (= best-tris tc)
-      (= best-cdt cdt)
-    )
-    (if (and (> tc 0) (<= tc budget))
+    (if (and (> tc 0) (<= tc budget) (>= (call cdt-area-2d cdt) min-area))
       (if include-laterals
         (for (in (tuple lat-step lat-refine) (list (tuple mid-step refine-edge) (tuple mid-step 0.0) (tuple (* mid-step 2.0) 0.0)))
           (let lat-chains (call build-rib-chains-for-lod blade true mid-step lat-step))
           (let lat-cdt (call triangulate-blade-pslg s-outer s-holes lat-chains (call BladePt2 0.0 0.0) (. blade is-peltate) budget lat-refine min-edge))
           (let lc (. (. lat-cdt triangles) length))
-          (if (and (> lc 0) (<= lc budget))
+          (if (and (> lc 0) (<= lc budget) (>= (call cdt-area-2d lat-cdt) min-area))
             (return (tuple lat-cdt true))
           )
         )
@@ -2947,7 +2974,7 @@
     )
     (*= tol 1.65)
   )
-  (return (tuple best-cdt false))
+  (return (tuple (call BladeCDTResult (call (of Array F64) 0) (call (of Array F64) 0) (call (of Array I32) 0) (call (of Array BladeTri2) 0)) false))
 )
 
 (fn-do _ chain-outer-envelope (list BladePt2)
@@ -3292,8 +3319,17 @@
 
   (let lat1 (if-expr veins has-lat0 false))
   (let (tuple cdt1 has-lat1) (call build-lod1-cdt blade (. budget lod1-max-triangles) lat1))
-  (let fam1 (if-expr veins (call build-vein-families blade veins has-lat1 true) null))
-  (let lod1 (call build-organ-from-cdt blade shape frames cdt1 range target-area true arena fam1 true))
+  (let lod1-try (? OrganMesh) null)
+  (if (> (. (. cdt1 triangles) length) 0)
+    (let fam1 (if-expr veins (call build-vein-families blade veins has-lat1 true) null))
+    (= lod1-try (call try-build-organ-from-cdt blade shape frames cdt1 range target-area true arena fam1 true lod1-min-area-share))
+  )
+  (let lod1
+    (if-expr lod1-try
+      lod1-try
+      (call build-organ-from-cdt blade shape frames (call build-lod2-cdt blade (. budget lod1-max-triangles)) range target-area true arena (if-expr veins (call build-vein-families blade veins false false) null) true)
+    )
+  )
 
   (let cdt2 (call build-lod2-cdt blade (. budget lod2-max-triangles)))
   (let fam2 (if-expr veins (call build-vein-families blade veins false false) null))
