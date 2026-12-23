@@ -111,9 +111,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `LeafShape.oblanceolate`, `reniform`, `falcate`, and `peltate`, `LeafTip.cuspidate`,
     `LeafBase.oblique` and `sagittate`, and `LeafMargin.serrulate`, `doubly-serrate`, and `sinuate`
     all alter leaf outline or 3D organ geometry; `BarkRecipe` supplies bark colors, roughness, and
-    age blend. `InflorescenceType` and `OrganPosition` shape flower heads on cane shoots only (see
-    `plant-cane.bx` below); on every other plant they are stored botanical trait hints, as
-    `FruitProfile` is everywhere, because those organ meshes are not yet generated.
+    age blend. `FlowerProfile` shapes flower heads on cane shoots, petiolate crowns and tank
+    rosettes only (see `plant-heads.bx` below); on every other plant it is a stored botanical trait
+    hint, as `FruitProfile` is everywhere, because those organ meshes are not yet generated.
   - **Botanical sources for the schema and six reference species:**
     - Hallé, F., Oldeman, R. A. A., & Tomlinson, P. B. (1978). *Tropical Trees and Forests: An
       Architectural Analysis*. Springer-Verlag (architectural models: Rauh, Scarrone, Massart,
@@ -224,28 +224,85 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     midrib, `0.0` at the left outer hull, `1.0` at the right outer hull). Because the convex hull
     bridges slits and ignores interior holes, vertices on lobes, slit margins, and hole rims keep
     identical `(u, v)` coordinates across hole/slit variations and across all three LODs.
+- `plant-heads.bx`: the flower heads that cane shoots, petiolate crowns and tank rosettes share.
+  `resolve-flower-head` turns a `FlowerProfile` into a `FlowerHeadSpec`, and `mount-flower-head`
+  draws it at the end of a stem at all three detail levels.
+  - **Kinds:** `inflorescence` picks the shape, and types missing here draw nothing:
+
+    | `InflorescenceType` | Head |
+    | --- | --- |
+    | `bract-cone`, `capitulum` | Overlapping bract cone or torch |
+    | `bract-rachis` | Zig-zag rachis of boat-shaped bracts |
+    | `bract-star` | Upright star of long bracts that open wider toward the bottom |
+    | `spadix` | Upright spadix in front of one curved spathe |
+    | `plume`, `spike`, `raceme`, `panicle`, `cyme` | Plume of petals |
+
+  - **Shape:** `carriage` holds the head `erect`, `nodding` or `pendant`. `head-length`,
+    `stalk-length`, `bract-length`, `bract-count` and `bract-spread` default per kind. On a spadix,
+    `head-length` is the spadix, `bract-length` the spathe, `bract-color` colors the spathe and
+    `color` the spadix.
+  - **Spathe:** `FlowerProfile.spathe` (`SpatheProfile`: `width` as a share of its length, basal
+    `lobes`, `wrap` around the spadix, `lean`, `curl` and `fold`) has the presets `flat-heart` (the
+    default), `hooded` and `funnel`.
+  - **Finish:** bracts and petals are double-sided opaque sheets with vertex colors in the wood
+    mesh, so they add no draw. `bract-finish` (`PetalFinish`) sets how they shade, apart from bark
+    and stems: `satin` is thin and glows most against the sun, `waxy` is glossier and glows less,
+    and `fleshy` lets no light through. Plumes default to `satin` and the rest to `waxy`.
+  - **Detail levels:** heads thin their bracts at LOD1. At LOD2 a star keeps a few wide bracts, a
+    spathe a few triangles, and cones and plumes become a tapered silhouette.
 - `plant-cane.bx`: cane shoots (`CaneShootPlantGenerator`), the generator for caulescent monocots
   that are neither palms nor bananas: gingers, spiral gingers, heliconias, cordylines and dracaenas.
   A `CaneSpecies` holds the traits: `clump` (`CaneClumpSpec`: shoots, footprint, age mix), `stem`
   (`CaneStemSpec`: sheathed or ring-scarred `surface`, lean, arch, corkscrew), `leaves`
-  (`CaneLeafSpec`: phyllotaxis, where leaves start, size gradient, tearing), `blade` (`LeafForm`:
-  outline, petiole, posture), `appearance` and `flowers`. Seven generic species ship as statics:
-  `cone-ginger`, `torch-ginger`, `plume-ginger`, `spiral-cane`, `erect-paddle-cane`,
-  `pendant-paddle-cane` and `ringed-cane`. `height` sets the drawn height; `spread` only states the
-  usual width, which follows from the clump radius, lean, arch and leaf length.
+  (`CaneLeafSpec`: phyllotaxis, where leaves start, size gradient, tearing), `tuft`, `blade`
+  (`LeafForm`: outline, petiole, posture), `appearance` and `flowers`. Nine generic species ship as
+  statics: `cone-ginger`, `torch-ginger`, `plume-ginger`, `spiral-cane`, `erect-paddle-cane`,
+  `pendant-paddle-cane`, `ringed-cane`, `tufted-cane` and `sword-tuft-cane`. `height` sets the drawn
+  height; `spread` only states the usual width, which follows from the clump radius, lean, arch and
+  leaf length.
   - **Modules:** `cane-shoot-general-module` is in `standard-plant-modules` and derives a species
     from any matching profile with `cane-species-from-profile`. `cane-shoot-module(rank, name,
     species)` plans a taxon with a species of your own. `with-blade`, `with-stem`, `with-leaves` and
     `with-flowers` replace one stage of the generator.
-  - **Flower heads:** `resolve-cane-head` reads `FlowerProfile`. `bract-cone` and `capitulum` draw
-    an overlapping bract cone, `bract-rachis` a zig-zag rachis of boat-shaped bracts, and `plume`,
-    `spike`, `raceme`, `panicle` and `cyme` a plume of petals; other types draw nothing.
-    `carriage` holds the head `erect`, `nodding` or `pendant`. A `basal` position puts heads on
-    leafless stalks beside the canes, and every other position draws them at the cane tips.
-    `flowering-share` sets how many mature canes flower. Bracts and petals are double-sided opaque
-    sheets with vertex colors in the wood mesh, so they add no material or shader.
+  - **Apical tufts:** set `tuft` (`CaneTuftSpec`) to pack every leaf into a rosette at the top of
+    each cane and leave the rest bare. `depth` is the length of cane the tuft covers, whatever the
+    cane's height, and replaces `zone-start` and `zone-end`. Leaves run from the low end of
+    `blade.posture.elevation` at the bottom of the tuft to the high end at its heart, spaced evenly
+    over the sphere, so a range such as `-20°..85°` gives a full pinwheel. They droop from the high
+    end of `posture.droop` at the bottom to the low end at the heart. `base-width` is the share of
+    the blade's width kept where it joins the cane: about `0.3` for stalked leaves, `1` or more for
+    clasping swords. `heart-color`, `heart-strength` and `heart-share` tint the youngest leaves.
+    Tufts ignore `tearing`. Use a spiral `phyllotaxis` and a `ring-scarred` surface.
+  - **Flower heads:** a `basal` `position` puts heads on leafless stalks beside the canes, and every
+    other position draws them at the cane tips. `flowering-share` sets how many mature canes flower.
   - **Detail levels:** LOD1 keeps every leaf on simpler blades and LOD2 keeps about 85% of them.
-    Heads thin their bracts at LOD1 and become a tapered silhouette at LOD2.
+- `plant-crown.bx`, with the blade mesher `plant-crown-blade.bx`: petiolate crowns
+  (`PetiolateCrownGenerator`), one or more crowns of stalked leaves with ribs, veins and back-face
+  color, for aroids (*Anthurium*, *Alocasia*, *Philodendron*) and prayer plants (*Calathea*,
+  *Goeppertia*, *Maranta*, *Stromanthe*) alike. A `CrownSpecies` holds `shoot` (`CrownShootSpec`:
+  crown or ring-scarred stem, leaf count, suckers, aerial roots), `petiole` (`CrownPetioleSpec`:
+  length, sheath, groove, pulvinus as `geniculum`, lean by age, bands), `blade` (`CrownBladeSpec`:
+  `CrownBladeForm` outline, `BladeVeins`, pitch by age, colors, `optics`), `height`, `spread` and
+  `flowers`. Three generic species ship as statics: `flat-spathe-crown`, `hooded-spathe-crown` and
+  `prayer-leaf-crown`. `petiolate-crown-module(rank, name, species)` plans a taxon with one.
+  - **Flower heads:** `flowers` is null by default, which draws none. Heads rise from the leaf axils
+    at `age-stage` 0 and 1, never on the younger stages 2 and 3; `head-count` sets how many each
+    crown carries, and `flowering-share` how many suckers flower.
+- `plant-tank.bx`: tank rosettes (`TankRosetteGenerator`), channeled strap leaves whose wide bases
+  overlap into a water-holding cup, for bromeliads and plants built like them. A `TankSpecies` holds
+  `tank-radius`, `clump` (`TankClumpSpec`: offsets around the mother rosette), `leaves`
+  (`TankLeafSpec`: count, `clasp` and `base-width` of the bases, `channel` of the blade, lean and
+  arch from the inner to the outer leaves), `blade` (`LeafForm`), `appearance`, `heart` and
+  `flowers`. Three generic species ship as statics: `blushing-tank`, `star-tank` (a bract star) and
+  `torch-tank` (a bract torch). `tank-rosette-module(rank, name, species)` plans a taxon with one.
+  - **Heart blush:** `TankHeartSpec` tints leaves by birth order. `color` is strongest at the base
+    of the innermost leaves and blends into the leaf color outward: `leaf-share` is the share of the
+    leaves it reaches, `blade-share` how far along a blade it runs, and `strength` `0` turns it off.
+    It is drawn with the profile's `flush-color`, mixed over the ink and pattern.
+  - **Flower heads:** the main rosette carries its head upright from the middle of the cup when
+    `flowers` names a kind that `plant-heads.bx` draws. Offsets flower at half `flowering-share`.
+  - **Detail levels:** a leaf has about 150, 22 and 5 triangles. LOD1 keeps every leaf, and LOD2
+    about 85% of them.
 - `plant-skeleton.bx`: skeleton, wood-mesh, and attachment assembler (`build-plant-skeleton-and-attachments`)
   preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and 32-byte `PlantAttachment`
   table formats. Woody trees and shrubs delegate branching, radii, sag, and phyllotactic leaf sites
@@ -305,9 +362,12 @@ its hue comes from `LeafTraits`. To color the top face, or draw markings on it, 
   leaflet carries the whole picture. Both axes are linear in metres on the flat blade, and all
   three detail levels share them, so marks keep their place when the level changes. Coarse levels
   have simpler outlines: paint borders and washes past the margin instead of stopping at it.
-- **Where to set them:** on `PlantProfile.appearance`, or on `CaneSpecies.appearance` for cane
-  shoots, whose generator takes the whole appearance from the species. Aroid shoots take their
-  base and tip colors from the blade spec, and inks and pattern from the profile.
+- **Where to set them:** on `PlantProfile.appearance`, for every plant. A species module (cane
+  shoot, petiolate crown or tank rosette) supplies its own colors and leaf tissue, and then the
+  `traits`, `ink-color` and `pattern` (with its mark and accent settings) of the profile passed to
+  `PlantModel.grow` win over it. `traits` win part by part: a face left equal to the habit preset's
+  keeps the species' face, so a purple underside can be set alone. `CaneSpecies` and `TankSpecies`
+  also take inks and a pattern on their own `appearance`.
 - **Lifetime:** the picture is a plain value that profiles can share. The renderer uploads it with
   the first draw of a `PlantModel` and frees the texture with the model's other buffers after
   `close`. `leaf-memory-bytes` counts it. Models without a picture upload and sample nothing.
@@ -393,9 +453,9 @@ rows unchanged:
   and writes a PNG to the path passed on the command line (default
   `.tmp/plant-specimen-sheet/specimen-sheet.png`).
 - `brix/examples/graphics3d/plant-acceptance.bx` renders the 10-shot acceptance suite and metrics
-  report for any generic preset, any `CaneSpecies` preset, or any of the six reference species
-  (`plinia-cauliflora`, `cocos-nucifera`, `bismarckia-nobilis`, `mangifera-indica`,
-  `musa-acuminata`, `plumeria-rubra`).
+  report for any generic preset, any `CaneSpecies`, `CrownSpecies` or `TankSpecies` preset, or any
+  of the six reference species (`plinia-cauliflora`, `cocos-nucifera`, `bismarckia-nobilis`,
+  `mangifera-indica`, `musa-acuminata`, `plumeria-rubra`).
 - `graphics3d/plant-grow` benchmarks cold and cached woody growth across shrubs and canopy trees.
 
 ## Gardens, Sky And Frame Timings

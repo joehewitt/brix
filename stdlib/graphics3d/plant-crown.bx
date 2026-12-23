@@ -3,7 +3,8 @@
 (import ./mesh)
 (import ./plant-blade)
 (import ./plant-blade-cdt)
-(import ./plant-aroid)
+(import ./plant-crown-blade)
+(import ./plant-heads)
 (import ./plant-leaf-veins)
 (import ./plant-monocot)
 (import ./plant-organs)
@@ -20,7 +21,7 @@
 (import /math/f32)
 (import /units)
 
-(type + AroidStemForm (is Union)
+(type + CrownStemForm (is Union)
   (variant crown)
   (variant cane)
   (variant trunk)
@@ -33,8 +34,8 @@
   )
 )
 
-(type + AroidShootSpec (is Tuple)
-  (prop + form AroidStemForm (= (. AroidStemForm crown)))
+(type + CrownShootSpec (is Tuple)
+  (prop + form CrownStemForm (= (. CrownStemForm crown)))
   (prop + stem-height DistanceRange (= (call DistanceRange 0meters 0meters)))
   (prop + stem-diameter DistanceRange (= (call DistanceRange 0.04meters 0.06meters)))
   (prop + scar-spacing Meters (= 0.04meters))
@@ -56,7 +57,7 @@
   (prop + root-color RGBA (= (call RGBA 0.70 0.74 0.58 1.0)))
 )
 
-(type + AroidPetioleSpec (is Tuple)
+(type + CrownPetioleSpec (is Tuple)
   (prop + length DistanceRange (= (call DistanceRange 0.5meters 0.8meters)))
   (prop + base-diameter Meters (= 0.03meters))
   (prop + top-diameter Meters (= 0.012meters))
@@ -80,8 +81,8 @@
   (prop + band-color RGBA (= (call RGBA 0.24 0.18 0.12 1.0)))
 )
 
-(type + AroidBladeSpec (is Tuple)
-  (prop + form AroidBladeForm (= (call AroidBladeForm)))
+(type + CrownBladeSpec (is Tuple)
+  (prop + form CrownBladeForm (= (call CrownBladeForm)))
   (prop + veins BladeVeins (= (call BladeVeins)))
   (prop + size-variation F64 (= 0.12))
   (prop + venation VenationClass (= (. VenationClass intramarginal)))
@@ -133,8 +134,8 @@
   )
 )
 
-(fn-do + aroid-blade-form-scaled AroidBladeForm
-  (param form AroidBladeForm)
+(fn-do + crown-blade-form-scaled CrownBladeForm
+  (param form CrownBladeForm)
   (param k F64)
   (let f form)
   (= f (= (. f length) (as (* (as (. form length) F64) k) Meters)))
@@ -148,7 +149,7 @@
   (return f)
 )
 
-(fn-do + aroid-blade-veins-scaled BladeVeins
+(fn-do + crown-blade-veins-scaled BladeVeins
   (param veins BladeVeins)
   (param k F64)
   (let v veins)
@@ -161,25 +162,208 @@
   (return v)
 )
 
-(type + AroidSpecies (is Tuple)
+(type + CrownSpecies (is Tuple)
   (prop + name String)
-  (prop + shoot AroidShootSpec)
-  (prop + petiole AroidPetioleSpec)
-  (prop + blade AroidBladeSpec)
+  (prop + shoot CrownShootSpec)
+  (prop + petiole CrownPetioleSpec)
+  (prop + blade CrownBladeSpec)
   (prop + height DistanceRange)
   (prop + spread DistanceRange)
   (prop + source String (= ""))
+  (prop + flowers (? FlowerProfile) (= null))
   (fn-do + params-hash U64 :get
-    (let h (call plant-hash-string 0x41524f4944u64 name))
+    (let h (call plant-hash-string 0x43524f574eu64 name))
     (= h (call plant-hash-string h source))
-    (for (in v (call aroid-species-values this))
+    (for (in v (call crown-species-values this))
       (= h (call plant-checksum-mix h (call plant-hash-f64-bits v)))
+    )
+    (if flowers
+      (= h (call plant-checksum-mix h (. (call PlantProfile (:flowers flowers)) hash)))
     )
     (return h)
   )
+  (fn-expr + flat-spathe-crown CrownSpecies :static
+    (call CrownSpecies
+      (block
+        (:name "flat-spathe-crown")
+        (:shoot (call CrownShootSpec (:leaf-count (call CountRange 9 12)) (:suckers (call CountRange 3 4)) (:sucker-scale 0.78) (:clump-radius 0.13meters) (:crown-radius 0.022meters) (:old-leaf-chance 0.2)))
+        (:petiole
+          (call CrownPetioleSpec
+            (block
+              (:length (call DistanceRange 0.28meters 0.44meters))
+              (:base-diameter 0.010meters)
+              (:top-diameter 0.0055meters)
+              (:sheath-fraction 0.12)
+              (:sheath-flare 0.9)
+              (:groove 0.12)
+              (:lean-young 8°)
+              (:lean-old 52°)
+              (:geniculum 0.05)
+              (:base-color (call RGBA 0.42 0.52 0.26 1.0))
+              (:top-color (call RGBA 0.36 0.50 0.22 1.0))
+              (:sheath-color (call RGBA 0.56 0.60 0.38 1.0))
+              (:geniculum-color (call RGBA 0.34 0.46 0.20 1.0))
+            )
+          )
+        )
+        (:blade
+          (call CrownBladeSpec
+            (block
+              (:form (call CrownBladeForm (:length 0.22meters) (:width 0.17meters) (:widest-at 0.20) (:base-fullness 0.94) (:apex-fullness 0.66) (:basal-lobe-length 0.055meters) (:basal-lobe-angle 6°) (:basal-lobe-width 0.52) (:sinus-width 0.010meters) (:acumen 0.018meters) (:basal-ribs 2) (:lateral-pairs 6) (:marginal-inset 0.07)))
+              (:veins (call BladeVeins (:midrib-base 0.0026meters) (:rib-base 0.0011meters)))
+              (:pitch-young 30°)
+              (:pitch-mature -16°)
+              (:pitch-old -38°)
+              (:droop 26°)
+              (:fold 12°)
+              (:base-color (call RGBA 0.10 0.30 0.10 1.0))
+              (:tip-color (call RGBA 0.16 0.38 0.13 1.0))
+              (:vein-color (call RGBA 0.42 0.58 0.28 1.0))
+              (:optics (call LeafTraits (:structure 1.9) (:chlorophyll 58.0) (:thickness 320µm) (:front (call LeafFaceTraits 0.20 0.10 0.0)) (:back (call LeafFaceTraits 0.46 0.10 0.0))))
+              (:lod0-triangles 700)
+            )
+          )
+        )
+        (:height (call DistanceRange 0.48meters 0.66meters))
+        (:spread (call DistanceRange 0.80meters 1.10meters))
+        (:flowers
+          (call FlowerProfile
+            (block
+              (:inflorescence (. InflorescenceType spadix))
+              (:flower-size (call DistanceRange 0.010meters 0.012meters))
+              (:color (call RGBA 0.94 0.80 0.36 1.0))
+              (:head-length (call DistanceRange 0.060meters 0.078meters))
+              (:stalk-length (call DistanceRange 0.42meters 0.56meters))
+              (:bract-length (call DistanceRange 0.105meters 0.130meters))
+              (:bract-color (call RGBA 0.80 0.05 0.07 1.0))
+              (:flowering-share 0.8)
+              (:head-count (call CountRange 2 3))
+              (:spathe (call (. SpatheProfile flat-heart)))
+            )
+          )
+        )
+      )
+    )
+  )
+  (fn-expr + hooded-spathe-crown CrownSpecies :static
+    (call CrownSpecies
+      (block
+        (:name "hooded-spathe-crown")
+        (:shoot (call CrownShootSpec (:leaf-count (call CountRange 10 13)) (:suckers (call CountRange 4 6)) (:sucker-scale 0.82) (:clump-radius 0.12meters) (:crown-radius 0.020meters) (:old-leaf-chance 0.2)))
+        (:petiole
+          (call CrownPetioleSpec
+            (block
+              (:length (call DistanceRange 0.22meters 0.34meters))
+              (:base-diameter 0.010meters)
+              (:top-diameter 0.0045meters)
+              (:sheath-fraction 0.45)
+              (:sheath-flare 0.8)
+              (:lean-young 6°)
+              (:lean-old 46°)
+              (:base-color (call RGBA 0.34 0.50 0.20 1.0))
+              (:top-color (call RGBA 0.28 0.46 0.17 1.0))
+              (:sheath-color (call RGBA 0.40 0.54 0.26 1.0))
+            )
+          )
+        )
+        (:blade
+          (call CrownBladeSpec
+            (block
+              (:form (call CrownBladeForm (:length 0.27meters) (:width 0.095meters) (:widest-at 0.42) (:base-fullness 0.56) (:apex-fullness 0.50) (:basal-lobe-length 0meters) (:acumen 0.030meters) (:lateral-pairs 9) (:lateral-angle-base 66°) (:lateral-angle-mid 54°) (:lateral-angle-apex 34°)))
+              (:veins (call BladeVeins (:midrib-base 0.0026meters) (:rib-base 0.0008meters)))
+              (:venation (. VenationClass pinnate))
+              (:vein-contrast 0.14)
+              (:surface-relief 0.42)
+              (:pitch-young 58°)
+              (:pitch-mature 14°)
+              (:pitch-old -22°)
+              (:droop 44°)
+              (:fold 16°)
+              (:wave-amplitude 0.012)
+              (:base-color (call RGBA 0.08 0.27 0.09 1.0))
+              (:tip-color (call RGBA 0.13 0.35 0.12 1.0))
+              (:vein-color (call RGBA 0.30 0.48 0.20 1.0))
+              (:optics (call LeafTraits (:structure 1.6) (:chlorophyll 60.0) (:thickness 210µm) (:front (call LeafFaceTraits 0.22 0.08 0.0)) (:back (call LeafFaceTraits 0.48 0.08 0.0))))
+              (:lod0-triangles 520)
+            )
+          )
+        )
+        (:height (call DistanceRange 0.55meters 0.80meters))
+        (:spread (call DistanceRange 0.80meters 1.10meters))
+        (:flowers
+          (call FlowerProfile
+            (block
+              (:inflorescence (. InflorescenceType spadix))
+              (:flower-size (call DistanceRange 0.013meters 0.016meters))
+              (:color (call RGBA 0.90 0.89 0.70 1.0))
+              (:head-length (call DistanceRange 0.045meters 0.060meters))
+              (:stalk-length (call DistanceRange 0.50meters 0.64meters))
+              (:bract-length (call DistanceRange 0.125meters 0.155meters))
+              (:bract-color (call RGBA 0.95 0.95 0.89 1.0))
+              (:bract-tip-color (call RGBA 0.80 0.88 0.66 1.0))
+              (:bract-finish (. PetalFinish satin))
+              (:flowering-share 0.7)
+              (:head-count (call CountRange 1 2))
+              (:spathe (call (. SpatheProfile hooded)))
+            )
+          )
+        )
+      )
+    )
+  )
+  (fn-expr + prayer-leaf-crown CrownSpecies :static
+    (call CrownSpecies
+      (block
+        (:name "prayer-leaf-crown")
+        (:shoot (call CrownShootSpec (:leaf-count (call CountRange 7 10)) (:suckers (call CountRange 5 7)) (:sucker-scale 0.84) (:clump-radius 0.13meters) (:crown-radius 0.020meters) (:old-leaf-chance 0.2)))
+        (:petiole
+          (call CrownPetioleSpec
+            (block
+              (:length (call DistanceRange 0.20meters 0.36meters))
+              (:base-diameter 0.008meters)
+              (:top-diameter 0.0038meters)
+              (:sheath-fraction 0.40)
+              (:sheath-flare 0.9)
+              (:lean-young 4°)
+              (:lean-old 42°)
+              (:geniculum 0.10)
+              (:base-color (call RGBA 0.40 0.24 0.22 1.0))
+              (:top-color (call RGBA 0.40 0.42 0.22 1.0))
+              (:sheath-color (call RGBA 0.46 0.36 0.26 1.0))
+              (:geniculum-color (call RGBA 0.50 0.30 0.24 1.0))
+            )
+          )
+        )
+        (:blade
+          (call CrownBladeSpec
+            (block
+              (:form (call CrownBladeForm (:length 0.24meters) (:width 0.125meters) (:widest-at 0.46) (:base-fullness 0.90) (:apex-fullness 0.80) (:basal-lobe-length 0meters) (:acumen 0.012meters) (:lateral-pairs 12) (:lateral-angle-base 62°) (:lateral-angle-mid 50°) (:lateral-angle-apex 32°) (:asymmetry 0.04)))
+              (:veins (call BladeVeins (:midrib-base 0.0022meters) (:rib-base 0.0006meters)))
+              (:venation (. VenationClass pinnate))
+              (:vein-contrast 0.34)
+              (:pitch-young 66°)
+              (:pitch-mature 26°)
+              (:pitch-old -10°)
+              (:droop 30°)
+              (:fold 8°)
+              (:wave-amplitude 0.016)
+              (:wave-count 7.0)
+              (:base-color (call RGBA 0.10 0.31 0.14 1.0))
+              (:tip-color (call RGBA 0.20 0.44 0.20 1.0))
+              (:vein-color (call RGBA 0.60 0.74 0.46 1.0))
+              (:optics (call LeafTraits (:structure 1.45) (:chlorophyll 48.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.34 0.06 0.0)) (:back (call LeafFaceTraits 0.52 0.04 0.0 26.0))))
+              (:lod0-triangles 520)
+            )
+          )
+        )
+        (:height (call DistanceRange 0.42meters 0.60meters))
+        (:spread (call DistanceRange 0.75meters 1.00meters))
+      )
+    )
+  )
 )
 
-(fn-do _ aroid-push-rgba _
+(fn-do _ crown-push-rgba _
   (param out (list F64))
   (param c RGBA)
   (+= out (as (. c red) F64))
@@ -187,9 +371,9 @@
   (+= out (as (. c blue) F64))
 )
 
-(fn-do _ aroid-push-form _
+(fn-do _ crown-push-form _
   (param out (list F64))
-  (param f AroidBladeForm)
+  (param f CrownBladeForm)
   (+= out (as (. f length) F64))
   (+= out (as (. f width) F64))
   (+= out (. f widest-at))
@@ -260,7 +444,7 @@
   (+= out (. f scallop-irregularity))
 )
 
-(fn-do _ aroid-push-traits _
+(fn-do _ crown-push-traits _
   (param out (list F64))
   (param t LeafTraits)
   (+= out (. t structure))
@@ -287,8 +471,8 @@
   (+= out (. (. t back) spongy))
 )
 
-(fn-do _ aroid-species-values (list F64)
-  (param sp AroidSpecies)
+(fn-do _ crown-species-values (list F64)
+  (param sp CrownSpecies)
   (let out (call (of List F64)))
   (let sh (. sp shoot))
   (+= out (as (. (. sh form) case) F64))
@@ -299,8 +483,8 @@
   (+= out (as (. sh scar-spacing) F64))
   (+= out (as (. (. sh stem-lean) low) F64))
   (+= out (as (. (. sh stem-lean) high) F64))
-  (call aroid-push-rgba out (. sh stem-color))
-  (call aroid-push-rgba out (. sh scar-color))
+  (call crown-push-rgba out (. sh stem-color))
+  (call crown-push-rgba out (. sh scar-color))
   (+= out (as (. (. sh leaf-count) low) F64))
   (+= out (as (. (. sh leaf-count) high) F64))
   (+= out (as (. (. sh suckers) low) F64))
@@ -316,7 +500,7 @@
   (+= out (as (. (. sh root-length) high) F64))
   (+= out (as (. sh root-diameter) F64))
   (+= out (. sh root-up-share))
-  (call aroid-push-rgba out (. sh root-color))
+  (call crown-push-rgba out (. sh root-color))
   (let pt (. sp petiole))
   (+= out (as (. (. pt length) low) F64))
   (+= out (as (. (. pt length) high) F64))
@@ -332,16 +516,16 @@
   (+= out (as (. pt droop-old) F64))
   (+= out (. pt geniculum))
   (+= out (as (. pt geniculum-bend) F64))
-  (call aroid-push-rgba out (. pt base-color))
-  (call aroid-push-rgba out (. pt top-color))
-  (call aroid-push-rgba out (. pt sheath-color))
-  (call aroid-push-rgba out (. pt geniculum-color))
+  (call crown-push-rgba out (. pt base-color))
+  (call crown-push-rgba out (. pt top-color))
+  (call crown-push-rgba out (. pt sheath-color))
+  (call crown-push-rgba out (. pt geniculum-color))
   (+= out (. pt band-share))
   (+= out (as (. pt band-spacing) F64))
   (+= out (. pt band-fade))
-  (call aroid-push-rgba out (. pt band-color))
+  (call crown-push-rgba out (. pt band-color))
   (let bl (. sp blade))
-  (call aroid-push-form out (. bl form))
+  (call crown-push-form out (. bl form))
   (let vn (. bl veins))
   (+= out (as (. vn midrib-base) F64))
   (+= out (as (. vn midrib-tip) F64))
@@ -369,7 +553,7 @@
   (+= out (. bl vein-core))
   (+= out (. bl vein-core-hub))
   (+= out (. bl vein-core-reach))
-  (call aroid-push-rgba out (. bl vein-core-color))
+  (call crown-push-rgba out (. bl vein-core-color))
   (+= out (. bl areole-swell))
   (+= out (. bl vein-net))
   (+= out (. bl vein-net-cell))
@@ -395,20 +579,20 @@
   (+= out (. bl wave-count))
   (+= out (. bl young-size))
   (+= out (. bl color-variation))
-  (call aroid-push-rgba out (. bl base-color))
-  (call aroid-push-rgba out (. bl tip-color))
-  (call aroid-push-rgba out (. bl vein-color))
+  (call crown-push-rgba out (. bl base-color))
+  (call crown-push-rgba out (. bl tip-color))
+  (call crown-push-rgba out (. bl vein-color))
   (let bvc (. bl back-vein-color))
   (if bvc
     (+= out 1.0)
-    (call aroid-push-rgba out bvc)
+    (call crown-push-rgba out bvc)
     (else
       (+= out 0.0)
     )
   )
   (+= out (?? (. bl back-vein-contrast) -1.0))
-  (call aroid-push-rgba out (. bl senescent-color))
-  (call aroid-push-traits out (. bl optics))
+  (call crown-push-rgba out (. bl senescent-color))
+  (call crown-push-traits out (. bl optics))
   (+= out (as (. bl lod0-triangles) F64))
   (+= out (as (. bl lod1-triangles) F64))
   (+= out (as (. bl lod2-triangles) F64))
@@ -419,7 +603,7 @@
   (return out)
 )
 
-(type + AroidBladeVariant (is Tuple)
+(type + CrownBladeVariant (is Tuple)
   (prop + fold-add Degrees (= 0°))
   (prop + cup-add Degrees (= 0°))
   (prop + droop-scale F64 (= 1.0))
@@ -429,7 +613,7 @@
   (prop + senescence F64 (= 0.0))
 )
 
-(fn-do _ age-aroid-organ OrganMesh
+(fn-do _ age-crown-organ OrganMesh
   (param organ OrganMesh)
   (param senescence F64)
   (param seed U64)
@@ -451,10 +635,10 @@
   (return (call OrganMesh (call (. verts finish)) (. organ indices) (. organ bounds) (. organ area)))
 )
 
-(fn-do + build-aroid-blade-levels OrganMeshLevels (?! Error)
-  (param spec AroidBladeSpec)
+(fn-do + build-crown-blade-levels OrganMeshLevels (?! Error)
+  (param spec CrownBladeSpec)
   (param outline BladeOutline)
-  (param variant AroidBladeVariant)
+  (param variant CrownBladeVariant)
   (param veins BladeVeins)
   (param seed U64)
   (param arena Arena)
@@ -485,14 +669,14 @@
   (let lv (call mesh-leaf-blade outline arena shape budget))
   (return
     (call OrganMeshLevels
-      (call age-aroid-organ (. lv lod0) sen seed arena)
-      (call age-aroid-organ (. lv lod1) sen seed arena)
-      (call age-aroid-organ (. lv lod2) sen seed arena)
+      (call age-crown-organ (. lv lod0) sen seed arena)
+      (call age-crown-organ (. lv lod1) sen seed arena)
+      (call age-crown-organ (. lv lod2) sen seed arena)
     )
   )
 )
 
-(fn-expr + aroid-petiole-angle F32
+(fn-expr + crown-petiole-angle F32
   (param t F32)
   (param lean0 F32)
   (param lean1 F32)
@@ -510,7 +694,7 @@
   )
 )
 
-(fn-do + aroid-petiole-curve MonocotAxisCurve
+(fn-do + crown-petiole-curve MonocotAxisCurve
   (param base Vec3)
   (param radial Vec3)
   (param length F32)
@@ -530,7 +714,7 @@
   (let cur base)
   (for (in k (..< 0 cnt))
     (let t (/ (as k F32) (as (- cnt 1) F32)))
-    (let ang (call aroid-petiole-angle t lean0 lean1 power genic genic-bend))
+    (let ang (call crown-petiole-angle t lean0 lean1 power genic genic-bend))
     (let sc (call sin-cos ang))
     (let tang (call plant-safe-norm (+ (* up-w ([] sc 1)) (* radial ([] sc 0))) up-w))
     (let adax (call plant-safe-norm (call (. tang cross) side) radial))
@@ -539,7 +723,7 @@
     (= ([] out k) (call MonocotAxisSample cur side adax tang rad t 0.0f32))
     (if (< k (- cnt 1))
       (let tm (/ (+ (as k F32) 0.5f32) (as (- cnt 1) F32)))
-      (let am (call aroid-petiole-angle tm lean0 lean1 power genic genic-bend))
+      (let am (call crown-petiole-angle tm lean0 lean1 power genic genic-bend))
       (let scm (call sin-cos am))
       (let dm (call plant-safe-norm (+ (* up-w ([] scm 1)) (* radial ([] scm 0))) up-w))
       (= cur (+ cur (* dm ds)))
@@ -548,7 +732,7 @@
   (return (call MonocotAxisCurve out (call max length 0.02f32)))
 )
 
-(type + AroidPetioleLook (is Tuple)
+(type + CrownPetioleLook (is Tuple)
   (prop + sheath-fraction F32)
   (prop + sheath-flare F32)
   (prop + groove F32)
@@ -563,7 +747,7 @@
   (prop + band-color Vec3 (= (call Vec3 0.0f32 0.0f32 0.0f32)))
 )
 
-(fn-expr + aroid-petiole-ring-count Size
+(fn-expr + crown-petiole-ring-count Size
   (param share F32)
   (param spacing F32)
   (param length F32)
@@ -573,8 +757,8 @@
   )
 )
 
-(fn-do _ aroid-band-dark F32
-  (param look AroidPetioleLook)
+(fn-do _ crown-band-dark F32
+  (param look CrownPetioleLook)
   (param seed U64)
   (param z F32)
   (param sheath-len F32)
@@ -599,10 +783,10 @@
   (return (if-expr (and (< f share) (not broken)) (* 0.92f32 fade) 0.0f32))
 )
 
-(fn-do + append-aroid-petiole _
+(fn-do + append-crown-petiole _
   (param acc MonocotWoodBuilder)
   (param curve MonocotAxisCurve)
-  (param look AroidPetioleLook)
+  (param look CrownPetioleLook)
   (param wg U32)
   (param plant-height F32)
   (param birth F32)
@@ -615,7 +799,7 @@
   (let banded (and (== lod 0) (> (. look band-share) 0.001f32)))
   (let plen (. curve total-length))
   (if banded
-    (let n-band (call aroid-petiole-ring-count (. look band-share) (. look band-spacing) plen))
+    (let n-band (call crown-petiole-ring-count (. look band-share) (. look band-spacing) plen))
     (for (in k (.. 0 n-band))
       (+= ring-ts (/ (as k F32) (as n-band F32)))
     )
@@ -674,7 +858,7 @@
       (let pos (+ (. smp center) (* (. smp u) x) (* (. smp v) y)))
       (let rim (* k (call plant-clamp-f32 (/ (- (call abs cx) 0.75f32) 0.25f32) 0.0f32 1.0f32)))
       (let col0 (call (. body-c lerp) (call plant-shade-rgb (. look sheath-color) 1.08f32) (* rim 0.6f32)))
-      (let col (if-expr banded (call (. col0 lerp) (. look band-color) (call aroid-band-dark look seed (* t plen) sheath-len sp-sheath sp-rest t phi)) col0))
+      (let col (if-expr banded (call (. col0 lerp) (. look band-color) (call crown-band-dark look seed (* t plen) sheath-len sp-sheath sp-rest t phi)) col0))
       (let ao (* z-ao (- 1.0f32 (* 0.30f32 k (call max sy 0.0f32)))))
       (let nrm (call plant-safe-norm (+ (* (. smp u) cx) (* (. smp v) sy)) (. smp u)))
       (call (. acc-v append) (call PlantWoodVertex pos nrm (call Vec2 (* (as s F32) inv-s) t) (call (. col with-w) ao) pd))
@@ -704,11 +888,11 @@
   (call recompute-wood-range-normals acc v-start i-start)
 )
 
-(fn-do _ append-aroid-roots _
+(fn-do _ append-crown-roots _
   (param w0 MonocotWoodBuilder)
   (param w1 MonocotWoodBuilder)
   (param stem MonocotAxisCurve)
-  (param shoot AroidShootSpec)
+  (param shoot CrownShootSpec)
   (param wg U32)
   (param plant-height F32)
   (param scale F32)
@@ -719,7 +903,7 @@
   )
   (let col (call plant-rgba-to-linear (. shoot root-color)))
   (let look
-    (call AroidPetioleLook
+    (call CrownPetioleLook
       (block
         (arg 0.0f32)
         (arg 0.0f32)
@@ -749,15 +933,15 @@
     (let a1 (if-expr goes-up (call plant-lerp-f32 0.05f32 0.4f32 h2) (call plant-lerp-f32 2.7f32 3.05f32 h2)))
     (let len (* (call plant-meters-f32 (call (. (. shoot root-length) sample) (as h3 F64))) (call max scale 0.3f32)))
     (let base (+ (. smp center) (* out-dir (* (. smp radius) 0.8f32))))
-    (let curve (call aroid-petiole-curve base flat len a0 a1 0.6f32 0.0f32 0.0f32 r-base (* r-base 0.4f32) 6))
-    (call append-aroid-petiole w0 curve look wg plant-height 0.0f32 0)
+    (let curve (call crown-petiole-curve base flat len a0 a1 0.6f32 0.0f32 0.0f32 r-base (* r-base 0.4f32) 6))
+    (call append-crown-petiole w0 curve look wg plant-height 0.0f32 0)
     (if (== (% ri 3) 0)
-      (call append-aroid-petiole w1 curve look wg plant-height 0.0f32 1)
+      (call append-crown-petiole w1 curve look wg plant-height 0.0f32 1)
     )
   )
 )
 
-(fn-do + aroid-leaf-frame (tuple Vec3 Vec3 Vec3)
+(fn-do + crown-leaf-frame (tuple Vec3 Vec3 Vec3)
   (param radial Vec3)
   (param pitch F32)
   (param yaw F32)
@@ -772,22 +956,22 @@
   (return (tuple right mid nrm))
 )
 
-(type + AroidCrownGenerator (is Tuple)
+(type + PetiolateCrownGenerator (is Tuple)
   (implements PlantGenerator)
-  (prop + species AroidSpecies)
+  (prop + species CrownSpecies)
   (prop + generator-version U32 (= 1u32))
-  (fn-expr + id String :get "aroid-crown")
+  (fn-expr + id String :get "petiolate-crown")
   (fn-expr + version U32 :get generator-version)
   (fn-expr + params-hash U64 :get (. species params-hash))
   (fn-do + grow _ (?! Error)
     (param request PlantRequest)
     (param parts PlantBuilder)
-    (call grow-aroid-crown species request parts)
+    (call grow-petiolate-crown species request parts)
   )
 )
 
-(fn-do + grow-aroid-crown _ (?! Error)
-  (param sp AroidSpecies)
+(fn-do + grow-petiolate-crown _ (?! Error)
+  (param sp CrownSpecies)
   (param request PlantRequest)
   (param parts PlantBuilder)
   (let seed (. request seed))
@@ -799,26 +983,26 @@
   (let up-w (call Vec3 0.0f32 0.0f32 1.0f32))
 
   (let form-k (call max (as stage-f F64) 0.08))
-  (let form (call aroid-blade-form-scaled (. bl form) form-k))
-  (let veins (call aroid-blade-veins-scaled (. bl veins) form-k))
+  (let form (call crown-blade-form-scaled (. bl form) form-k))
+  (let veins (call crown-blade-veins-scaled (. bl veins) form-k))
   (= veins (= (. veins look) (call LeafVeinLook (. bl vein-softness) (. bl vein-halo) (. bl vein-halo-strength) (. bl vein-core) (:core-hub (. bl vein-core-hub)) (:core-reach (. bl vein-core-reach)))))
   (let ref-len (call max (+ (call plant-meters-f32 (. form length)) (call plant-meters-f32 (. form basal-lobe-length))) 0.01f32))
   (let ref-w (call max (call plant-meters-f32 (. form width)) 0.005f32))
-  (let outline (call aroid-blade-outline form (call plant-mix-seed seed 207u64 1u64)))
+  (let outline (call crown-blade-outline form (call plant-mix-seed seed 207u64 1u64)))
   (let sv (as (call clamp (. bl size-variation) 0.0 0.5) F32))
   (let variants
     (list
-      (call AroidBladeVariant (:fold-add 26°) (:cup-add 8°) (:droop-scale 0.35) (:wave-scale 0.4))
-      (call AroidBladeVariant)
-      (call AroidBladeVariant (:fold-add -3°) (:droop-scale 1.3) (:droop-add 4°) (:wave-scale 1.25) (:wave-length-scale 0.82))
-      (call AroidBladeVariant (:fold-add 4°) (:cup-add -10°) (:droop-scale 1.6) (:droop-add 16°) (:wave-scale 1.5) (:wave-length-scale 1.16) (:senescence 0.62))
+      (call CrownBladeVariant (:fold-add 26°) (:cup-add 8°) (:droop-scale 0.35) (:wave-scale 0.4))
+      (call CrownBladeVariant)
+      (call CrownBladeVariant (:fold-add -3°) (:droop-scale 1.3) (:droop-add 4°) (:wave-scale 1.25) (:wave-length-scale 0.82))
+      (call CrownBladeVariant (:fold-add 4°) (:cup-add -10°) (:droop-scale 1.6) (:droop-add 16°) (:wave-scale 1.5) (:wave-length-scale 1.16) (:senescence 0.62))
     )
   )
   (let drawn (? LeafVeinArt) null)
   (for (in vi (..< 0 (. variants length)))
-    (let levels (call build-aroid-blade-levels bl outline ([] variants vi) veins (call plant-mix-seed seed 211u64 (as vi U64)) arena drawn))
-    (= drawn (?? (. levels pixel-veins) drawn))
-    (call (. parts add-organ) levels)
+    (let organ (call build-crown-blade-levels bl outline ([] variants vi) veins (call plant-mix-seed seed 211u64 (as vi U64)) arena drawn))
+    (= drawn (?? (. organ pixel-veins) drawn))
+    (call (. parts add-organ) organ)
   )
 
   (let skeleton (call (of Table SkeletonNode) arena 128))
@@ -826,6 +1010,7 @@
   (let w0 (call make-wood-builder arena 4096))
   (let w1 (call make-wood-builder arena 1024))
   (let w2 (call make-wood-builder arena 256))
+  (let levels (list w0 w1 w2))
   (let scratch (call Arena 262144))
   (finally
     (call (. scratch release))
@@ -848,7 +1033,7 @@
   (let top-z 0.0f32)
   (let ped-col (call plant-rgba-to-linear (. pet base-color)))
   (let look
-    (call AroidPetioleLook
+    (call CrownPetioleLook
       (block
         (arg (as (. pet sheath-fraction) F32))
         (arg (as (. pet sheath-flare) F32))
@@ -866,7 +1051,7 @@
     )
   )
   (let old-look
-    (call AroidPetioleLook
+    (call CrownPetioleLook
       (block
         (arg (. look sheath-fraction))
         (arg (. look sheath-flare))
@@ -908,7 +1093,7 @@
       )
     )
 
-    (let has-stem (and (!= (. shoot form) (. AroidStemForm crown)) (> stem-h 0.05f32)))
+    (let has-stem (and (!= (. shoot form) (. CrownStemForm crown)) (> stem-h 0.05f32)))
     (let stem-curve (? MonocotAxisCurve) null)
     (let stem-r (call max (* (call plant-meters-f32 (call (. (. shoot stem-diameter) sample) (as (call plant-hash-unit st-seed 15u64 16u64) F64))) 0.5f32 stage-f (call max ramet-scale 0.6f32)) 0.008f32))
     (if has-stem
@@ -923,7 +1108,7 @@
             (arg stem-h)
             (arg stem-r)
             (arg (* stem-r 0.82f32))
-            (arg (if-expr (== (. shoot form) (. AroidStemForm trunk)) 0.35f32 0.10f32))
+            (arg (if-expr (== (. shoot form) (. CrownStemForm trunk)) 0.35f32 0.10f32))
             (arg 0.0f32)
             (arg 0.4f32)
             (arg lean-rad)
@@ -953,7 +1138,7 @@
       (call append-ring-scarred-trunk w1 sc-curve params 1)
       (call append-ring-scarred-trunk w2 sc-curve params 2)
       (= stem-curve sc-curve)
-      (call append-aroid-roots w0 w1 sc-curve shoot stem-wg est-h (* stage-f ramet-scale) st-seed)
+      (call append-crown-roots w0 w1 sc-curve shoot stem-wg est-h (* stage-f ramet-scale) st-seed)
     )
 
     (let full-n (call (. (. shoot leaf-count) sample) (as (call plant-hash-unit st-seed 31u64 37u64) F64)))
@@ -993,7 +1178,7 @@
       (let pet-len (* pet-sample stage-f ramet-scale age-len))
       (let r0 (* (call plant-meters-f32 (. pet base-diameter)) 0.5f32 stage-f (call max ramet-scale 0.55f32) (if-expr is-young 0.7f32 1.0f32)))
       (let r1 (* (call plant-meters-f32 (. pet top-diameter)) 0.5f32 stage-f (call max ramet-scale 0.55f32) (if-expr is-young 0.75f32 1.0f32)))
-      (let curve (call aroid-petiole-curve leaf-base radial pet-len lean0 lean1 (as (. pet bend-power) F32) (as (. pet geniculum) F32) (call plant-radians-f32 (. pet geniculum-bend)) r0 r1 12))
+      (let curve (call crown-petiole-curve leaf-base radial pet-len lean0 lean1 (as (. pet bend-power) F32) (as (. pet geniculum) F32) (call plant-radians-f32 (. pet geniculum-bend)) r0 r1 12))
 
       (let f-wg stem-wg)
       (if (< (. wind-groups length) plant-max-wind-groups)
@@ -1003,10 +1188,10 @@
       (let birth (* (- 1.0f32 u) 0.6f32))
       (let lk (if-expr is-old old-look look))
       (call emit-stem-skeleton-nodes skeleton curve 2 -1i32 f-wg birth true)
-      (call append-aroid-petiole w0 curve lk f-wg est-h birth 0 (call plant-mix-seed st-seed liu 353u64))
-      (call append-aroid-petiole w1 curve lk f-wg est-h birth 1)
+      (call append-crown-petiole w0 curve lk f-wg est-h birth 0 (call plant-mix-seed st-seed liu 353u64))
+      (call append-crown-petiole w1 curve lk f-wg est-h birth 1)
       (if (or (== st 0) (< li 3))
-        (call append-aroid-petiole w2 curve lk f-wg est-h birth 2)
+        (call append-crown-petiole w2 curve lk f-wg est-h birth 2)
       )
 
       (let tip (call eval-axis-curve curve 1.0f32))
@@ -1023,7 +1208,7 @@
       (let pitch (+ pitch-base (* (call plant-hash-signed st-seed liu 331u64) (call plant-radians-f32 (. bl pitch-jitter)))))
       (let yaw (* (call plant-hash-signed st-seed liu 337u64) (call plant-radians-f32 (. bl yaw-jitter))))
       (let roll (* (call plant-hash-signed st-seed liu 339u64) (call plant-radians-f32 (. bl roll-jitter))))
-      (let (tuple b-right b-mid b-nrm) (call aroid-leaf-frame radial pitch yaw roll))
+      (let (tuple b-right b-mid b-nrm) (call crown-leaf-frame radial pitch yaw roll))
       (let b-q (call plant-quat-from-axes b-right b-mid b-nrm))
       (let b-pos (+ (. tip center) (* b-nrm (* (. tip radius) 0.5f32))))
       (let size-f (if-expr is-young (as (. bl young-size) F32) (if-expr is-old (call plant-lerp-f32 0.52f32 0.70f32 (call plant-hash-unit st-seed liu 349u64)) (call plant-lerp-f32 0.90f32 1.06f32 u))))
@@ -1034,6 +1219,37 @@
       (let layer-i Index (if-expr is-young 0 (if-expr is-old 3 (if-expr (== (% li 2) 0) 2 1))))
       (call (. ([] raw-layers layer-i) append) row)
       (= top-z (call max top-z (+ (. b-pos z) (* (call max (. b-mid z) 0.0f32) ref-len blade-scale) (* ref-len blade-scale 0.15f32))))
+    )
+
+    (let flowers (. sp flowers))
+    (if (and flowers (>= stage-f 0.6f32) (or (== st 0) (< (as (call plant-hash-unit st-seed 83u64 89u64) F64) (. flowers flowering-share))))
+      (let heads (call (. (?? (. flowers head-count) (call CountRange 1 3)) sample) (as (call plant-hash-unit st-seed 61u64 67u64) F64)))
+      (for (in hi (..< 0 heads))
+        (let head-seed (call plant-mix-seed st-seed (as hi U64) 503u64))
+        (let head-opt (call resolve-flower-head flowers (. look top-color) (* stage-f (call plant-clamp-f32 ramet-scale 0.5f32 1.1f32)) head-seed))
+        (if (== head-opt null)
+          (break)
+        )
+        (let head head-opt)
+        (let sca (call sin-cos (+ base-az (* (+ (as hi F32) 0.5f32) plant-golden-rad-f32) (* (call plant-hash-signed head-seed 1u64 3u64) 0.3f32))))
+        (let radial (call Vec3 ([] sca 1) ([] sca 0) 0.0f32))
+        (let foot (+ origin (* radial (* crown-r 0.45f32)) (call Vec3 0.0f32 0.0f32 -0.01f32)))
+        (if stem-curve
+          (let smp (call eval-axis-curve stem-curve (- 1.0f32 (* (as (. shoot crown-depth) F32) 0.35f32))))
+          (= foot (+ (. smp center) (* radial (* (. smp radius) 0.5f32))))
+        )
+        (let lean (call plant-lerp-f32 (call plant-radians-f32 (. pet lean-young)) (call plant-radians-f32 (. pet lean-old)) (+ 0.25f32 (* 0.45f32 (call plant-hash-unit head-seed 5u64 7u64)))))
+        (let ped-r (call max (* (call plant-meters-f32 (. pet top-diameter)) 0.42f32 stage-f (call max ramet-scale 0.55f32)) 0.0012f32))
+        (let ped-look (= (. (= (. (= (. look sheath-fraction) 0.0f32) groove) 0.0f32) band-share) 0.0f32))
+        (let curve (call crown-petiole-curve foot radial (call max (. head stalk-length) 0.02f32) (* lean 0.6f32) (* lean 1.25f32) 1.3f32 0.0f32 0.0f32 (* ped-r 1.35f32) ped-r 10))
+        (for (in lod (..< 0 3))
+          (call append-crown-petiole ([] levels lod) curve ped-look stem-wg est-h 0.0f32 lod)
+        )
+        (let top (call eval-axis-curve curve 1.0f32))
+        (let flower-data (call pack-wood-plant-data stem-wg (call plant-clamp-f32 (/ (. (. top center) z) est-h) 0.0f32 1.0f32) 0.0f32))
+        (call mount-flower-head levels top radial (= (. head stalk-length) 0.0f32) ped-r (. look top-color) flower-data head-seed)
+        (= top-z (call max top-z (+ (. (. top center) z) (. head head-length))))
+      )
     )
   )
 
@@ -1060,11 +1276,11 @@
   (= (. parts preserve-fronds-lod) true)
   (= (. parts use-exact-bounds) true)
   (= (. parts preserve-shadow-slits) true)
-  (= (. parts leaf-shading) (call aroid-leaf-shading sp ref-len ref-w))
+  (= (. parts leaf-shading) (call crown-leaf-shading sp ref-len ref-w))
 )
 
-(fn-do + aroid-leaf-shading PlantLeafShading
-  (param sp AroidSpecies)
+(fn-do + crown-leaf-shading PlantLeafShading
+  (param sp CrownSpecies)
   (param ref-len F32)
   (param ref-w F32)
   (let bl (. sp blade))
@@ -1118,9 +1334,10 @@
   (return sh)
 )
 
-(fn-do + aroid-species-profile PlantProfile
-  (param sp AroidSpecies)
+(fn-do + crown-species-profile PlantProfile
+  (param sp CrownSpecies)
   (param base PlantProfile)
+  (param supplied PlantProfile (= base))
   (let bl (. sp blade))
   (let p base)
   (= p (= (. p habit) (. GrowthHabit rosette)))
@@ -1130,7 +1347,7 @@
   (= p (= (. p size) sz))
   (let tr (. p trunk))
   (= tr (= (. tr woody) false))
-  (if (== (. (. sp shoot) form) (. AroidStemForm crown))
+  (if (== (. (. sp shoot) form) (. CrownStemForm crown))
     (= tr (= (. tr stem-habit) (. StemHabit acaulescent)))
   )
   (= p (= (. p trunk) tr))
@@ -1144,7 +1361,7 @@
   (= lf (= (. lf venation) (. bl venation)))
   (= p (= (. p leaf) lf))
   (let ap (. p appearance))
-  (= ap (= (. ap traits) (. bl optics)))
+  (= ap (= (. ap traits) (call (. (. supplied appearance) traits-over) (. bl optics))))
   (= ap (= (. ap base-color) (. bl base-color)))
   (= ap (= (. ap tip-color) (. bl tip-color)))
   (= ap (= (. ap midrib-color) (. bl vein-color)))
@@ -1152,12 +1369,15 @@
   (= ap (= (. ap surface-relief) (. bl surface-relief)))
   (= ap (= (. ap color-variation) (. bl color-variation)))
   (= p (= (. p appearance) ap))
+  (if (. sp flowers)
+    (= p (= (. p flowers) (. sp flowers)))
+  )
   (let shoot (. sp shoot))
   (let ramets (+ (. (. shoot suckers) high) 1))
   (let leaves (* ramets (call max (. (. shoot leaf-count) high) 1)))
-  (let stem-tris Size (if-expr (== (. shoot form) (. AroidStemForm crown)) 0 (+ 1100 (* (. shoot aerial-roots) 180))))
+  (let stem-tris Size (if-expr (== (. shoot form) (. CrownStemForm crown)) 0 (+ 1100 (* (. shoot aerial-roots) 180))))
   (let pet (. sp petiole))
-  (let pet-rings (call aroid-petiole-ring-count (as (. pet band-share) F32) (call plant-meters-f32 (. pet band-spacing)) (call plant-meters-f32 (. (. pet length) high))))
+  (let pet-rings (call crown-petiole-ring-count (as (. pet band-share) F32) (call plant-meters-f32 (. pet band-spacing)) (call plant-meters-f32 (. (. pet length) high))))
   (let pet-tris (+ (* pet-rings 20) 40))
   (let q (. p quality))
   (= q (= (. q lod0-max-triangles) (+ (* leaves (+ (. bl lod0-triangles) pet-tris)) (* ramets stem-tris))))
@@ -1167,13 +1387,13 @@
   (return p)
 )
 
-(fn-expr + aroid-crown-module PlantModule
+(fn-expr + petiolate-crown-module PlantModule
   (param rank PlantRank)
   (param name String)
-  (param species AroidSpecies)
+  (param species CrownSpecies)
   (param aliases (list String) (= (call (of List String))))
   (param version U32 (= 1u32))
-  (call PlantModule (str "aroid-crown:" name) version rank name aliases
-    (=> (ctx) (call PlantPlan (call AroidCrownGenerator species version) (call aroid-species-profile species (. ctx profile))))
+  (call PlantModule (str "petiolate-crown:" name) version rank name aliases
+    (=> (ctx) (call PlantPlan (call PetiolateCrownGenerator species version) (call crown-species-profile species (. ctx profile) (. ctx supplied))))
   )
 )

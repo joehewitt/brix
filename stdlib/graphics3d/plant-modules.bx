@@ -529,6 +529,7 @@
   (param taxon PlantTaxon)
   (param raw-profile PlantProfile)
   (param resolved-wrap ResolvedPlantProfile)
+  (param supplied PlantProfile)
   (param modules (list PlantModule))
   (param skipped (list PlantModuleFailure))
   (let best (? PlantResolvedCandidate) null)
@@ -539,7 +540,7 @@
       (continue)
     )
     (let above (? PlantPlan) (if-expr best (call PlantPlan (. best generator)) null))
-    (let ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) above))
+    (let ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) above supplied))
     (let plan-res (catch (call (. m plan) ctx)))
     (if (is plan-res Error)
       (+= skipped (call PlantModuleFailure (. m id) (. m version) (. m rank) "" (. (as plan-res Error) message)))
@@ -601,7 +602,7 @@
 
   (let cur-raw raw-profile)
   (let cur-wrap base-wrap)
-  (let gen-ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) null))
+  (let gen-ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) null raw-profile))
   (for (in m modules)
     (if (!= (. m rank) (. PlantRank general))
       (continue)
@@ -638,7 +639,7 @@
     )
     (= cur-raw next-raw)
     (= cur-wrap next-wrap)
-    (= gen-ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) (call PlantPlan (. p generator))))
+    (= gen-ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) (call PlantPlan (. p generator)) raw-profile))
     (+= candidates
       (call PlantResolvedCandidate
         (block
@@ -685,7 +686,7 @@
       (let m (. entry module))
       (let has-prev (> (. candidates length) 0))
       (let above (? PlantPlan) (if-expr has-prev (call PlantPlan (. ([] candidates (- (. candidates length) 1)) generator)) null))
-      (let ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) above))
+      (let ctx (call PlantPlanContext taxon cur-raw (. cur-wrap profile) above raw-profile))
       (let plan-res (catch (call (. m plan) ctx)))
       (if (is plan-res Error)
         (+= skipped (call PlantModuleFailure (. m id) (. m version) (. m rank) (. entry matched-name) (. (as plan-res Error) message)))
@@ -723,7 +724,7 @@
         (let next-ver (. prev version))
         (let next-mname (. prev matched-name))
         (if (and (!= (. p profile) null) (== (. prev rank) (. PlantRank general)))
-          (let re-gen (call select-general-candidate taxon next-raw next-wrap modules skipped))
+          (let re-gen (call select-general-candidate taxon next-raw next-wrap raw-profile modules skipped))
           (if re-gen
             (= next-gen (. re-gen generator))
             (= next-rank (. re-gen rank))

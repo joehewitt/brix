@@ -1,7 +1,7 @@
 (import /graphics/color)
 (import /graphics3d)
 (import /graphics3d/leaf-optics)
-(import /graphics3d/plant-aroid-crown)
+(import /graphics3d/plant-crown)
 (import /math)
 (import /test)
 (import /units)
@@ -20,9 +20,9 @@
   (return cases)
 )
 
-(fn-do _ test-form AroidBladeForm
+(fn-do _ test-form CrownBladeForm
   (return
-    (call AroidBladeForm
+    (call CrownBladeForm
       (block
         (:length 0.26meters)
         (:width 0.28meters)
@@ -40,26 +40,26 @@
   )
 )
 
-(fn-do _ test-species AroidSpecies
-  (param form AroidStemForm (= (. AroidStemForm crown)))
+(fn-do _ test-species CrownSpecies
+  (param form CrownStemForm (= (. CrownStemForm crown)))
   (param pairs Size (= 5))
   (return
-    (call AroidSpecies
+    (call CrownSpecies
       (block
         (:name "Testia peltata")
         (:shoot
-          (call AroidShootSpec
+          (call CrownShootSpec
             (block
               (:form form)
-              (:stem-height (if-expr (== form (. AroidStemForm crown)) (call DistanceRange 0meters 0meters) (call DistanceRange 1.2meters 1.4meters)))
+              (:stem-height (if-expr (== form (. CrownStemForm crown)) (call DistanceRange 0meters 0meters) (call DistanceRange 1.2meters 1.4meters)))
               (:leaf-count (call CountRange 6 7))
               (:suckers (call CountRange 3 4))
             )
           )
         )
-        (:petiole (call AroidPetioleSpec))
+        (:petiole (call CrownPetioleSpec))
         (:blade
-          (call AroidBladeSpec
+          (call CrownBladeSpec
             (block
               (:form (= (. (call test-form) lateral-pairs) pairs))
             )
@@ -72,8 +72,8 @@
   )
 )
 
-(fn-do _ with-roots AroidSpecies
-  (param sp AroidSpecies)
+(fn-do _ with-roots CrownSpecies
+  (param sp CrownSpecies)
   (param n Size)
   (let shoot (. sp shoot))
   (= shoot (= (. shoot aerial-roots) n))
@@ -83,24 +83,24 @@
 )
 
 (fn-do _ test-modules (list PlantModule)
-  (param sp AroidSpecies)
+  (param sp CrownSpecies)
   (let mods (call (of List PlantModule)))
   (for (in m standard-plant-modules)
     (+= mods m)
   )
-  (+= mods (call aroid-crown-module (. PlantRank species) "Testia peltata" sp))
+  (+= mods (call petiolate-crown-module (. PlantRank species) "Testia peltata" sp))
   (return mods)
 )
 
 (fn-do _ form-scale-tests TestCase
   (param t TestCase)
   (let form (call test-form))
-  (let half (call aroid-blade-form-scaled form 0.5))
+  (let half (call crown-blade-form-scaled form 0.5))
   (call (. t check) "scaling halves the front lobe" (< (call abs (- (as (. half length) F64) 0.13)) 1e-9))
   (call (. t check) "scaling halves the back lobes" (< (call abs (- (as (. half basal-lobe-length) F64) 0.055)) 1e-9))
   (call (. t check) "scaling keeps the joint inside the blade" (< (call abs (- (as (. half peltation) F64) 0.035)) 1e-9))
   (call (. t check) "scaling keeps proportions" (< (call abs (- (. half widest-at) (. form widest-at))) 1e-12))
-  (let outline (call aroid-blade-outline half 1u64))
+  (let outline (call crown-blade-outline half 1u64))
   (let res (catch (call (. outline validate))))
   (call (. t check) "scaled form still draws a valid blade" (not (is res Error)))
   (return t)
@@ -110,9 +110,9 @@
   (param t TestCase)
   (let sp (call test-species))
   (let mods (call test-modules sp))
-  (let taxon (call (. PlantTaxon from-lineage) (list "Araceae" "Testia" "Testia peltata")))
+  (let taxon (call (. PlantTaxon from-lineage) (list "Testaceae" "Testia" "Testia peltata")))
   (let model (use (call (. PlantModel grow) (call PlantProfile) 11u64 0 null taxon mods)))
-  (call (. t expect) "species module draws the plant" "aroid-crown:Testia peltata" (. (. model resolution) module-id))
+  (call (. t expect) "species module draws the plant" "petiolate-crown:Testia peltata" (. (. model resolution) module-id))
   (let total Size 0)
   (let kept Size 0)
   (for (in st (. model layer-lod-stats))
@@ -128,21 +128,21 @@
 
 (fn-do _ trunk-and-key-tests TestCase
   (param t TestCase)
-  (let taxon (call (. PlantTaxon from-lineage) (list "Araceae" "Testia" "Testia peltata")))
+  (let taxon (call (. PlantTaxon from-lineage) (list "Testaceae" "Testia" "Testia peltata")))
   (let crown-sp (call test-species))
-  (let trunk-sp (call test-species (. AroidStemForm trunk)))
+  (let trunk-sp (call test-species (. CrownStemForm trunk)))
   (let crown (use (call (. PlantModel grow) (call PlantProfile) 5u64 0 null taxon (call test-modules crown-sp))))
   (let trunk (use (call (. PlantModel grow) (call PlantProfile) 5u64 0 null taxon (call test-modules trunk-sp))))
   (call (. t check) "trunk form stands taller than crown form" (> (as (. (. (. trunk metrics) bounds) height) F64) (+ (as (. (. (. crown metrics) bounds) height) F64) 0.8)))
-  (call (. t check) "species data changes the params hash" (!= (. crown-sp params-hash) (. (call test-species (. AroidStemForm crown) 6) params-hash)))
+  (call (. t check) "species data changes the params hash" (!= (. crown-sp params-hash) (. (call test-species (. CrownStemForm crown) 6) params-hash)))
   (call (. t check) "species data changes the cache key" (!= (. crown cache-key) (. trunk cache-key)))
   (return t)
 )
 
 (fn-do _ aerial-root-tests TestCase
   (param t TestCase)
-  (let taxon (call (. PlantTaxon from-lineage) (list "Araceae" "Testia" "Testia peltata")))
-  (let bare-sp (call test-species (. AroidStemForm trunk)))
+  (let taxon (call (. PlantTaxon from-lineage) (list "Testaceae" "Testia" "Testia peltata")))
+  (let bare-sp (call test-species (. CrownStemForm trunk)))
   (let rooted-sp (call with-roots bare-sp 12))
   (let bare (use (call (. PlantModel grow) (call PlantProfile) 7u64 0 null taxon (call test-modules bare-sp))))
   (let rooted (use (call (. PlantModel grow) (call PlantProfile) 7u64 0 null taxon (call test-modules rooted-sp))))
@@ -160,9 +160,9 @@
   (return t)
 )
 
-(fn-do _ with-form AroidSpecies
-  (param sp AroidSpecies)
-  (param form AroidBladeForm)
+(fn-do _ with-form CrownSpecies
+  (param sp CrownSpecies)
+  (param form CrownBladeForm)
   (let bl (. sp blade))
   (= bl (= (. bl form) form))
   (return (= (. sp blade) bl))
@@ -192,8 +192,8 @@
   (return t)
 )
 
-(fn-do _ with-veins AroidSpecies
-  (param sp AroidSpecies)
+(fn-do _ with-veins CrownSpecies
+  (param sp CrownSpecies)
   (param veins BladeVeins)
   (let bl (. sp blade))
   (= bl (= (. bl veins) veins))

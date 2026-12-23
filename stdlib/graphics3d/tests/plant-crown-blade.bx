@@ -9,7 +9,7 @@
 )
 
 (fn-do + tests TestRender
-  (let cases (call TestCase "Aroid Outlines Stay Simple Across Seeds And Narrow Notches"))
+  (let cases (call TestCase "Crown Blade Outlines Stay Simple Across Seeds And Narrow Notches"))
   (call (. cases run) outline-sweep-tests)
   (= cases (call (. cases then) "Looping Veins Stop Where They Meet" looping-vein-tests))
   (= cases (call (. cases then) "Rib-Heavy Blades Stay Within Triangle Budgets And Keep Their Outline" mesh-budget-tests))
@@ -23,9 +23,9 @@
   (return cases)
 )
 
-(fn-do _ looping-form AroidBladeForm
+(fn-do _ looping-form CrownBladeForm
   (return
-    (call AroidBladeForm
+    (call CrownBladeForm
       (block
         (:length 0.22meters)
         (:width 0.21meters)
@@ -53,9 +53,9 @@
   )
 )
 
-(fn-do _ sagittate-form AroidBladeForm
+(fn-do _ sagittate-form CrownBladeForm
   (return
-    (call AroidBladeForm
+    (call CrownBladeForm
       (block
         (:length 0.30meters)
         (:width 0.20meters)
@@ -73,9 +73,9 @@
   )
 )
 
-(fn-do _ peltate-form AroidBladeForm
+(fn-do _ peltate-form CrownBladeForm
   (return
-    (call AroidBladeForm
+    (call CrownBladeForm
       (block
         (:length 0.26meters)
         (:width 0.28meters)
@@ -94,9 +94,9 @@
   )
 )
 
-(fn-do _ scalloped-form AroidBladeForm
+(fn-do _ scalloped-form CrownBladeForm
   (return
-    (call AroidBladeForm
+    (call CrownBladeForm
       (block
         (:length 0.121meters)
         (:width 0.157meters)
@@ -129,8 +129,8 @@
   )
 )
 
-(fn-do _ with-scallops AroidBladeForm
-  (param form AroidBladeForm)
+(fn-do _ with-scallops CrownBladeForm
+  (param form CrownBladeForm)
   (let g form)
   (= g (= (. g scallop-depth) 0.06))
   (= g (= (. g scallop-crest) 0.5))
@@ -141,11 +141,11 @@
 )
 
 (fn-do _ outline-failures Size
-  (param form AroidBladeForm)
+  (param form CrownBladeForm)
   (param seeds Size)
   (let bad 0)
   (for (in sd (..< 1 (+ seeds 1)))
-    (let r0 (catch (call aroid-blade-outline form (as sd U64))))
+    (let r0 (catch (call crown-blade-outline form (as sd U64))))
     (let r (if-expr (is r0 Error) r0 (catch (call (. (as r0 BladeOutline) validate)))))
     (if (is r Error)
       (+= bad 1)
@@ -252,7 +252,7 @@
   (let form (call looping-form))
   (let len (as (. form length) F64))
   (for (in sd (list 1u64 2u64 3u64 4u64))
-    (let ol (call aroid-blade-outline form sd))
+    (let ol (call crown-blade-outline form sd))
     (let ribs (. ol ribs))
     (let polys (call (of List (list RibPt))))
     (for (in rb ribs)
@@ -300,7 +300,7 @@
   )
   (let veins (call BladeVeins (:midrib-base 0.003meters) (:midrib-tip 0.0008meters) (:rib-base 0.0024meters) (:rib-tip 0.0009meters)))
   (for (in (tuple name form) (list (tuple "looping" (call looping-form)) (tuple "sagittate" (call sagittate-form))))
-    (let ol (call aroid-blade-outline form 3u64))
+    (let ol (call crown-blade-outline form 3u64))
     (let area (. ol area))
     (let x0 1e30)
     (let x1 -1e30)
@@ -385,8 +385,8 @@
     (= shaped (= (. shaped scallop-phase) 0.3))
     (= shaped (= (. shaped scallop-spacing) 0.1))
     (= shaped (= (. shaped scallop-vein-lock) 0.4))
-    (let a (call aroid-blade-outline form 2u64))
-    (let b (call aroid-blade-outline shaped 2u64))
+    (let a (call crown-blade-outline form 2u64))
+    (let b (call crown-blade-outline shaped 2u64))
     (call (. t check) (str name " outline is unchanged by scallop settings at zero depth") (call same-points (. a outer) (. b outer)))
   )
   (return t)
@@ -399,8 +399,8 @@
   (= smooth (= (. smooth scallop-depth) 0.0))
   (let len (as (. form length) F64))
   (for (in sd (list 1u64 2u64 3u64 4u64 5u64 6u64))
-    (let ol (call aroid-blade-outline form sd))
-    (let base (call aroid-blade-outline smooth sd))
+    (let ol (call crown-blade-outline form sd))
+    (let base (call crown-blade-outline smooth sd))
     (let ring (call (of List RibPt)))
     (for (in p (. base outer))
       (+= ring (call RibPt (as (. p x) F64) (as (. p y) F64)))
@@ -495,7 +495,7 @@
   (= lobed (= (. lobed basal-inner-veins) 1))
   (for (in (tuple name form) (list (tuple "scalloped" lobed) (tuple "looping" (call looping-form)) (tuple "sagittate" (call sagittate-form))))
     (for (in sd (list 1u64 2u64 3u64))
-      (let ol (call aroid-blade-outline form sd))
+      (let ol (call crown-blade-outline form sd))
       (let area (. ol area))
       (let lvls (call mesh-leaf-blade ol arena (call BladeShape) (call BladeMeshBudget (:lod0-max-triangles 1400) (:lod1-max-triangles 80) (:lod2-max-triangles 6)) veins))
       (let lod0 (. lvls lod0))
@@ -546,7 +546,7 @@
   (= lobed (= (. lobed basal-inner-veins) 1))
   (for (in (tuple name form) (list (tuple "scalloped" lobed) (tuple "looping" (call looping-form)) (tuple "sagittate" (call sagittate-form))))
     (for (in sd (list 1u64 2u64 3u64))
-      (let lvls (call mesh-leaf-blade (call aroid-blade-outline form sd) arena (call BladeShape) (call BladeMeshBudget (:lod0-max-triangles 1400) (:lod1-max-triangles 150) (:lod2-max-triangles 8)) veins))
+      (let lvls (call mesh-leaf-blade (call crown-blade-outline form sd) arena (call BladeShape) (call BladeMeshBudget (:lod0-max-triangles 1400) (:lod1-max-triangles 150) (:lod2-max-triangles 8)) veins))
       (for (in li (list 1 2))
         (let m (call (. lvls level) li))
         (let vs (. m vertices))
@@ -609,7 +609,7 @@
   (return t)
 )
 
-(fn-do _ edge-vein-form AroidBladeForm
+(fn-do _ edge-vein-form CrownBladeForm
   (let f (call looping-form))
   (= f (= (. f basal-ribs) 2))
   (= f (= (. f collective-inset) 0.2))
@@ -623,7 +623,7 @@
   (let form (call edge-vein-form))
   (let len (as (. form length) F64))
   (for (in sd (list 1u64 2u64 3u64 4u64))
-    (let ol (call aroid-blade-outline form sd))
+    (let ol (call crown-blade-outline form sd))
     (let ribs (. ol ribs))
     (let polys (call (of List (list RibPt))))
     (for (in rb ribs)
@@ -666,14 +666,14 @@
 )
 
 (fn-do _ rejects-form Bool
-  (param form AroidBladeForm)
+  (param form CrownBladeForm)
   (let r (catch (call (. form validate))))
   (return (is r Error))
 )
 
-(fn-do _ lobe-vein-form AroidBladeForm
+(fn-do _ lobe-vein-form CrownBladeForm
   (return
-    (call AroidBladeForm
+    (call CrownBladeForm
       (block
         (:length 0.18meters)
         (:width 0.20meters)
@@ -709,8 +709,8 @@
   (= explicit (= (. explicit shoulder-veins) 0))
   (= explicit (= (. explicit basal-inner-angle) 0°))
   (= explicit (= (. explicit basal-inner-start) 0.45))
-  (let a (call aroid-blade-outline form 2u64))
-  (let b (call aroid-blade-outline explicit 2u64))
+  (let a (call crown-blade-outline form 2u64))
+  (let b (call crown-blade-outline explicit 2u64))
   (call (. t check) "default vein settings give the same ribs" (== (. a ribs) (. b ribs)))
   (let straight form)
   (= straight (= (. straight lateral-turn-zone) 0.25))
@@ -719,14 +719,14 @@
   (= straight (= (. straight lobe-vein-jitter) 0.25))
   (= straight (= (. straight shoulder-veins) 1))
   (call (. t expect) "straight side and lobe veins validate across seeds" 0 (call outline-failures straight 8))
-  (let c (call aroid-blade-outline straight 2u64))
+  (let c (call crown-blade-outline straight 2u64))
   (call (. t check) "vein settings change the ribs" (!= (. a ribs) (. c ribs)))
   (let inner straight)
   (= inner (= (. inner basal-inner-veins) 2))
   (= inner (= (. inner basal-inner-angle) 70°))
   (= inner (= (. inner basal-inner-start) 0.25))
   (call (. t expect) "veins on the notch side validate across seeds" 0 (call outline-failures inner 8))
-  (let d (call aroid-blade-outline inner 2u64))
+  (let d (call crown-blade-outline inner 2u64))
   (call (. t check) "veins on the notch side add ribs" (> (. (. d ribs) length) (. (. c ribs) length)))
   (let free form)
   (= free (= (. free basal-side-veins) 0))
@@ -737,8 +737,8 @@
   (= free (= (. free basal-free-arcs) true))
   (= free (= (. free basal-arc-branches) 3))
   (call (. t expect) "arched lobe veins validate across seeds" 0 (call outline-failures free 8))
-  (let e (call aroid-blade-outline free 2u64))
-  (let f (call aroid-blade-outline looped 2u64))
+  (let e (call crown-blade-outline free 2u64))
+  (let f (call crown-blade-outline looped 2u64))
   (call (. t check) "arched lobe veins add edge veins and branches" (>= (. (. e ribs) length) (+ (. (. f ribs) length) 4)))
   (let light 0)
   (for (in rb (. e ribs))
@@ -769,8 +769,8 @@
   (= cut (= (. cut secondary-lobes) 2))
   (= cut (= (. cut secondary-depth) 0.4))
   (call (. t expect) "cut back lobes and secondary lobes validate across seeds" 0 (call outline-failures cut 8))
-  (let g (call aroid-blade-outline cut 2u64))
-  (let h (call aroid-blade-outline whole-back 2u64))
+  (let g (call crown-blade-outline cut 2u64))
+  (let h (call crown-blade-outline whole-back 2u64))
   (call (. t check) "cutting the back lobes lengthens the outline" (> (. (. g outer) length) (. (. h outer) length)))
   (let holed whole-back)
   (= holed (= (. holed split-depth) 0.45))
@@ -781,8 +781,8 @@
   (let even holed)
   (= holed (= (. holed hole-grade) 0.5))
   (call (. t expect) "deepening splits with graded holes validate across seeds" 0 (call outline-failures holed 8))
-  (let gh (call aroid-blade-outline holed 2u64))
-  (let eh (call aroid-blade-outline even 2u64))
+  (let gh (call crown-blade-outline holed 2u64))
+  (let eh (call crown-blade-outline even 2u64))
   (call (. t check) "graded holes change the holes" (!= (. gh holes) (. eh holes)))
   (let bad form)
   (= bad (= (. bad lateral-turn-zone) 1.5))
