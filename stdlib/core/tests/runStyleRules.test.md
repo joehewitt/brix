@@ -5985,3 +5985,89 @@ closed
 2 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 marks=1
 3 part node TintStyle seg=owned gen=2 mask=2 ink=3 tone=0 marks=1
 ```
+
+### A shorthand with a call expression inside a `when-style` branch evaluates once and applies while the state holds.
+
+```brix
+(import /core/style)
+
+(prop _ tint-calls _ (= 0))
+
+(type + Tint (is Tuple)
+  (prop + value I64)
+  (fn-from-expr + (: code String)
+    (call This (. code length))
+  )
+)
+
+(fn-do + make-tint Tint
+  (param value I64)
+  (+= tint-calls 1)
+  (return (call Tint value))
+)
+
+(type + FillStyle (is Style)
+  (prop + fill (? Tint) (= null))
+)
+
+(style FillSheet
+  (using FillStyle)
+  (rule set-fill
+    (param value (? Tint))
+    (= fill value)
+  )
+)
+
+(style-extend FillSheet
+  (using FillStyle)
+  (rule hover-fill (• set-fill (call make-tint 7)))
+  (rule tinted
+    (when-style #is-on
+      (• set-fill (call Tint "abc"))
+    )
+  )
+  (rule nested-tinted
+    (when-style #is-on
+      (• hover-fill)
+    )
+  )
+)
+
+(type + Tile (is MarkupNode)
+  (using FillStyle)
+  (prop + is-on _ (= false))
+)
+
+(type + Stage (is MarkupRoot)
+  (using FillSheet)
+)
+
+(fn-expr _ show-fill String
+  (param value (? Tint))
+  (if-expr value (str (. value value)) "none")
+)
+
+(main
+  (<> Stage (id: stage)
+    (<> Tile (id: direct) (• tinted))
+    (<> Tile (id: nested) (• nested-tinted))
+  )
+  (print (str "calls=" tint-calls))
+  (print (str "off " (call show-fill (. direct $fill)) " " (call show-fill (. nested $fill))))
+  (= (. direct is-on) true)
+  (= (. nested is-on) true)
+  (call (. stage settle))
+  (print (str "on " (call show-fill (. direct $fill)) " " (call show-fill (. nested $fill))))
+  (= (. direct is-on) false)
+  (= (. nested is-on) false)
+  (call (. stage settle))
+  (print (str "off2 " (call show-fill (. direct $fill)) " " (call show-fill (. nested $fill))))
+)
+```
+
+```output
+calls=1
+off none none
+on 3 7
+off2 none none
+```

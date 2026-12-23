@@ -2401,3 +2401,241 @@ after
 12
 13
 ```
+
+### A use or do-use inside a finally, directly or in a nested block, releases its resource when the block that used it ends.
+
+```brix
+(main
+  (let lock (call Mutex))
+  (call work lock)
+  (do-use lock
+    (print "relocked")
+  )
+  (call plain-do)
+  (call direct)
+  (call with-let)
+  (call with-do-use)
+)
+
+(type + Trace
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+  )
+  (fn-do + begin-using _
+    (print (str "begin " name))
+    (return this)
+  )
+  (fn-do + end-using _
+    (print (str "end " name))
+  )
+)
+
+(fn-do _ work _
+  (param lock Mutex)
+  (finally
+    (do (without cancel)
+      (use lock)
+      (use (call Trace "shield"))
+      (print "cleanup")
+    )
+    (print "after shield")
+  )
+  (print "work")
+)
+
+(fn-do _ plain-do _
+  (finally
+    (do
+      (use (call Trace "do"))
+      (print "in do")
+    )
+    (print "after do")
+  )
+  (print "plain")
+)
+
+(fn-do _ direct _
+  (finally
+    (use (call Trace "direct"))
+    (print "in direct")
+  )
+  (print "direct")
+)
+
+(fn-do _ with-let _
+  (finally
+    (do
+      (let t (use (call Trace "let")))
+      (print (str "let " (. t name)))
+    )
+    (print "after let")
+  )
+  (print "let")
+)
+
+(fn-do _ with-do-use _
+  (finally
+    (do-use (call Trace "do-use")
+      (print "in do-use")
+    )
+    (print "after do-use")
+  )
+  (print "do-use")
+)
+```
+
+```output
+work
+begin shield
+cleanup
+end shield
+after shield
+relocked
+plain
+begin do
+in do
+end do
+after do
+direct
+begin direct
+in direct
+end direct
+let
+begin let
+let let
+end let
+after let
+do-use
+begin do-use
+in do-use
+end do-use
+after do-use
+```
+
+### A use inside a finally ends its resource on a panic, an error, or a loop break, and remaining cleanups still run.
+
+```brix
+(main
+  (let task
+    (do-new
+      (call panic-in-finally)
+      (on-failure failure
+        (print (str "caught " (. failure message)))
+      )
+    )
+  )
+  (call (. task wait))
+  (print (str "error " (catch (call error-in-finally))))
+  (call break-in-finally)
+)
+
+(type + Trace
+  (prop + name String)
+  (prop + fail-end Bool (= false))
+  (fn-do + This _
+    (param name _)
+    (param fail-end _ (= false))
+  )
+  (fn-do + begin-using _
+    (print (str "begin " name))
+    (return this)
+  )
+  (fn-do + end-using _
+    (print (str "end " name " failure=" (?? (?. (. (call Task) failure) message) "none")))
+    (if fail-end
+      (throw (call Panic (str "end-panic " name)))
+    )
+  )
+)
+
+(type + ErrTrace
+  (prop + name String)
+  (fn-do + This _
+    (param name _)
+  )
+  (fn-do + begin-using _
+    (print (str "begin " name))
+    (return this)
+  )
+  (fn-do + end-using _ (?! IOError)
+    (print (str "end-err " name))
+    (throw (call IOError (str "err " name)))
+  )
+)
+
+(fn-do _ panic-in-finally _
+  (finally
+    (print (str "outer failure=" (?? (?. (. (call Task) failure) message) "none")))
+  )
+  (finally
+    (use (call Trace "f"))
+    (do
+      (use (call Trace "a"))
+      (use (call Trace "b" true))
+      (print "in do")
+    )
+    (print "never")
+  )
+  (print "panic-body")
+)
+
+(fn-do _ error-in-finally _ (?! IOError)
+  (finally
+    (print "outer-err")
+  )
+  (finally
+    (do (without cancel)
+      (use (call Trace "e-keep"))
+      (use (call ErrTrace "e-fail"))
+      (print "in err-do")
+    )
+    (print "never")
+  )
+  (print "err-body")
+)
+
+(fn-do _ break-in-finally _
+  (finally
+    (for (in i (..< 0 3))
+      (do (without cancel)
+        (use (call Trace (str "i" i)))
+        (if (== i 1)
+          (break)
+        )
+        (print (str "step " i))
+      )
+    )
+    (print "after loop")
+  )
+  (print "break-body")
+)
+```
+
+```output
+panic-body
+begin f
+begin a
+begin b
+in do
+end b failure=none
+end a failure=end-panic b
+end f failure=end-panic b
+outer failure=end-panic b
+caught end-panic b
+err-body
+begin e-keep
+begin e-fail
+in err-do
+end-err e-fail
+end e-keep failure=none
+outer-err
+error err e-fail
+break-body
+begin i0
+step 0
+end i0 failure=none
+begin i1
+end i1 failure=none
+after loop
+```

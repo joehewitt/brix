@@ -281,11 +281,17 @@
   (prop + giving Bool)
   (prop + giving-lazies Size (= 0))
   (prop + cleaning Bool)
-  (prop + cleaning-open Size (= 0))
   (prop + cleaning-top Size (= 0))
+  (prop + cleaning-pads Size (= 0))
+  (prop + cleaning-target IRBlockId (= no-block))
   (prop + unwinding-from SyntaxId (= 0))
   (prop + rule-leaving IRBlockId (= no-block))
   (prop + rule-cleanups U32)
+)
+
+(type _ CleanupFrame (is Tuple)
+  (prop + from Size)
+  (prop + to Size)
 )
 
 (type _ Streaming (is Tuple)
@@ -1106,9 +1112,11 @@
   (prop + rebindings (list Rebinding))
   (prop + loops (list EmittedLoop))
   (prop + open-cleanups (list OpenCleanup))
+  (prop + cleanup-frames (list CleanupFrame))
   (prop + stack-bindings (list StackBinding))
   (prop + use-flags (list LocalId))
   (prop + pads (list LandingPad))
+  (prop + inner-pads (list LandingPad))
   (prop + machine-items (list SyntaxId))
   (prop + machine-cases (list SyntaxId))
   (prop + machine-kept (list (list Atom)))
@@ -1174,9 +1182,11 @@
     (call (. rebindings clear))
     (call (. loops clear))
     (call (. open-cleanups clear))
+    (call (. cleanup-frames clear))
     (call (. stack-bindings clear))
     (call (. use-flags clear))
     (call (. pads clear))
+    (call (. inner-pads clear))
     (call (. machine-items clear))
     (call (. machine-cases clear))
     (call (. machine-kept clear))
@@ -1415,6 +1425,7 @@
   (prop _ for-all-body SyntaxId (= 0))
   (prop _ loops (list EmittedLoop))
   (prop _ open-cleanups (list OpenCleanup))
+  (prop _ cleanup-frames (list CleanupFrame))
   (prop _ stack-bindings (list StackBinding))
   (prop _ scoping _ (= (call Scoping)))
   (prop _ use-head IRBlockId (= no-block))
@@ -1423,6 +1434,7 @@
   (prop _ landings U32)
   (prop _ poll-landings U32)
   (prop _ pads (list LandingPad))
+  (prop _ inner-pads (list LandingPad))
   (prop _ stepping Bool)
   (prop _ fusing Bool)
   (prop _ fused-read LayoutId (= no-layout))
@@ -1519,9 +1531,11 @@
     (lazy rebindings (. emitter lists rebindings))
     (lazy loops (. emitter lists loops))
     (lazy open-cleanups (. emitter lists open-cleanups))
+    (lazy cleanup-frames (. emitter lists cleanup-frames))
     (lazy stack-bindings (. emitter lists stack-bindings))
     (lazy use-flags (. emitter lists use-flags))
     (lazy pads (. emitter lists pads))
+    (lazy inner-pads (. emitter lists inner-pads))
     (lazy machine-entering (. emitter lists machine-entering))
     (lazy machining
       (call Machining
@@ -2424,58 +2438,14 @@
     (param body SyntaxId)
     (param effects CompilationEffect)
     (param bans EffectMask)
-    ; `do without cancel`: the task holds off its cancellation from where the block begins to where
-    ; it is left, by any way out, as a cleanup the block opens lets go. In a cleanup being run, the
-    ; hold is let go where the block ends, by a pad of its own that a check made in it lands on
-    ; before the cleanup's landing, and where an error or a `break` leaves it (`leave-held`).
-    (let caught landing)
-    (if (and (. scoping cleaning) (== caught no-block))
-      (call refuse .refused-statement id)
-      (return)
-    )
     (call call-runtime .runtime-enter-cancel-shield id (. pending length))
     (let mark (. open-cleanups length))
     (let own-scoping scoping)
     (= scoping (= (. scoping block-base) mark))
     (call open-cleanup id (call UseCell no-local no-local no-type))
-    (if (not (. scoping cleaning))
-      (call emit-do-body id body effects bans)
-      (call close-cleanups mark)
-      (= scoping own-scoping)
-      (return)
-    )
-    (let pad (call (. ir reserve-block)))
-    (let checks landings)
-    (= landing pad)
     (call emit-do-body id body effects bans)
-    (let landed (!= landings checks))
-    (call end-in-cleanup mark caught)
-    (if landed
-      (let onward (call (. ir reserve-block)))
-      (call jump onward)
-      (call (. ir start-block) pad)
-      (call call-runtime .runtime-leave-cancel-shield id (. pending length))
-      (call jump caught)
-      (call (. ir start-block) onward)
-    )
+    (call close-cleanups mark)
     (= scoping own-scoping)
-  )
-  (fn-do _ leave-held Bool
-    (param from Size)
-    (param site SyntaxId)
-    ; Where a way out of a cleanup being run leaves what was opened in it from `from` on: each
-    ; `do without cancel` block's hold is let go, newest first. Anything else opened there has no
-    ; shape on such a way out, and then nothing is let go.
-    (for (in position (..< from (. open-cleanups length)))
-      (let opened ([] open-cleanups position))
-      (return-if false (if (or (. opened cell is-live-call) (not (is ([] (. tree nodes) (. opened body)) .node-do-block)))))
-    )
-    (let position (. open-cleanups length))
-    (while (> position from)
-      (-= position 1)
-      (call call-runtime .runtime-leave-cancel-shield site (. pending length))
-    )
-    (return true)
   )
   (fn-do _ open-uses _
     ; Where the function's binding has a `use`, the entry goes on to a head emitted once the body
@@ -2510,14 +2480,10 @@
   )
   (fn-expr _ can-use Bool
     (param kept Bool)
-    ; Whether a `use` has a shape here: reading its own facts, and wherever `do finally` has one.
-    ; One that keeps its object in a cell needs a function whose head clears the flags of its
-    ; cells. In a generator, only one that keeps its object has a shape, which its slot keeps,
-    ; and not in the loop of a comprehension or a list of feeds.
     (and allowed (not (call is-free (. unit instance))) (or stepping (not kept) (!= use-head no-block)))
     (where
-      (lazy allowed (and (== (. unit reading) (. unit instance)) (not (. scoping cleaning)) (not builds) (not initializes) (or (not stepping) generates)))
-      (lazy generates (and kept (== given-loop 0) (== feeds 0)))
+      (lazy allowed (and (== (. unit reading) (. unit instance)) (not builds) (not initializes) (or (not stepping) generates)))
+      (lazy generates (and (or kept (. scoping cleaning)) (== given-loop 0) (== feeds 0)))
     )
   )
   (fn-do _ use-cell UseCell
@@ -6010,24 +5976,16 @@
   (fn-do _ emit-leave _
     (param site SyntaxId)
     (param is-break Bool)
-    ; Leaves the innermost loop, or goes on to its next pass, after the cleanups opened in the
-    ; loop run. What follows is never run. In a cleanup being run, only the holds on cancellation
-    ; taken in the loop are let go (`leave-held`), and leaving anything else opened there has no
-    ; shape.
     (if (== (. loops length) 0)
       (call refuse .refused-statement site)
       (return)
     )
     (let loop ([] loops (- (. loops length) 1)))
-    (if (and (. scoping cleaning) (!= (. loop cleanups) (. open-cleanups length)))
-      (if (not (call leave-held (. loop cleanups) site))
-        (call refuse .refused-statement site)
-        (return)
-      )
-      (else
-        (call run-cleanups (. loop cleanups) (. open-cleanups length))
-      )
+    (if (and (. scoping cleaning) (< (. loop cleanups) (. scoping cleaning-top)))
+      (call refuse .refused-statement site)
+      (return)
     )
+    (call run-cleanups (. loop cleanups) (. open-cleanups length))
     (call jump (if-expr is-break (. loop done) (. loop step)))
     (call (. ir start-block) (call (. ir reserve-block)))
   )
@@ -7297,15 +7255,8 @@
     ; below it that it is of (`leave-narrowed`). An error a cleanup raises runs only the cleanups
     ; open around that one, after the holds on cancellation the cleanup took, and one raised in a
     ; stream loop of a cleanup has no shape.
-    (let open (if-expr (. scoping cleaning) (. scoping cleaning-open) (. open-cleanups length)))
-    (if (and (. scoping cleaning) (!= (. open-cleanups length) (. scoping cleaning-top)))
-      (if (not (call leave-held (. scoping cleaning-top) id))
-        (call refuse .refused-statement id)
-        (return)
-      )
-    )
     (if fusing
-      (call leave-fused error type id (as open U32))
+      (call leave-fused error type id (as (. open-cleanups length) U32))
       (return)
     )
     (let stops (or (== (. function kind) .task-body) (== (. function kind) .module-globals)))
@@ -7322,9 +7273,8 @@
       (return)
     )
     (let around landing)
-    (if (!= open 0)
-      (call run-cleanups 0 open)
-      (= landing (call pad-at 0))
+    (if (call run-error-cleanups)
+      (= landing (call root-pad-at 0))
     )
     (call abandon-lazy id)
     (if reports
