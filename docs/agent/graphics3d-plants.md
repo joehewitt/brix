@@ -31,7 +31,7 @@ pass it directly to `Instances.mesh` (or `Instances.plant`):
 (call (. PlantModel grow) (call (. PlantProfile branching) (:height 2.05meters) (:trunk-diameter 0.11meters) (:architecture (. ArchitectureModel rauh)) (:branch-angle 40°) (:leaf-density 1.35)) 202u64 0 arena)
 ```
 
-The kit is split across five modules re-exported from `/graphics3d/plants` and `/graphics3d`:
+The kit is split across these modules re-exported from `/graphics3d/plants` and `/graphics3d`:
 
 - `plant-profile.bx`: `PlantProfile` blocks (`PlantSize`, `TrunkProfile`, `BarkProfile`,
   `ShootProfile`, `GrowthProfile`, `CrownProfile`, `FrondProfile`, `LeafForm`, `LeafPosture`,
@@ -41,14 +41,15 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
   `BarkRecipe`, `BranchingArchitecture`, `GrowthRhythm`, `BranchingGradient`, `FrondForm`,
   `FrondFold`, `LeafletArrangement`, `Phyllotaxis`, `CrownShape`, `LeafComposition`, `LeafShape`,
   `LeafTip`, `LeafBase`, `LeafMargin`, `LeafLobing`, `VenationClass`, `FoliageHabit`,
-  `InflorescenceType`, `OrganPosition`, `FruitShape`, `LeafHabitOptics`) with human-readable
-  `.title` getters and numeric mappings, `validate` (`PlantProfileError`), `resolved` returning
-  `ResolvedPlantProfile` (`profile`, `provenance`, `hash`) with typed `PlantProfileProvenance`
-  (`FieldSource`: `.supplied`, `.architecture-default`, `.habit-default`, `.crown-default`,
-  `.derived`), stable `hash`, `leaf-optics`, nine generic presets (`grass-tuft`, `rosette`,
-  `branching`, `decussate-shrub`, `tiered-conifer`, `distichous-plant`, `pinnate-compound`,
-  `unbranched-crown`, `weeping-tree`), and six reference species profiles (`plinia-cauliflora`,
-  `cocos-nucifera`, `bismarckia-nobilis`, `mangifera-indica`, `musa-acuminata`, `plumeria-rubra`).
+  `InflorescenceType`, `FlowerCarriage`, `OrganPosition`, `FruitShape`, `LeafHabitOptics`) with
+  human-readable `.title` getters and numeric mappings, `validate` (`PlantProfileError`), `resolved`
+  returning `ResolvedPlantProfile` (`profile`, `provenance`, `hash`) with typed
+  `PlantProfileProvenance` (`FieldSource`: `.supplied`, `.architecture-default`, `.habit-default`,
+  `.crown-default`, `.derived`), stable `hash`, `leaf-optics`, nine generic presets (`grass-tuft`,
+  `rosette`, `branching`, `decussate-shrub`, `tiered-conifer`, `distichous-plant`,
+  `pinnate-compound`, `unbranched-crown`, `weeping-tree`), and six reference species profiles
+  (`plinia-cauliflora`, `cocos-nucifera`, `bismarckia-nobilis`, `mangifera-indica`,
+  `musa-acuminata`, `plumeria-rubra`).
   - **`ArchitectureModel` (Hallé–Oldeman switches and monocot routing):** `rauh`, `scarrone`,
     `massart`, `roux`, `aubreville`, `troll`, `leeuwenberg`, `champagnat` (woody branching trees
     and shrubs), plus `corner` and `tomlinson` (routing via `.is-monocot` to the monocot / palm /
@@ -109,9 +110,9 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
     `LeafShape.oblanceolate`, `reniform`, `falcate`, and `peltate`, `LeafTip.cuspidate`,
     `LeafBase.oblique` and `sagittate`, and `LeafMargin.serrulate`, `doubly-serrate`, and `sinuate`
     all alter leaf outline or 3D organ geometry; `BarkRecipe` supplies bark colors, roughness, and
-    age blend. `InflorescenceType` (including `fascicle`) and `OrganPosition` (including
-    `ramiflorous`) are stored botanical trait hints because flower and fruit organ meshes are not
-    yet generated.
+    age blend. `InflorescenceType` and `OrganPosition` shape flower heads on cane shoots only (see
+    `plant-cane.bx` below); on every other plant they are stored botanical trait hints, as
+    `FruitProfile` is everywhere, because those organ meshes are not yet generated.
   - **Botanical sources for the schema and six reference species:**
     - Hallé, F., Oldeman, R. A. A., & Tomlinson, P. B. (1978). *Tropical Trees and Forests: An
       Architectural Analysis*. Springer-Verlag (architectural models: Rauh, Scarrone, Massart,
@@ -222,6 +223,28 @@ The kit is split across five modules re-exported from `/graphics3d/plants` and `
     midrib, `0.0` at the left outer hull, `1.0` at the right outer hull). Because the convex hull
     bridges slits and ignores interior holes, vertices on lobes, slit margins, and hole rims keep
     identical `(u, v)` coordinates across hole/slit variations and across all three LODs.
+- `plant-cane.bx`: cane shoots (`CaneShootPlantGenerator`), the generator for caulescent monocots
+  that are neither palms nor bananas: gingers, spiral gingers, heliconias, cordylines and dracaenas.
+  A `CaneSpecies` holds the traits: `clump` (`CaneClumpSpec`: shoots, footprint, age mix), `stem`
+  (`CaneStemSpec`: sheathed or ring-scarred `surface`, lean, arch, corkscrew), `leaves`
+  (`CaneLeafSpec`: phyllotaxis, where leaves start, size gradient, tearing), `blade` (`LeafForm`:
+  outline, petiole, posture), `appearance` and `flowers`. Seven generic species ship as statics:
+  `cone-ginger`, `torch-ginger`, `plume-ginger`, `spiral-cane`, `erect-paddle-cane`,
+  `pendant-paddle-cane` and `ringed-cane`. `height` sets the drawn height; `spread` only states the
+  usual width, which follows from the clump radius, lean, arch and leaf length.
+  - **Modules:** `cane-shoot-general-module` is in `standard-plant-modules` and derives a species
+    from any matching profile with `cane-species-from-profile`. `cane-shoot-module(rank, name,
+    species)` plans a taxon with a species of your own. `with-blade`, `with-stem`, `with-leaves` and
+    `with-flowers` replace one stage of the generator.
+  - **Flower heads:** `resolve-cane-head` reads `FlowerProfile`. `bract-cone` and `capitulum` draw
+    an overlapping bract cone, `bract-rachis` a zig-zag rachis of boat-shaped bracts, and `plume`,
+    `spike`, `raceme`, `panicle` and `cyme` a plume of petals; other types draw nothing.
+    `carriage` holds the head `erect`, `nodding` or `pendant`. A `basal` position puts heads on
+    leafless stalks beside the canes, and every other position draws them at the cane tips.
+    `flowering-share` sets how many mature canes flower. Bracts and petals are double-sided opaque
+    sheets with vertex colors in the wood mesh, so they add no material or shader.
+  - **Detail levels:** LOD1 keeps every leaf on simpler blades and LOD2 keeps about 85% of them.
+    Heads thin their bracts at LOD1 and become a tapered silhouette at LOD2.
 - `plant-skeleton.bx`: skeleton, wood-mesh, and attachment assembler (`build-plant-skeleton-and-attachments`)
   preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and 32-byte `PlantAttachment`
   table formats. Woody trees and shrubs delegate branching, radii, sag, and phyllotactic leaf sites
@@ -320,8 +343,9 @@ rows unchanged:
   and writes a PNG to the path passed on the command line (default
   `.tmp/plant-specimen-sheet/specimen-sheet.png`).
 - `brix/examples/graphics3d/plant-acceptance.bx` renders the 10-shot acceptance suite and metrics
-  report for any generic preset or any of the six reference species (`plinia-cauliflora`,
-  `cocos-nucifera`, `bismarckia-nobilis`, `mangifera-indica`, `musa-acuminata`, `plumeria-rubra`).
+  report for any generic preset, any `CaneSpecies` preset, or any of the six reference species
+  (`plinia-cauliflora`, `cocos-nucifera`, `bismarckia-nobilis`, `mangifera-indica`,
+  `musa-acuminata`, `plumeria-rubra`).
 - `graphics3d/plant-grow` benchmarks cold and cached woody growth across shrubs and canopy trees.
 
 ## Gardens, Sky And Frame Timings

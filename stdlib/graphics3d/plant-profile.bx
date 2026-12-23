@@ -1757,6 +1757,9 @@
   (variant catkin)
   (variant spadix)
   (variant fascicle)
+  (variant bract-cone)
+  (variant bract-rachis)
+  (variant plume)
   (fn-expr + title String :get
     (match this
       (case .none "None")
@@ -1771,6 +1774,22 @@
       (case .catkin "Catkin")
       (case .spadix "Spadix")
       (case .fascicle "Fascicle")
+      (case .bract-cone "Bract cone")
+      (case .bract-rachis "Bract rachis")
+      (case .plume "Plume")
+    )
+  )
+)
+
+(type + FlowerCarriage (is Union)
+  (variant erect)
+  (variant nodding)
+  (variant pendant)
+  (fn-expr + title String :get
+    (match this
+      (case .erect "Erect")
+      (case .nodding "Nodding")
+      (case .pendant "Pendant")
     )
   )
 )
@@ -2287,9 +2306,53 @@
   (prop + position OrganPosition (= (. OrganPosition terminal)))
   (prop + flower-size DistanceRange (= (call DistanceRange 0meters 0meters)))
   (prop + color RGBA (= (call RGBA 0.95 0.92 0.85 1.0)))
+  (prop + carriage FlowerCarriage (= (. FlowerCarriage erect)))
+  (prop + head-length (? DistanceRange) (= null))
+  (prop + stalk-length (? DistanceRange) (= null))
+  (prop + bract-length (? DistanceRange) (= null))
+  (prop + bract-count (? CountRange) (= null))
+  (prop + bract-spread (? AngleRange) (= null))
+  (prop + bract-color (? RGBA) (= null))
+  (prop + bract-tip-color (? RGBA) (= null))
+  (prop + flowering-share F64 (= 0.6))
   (fn-do + validate _ (?! PlantProfileError)
     (call (. flower-size validate) "flowers.flower-size" 0meters false)
+    (if head-length
+      (call (. head-length validate) "flowers.head-length" 0meters true)
+    )
+    (if stalk-length
+      (call (. stalk-length validate) "flowers.stalk-length" 0meters false)
+    )
+    (if bract-length
+      (call (. bract-length validate) "flowers.bract-length" 0meters true)
+    )
+    (if bract-count
+      (call (. bract-count validate) "flowers.bract-count" 1 160)
+    )
+    (if bract-spread
+      (call (. bract-spread validate) "flowers.bract-spread" 0° 150°)
+    )
+    (call check-range-f64 "flowers.flowering-share" flowering-share 0.0 1.0)
   )
+)
+
+(fn-do _ hash-flower-profile U64
+  (param hash-in U64)
+  (param f FlowerProfile)
+  (let h (call hash-size hash-in (. (. f inflorescence) case)))
+  (= h (call hash-size h (. (. f position) case)))
+  (= h (call hash-distance-range h (. f flower-size)))
+  (= h (call hash-rgba h (. f color)))
+  (= h (call hash-size h (. (. f carriage) case)))
+  (= h (call hash-opt-distance-range h (. f head-length)))
+  (= h (call hash-opt-distance-range h (. f stalk-length)))
+  (= h (call hash-opt-distance-range h (. f bract-length)))
+  (= h (call hash-opt-count-range h (. f bract-count)))
+  (= h (call hash-opt-angle-range h (. f bract-spread)))
+  (= h (call hash-opt-rgba h (. f bract-color)))
+  (= h (call hash-opt-rgba h (. f bract-tip-color)))
+  (= h (call hash-f64 h (. f flowering-share)))
+  (return h)
 )
 
 (type + FruitProfile (is Tuple)
@@ -3119,6 +3182,7 @@
     )
     (let is-fan-frond (and (!= res-frond null) (. (. res-frond form) is-fan)))
     (let is-banana-frond (and (!= res-frond null) (== (. res-frond form) (. FrondForm banana-oblong))))
+    (let cane-leaves Size (if-expr is-monocot (* (call max (. res-stem-count midpoint) 1) (if-expr (and (!= res-frond null) (!= (. res-frond frond-count) null)) (. (. res-frond frond-count) high) 14)) 0))
     (let def-b0 Size
       (if-expr is-ac
         (if-expr (== habit (. GrowthHabit graminoid)) 2500 3000)
@@ -3130,7 +3194,7 @@
                 28000
                 (call clamp (as (call round (+ 7500.0 (* (as (call min est-attachments 4600) F64) 10.5))) Size) 18000 56000)
               )
-              6000
+              (call clamp (* cane-leaves 96) 6000 24000)
             )
           )
           (if-expr (<= est-attachments 800)
@@ -3154,7 +3218,7 @@
                 6200
                 (call clamp (as (call round (* (as def-b0 F64) 0.22)) Size) 2400 9500)
               )
-              1200
+              (call clamp (* cane-leaves 20) 1200 5000)
             )
           )
           (if-expr (<= est-attachments 800)
@@ -3178,7 +3242,7 @@
                 960
                 (call clamp (as (call round (* (as def-b0 F64) 0.016)) Size) 280 650)
               )
-              120
+              (call clamp (* cane-leaves 4) 120 1000)
             )
           )
           (if-expr (<= est-attachments 800)
@@ -3417,10 +3481,7 @@
     (let st (. phenology senescent-traits))
     (= h (if-expr (== st null) (call hash-mix h 0u64) (call hash-leaf-traits (call hash-mix h 1u64) st)))
 
-    (= h (call hash-size h (. (. flowers inflorescence) case)))
-    (= h (call hash-size h (. (. flowers position) case)))
-    (= h (call hash-distance-range h (. flowers flower-size)))
-    (= h (call hash-rgba h (. flowers color)))
+    (= h (call hash-flower-profile h flowers))
 
     (= h (call hash-size h (. (. fruit shape) case)))
     (= h (call hash-size h (. (. fruit position) case)))
