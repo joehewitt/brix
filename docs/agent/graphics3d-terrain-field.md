@@ -134,9 +134,13 @@ Each `ClipLevelBuffer` stores:
   window-local coordinates. Mip `0` (`(W/2) x (W/2)`) reduces each `2x2` cell block's `3x3`
   vertices, and higher mips reduce `2x2` children up to a `1x1` root. Every interpolated height in
   the valid window is guaranteed to lie inside its pyramid node bounds at every mip.
+- `colors`: `(? (of Array U32))` (`RGBA8`, square-root encoded linear color), filled when the field
+  has a `color-sampler` and `null` otherwise.
+- `material-weights-0`: `(? (of Array U32))` (`RGBA8`), the weights of up to four material layers,
+  scaled to add up to one. Filled when the field has a `material-sampler` and `null` otherwise.
+  [Detail maps](graphics3d-detail-maps.md) describes how terrain draws them.
 - Reserved optional `(? (of Array U32))` (`RGBA8`) channel slots (`normal-visibility`,
-  `material-weights-0`, `material-weights-1`, `canopy`), left `null` until later steps populate
-  them.
+  `material-weights-1`, `canopy`), left `null` until later steps populate them.
 - `last-full-refill`, `dirty-strip-count`, `dirty-strip-0`, and `dirty-strip-1` recording the
   global cell rectangles recomputed in the last update for region upload.
 
