@@ -223,13 +223,19 @@ gap, record it again into the same sprite.
 order until the budget is spent:
 1. visible sprites with nothing to draw;
 2. visible sprites that a nearby step or older version stands in for;
-3. sprites outside the surface, up to half the budget and while the tiles are under three quarters
-   of theirs.
+3. sprites outside the surface that fit in half the budget, while total tiles are under three
+   quarters of the tile budget and sprites are under three eighths of it (matching the trim
+   low-water mark so hidden sprites are not rendered, trimmed, and rendered again).
 
-The budget is in fill segments and follows measured GPU time, aiming at 5 ms a frame. At least one
-sprite always renders. What is left over adds damage to its own area, so frames keep coming until
-all of it is drawn. A chunk whose sprites are all rendered is not looked at again until its paths or
-the renderer's `tile-epoch` change.
+The budget is in fill segments (4,000 to 60,000) and follows measured GPU time, aiming at 5 ms a
+frame. After any failed command buffer or rejected tile packet, the budget drops to its least and
+grows back as frames succeed. A visible sprite whose cost exceeds the budget is split into
+16-pixel-aligned horizontal bands across frames into a pending texture, keeping any earlier version
+or nearby step on screen until the final band completes and promotes it to rendered. Sprites with
+shadows, blur or mask layers, backdrops, surface-relative `Paint` shaders, or fewer than 32 pixels
+of height cannot be split safely and render whole as the sole sprite of a frame. What is left over
+adds damage to its own area, so frames keep coming until all of it is drawn. A chunk whose sprites
+are all rendered is not looked at again until its paths or the renderer's `tile-epoch` change.
 
 **Trimming.** Once sprites hold more than half the tile budget, those no frame has drawn for 120
 frames are freed, oldest first, down to three eighths of it.
@@ -240,17 +246,24 @@ A frame can fail after it is encoded: the GPU can run out of memory, time out, o
 in the background. The window must always paint again afterwards.
 
 - **Failed commands:** each command buffer's status is read when it completes. After an error the
-  renderer marks that packet's tiles as not rendered, frees unused tiles, images and piece memory,
-  makes a new command queue if the errors repeat or access was revoked, and asks the window for a
-  full redraw. The wait before it doubles from 16 ms to about 1 s while errors go on.
+  renderer marks that packet's tiles (and any pending sprite bands from that packet) as not
+  rendered, drops the sprite budget to its least, resets incremental present tracking for failed
+  window frames, drains in-flight command buffers before making a new command queue if the errors
+  repeat or access was revoked, and asks the window for a full redraw. Only out-of-memory errors
+  (`OutOfMemory`, `Memoryless`) and OS memory pressure shed unused tiles, images and piece memory;
+  a GPU timeout leaves cached tiles and piece memory intact. The wait before recovery doubles from
+  16 ms to about 1 s while errors go on.
 - **No drawable:** the frame still renders into the retained target, and the window is asked for
   another frame to present it.
 - **Rejected packets:** `Window` tries again with the same growing wait, and makes a new renderer
   after six failures in a row. It leaves Metal for the CoreGraphics surface only when the platform
   shows that surface in the window, which macOS does and iOS does not.
 - **Piece memory:** the fill pipeline's piece buffer follows what recent frames needed, within a
-  share of the device's memory, and shrinks after a spike. A frame that overflows at that limit
-  draws what fits and does not ask for another.
+  share of the device's memory, and shrinks after a spike. On overflow, tiles whose pieces fit and
+  interior backdrop tiles still draw (neither fill batches nor coverage-clipped instances are
+  blanked). If the buffer can still grow, the renderer asks for a redraw and rejects overflowed
+  tiles to retry at the larger size; at the memory limit, the frame draws what fits and sprites
+  accept what fit without asking for another.
 - **Stats:** `failed-commands` and `missed-presents` on `MetalOffscreenRenderer`.
 
 ## Frame times

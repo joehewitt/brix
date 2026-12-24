@@ -372,6 +372,13 @@ extern "C" uint64_t brixGuiMetalTileLookupRendered(
     uint64_t retainedKey,
     uint32_t generation
 );
+extern "C" int32_t brixGuiMetalTileBandProgress(
+    void* renderer,
+    uint64_t retainedKey,
+    uint32_t generation,
+    int32_t pixelWidth,
+    int32_t pixelHeight
+);
 extern "C" uint64_t brixGuiMetalTileReserve(
     void* renderer,
     uint64_t retainedKey,
@@ -385,6 +392,19 @@ extern "C" uint64_t brixGuiMetalTileReserve(
     int32_t pool,
     bool settle,
     int64_t keepSince
+);
+extern "C" uint64_t brixGuiMetalTileReserveBand(
+    void* renderer,
+    uint64_t retainedKey,
+    uint32_t generation,
+    int32_t pixelWidth,
+    int32_t pixelHeight,
+    double pointsWidth,
+    double pointsHeight,
+    int32_t slotX,
+    int32_t slotY,
+    int32_t bandY,
+    int32_t bandHeight
 );
 extern "C" bool brixGuiMetalRendererPyramidFull(void* renderer);
 extern "C" int64_t brixGuiMetalRendererFrameCount(void* renderer);

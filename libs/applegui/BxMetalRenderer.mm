@@ -500,12 +500,31 @@ struct TileRecord {
     int64_t lastUsedFrame = -1;
     int64_t renderedFrame = -1;
     int64_t reservedFrame = -1;
+    int64_t bandStartFrame = -1;
+    int64_t bandLastFrame = -1;
     bool pyramid = false;
     bool settle = false;
     uint32_t page = UINT32_MAX;
     uint32_t cell = 0;
     uint32_t x = 0;
     uint32_t y = 0;
+};
+
+struct PendingSprite {
+    id<MTLTexture> texture = nil;
+    uint32_t generation = 0;
+    float pointsWidth = 0;
+    float pointsHeight = 0;
+    uint32_t pixelWidth = 0;
+    uint32_t pixelHeight = 0;
+    uint32_t page = UINT32_MAX;
+    uint32_t cell = 0;
+    uint32_t x = 0;
+    uint32_t y = 0;
+    uint32_t bandY = 0;
+    int64_t bandStartFrame = -1;
+    int64_t bandLastFrame = -1;
+    uint64_t bytes = 0;
 };
 
 static const uint32_t kSpriteCells[] = {16, 24, 32, 48, 64, 96, 128, 170, 256, 340, 512};
@@ -531,6 +550,9 @@ struct TileCopy {
     uint32_t handle;
     uint32_t x;
     uint32_t y;
+    uint32_t dstY;
+    uint32_t height;
+    uint64_t pendingKey;
 };
 
 struct RetiredTexture {
@@ -809,6 +831,7 @@ struct GpuRecovery {
     std::atomic<bool> redraws{false};
     std::atomic<bool> sheds{false};
     std::atomic<bool> renewsQueue{false};
+    std::atomic<bool> resetsPresent{false};
     std::atomic<bool> wakes{false};
     std::atomic<int64_t> failedTileFrames[4]{{-1}, {-1}, {-1}, {-1}};
 };
@@ -1489,6 +1512,7 @@ struct MetalRenderer {
 
     std::vector<TileRecord> tiles;
     std::unordered_map<uint64_t, uint32_t> tileByKey;
+    std::unordered_map<uint64_t, PendingSprite> pendingSprites;
     std::vector<uint32_t> freeTiles;
     std::vector<RetiredTexture> retiredTiles;
     std::vector<SpritePage> spritePages;
@@ -1505,6 +1529,8 @@ struct MetalRenderer {
     std::vector<TileCopy> tileCopies;
     std::atomic<int64_t> tileOverflowFrames[4]{{-1}, {-1}, {-1}, {-1}};
     int64_t tileOverflowSeen[4] = {-1, -1, -1, -1};
+    std::atomic<int64_t> pyramidOverflowFrames[4]{{-1}, {-1}, {-1}, {-1}};
+    int64_t pyramidOverflowSeen[4] = {-1, -1, -1, -1};
     std::atomic<int64_t> tileGpuNanos{0};
     std::atomic<int64_t> tileGpuSegments{0};
     int64_t tileSegments = 0;
@@ -2640,6 +2666,9 @@ static void emitPiece(thread FillContext& context, int tx, int ty, float2 from, 
         atomic_fetch_add_explicit(&context.counts[tile], 1u, memory_order_relaxed);
         return;
     }
+    if (context.starts[tile] >= context.pieceCapacity) {
+        return;
+    }
     float2 origin = float2(context.gridX + tx, context.gridY + ty) * kTile;
     uint slot = context.starts[tile] +
         atomic_fetch_add_explicit(&context.cursors[tile], 1u, memory_order_relaxed);
@@ -3149,6 +3178,20 @@ static uint strokeSegment(
     float deviceScale = sqrt(draw.a * draw.a + draw.b * draw.b + draw.c * draw.c + draw.d * draw.d);
     float deviceRadius = halfWidth * deviceScale;
     float trueRadius = halfWidth * max(length(float2(draw.a, draw.b)), length(float2(draw.c, draw.d)));
+    float2 d0 = transformPoint(draw, segment.p0);
+    float2 d3 = transformPoint(draw, segment.p3);
+    float2 d1 = d0;
+    float2 d2 = d3;
+    if ((kind & kSegmentKindMask) != 0) {
+        d1 = transformPoint(draw, segment.p1);
+        d2 = transformPoint(draw, segment.p2);
+    }
+    float2 lowest = min(min(d0, d1), min(d2, d3));
+    float2 highest = max(max(d0, d1), max(d2, d3));
+    float pad = trueRadius * max(params.miterLimit, 1.5) + 2.0;
+    if (lowest.x - pad >= high.x - 1.0 || highest.y + pad < low.y + 1.0 || lowest.y - pad >= high.y - 1.0) {
+        return 0;
+    }
     float tolerance = params.tolerance;
     float strokeTolerance = trueRadius < 0.35
         ? clamp(tolerance / max(2.0 * trueRadius, 0.25), tolerance, 0.2)
@@ -3157,10 +3200,6 @@ static uint strokeSegment(
     float2 endTangent = strokeEndTangent(segment);
     uint count = 1;
     if ((kind & kSegmentKindMask) != 0) {
-        float2 d0 = transformPoint(draw, segment.p0);
-        float2 d1 = transformPoint(draw, segment.p1);
-        float2 d2 = transformPoint(draw, segment.p2);
-        float2 d3 = transformPoint(draw, segment.p3);
         float bend = max(length(d0 - 2.0 * d1 + d2), length(d1 - 2.0 * d2 + d3));
         float centerFactor = trueRadius < 0.35 ? 0.75 : 1.5;
         float centerSteps = ceil(sqrt(centerFactor * bend / strokeTolerance));
@@ -3286,6 +3325,11 @@ static uint binSegment(
     float2 p0 = transformPoint(draw, segment.p0);
     float2 p3 = transformPoint(draw, segment.p3);
     if ((segment.kind & kSegmentKindMask) == 0) {
+        if ((p0.x >= gridHigh.x && p3.x >= gridHigh.x) ||
+            (p0.y < gridLow.y && p3.y < gridLow.y) ||
+            (p0.y >= gridHigh.y && p3.y >= gridHigh.y)) {
+            return 0u;
+        }
         clipLine<Write>(context, low, high, p0, p3);
         return 1u;
     }
@@ -3344,8 +3388,14 @@ kernel void brixGuiMetalFillCount(
         lines = binSegment<false>(params, draws, segmentBases, segments, context, id);
     }
     uint sgLines = simd_sum(lines);
-    if (simd_is_first() && sgLines > 0u) {
-        atomic_fetch_add_explicit(&stats[2], sgLines, memory_order_relaxed);
+    uint sgActive = simd_sum(lines > 0u ? 1u : 0u);
+    if (simd_is_first()) {
+        if (sgLines > 0u) {
+            atomic_fetch_add_explicit(&stats[2], sgLines, memory_order_relaxed);
+        }
+        if (sgActive > 0u) {
+            atomic_fetch_add_explicit(&stats[8], sgActive, memory_order_relaxed);
+        }
     }
 }
 )METAL";
@@ -3549,14 +3599,17 @@ kernel void brixGuiMetalFillAllocate(
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     if (lane == 255) {
-        base = atomic_fetch_add_explicit(&stats[0], scratch[255], memory_order_relaxed);
-        if (base + scratch[255] > params.pieceCapacity) {
+        uint total = scratch[255];
+        base = atomic_fetch_add_explicit(&stats[0], total, memory_order_relaxed);
+        if (total > params.pieceCapacity || base > params.pieceCapacity - total) {
             atomic_store_explicit(&stats[1], 1u, memory_order_relaxed);
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (id < params.tileCount) {
-        starts[id] = base + scratch[lane] - count;
+        uint end = scratch[lane];
+        bool fits = count > 0u && base <= params.pieceCapacity && end <= params.pieceCapacity - base;
+        starts[id] = fits ? base + end - count : params.pieceCapacity;
     }
 }
 
@@ -3710,25 +3763,29 @@ kernel void brixGuiMetalFillOcclude(
         FillDraw draw = draws[index];
         uint start = min(starts[id], params.pieceCapacity);
         uint count = min(counts[id], params.pieceCapacity - start);
-        if (count > 0u && (draw.fillRule >> 8u) <= 15u) {
-            float minX = kTile;
-            float minY = kTile;
-            float maxY = 0.0;
-            for (uint i = 0u; i < count; ++i) {
-                float4 piece = pieces[start + i];
-                minX = min(minX, min(piece.x, piece.z));
-                minY = min(minY, min(piece.y, piece.w));
-                maxY = max(maxY, max(piece.y, piece.w));
-            }
-            int ix0 = int(clamp(floor(minX), 0.0, kTile));
-            int iy0 = int(clamp(floor(minY), 0.0, kTile));
-            int iy1 = int(clamp(ceil(maxY), 0.0, kTile));
-            if (ix0 >= int(kTile) || iy0 >= iy1) {
+        if ((draw.fillRule >> 8u) <= 15u) {
+            if (count == 0u) {
                 kind = 0u;
             } else {
-                packedBounds = ushort(
-                    uint(ix0) | (uint(iy0) << 4u) | (15u << 8u) | (uint(iy1 - 1) << 12u)
-                );
+                float minX = kTile;
+                float minY = kTile;
+                float maxY = 0.0;
+                for (uint i = 0u; i < count; ++i) {
+                    float4 piece = pieces[start + i];
+                    minX = min(minX, min(piece.x, piece.z));
+                    minY = min(minY, min(piece.y, piece.w));
+                    maxY = max(maxY, max(piece.y, piece.w));
+                }
+                int ix0 = int(clamp(floor(minX), 0.0, kTile));
+                int iy0 = int(clamp(floor(minY), 0.0, kTile));
+                int iy1 = int(clamp(ceil(maxY), 0.0, kTile));
+                if (ix0 >= int(kTile) || iy0 >= iy1) {
+                    kind = 0u;
+                } else {
+                    packedBounds = ushort(
+                        uint(ix0) | (uint(iy0) << 4u) | (15u << 8u) | (uint(iy1 - 1) << 12u)
+                    );
+                }
             }
         }
     }
@@ -3913,11 +3970,10 @@ kernel void brixGuiMetalFillBatchArgs(
         return;
     }
     uint4 range = ranges[id];
-    bool overflow = stats[1] != 0u;
     uint visibleTotal = min(stats[6], params.tileCount);
     uint opaqueTotal = min(stats[7], params.tileCount);
-    bool visibleValid = !overflow && range.x < range.y && range.y <= visibleTotal;
-    bool opaqueValid = !overflow && range.z < range.w && range.w <= opaqueTotal;
+    bool visibleValid = range.x < range.y && range.y <= visibleTotal;
+    bool opaqueValid = range.z < range.w && range.w <= opaqueTotal;
     device uint* visible = args + id * 8;
     visible[0] = 4;
     visible[1] = visibleValid ? range.y - range.x : 0u;
@@ -4856,9 +4912,7 @@ static float instanceCoverage(
     if (index == 0u) {
         return 1.0;
     }
-    if (stats[1] != 0u) {
-        return 0.0;
-    }
+    (void)stats;
     return coverageFactor(
         point,
         index,
@@ -11119,13 +11173,47 @@ static void expandFrame(ExpandState& state, const FrameOp& op, const FrameHold& 
     );
 }
 
+static bool isOverflowFrame(MetalRenderer* renderer, int64_t frame) {
+    return frame >= 0 && renderer->tileOverflowFrames[frame & 3].load() == frame;
+}
+
+static bool isPyramidOverflowFrame(MetalRenderer* renderer, int64_t frame) {
+    return frame >= 0 && renderer->pyramidOverflowFrames[frame & 3].load() == frame;
+}
+
+static bool isFailedTileFrame(MetalRenderer* renderer, int64_t frame) {
+    return frame >= 0 && renderer->recovery->failedTileFrames[frame & 3].load() == frame;
+}
+
+static bool isTileFrameBad(MetalRenderer* renderer, const TileRecord& tile) {
+    if (tile.renderedFrame < 0 ||
+            isOverflowFrame(renderer, tile.renderedFrame) ||
+            isFailedTileFrame(renderer, tile.renderedFrame) ||
+            (tile.pyramid && isPyramidOverflowFrame(renderer, tile.renderedFrame))) {
+        return true;
+    }
+    if (tile.bandStartFrame >= 0) {
+        for (size_t slot = 0; slot < 4; ++slot) {
+            int64_t overflow = renderer->tileOverflowFrames[slot].load();
+            if (overflow >= tile.bandStartFrame && overflow <= tile.bandLastFrame) {
+                return true;
+            }
+            int64_t failed = renderer->recovery->failedTileFrames[slot].load();
+            if (failed >= tile.bandStartFrame && failed <= tile.bandLastFrame) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static uint32_t spriteTile(MetalRenderer* renderer, uint64_t key, uint32_t generation, bool exact) {
     auto found = renderer->tileByKey.find(key);
     if (found == renderer->tileByKey.end()) {
         return UINT32_MAX;
     }
     const TileRecord& tile = renderer->tiles[found->second];
-    return tile.texture && (tile.generation == generation || !exact) && tile.renderedFrame >= 0 &&
+    return tile.texture && (tile.generation == generation || !exact) && !isTileFrameBad(renderer, tile) &&
         tile.texture.pixelFormat == renderer->layerFormat ? found->second : UINT32_MAX;
 }
 
@@ -13866,7 +13954,9 @@ static bool noteCompletedCommands(
     NSInteger code = commandBuffer.error.code;
     if (code != MTLCommandBufferErrorNotPermitted) {
         int32_t failures = recovery->failures.fetch_add(1) + 1;
-        recovery->sheds.store(true);
+        if (code == MTLCommandBufferErrorOutOfMemory || code == MTLCommandBufferErrorMemoryless) {
+            recovery->sheds.store(true);
+        }
         if (code == MTLCommandBufferErrorAccessRevoked || failures > 1) {
             recovery->renewsQueue.store(true);
         }
@@ -14065,6 +14155,10 @@ static void releaseRendererResources(MetalRenderer* renderer) {
     for (TileRecord& tile : renderer->tiles) {
         tile.texture = nil;
     }
+    for (auto& entry : renderer->pendingSprites) {
+        entry.second.texture = nil;
+    }
+    renderer->pendingSprites.clear();
     renderer->retiredTiles.clear();
     renderer->spritePages.clear();
     renderer->tileStaging = nil;
@@ -15779,6 +15873,7 @@ extern "C" double brixGuiMetalRendererTileDamageValue(void* pointer, int32_t ind
 }
 
 static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before, uint32_t protectedHandle);
+static void prunePendingSprites(MetalRenderer* renderer, int64_t before);
 static void settleTileOverflows(MetalRenderer* renderer);
 static void settleFailedTiles(MetalRenderer* renderer);
 static void releaseSpriteTiles(MetalRenderer* renderer);
@@ -15786,6 +15881,7 @@ static void releaseTransientChunkPaths(MetalRenderer* renderer);
 
 static void shedMemory(MetalRenderer* renderer) {
     renderer->evictionStalledFrame = -1;
+    prunePendingSprites(renderer, renderer->frameCount - 1);
     evictTiles(renderer, 0, renderer->frameCount - 1, UINT32_MAX);
     evictImageTextures(renderer, 0, renderer->frameCount - 1, 0, true);
     renderer->retiredTiles.clear();
@@ -15805,9 +15901,15 @@ extern "C" void brixGuiMetalPacketBegin(void* pointer) {
     if (restoreTarget(renderer)) {
         renderer->fillRedraw.store(true);
     }
+    if (renderer->recovery->resetsPresent.exchange(false)) {
+        forgetPresentBuffers(*renderer->presentDamage);
+    }
     settleTileOverflows(renderer);
     settleFailedTiles(renderer);
     if (renderer->recovery->renewsQueue.exchange(false)) {
+        for (id<MTLCommandBuffer> committed : renderer->committedBuffers) {
+            [committed waitUntilCompleted];
+        }
         brixGraphicsMetalRenewQueue();
     }
     uint64_t pressure = memoryPressureCount.load(std::memory_order_acquire);
@@ -16876,7 +16978,16 @@ static uint64_t tileRecordBytes(MetalRenderer* renderer, const TileRecord& tile)
     return formatTileBytes(page.cell, page.cell, page.texture.pixelFormat);
 }
 
-static bool takeSpriteCell(MetalRenderer* renderer, TileRecord& tile, uint32_t cell, MTLPixelFormat format) {
+static bool acquireSpriteCell(
+    MetalRenderer* renderer,
+    uint32_t cell,
+    MTLPixelFormat format,
+    uint32_t& outPage,
+    uint32_t& outCell,
+    uint32_t& outX,
+    uint32_t& outY,
+    __strong id<MTLTexture>& outTexture
+) {
     uint32_t open = UINT32_MAX;
     uint32_t vacant = UINT32_MAX;
     for (uint32_t index = 0; index < renderer->spritePages.size() && open == UINT32_MAX; ++index) {
@@ -16917,27 +17028,78 @@ static bool takeSpriteCell(MetalRenderer* renderer, TileRecord& tile, uint32_t c
     }
     SpritePage& page = renderer->spritePages[open];
     uint32_t columns = kSpritePageSide / cell;
-    tile.page = open;
-    tile.cell = page.freeCells.back();
+    outPage = open;
+    outCell = page.freeCells.back();
     page.freeCells.pop_back();
     ++page.live;
-    tile.x = tile.cell % columns * cell;
-    tile.y = tile.cell / columns * cell;
-    tile.texture = page.texture;
+    outX = outCell % columns * cell;
+    outY = outCell / columns * cell;
+    outTexture = page.texture;
     return true;
 }
 
-static void releaseSpriteCell(MetalRenderer* renderer, TileRecord& tile) {
-    if (tile.page == UINT32_MAX) {
+static void returnSpriteCell(
+    MetalRenderer* renderer,
+    uint32_t& pageIndex,
+    uint32_t cell,
+    __strong id<MTLTexture>& texture
+) {
+    if (pageIndex == UINT32_MAX) {
         return;
     }
-    SpritePage& page = renderer->spritePages[tile.page];
-    page.freeCells.push_back(static_cast<uint16_t>(tile.cell));
+    SpritePage& page = renderer->spritePages[pageIndex];
+    page.freeCells.push_back(static_cast<uint16_t>(cell));
     if (--page.live == 0) {
         page = SpritePage();
     }
-    tile.page = UINT32_MAX;
-    tile.texture = nil;
+    pageIndex = UINT32_MAX;
+    texture = nil;
+}
+
+static bool takeSpriteCell(MetalRenderer* renderer, TileRecord& tile, uint32_t cell, MTLPixelFormat format) {
+    return acquireSpriteCell(renderer, cell, format, tile.page, tile.cell, tile.x, tile.y, tile.texture);
+}
+
+static void releaseSpriteCell(MetalRenderer* renderer, TileRecord& tile) {
+    returnSpriteCell(renderer, tile.page, tile.cell, tile.texture);
+}
+
+static void dropPendingSpriteResources(MetalRenderer* renderer, PendingSprite& pending) {
+    renderer->tileBytes -= std::min(renderer->tileBytes, pending.bytes);
+    if (pending.page != UINT32_MAX) {
+        returnSpriteCell(renderer, pending.page, pending.cell, pending.texture);
+    } else if (pending.texture) {
+        retireTileTexture(renderer, pending.texture, pending.bandLastFrame);
+        pending.texture = nil;
+    }
+    pending.bytes = 0;
+}
+
+static void releasePendingSprite(MetalRenderer* renderer, uint64_t key) {
+    auto found = renderer->pendingSprites.find(key);
+    if (found == renderer->pendingSprites.end()) {
+        return;
+    }
+    dropPendingSpriteResources(renderer, found->second);
+    renderer->pendingSprites.erase(found);
+}
+
+static void releaseAllPendingSprites(MetalRenderer* renderer) {
+    for (auto& entry : renderer->pendingSprites) {
+        dropPendingSpriteResources(renderer, entry.second);
+    }
+    renderer->pendingSprites.clear();
+}
+
+static void prunePendingSprites(MetalRenderer* renderer, int64_t before) {
+    for (auto entry = renderer->pendingSprites.begin(); entry != renderer->pendingSprites.end();) {
+        if (entry->second.bandLastFrame < before) {
+            dropPendingSpriteResources(renderer, entry->second);
+            entry = renderer->pendingSprites.erase(entry);
+        } else {
+            ++entry;
+        }
+    }
 }
 
 static void untrackTileBytes(MetalRenderer* renderer, const TileRecord& tile) {
@@ -16987,6 +17149,15 @@ static void releaseSpriteTiles(MetalRenderer* renderer) {
         uint64_t serial = (tile.key >> 8) & serialMask;
         if (std::binary_search(released.begin(), released.end(), serial)) {
             releaseTileRecord(renderer, static_cast<uint32_t>(index));
+        }
+    }
+    for (auto entry = renderer->pendingSprites.begin(); entry != renderer->pendingSprites.end();) {
+        uint64_t key = entry->first;
+        if ((key & spriteBit) != 0 && std::binary_search(released.begin(), released.end(), (key >> 8) & serialMask)) {
+            dropPendingSpriteResources(renderer, entry->second);
+            entry = renderer->pendingSprites.erase(entry);
+        } else {
+            ++entry;
         }
     }
 }
@@ -17080,6 +17251,7 @@ static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before,
 }
 
 static void trimSpriteTiles(MetalRenderer* renderer) {
+    prunePendingSprites(renderer, renderer->frameCount - kSpriteRestFrames);
     uint64_t share = tileBudgetBytes() / 2;
     uint64_t held = renderer->tileBytes - std::min(renderer->tileBytes, renderer->pyramidBytes);
     if (held <= share || renderer->frameCount - renderer->spriteTrimFrame < kSpriteRestFrames / 4) {
@@ -17122,8 +17294,21 @@ static bool evictPyramidTiles(
     return true;
 }
 
-static bool isOverflowFrame(MetalRenderer* renderer, int64_t frame) {
-    return frame >= 0 && renderer->tileOverflowFrames[frame & 3].load() == frame;
+static bool tileMatchesFrame(const TileRecord& tile, int64_t frame) {
+    return tile.renderedFrame == frame ||
+        (tile.bandStartFrame >= 0 && frame >= tile.bandStartFrame && frame <= tile.bandLastFrame);
+}
+
+static void invalidatePendingForFrame(MetalRenderer* renderer, int64_t frame) {
+    for (auto entry = renderer->pendingSprites.begin(); entry != renderer->pendingSprites.end();) {
+        const PendingSprite& pending = entry->second;
+        if (pending.bandStartFrame >= 0 && frame >= pending.bandStartFrame && frame <= pending.bandLastFrame) {
+            dropPendingSpriteResources(renderer, entry->second);
+            entry = renderer->pendingSprites.erase(entry);
+        } else {
+            ++entry;
+        }
+    }
 }
 
 static void rejectPyramidTiles(MetalRenderer* renderer, const std::vector<uint32_t>& handles) {
@@ -17141,24 +17326,43 @@ static void rejectPyramidTiles(MetalRenderer* renderer, const std::vector<uint32
 static void settleTileOverflows(MetalRenderer* renderer) {
     for (size_t slot = 0; slot < 4; ++slot) {
         int64_t frame = renderer->tileOverflowFrames[slot].load();
-        if (frame < 0 || frame == renderer->tileOverflowSeen[slot]) {
-            continue;
-        }
-        renderer->tileOverflowSeen[slot] = frame;
-        std::vector<uint32_t> rejected;
-        for (size_t index = 0; index < renderer->tiles.size(); ++index) {
-            TileRecord& tile = renderer->tiles[index];
-            if (tile.renderedFrame != frame) {
-                continue;
+        if (frame >= 0 && frame != renderer->tileOverflowSeen[slot]) {
+            renderer->tileOverflowSeen[slot] = frame;
+            invalidatePendingForFrame(renderer, frame);
+            std::vector<uint32_t> rejected;
+            for (size_t index = 0; index < renderer->tiles.size(); ++index) {
+                TileRecord& tile = renderer->tiles[index];
+                if (!tileMatchesFrame(tile, frame)) {
+                    continue;
+                }
+                tile.renderedFrame = -1;
+                tile.bandStartFrame = -1;
+                tile.bandLastFrame = -1;
+                if (tile.pyramid) {
+                    rejected.push_back(static_cast<uint32_t>(index));
+                }
             }
-            tile.renderedFrame = -1;
-            if (tile.pyramid) {
+            ++renderer->tileEpoch;
+            if (!rejected.empty()) {
+                rejectPyramidTiles(renderer, rejected);
+            }
+        }
+        int64_t capped = renderer->pyramidOverflowFrames[slot].load();
+        if (capped >= 0 && capped != renderer->pyramidOverflowSeen[slot]) {
+            renderer->pyramidOverflowSeen[slot] = capped;
+            std::vector<uint32_t> rejected;
+            for (size_t index = 0; index < renderer->tiles.size(); ++index) {
+                TileRecord& tile = renderer->tiles[index];
+                if (!tile.pyramid || tile.renderedFrame != capped) {
+                    continue;
+                }
+                tile.renderedFrame = -1;
                 rejected.push_back(static_cast<uint32_t>(index));
             }
-        }
-        ++renderer->tileEpoch;
-        if (!rejected.empty()) {
-            rejectPyramidTiles(renderer, rejected);
+            if (!rejected.empty()) {
+                ++renderer->tileEpoch;
+                rejectPyramidTiles(renderer, rejected);
+            }
         }
     }
 }
@@ -17170,9 +17374,12 @@ static void settleFailedTiles(MetalRenderer* renderer) {
             continue;
         }
         renderer->failedTileSeen[slot] = frame;
+        invalidatePendingForFrame(renderer, frame);
         for (TileRecord& tile : renderer->tiles) {
-            if (tile.renderedFrame == frame) {
+            if (tileMatchesFrame(tile, frame)) {
                 tile.renderedFrame = -1;
+                tile.bandStartFrame = -1;
+                tile.bandLastFrame = -1;
             }
         }
         ++renderer->tileEpoch;
@@ -17290,10 +17497,38 @@ extern "C" uint64_t brixGuiMetalTileLookupRendered(
     const TileRecord& tile = renderer->tiles[found->second];
     if (tile.generation != generation || tile.texture == nil ||
             tile.texture.pixelFormat != renderer->layerFormat ||
-            tile.renderedFrame < 0 || isOverflowFrame(renderer, tile.renderedFrame)) {
+            isTileFrameBad(renderer, tile)) {
         return 0;
     }
     return found->second + 1;
+}
+
+extern "C" int32_t brixGuiMetalTileBandProgress(
+    void* pointer,
+    uint64_t retainedKey,
+    uint32_t generation,
+    int32_t pixelWidth,
+    int32_t pixelHeight
+) {
+    MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
+    if (!renderer || pixelWidth <= 0 || pixelHeight <= 0) {
+        return 0;
+    }
+    settleTileOverflows(renderer);
+    settleFailedTiles(renderer);
+    auto found = renderer->pendingSprites.find(retainedKey);
+    if (found == renderer->pendingSprites.end()) {
+        return 0;
+    }
+    const PendingSprite& pending = found->second;
+    if (!pending.texture || pending.generation != generation ||
+            pending.pixelWidth != static_cast<uint32_t>(pixelWidth) ||
+            pending.pixelHeight != static_cast<uint32_t>(pixelHeight) ||
+            pending.texture.pixelFormat != renderer->layerFormat ||
+            pending.bandY >= pending.pixelHeight) {
+        return 0;
+    }
+    return static_cast<int32_t>(pending.bandY);
 }
 
 
@@ -17452,6 +17687,9 @@ extern "C" uint64_t brixGuiMetalTileReserve(
         tile.texture = texture;
         trackTileBytes(renderer, tile);
     }
+    if (!pyramid) {
+        releasePendingSprite(renderer, retainedKey);
+    }
     if (tile.renderedFrame >= 0 && tile.generation != generation) {
         ++renderer->tileEpoch;
     }
@@ -17465,15 +17703,197 @@ extern "C" uint64_t brixGuiMetalTileReserve(
     tile.lastUsedFrame = renderer->frameCount;
     tile.renderedFrame = renderer->frameCount;
     tile.reservedFrame = renderer->frameCount;
+    tile.bandStartFrame = -1;
+    tile.bandLastFrame = -1;
     ensureVectorCapacity(renderer, renderer->tileCopies, renderer->tileCopies.size() + 1);
     renderer->tileCopies.push_back(TileCopy{
         handle,
         static_cast<uint32_t>(slotX),
         static_cast<uint32_t>(slotY),
+        0,
+        static_cast<uint32_t>(height),
+        0,
     });
     if (!pyramid) {
         trimSpriteTiles(renderer);
     }
+    evictTiles(renderer, tileBudgetBytes(), renderer->frameCount, handle);
+    return handle + 1;
+}
+
+extern "C" uint64_t brixGuiMetalTileReserveBand(
+    void* pointer,
+    uint64_t retainedKey,
+    uint32_t generation,
+    int32_t pixelWidth,
+    int32_t pixelHeight,
+    double pointsWidth,
+    double pointsHeight,
+    int32_t slotX,
+    int32_t slotY,
+    int32_t bandY,
+    int32_t bandHeight
+) {
+    MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
+    if (!renderer || !renderer->currentPacket || pixelWidth <= 0 || pixelHeight <= 0 ||
+            bandY < 0 || bandHeight <= 0 || bandY + bandHeight > pixelHeight ||
+            slotX < 0 || slotY < 0 || slotX + pixelWidth > renderer->pixelWidth ||
+            slotY + bandHeight > renderer->pixelHeight) {
+        return 0;
+    }
+    if (bandY == 0 && bandHeight == pixelHeight) {
+        return brixGuiMetalTileReserve(
+            pointer,
+            retainedKey,
+            generation,
+            pixelWidth,
+            pixelHeight,
+            pointsWidth,
+            pointsHeight,
+            slotX,
+            slotY,
+            BxGuiMetalTilePoolGeneral,
+            false,
+            INT64_MAX
+        );
+    }
+    size_t width = static_cast<size_t>(pixelWidth);
+    size_t height = static_cast<size_t>(pixelHeight);
+    MTLPixelFormat format = renderer->layerFormat;
+    if (bandY == 0) {
+        releasePendingSprite(renderer, retainedKey);
+        PendingSprite pending;
+        uint32_t side = static_cast<uint32_t>(std::max(width, height));
+        bool sharesPage = side <= kSpriteCellLimit;
+        if (sharesPage) {
+            uint32_t cell = *std::lower_bound(std::begin(kSpriteCells), std::end(kSpriteCells), side);
+            if (!acquireSpriteCell(
+                    renderer,
+                    cell,
+                    format,
+                    pending.page,
+                    pending.cell,
+                    pending.x,
+                    pending.y,
+                    pending.texture)) {
+                return 0;
+            }
+            pending.bytes = formatTileBytes(cell, cell, format);
+        } else {
+            id<MTLTexture> texture = takeRetiredTileTexture(renderer, width, height, format);
+            if (texture && texture.storageMode != MTLStorageModePrivate) {
+                retireTileTexture(renderer, texture, -1);
+                texture = nil;
+            }
+            if (!texture) {
+                MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:format
+                                                 width:width
+                                                height:height
+                                             mipmapped:NO];
+                descriptor.usage = MTLTextureUsageShaderRead;
+                descriptor.storageMode = MTLStorageModePrivate;
+                texture = [renderer->device newTextureWithDescriptor:descriptor];
+                countAllocation(renderer);
+            }
+            if (!texture) {
+                return 0;
+            }
+            pending.texture = texture;
+            pending.bytes = tileTextureBytes(texture);
+        }
+        pending.generation = generation;
+        pending.pointsWidth = static_cast<float>(pointsWidth);
+        pending.pointsHeight = static_cast<float>(pointsHeight);
+        pending.pixelWidth = static_cast<uint32_t>(width);
+        pending.pixelHeight = static_cast<uint32_t>(height);
+        pending.bandY = static_cast<uint32_t>(bandHeight);
+        pending.bandStartFrame = renderer->frameCount;
+        pending.bandLastFrame = renderer->frameCount;
+        renderer->tileBytes += pending.bytes;
+        renderer->pendingSprites[retainedKey] = pending;
+        ensureVectorCapacity(renderer, renderer->tileCopies, renderer->tileCopies.size() + 1);
+        renderer->tileCopies.push_back(TileCopy{
+            UINT32_MAX,
+            static_cast<uint32_t>(slotX),
+            static_cast<uint32_t>(slotY),
+            0,
+            static_cast<uint32_t>(bandHeight),
+            retainedKey,
+        });
+        trimSpriteTiles(renderer);
+        evictTiles(renderer, tileBudgetBytes(), renderer->frameCount, UINT32_MAX);
+        return 1;
+    }
+    auto found = renderer->pendingSprites.find(retainedKey);
+    if (found == renderer->pendingSprites.end()) {
+        return 0;
+    }
+    PendingSprite& pending = found->second;
+    if (!pending.texture || pending.generation != generation ||
+            pending.pixelWidth != static_cast<uint32_t>(width) ||
+            pending.pixelHeight != static_cast<uint32_t>(height) ||
+            pending.texture.pixelFormat != format ||
+            pending.bandY != static_cast<uint32_t>(bandY)) {
+        return 0;
+    }
+    uint32_t nextY = static_cast<uint32_t>(bandY + bandHeight);
+    if (nextY < pending.pixelHeight) {
+        pending.bandY = nextY;
+        pending.bandLastFrame = renderer->frameCount;
+        ensureVectorCapacity(renderer, renderer->tileCopies, renderer->tileCopies.size() + 1);
+        renderer->tileCopies.push_back(TileCopy{
+            UINT32_MAX,
+            static_cast<uint32_t>(slotX),
+            static_cast<uint32_t>(slotY),
+            static_cast<uint32_t>(bandY),
+            static_cast<uint32_t>(bandHeight),
+            retainedKey,
+        });
+        return 1;
+    }
+    PendingSprite completed = pending;
+    renderer->pendingSprites.erase(found);
+    uint32_t handle = tileHandleFor(renderer, retainedKey);
+    TileRecord& tile = renderer->tiles[handle];
+    untrackTileBytes(renderer, tile);
+    if (tile.page != UINT32_MAX) {
+        releaseSpriteCell(renderer, tile);
+    } else if (tile.texture) {
+        retireTileTexture(renderer, tile.texture, tile.lastUsedFrame);
+        tile.texture = nil;
+    }
+    if (tile.renderedFrame >= 0 && tile.generation != generation) {
+        ++renderer->tileEpoch;
+    }
+    tile.texture = completed.texture;
+    tile.key = retainedKey;
+    tile.generation = generation;
+    tile.pointsWidth = completed.pointsWidth;
+    tile.pointsHeight = completed.pointsHeight;
+    tile.pixelWidth = completed.pixelWidth;
+    tile.pixelHeight = completed.pixelHeight;
+    tile.page = completed.page;
+    tile.cell = completed.cell;
+    tile.x = completed.x;
+    tile.y = completed.y;
+    tile.pyramid = false;
+    tile.settle = false;
+    tile.lastUsedFrame = renderer->frameCount;
+    tile.renderedFrame = renderer->frameCount;
+    tile.reservedFrame = renderer->frameCount;
+    tile.bandStartFrame = completed.bandStartFrame;
+    tile.bandLastFrame = renderer->frameCount;
+    ensureVectorCapacity(renderer, renderer->tileCopies, renderer->tileCopies.size() + 1);
+    renderer->tileCopies.push_back(TileCopy{
+        handle,
+        static_cast<uint32_t>(slotX),
+        static_cast<uint32_t>(slotY),
+        static_cast<uint32_t>(bandY),
+        static_cast<uint32_t>(bandHeight),
+        0,
+    });
+    trimSpriteTiles(renderer);
     evictTiles(renderer, tileBudgetBytes(), renderer->frameCount, handle);
     return handle + 1;
 }
@@ -17504,6 +17924,9 @@ static bool ensureTileStaging(MetalRenderer* renderer) {
 static void abandonTileCopies(MetalRenderer* renderer, bool counted) {
     std::vector<uint32_t> rejected;
     for (const TileCopy& copy : renderer->tileCopies) {
+        if (copy.pendingKey) {
+            continue;
+        }
         TileRecord& tile = renderer->tiles[copy.handle];
         if (counted && tile.pyramid) {
             rejected.push_back(copy.handle);
@@ -17513,9 +17936,15 @@ static void abandonTileCopies(MetalRenderer* renderer, bool counted) {
         rejectPyramidTiles(renderer, rejected);
     }
     for (const TileCopy& copy : renderer->tileCopies) {
+        if (copy.pendingKey) {
+            releasePendingSprite(renderer, copy.pendingKey);
+            continue;
+        }
         TileRecord& tile = renderer->tiles[copy.handle];
         tile.generation = 0;
         tile.renderedFrame = -1;
+        tile.bandStartFrame = -1;
+        tile.bandLastFrame = -1;
     }
     ++renderer->tileEpoch;
     renderer->tileCopies.clear();
@@ -17528,6 +17957,7 @@ extern "C" void brixGuiMetalChunkRelease(void* pointer, uint64_t retainedKey) {
     if (!renderer) {
         return;
     }
+    releasePendingSprite(renderer, retainedKey);
     auto tile = renderer->tileByKey.find(retainedKey);
     if (tile != renderer->tileByKey.end()) {
         releaseTileRecord(renderer, tile->second);
@@ -17543,6 +17973,7 @@ extern "C" void brixGuiMetalChunkReleaseAll(void* pointer) {
     if (!renderer) {
         return;
     }
+    releaseAllPendingSprites(renderer);
     for (size_t index = 0; index < renderer->tiles.size(); ++index) {
         if (renderer->tiles[index].texture) {
             releaseTileRecord(renderer, static_cast<uint32_t>(index));
@@ -17879,16 +18310,39 @@ static bool encodeFrame(
     if (tiles && !renderer->tileCopies.empty()) {
         id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
         for (const TileCopy& copy : renderer->tileCopies) {
-            const TileRecord& tile = renderer->tiles[copy.handle];
+            id<MTLTexture> dstTexture = nil;
+            uint32_t dstX = 0;
+            uint32_t dstY = 0;
+            uint32_t copyWidth = 0;
+            if (copy.pendingKey) {
+                auto found = renderer->pendingSprites.find(copy.pendingKey);
+                if (found == renderer->pendingSprites.end() || !found->second.texture) {
+                    continue;
+                }
+                const PendingSprite& pending = found->second;
+                dstTexture = pending.texture;
+                dstX = pending.x;
+                dstY = pending.y + copy.dstY;
+                copyWidth = pending.pixelWidth;
+            } else {
+                const TileRecord& tile = renderer->tiles[copy.handle];
+                dstTexture = tile.texture;
+                dstX = tile.x;
+                dstY = tile.y + copy.dstY;
+                copyWidth = tile.pixelWidth;
+            }
+            if (!dstTexture || !copyWidth || !copy.height) {
+                continue;
+            }
             [blit copyFromTexture:mainTarget
                       sourceSlice:0
                       sourceLevel:0
                      sourceOrigin:MTLOriginMake(copy.x, copy.y, 0)
-                       sourceSize:MTLSizeMake(tile.pixelWidth, tile.pixelHeight, 1)
-                        toTexture:tile.texture
+                       sourceSize:MTLSizeMake(copyWidth, copy.height, 1)
+                        toTexture:dstTexture
                  destinationSlice:0
                  destinationLevel:0
-                destinationOrigin:MTLOriginMake(tile.x, tile.y, 0)];
+                destinationOrigin:MTLOriginMake(dstX, dstY, 0)];
         }
         [blit endEncoding];
     }
@@ -17951,8 +18405,12 @@ static bool encodeFrame(
     bool tileFrame = tiles;
     [commandBuffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
         bool succeeded = noteCompletedCommands(completed, gate, recovery);
-        if (!succeeded && tileFrame) {
-            recovery->failedTileFrames[frameId & 3].store(frameId);
+        if (!succeeded) {
+            if (tileFrame) {
+                recovery->failedTileFrames[frameId & 3].store(frameId);
+            } else {
+                recovery->resetsPresent.store(true);
+            }
         }
         double start = completed.GPUStartTime;
         double end = completed.GPUEndTime;
@@ -17960,9 +18418,10 @@ static bool encodeFrame(
             ? static_cast<int64_t>((end - start) * 1e9)
             : -1;
         renderer->frames[frameSlot].gpuNanos = gpuNanos;
-        if (tileFrame && gpuNanos > 0) {
+        if (succeeded && tileFrame && gpuNanos > 0) {
+            uint64_t measured = hadFill ? static_cast<const uint32_t*>(fillStats.contents)[8] : 0;
             renderer->tileGpuNanos.fetch_add(gpuNanos);
-            renderer->tileGpuSegments.fetch_add(static_cast<int64_t>(segments));
+            renderer->tileGpuSegments.fetch_add(static_cast<int64_t>(measured));
         }
         noteCompletedFrame(renderer, frameId);
         if (recordsPresentation) {
@@ -17996,11 +18455,16 @@ static bool encodeFrame(
             }
             if (values[1]) {
                 renderer->fillOverflows.fetch_add(1);
-                if (pieceCapacity < fillPieceLimit()) {
+                bool canGrow = pieceCapacity < fillPieceLimit();
+                if (canGrow) {
                     renderer->fillRedraw.store(true);
                 }
                 if (tileFrame) {
-                    renderer->tileOverflowFrames[frameId & 3].store(frameId);
+                    if (canGrow) {
+                        renderer->tileOverflowFrames[frameId & 3].store(frameId);
+                    } else {
+                        renderer->pyramidOverflowFrames[frameId & 3].store(frameId);
+                    }
                 }
             }
             renderer->fillFramesPending.fetch_sub(1);
@@ -18143,7 +18607,11 @@ extern "C" int64_t brixGuiMetalPacketCommitTiles(void* pointer) {
         abandonTileCopies(renderer, !waits);
         return frameId;
     }
-    renderer->tilesRendered += static_cast<int64_t>(renderer->tileCopies.size());
+    for (const TileCopy& copy : renderer->tileCopies) {
+        if (!copy.pendingKey) {
+            ++renderer->tilesRendered;
+        }
+    }
     renderer->tileCopies.clear();
     return frameId;
 }
@@ -18187,6 +18655,8 @@ extern "C" int64_t brixGuiMetalRendererStatValue(void* pointer, int32_t field) {
         return static_cast<int64_t>(tileBudgetBytes());
     }
     if (field == BxGuiMetalStatTileEpoch) {
+        settleTileOverflows(renderer);
+        settleFailedTiles(renderer);
         return renderer->tileEpoch;
     }
     if (field == BxGuiMetalStatFailedCommands) {
