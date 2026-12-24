@@ -5021,3 +5021,53 @@ named:watched
 main-panel
 header,footer
 ```
+
+### A markup element that fills a required property whose type has no default constructor does not construct a default for it.
+
+```brix
+(import /core/arena)
+(import /core/table)
+
+(type _ Row (is Struct)
+  (prop + value I32)
+)
+
+(type _ Buffer
+  (prop + rows (of ImmutableTable Row))
+  (fn-do + This _
+    (param rows (of ImmutableTable Row))
+  )
+)
+
+(type _ Holder (is MarkupRoot)
+  (prop + buffer Buffer)
+)
+
+(fn-do _ make-buffer Buffer
+  (param arena Arena)
+  (param count Int)
+  (let table (call (of Table Row) arena 4))
+  (for (in i (..< 0 count))
+    (call (. table append) (call Row (as i I32)))
+  )
+  (return (call Buffer (call (. table finish))))
+)
+
+(main
+  (let arena (call Arena 4096))
+  (finally
+    (inline (call (. arena release)))
+  )
+  (let count 0)
+  (let holder (<> Holder (= buffer (call make-buffer arena #count))))
+  (print (. holder buffer rows length))
+  (= count 3)
+  (call (. holder settle))
+  (print (. holder buffer rows length))
+)
+```
+
+```output
+0
+3
+```

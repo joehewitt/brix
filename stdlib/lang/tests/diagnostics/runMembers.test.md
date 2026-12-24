@@ -630,3 +630,87 @@ Exception: Markup loop source Wrap converts to Collection rather than implementi
           (for (in item #wrap)
           ^^^^^^^^^^^^^^^^^^^
 ```
+
+### a property whose type has no default constructor, omitted when constructing a markup class
+
+```brix compile-error
+(import /core/table)
+
+(type _ Row (is Struct)
+  (prop + value I32)
+)
+
+(type _ Buffer
+  (prop + rows (of ImmutableTable Row))
+  (fn-do + This _
+    (param rows (of ImmutableTable Row))
+  )
+)
+
+(type _ Holder (is MarkupRoot)
+  (prop + buffer Buffer)
+)
+
+(main
+  (let holder (<> Holder))
+  (print (. holder buffer rows length))
+)
+```
+
+```output
+Exception: buffer has type Buffer, which has no default constructor to give it its first value; give it a value, or make it optional
+<no file:16>
+      (prop + buffer Buffer)
+      ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### calling a class whose property has no default constructor with no arguments
+
+```brix compile-error
+(import /core/table)
+
+(type _ Row (is Struct)
+  (prop + value I32)
+)
+
+(type _ Buffer
+  (prop + rows (of ImmutableTable Row))
+  (fn-do + This _
+    (param rows (of ImmutableTable Row))
+  )
+)
+
+(main
+  (let buffer (call Buffer))
+  (print (. buffer rows length))
+)
+```
+
+```output
+Exception: No constructor of Buffer accepts (); its declared constructors are "Buffer(rows ImmutableTable'Row)"
+<no file:16>
+      (let buffer (call Buffer))
+                        ^^^^^^
+```
+
+### an uninitialized local whose type has no default constructor
+
+```brix compile-error
+(import /core/table)
+
+(type _ Row (is Struct)
+  (prop + value I32)
+)
+
+(main
+  (let rows (of ImmutableTable Row))
+  (print (. rows length))
+)
+```
+
+```output
+Exception: No constructor of ImmutableTable matches these arguments; its constructors are private, declared with _, so only its own module can call them
+<no file:9>
+      (let rows (of ImmutableTable Row))
+                    ^^^^^^^^^^^^^^
+```
