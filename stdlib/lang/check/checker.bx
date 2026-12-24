@@ -961,7 +961,19 @@
     (let is-constructor (call is-constructor-kind (. frame declaration kind)))
     (let self (. frame self-type))
     (let returns (. signature returns))
-    (= declared-return (call stated-return types module (. frame decl) (. frame declaration) self returns (. signature errors)))
+    (= declared-return
+      (call stated-return
+        (block
+          (arg types)
+          (arg module)
+          (arg (. frame decl))
+          (arg (. frame declaration))
+          (arg self)
+          (arg returns)
+          (arg (. signature errors))
+        )
+      )
+    )
     (if (== declared-return no-type)
       (= declared-return (call inherited-getter-type self))
     )
@@ -1358,7 +1370,13 @@
       (for (in index (..< 0 (. nested captures count)))
         (let slot (. ([] (. bindings captures) (+ (. nested captures start) index)) slot))
         (if (call is-own-argument-slot slot)
-          (call (. frame diagnose) (. nested syntax) .stated (call (. program store-atom) "A parameter default cannot capture an earlier parameter"))
+          (call (. frame diagnose)
+            (block
+              (arg (. nested syntax))
+              (arg .stated)
+              (arg (call (. program store-atom) "A parameter default cannot capture an earlier parameter"))
+            )
+          )
           (= rejected true)
           (break)
         )
@@ -1742,7 +1760,7 @@
         )
         (let body-symbol (call (. tree symbol-of) (. declaration body)))
         (let began
-          (scope (if-expr handles (call (. frame watch-exits)) null)
+          (scope (only-if (call (. frame watch-exits)) (if handles))
             (lazy handles (and (== (. declaration kind) .task-decl) (call (. tree has-handlers) (. declaration syntax))))
           )
         )
@@ -2566,7 +2584,21 @@
         (let sheets (list TypeId))
         (let members (list DeclRef))
         (let gates (list U64))
-        (let (tuple status writes missed) (call sheet-rules made name given symbols 0 sheets members gates (. U32 max)))
+        (let (tuple status writes missed)
+          (call sheet-rules
+            (block
+              (arg made)
+              (arg name)
+              (arg given)
+              (arg symbols)
+              (arg 0)
+              (arg sheets)
+              (arg members)
+              (arg gates)
+              (arg (. U32 max))
+            )
+          )
+        )
         (if (!= status 0)
           (return false)
         )
@@ -3641,7 +3673,13 @@
     (if (or (!= (. left failed) 0) (!= (. right failed) 0))
       (let unevaluated (call (. tree unevaluated-operation) (. unit number)))
       (let failed (if-expr (!= unevaluated 0) unevaluated (call (. tree unevaluated-operation) (. unit value))))
-      (call (. frame diagnose) (if-expr (!= failed 0) failed (. unit syntax)) .stated (call (. program store-atom) "Invalid constant expression"))
+      (call (. frame diagnose)
+        (block
+          (arg (if-expr (!= failed 0) failed (. unit syntax)))
+          (arg .stated)
+          (arg (call (. program store-atom) "Invalid constant expression"))
+        )
+      )
       (return)
     )
     (if (and (== (. left terms length) 0) (== (. right terms length) 0))
@@ -3705,12 +3743,24 @@
           (break)
         )
       )
-      (return (str name " is declared from " named ", a unit of its own family; declare it from units of other families"))
+      (return
+        (paragraph
+          (str name " is declared from " named ", a unit of its own family; declare it from units of other families")
+        )
+      )
     )
     (if (== (. derived problem) .circular)
-      (return (str name " is declared from units that are declared from " name "; declare one of them from units of other families"))
+      (return
+        (paragraph
+          (str name " is declared from units that are declared from " name "; declare one of them from units of other families")
+        )
+      )
     )
-    (return (str name " is declared as " (call terms-text (. derived terms)) ", but other equalities make it one with a unit that measures something else; keep one of them"))
+    (return
+      (paragraph
+        (str name " is declared as " (call terms-text (. derived terms)) ", but other equalities make it one with a unit that measures something else; keep one of them")
+      )
+    )
   )
   (fn-do _ terms-text String
     (param terms (list UnitTerm))
@@ -3761,7 +3811,11 @@
     (let to (call unit-label (. edge to)))
     (let stated (call ratio-value (. edge ratio)))
     (if (== (. edge from) (. edge to))
-      (let message (str "An equality between " from " and itself makes 1 " from " " stated " " from ", but a unit is always 1 of itself; relate " from " to another unit"))
+      (let message
+        (paragraph
+          (str "An equality between " from " and itself makes 1 " from " " stated " " from ", but a unit is always 1 of itself; relate " from " to another unit")
+        )
+      )
       (call (. frame diagnose) (. edge syntax) .stated (call (. program store-atom) message))
       (return)
     )
@@ -4052,7 +4106,16 @@
       (case (call .node-while-block row)
         (call require-do id "Loop requires do")
         (if (. frame in-for-all)
-          (call (. frame check-for-all-violation) id "cannot use `while` inside for-all; inner loops must be `for` over a loop-invariant integer range")
+          (call (. frame check-for-all-violation)
+            (block
+              (arg id)
+              (arg
+                (paragraph
+                  "cannot use `while` inside for-all; inner loops must be `for` over a loop-invariant integer range"
+                )
+              )
+            )
+          )
           (return no-type)
         )
         (call check-while id (. row condition) (. row body))
@@ -4472,7 +4535,23 @@
         (continue)
       )
       (if (and attributes (call (. tree is-handler-line) statement) (call wraps-default block))
-        (call (. frame diagnose) statement .stated (call (. program store-atom) "An element that handles its events here takes its default slot content as one element; put that content inside one, such as a Box"))
+        (call (. frame diagnose)
+          (block
+            (arg statement)
+            (arg .stated)
+            (arg
+              (call (. program store-atom)
+                (block
+                  (arg
+                    (paragraph
+                      "An element that handles its events here takes its default slot content as one element; put that content inside one, such as a Box"
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
         (continue)
       )
       (if (and attributes (or (is ([] (. tree nodes) statement) .node-assign) (call binds-slot statement)))
@@ -5465,12 +5544,30 @@
             (call (. frame diagnose) (. row type) .stated (call (. program store-atom) "Type can't be null"))
             (return)
           )
-          (let declared-kind (if-expr (!= declared invalid-type) (call (. types intrinsic-of) declared) (. IntrinsicKind none)))
+          (let declared-kind
+            (block
+              (case? (!= declared invalid-type)
+                (call (. types intrinsic-of) declared)
+              )
+              (default
+                (. IntrinsicKind none)
+              )
+            )
+          )
           (if (or (== declared-kind .table) (== declared-kind .index-span))
             (let shapes-start (. scratch call-arguments mark))
             (let types-start (. scratch types mark))
             (let syntax-start (. scratch syntax mark))
-            (let arguments (call arguments-since shapes-start types-start syntax-start (. scratch no-types)))
+            (let arguments
+              (call arguments-since
+                (block
+                  (arg shapes-start)
+                  (arg types-start)
+                  (arg syntax-start)
+                  (arg (. scratch no-types))
+                )
+              )
+            )
             (call (. calls construction-on) (. row type) declared arguments false)
             (return)
           )
@@ -7235,13 +7332,27 @@
     )
     (= tested-match (call (. tree tested) condition))
     (if (and (. frame in-for-all) (!= tested-match 0))
-      (call (. frame check-for-all-violation) condition "cannot use pattern matching in `if` condition inside for-all")
+      (call (. frame check-for-all-violation)
+        (block
+          (arg condition)
+          (arg "cannot use pattern matching in `if` condition inside for-all")
+        )
+      )
       (= tested-match 0)
       (return)
     )
     (let condition-type (call infer condition))
     (if (and (. frame in-for-all) (!= condition-type invalid-type) (!= condition-type no-type) (not (call is-numeric types condition-type)))
-      (call (. frame check-for-all-violation) condition (str "for-all condition must be a number or Bool, not " (call type-short-name types condition-type)))
+      (call (. frame check-for-all-violation)
+        (block
+          (arg condition)
+          (arg
+            (paragraph
+              (str "for-all condition must be a number or Bool, not " (call type-short-name types condition-type))
+            )
+          )
+        )
+      )
     )
     (call note-truthiness condition condition condition-type)
     (= tested-match 0)
@@ -7936,7 +8047,12 @@
       (case (call .node-match-expression row)
         (if (. frame in-for-all)
           (if (or (!= (. row subject) 0) (. row is-optional) (!= (. row helper) 0))
-            (call (. frame check-for-all-violation) id "cannot use `match` inside for-all; branch on numbers with `if` or `if-expr`")
+            (call (. frame check-for-all-violation)
+              (block
+                (arg id)
+                (arg "cannot use `match` inside for-all; branch on numbers with `if` or `if-expr`")
+              )
+            )
             (return invalid-type)
           )
         )
@@ -8445,11 +8561,21 @@
       (let lanes (call intrinsic-lane-count receiver-kind))
       (let idx (call lane-constant-index key-syntax))
       (if (not idx)
-        (call (. frame diagnose) key-syntax .stated (call (. program store-atom) "Lane index must be a compile-time constant integer"))
+        (call (. frame diagnose)
+          (block
+            (arg key-syntax)
+            (arg .stated)
+            (arg (call (. program store-atom) "Lane index must be a compile-time constant integer"))
+          )
+        )
         (return (call Found invalid-type))
       )
       (if (or (< idx 0) (>= idx (as lanes I64)))
-        (let message (str "Lane index " idx " is out of range for " (call type-short-name types receiver) " (0.." (- lanes 1) ")"))
+        (let message
+          (paragraph
+            (str "Lane index " idx " is out of range for " (call type-short-name types receiver) " (0.." (- lanes 1) ")")
+          )
+        )
         (call (. frame diagnose) key-syntax .stated (call (. program store-atom) message))
         (return (call Found invalid-type))
       )
@@ -9572,7 +9698,19 @@
     (param name (? Atom))
     (param optional Bool)
     (param expr SyntaxId)
-    (call CallArgument name optional false false false symbol (call (. conversions literal-of) expr) other (call (. conversions unit-literal-of) expr))
+    (call CallArgument
+      (block
+        (arg name)
+        (arg optional)
+        (arg false)
+        (arg false)
+        (arg false)
+        (arg symbol)
+        (arg (call (. conversions literal-of) expr))
+        (arg other)
+        (arg (call (. conversions unit-literal-of) expr))
+      )
+    )
     (where
       (lazy chosen (call symbol-choice expr))
       (lazy symbol (if-expr (!= chosen 0) (call (. tree symbol-of) chosen) (call (. tree argument-symbol) expr)))
@@ -15135,7 +15273,11 @@
           )
         )
       )
-      (let message (str "Ordering operator '" (str op) "' is not supported on lane type " (call type-short-name types lane-type) "; use '" method "' for a per-lane mask"))
+      (let message
+        (paragraph
+          (str "Ordering operator '" (str op) "' is not supported on lane type " (call type-short-name types lane-type) "; use '" method "' for a per-lane mask")
+        )
+      )
       (call (. frame diagnose) id .stated (call (. program store-atom) message))
       (return invalid-type)
     )
@@ -15683,7 +15825,20 @@
       (return (call Product false no-type one ""))
     )
     (if (and halves (not (call halves-evenly (. dimension terms))))
-      (return (call Product false no-type one (str "No unit times itself is " (call type-short-name types base) ", so its square root has no unit; " remedy)))
+      (return
+        (call Product
+          (block
+            (arg false)
+            (arg no-type)
+            (arg one)
+            (arg
+              (paragraph
+                (str "No unit times itself is " (call type-short-name types base) ", so its square root has no unit; " remedy)
+              )
+            )
+          )
+        )
+      )
     )
     (let terms (call raised-terms (. dimension terms) power halves))
     (let raised (call ratio-power (. dimension factor) power))
@@ -15757,16 +15912,55 @@
       (let second (call type-short-name types rival))
       (let source (call (. families source-of) result))
       (if (and source (call same-terms (. source terms) spelled))
-        (return (call Product false no-type one (str first " and " second " are both declared as " (call terms-text spelled) "; keep one of them where both can be named")))
+        (return
+          (call Product
+            (block
+              (arg false)
+              (arg no-type)
+              (arg one)
+              (arg
+                (paragraph
+                  (str first " and " second " are both declared as " (call terms-text spelled) "; keep one of them where both can be named")
+                )
+              )
+            )
+          )
+        )
       )
-      (return (call Product false no-type one (str (call terms-text spelled) " could be " first " or " second "; convert an operand to the units one of them is declared from")))
+      (return
+        (call Product
+          (block
+            (arg false)
+            (arg no-type)
+            (arg one)
+            (arg
+              (paragraph
+                (str (call terms-text spelled) " could be " first " or " second "; convert an operand to the units one of them is declared from")
+              )
+            )
+          )
+        )
+      )
     )
     (if (and (== result no-type) (== (. terms length) 1) (== (. ([] terms 0) power) 1))
       (= result (. ([] terms 0) unit))
     )
     (if (== result no-type)
       (if strict
-        (return (call Product false no-type one (str "No unit is declared as " (call terms-text spelled) "; declare one with an equality, or " remedy)))
+        (return
+          (call Product
+            (block
+              (arg false)
+              (arg no-type)
+              (arg one)
+              (arg
+                (paragraph
+                  (str "No unit is declared as " (call terms-text spelled) "; declare one with an equality, or " remedy)
+                )
+              )
+            )
+          )
+        )
       )
       (return skip)
     )
@@ -15850,7 +16044,13 @@
       (return no-type)
     )
     (if (!= (call unit-root types rhs) no-type)
-      (call (. frame diagnose) right .stated (call (. program store-atom) "A unit is raised to a plain number, which has no unit"))
+      (call (. frame diagnose)
+        (block
+          (arg right)
+          (arg .stated)
+          (arg (call (. program store-atom) "A unit is raised to a plain number, which has no unit"))
+        )
+      )
       (return invalid-type)
     )
     (let number (. types f64-type))
@@ -15860,13 +16060,23 @@
       (if (or (== answered invalid-type) (not (call keeps-scaled lhs)))
         (return answered)
       )
-      (call (. conversions record-conversion) id (call scaling-relation number lhs (call ratio-over (call UnitRatio 1.0 1.0) ratio)) .reason-result)
+      (call (. conversions record-conversion)
+        (block
+          (arg id)
+          (arg (call scaling-relation number lhs (call ratio-over (call UnitRatio 1.0 1.0) ratio)))
+          (arg .reason-result)
+        )
+      )
       (return lhs)
     )
     (let exponent (call (. types unit-amount) module tree right))
     (let whole (== (as (as (. exponent amount) I64) F64) (. exponent amount)))
     (if (or (!= (. exponent failed) 0) (!= (. exponent problem) "") (!= (. exponent terms length) 0) (not whole))
-      (let message "A unit is raised only to a whole number written in place, as in \"(%% 3meters 2)\", which decides the unit it gives; make it a plain number to raise it to another power")
+      (let message
+        (paragraph
+          "A unit is raised only to a whole number written in place, as in \"(%% 3meters 2)\", which decides the unit it gives; make it a plain number to raise it to another power"
+        )
+      )
       (call (. frame diagnose) right .stated (call (. program store-atom) message))
       (return invalid-type)
     )
@@ -15918,7 +16128,13 @@
     (if (not (. ratio is-none))
       (let rooted (call ratio-root ratio))
       (if (call keeps-scaled given)
-        (call (. conversions record-conversion) id (call scaling-relation answered given (call ratio-over rooted ratio)) .reason-result)
+        (call (. conversions record-conversion)
+          (block
+            (arg id)
+            (arg (call scaling-relation answered given (call ratio-over rooted ratio)))
+            (arg .reason-result)
+          )
+        )
         (return given)
       )
       (call (. conversions record-conversion) id (call scaling-relation answered number rooted) .reason-result)
@@ -15926,7 +16142,13 @@
     )
     (if (not (call measures-in-family given))
       (if (!= answered number)
-        (call (. conversions record-conversion) id (call (. conversions compare-held) answered number) .reason-result)
+        (call (. conversions record-conversion)
+          (block
+            (arg id)
+            (arg (call (. conversions compare-held) answered number))
+            (arg .reason-result)
+          )
+        )
       )
       (return number)
     )
@@ -15967,10 +16189,25 @@
     (let left-type (if-expr (. scaling numbers-left) number lhs))
     (let right-type (if-expr (. scaling numbers-right) number rhs))
     (if (. scaling numbers-left)
-      (call (. conversions record-conversion) left (call scaling-relation lhs number (call number-ratio lhs)) .reason-operand)
+      (call (. conversions record-conversion)
+        (block
+          (arg left)
+          (arg (call scaling-relation lhs number (call number-ratio lhs)))
+          (arg .reason-operand)
+        )
+      )
     )
     (if (. scaling numbers-right)
-      (call (. conversions record-conversion) id (call scaling-relation rhs number (call number-ratio rhs)) .reason-operator false no-type right)
+      (call (. conversions record-conversion)
+        (block
+          (arg id)
+          (arg (call scaling-relation rhs number (call number-ratio rhs)))
+          (arg .reason-operator)
+          (arg false)
+          (arg no-type)
+          (arg right)
+        )
+      )
     )
     (let machine (call promote types left-type right-type))
     (call promote-operand left left-type machine)
@@ -16333,7 +16570,16 @@
     (param want Want)
     (let fitting (call fitting-of want))
     (let wanted (if-expr (call (. want asks) .want-choice) (. want type) no-type))
-    (let target (if-expr (and (!= wanted no-type) (or (call (. types is-optional) wanted) (call holds-null wanted))) (call (. types optional-inner) wanted) no-type))
+    (let target
+      (block
+        (case? (and (!= wanted no-type) (or (call (. types is-optional) wanted) (call holds-null wanted)))
+          (call (. types optional-inner) wanted)
+        )
+        (default
+          no-type
+        )
+      )
+    )
     (call note-truthiness id right (call infer right) true)
     (let mark (. scratch narrowings mark))
     (call (. narrowing narrow-condition) right true)
@@ -16510,7 +16756,16 @@
     (let wanted (if-expr (call (. want asks) .want-choice) (. want type) no-type))
     (let condition-type (call infer condition))
     (if (and (. frame in-for-all) (!= condition-type invalid-type) (!= condition-type no-type) (not (call is-numeric types condition-type)))
-      (call (. frame check-for-all-violation) condition (str "for-all condition must be a number or Bool, not " (call type-short-name types condition-type)))
+      (call (. frame check-for-all-violation)
+        (block
+          (arg condition)
+          (arg
+            (paragraph
+              (str "for-all condition must be a number or Bool, not " (call type-short-name types condition-type))
+            )
+          )
+        )
+      )
     )
     (call note-truthiness id condition condition-type)
     (let mark (. scratch narrowings mark))
@@ -17285,9 +17540,13 @@
     (for (in item ([] (. tree children) items))
       (let inner (call (. tree arms-value) item))
       (let item-type
-        (if-expr (and (!= expected no-type) (or (call (. tree is-conditional-value) inner) (call (. tree is-arms-syntax) inner)))
-          (call infer-with-expected item expected)
-          (call infer item)
+        (block
+          (case? (and (!= expected no-type) (or (call (. tree is-conditional-value) inner) (call (. tree is-arms-syntax) inner)))
+            (call infer-with-expected item expected)
+          )
+          (default
+            (call infer item)
+          )
         )
       )
       (call (. scratch types push) item-type)
@@ -18747,7 +19006,7 @@
   (prop + batched (list Bool))
   (prop + markup-styles (list TypeId))
   (prop + style-marks (list U32))
-  (prop + style-mark U32 (= 0))
+  (prop + style-mark U32)
   (prop + markup-sheets (list TypeId))
   (prop + sheet-levels (list U32))
   (prop + rule-scopes (list ScopeUse))

@@ -22,7 +22,7 @@
 (fn-expr _ hash-mix U64 @inline
   (param h U64)
   (param v U64)
-  (* (/xor/ h v) 1099511628211u64)
+  (* (/xor/ h v) 1099511628211)
 )
 
 (fn-expr _ hash-f64 U64 @inline
@@ -52,7 +52,12 @@
 (fn-expr _ hash-rgba U64 @inline
   (param h U64)
   (param color RGBA)
-  (call hash-f64 (call hash-f64 (call hash-f64 (call hash-f64 h (as (. color red) F64)) (as (. color green) F64)) (as (. color blue) F64)) (as (. color alpha) F64))
+  (call hash-f64
+    (block
+      (arg (call hash-f64 (call hash-f64 (call hash-f64 h (. color red)) (. color green)) (. color blue)))
+      (arg (. color alpha))
+    )
+  )
 )
 
 (fn-expr _ hash-finalize U64 @inline
@@ -60,8 +65,8 @@
   (/xor/ z2 (/zrshift/ z2 31))
   (where
     (lazy z0 (/xor/ h (/zrshift/ h 30)))
-    (lazy z1 (* z0 0xbf58476d1ce4e5b9u64))
-    (lazy z2 (* (/xor/ z1 (/zrshift/ z1 27)) 0x94d049bb133111ebu64))
+    (lazy z1 (* z0 0xbf58476d1ce4e5b9))
+    (lazy z2 (* (/xor/ z1 (/zrshift/ z1 27)) 0x94d049bb133111eb))
   )
 )
 
@@ -205,13 +210,13 @@
 (fn-expr _ hash-distance-range U64 @inline
   (param h U64)
   (param r DistanceRange)
-  (call hash-f64 (call hash-f64 h (as (. r low) F64)) (as (. r high) F64))
+  (call hash-f64 (call hash-f64 h (. r low)) (. r high))
 )
 
 (fn-expr _ hash-angle-range U64 @inline
   (param h U64)
   (param r AngleRange)
-  (call hash-f64 (call hash-f64 h (as (. r low) F64)) (as (. r high) F64))
+  (call hash-f64 (call hash-f64 h (. r low)) (. r high))
 )
 
 (fn-expr _ hash-scalar-range U64 @inline
@@ -229,43 +234,76 @@
 (fn-expr _ hash-opt-distance-range U64 @inline
   (param h U64)
   (param r (? DistanceRange))
-  (if-expr (== r null) (call hash-mix h 0u64) (call hash-distance-range (call hash-mix h 1u64) r))
+  (if-expr (== r null) (call hash-mix h 0) (call hash-distance-range (call hash-mix h 1) r))
 )
 
 (fn-expr _ hash-opt-angle-range U64 @inline
   (param h U64)
   (param r (? AngleRange))
-  (if-expr (== r null) (call hash-mix h 0u64) (call hash-angle-range (call hash-mix h 1u64) r))
+  (if-expr (== r null) (call hash-mix h 0) (call hash-angle-range (call hash-mix h 1) r))
 )
 
 (fn-expr _ hash-opt-count-range U64 @inline
   (param h U64)
   (param r (? CountRange))
-  (if-expr (== r null) (call hash-mix h 0u64) (call hash-count-range (call hash-mix h 1u64) r))
+  (if-expr (== r null) (call hash-mix h 0) (call hash-count-range (call hash-mix h 1) r))
 )
 
 (fn-expr _ hash-opt-f64 U64 @inline
   (param h U64)
   (param v (? F64))
-  (if-expr (== v null) (call hash-mix h 0u64) (call hash-f64 (call hash-mix h 1u64) v))
+  (if-expr (== v null) (call hash-mix h 0) (call hash-f64 (call hash-mix h 1) v))
 )
 
 (fn-expr _ hash-opt-size U64 @inline
   (param h U64)
   (param v (? Size))
-  (if-expr (== v null) (call hash-mix h 0u64) (call hash-size (call hash-mix h 1u64) v))
+  (if-expr (== v null) (call hash-mix h 0) (call hash-size (call hash-mix h 1) v))
 )
 
 (fn-expr _ hash-opt-rgba U64 @inline
   (param h U64)
   (param v (? RGBA))
-  (if-expr (== v null) (call hash-mix h 0u64) (call hash-rgba (call hash-mix h 1u64) v))
+  (if-expr (== v null) (call hash-mix h 0) (call hash-rgba (call hash-mix h 1) v))
 )
 
 (fn-expr _ hash-leaf-face-traits U64 @inline
   (param h U64)
   (param face LeafFaceTraits)
-  (call hash-f64 (call hash-f64 (call hash-f64 (call hash-f64 (call hash-f64 (call hash-f64 (call hash-f64 (call hash-f64 h (. face roughness)) (. face wax)) (. face hairs)) (. face anthocyanins)) (. face brown-pigments)) (. face velvet)) (. face papillae)) (. face spongy))
+  (call hash-f64
+    (block
+      (arg
+        (call hash-f64
+          (block
+            (arg
+              (call hash-f64
+                (block
+                  (arg
+                    (call hash-f64
+                      (block
+                        (arg
+                          (call hash-f64
+                            (block
+                              (arg (call hash-f64 (call hash-f64 (call hash-f64 h (. face roughness)) (. face wax)) (. face hairs)))
+                              (arg (. face anthocyanins))
+                            )
+                          )
+                        )
+                        (arg (. face brown-pigments))
+                      )
+                    )
+                  )
+                  (arg (. face velvet))
+                )
+              )
+            )
+            (arg (. face papillae))
+          )
+        )
+      )
+      (arg (. face spongy))
+    )
+  )
 )
 
 (fn-expr _ hash-leaf-traits U64
@@ -295,7 +333,7 @@
               )
               (. traits dry-matter)
             )
-            (as (. traits thickness) F64)
+            (. traits thickness)
           )
           (. traits front)
         )
@@ -453,10 +491,20 @@
         (call (. Phyllotaxis basal-tuft) (if-expr (> clump-spread 0meters) clump-spread 0.14meters))
       )
       (case .rosette
-        (call (. Phyllotaxis basal-rosette) plant-golden-angle (if-expr (> clump-spread 0meters) clump-spread 0.04meters))
+        (call (. Phyllotaxis basal-rosette)
+          (block
+            (arg plant-golden-angle)
+            (arg (if-expr (> clump-spread 0meters) clump-spread 0.04meters))
+          )
+        )
       )
       (case .succulent
-        (call (. Phyllotaxis basal-rosette) plant-golden-angle (if-expr (> clump-spread 0meters) clump-spread 0.05meters))
+        (call (. Phyllotaxis basal-rosette)
+          (block
+            (arg plant-golden-angle)
+            (arg (if-expr (> clump-spread 0meters) clump-spread 0.05meters))
+          )
+        )
       )
       (default
         (call (. Phyllotaxis golden-spiral))
@@ -1109,22 +1157,22 @@
   (param p Phyllotaxis)
   (match p
     (case (call .spiral divergence)
-      (call hash-f64 (call hash-mix h 1u64) (as divergence F64))
+      (call hash-f64 (call hash-mix h 1) divergence)
     )
     (case .distichous
-      (call hash-mix h 2u64)
+      (call hash-mix h 2)
     )
     (case (call .opposite decussate)
-      (call hash-bool (call hash-mix h 3u64) decussate)
+      (call hash-bool (call hash-mix h 3) decussate)
     )
     (case (call .whorled count)
-      (call hash-size (call hash-mix h 4u64) count)
+      (call hash-size (call hash-mix h 4) count)
     )
     (case (call .basal-tuft radius)
-      (call hash-f64 (call hash-mix h 5u64) (as radius F64))
+      (call hash-f64 (call hash-mix h 5) radius)
     )
     (case (call .basal-rosette divergence radius)
-      (call hash-f64 (call hash-f64 (call hash-mix h 6u64) (as divergence F64)) (as radius F64))
+      (call hash-f64 (call hash-f64 (call hash-mix h 6) divergence) radius)
     )
   )
 )
@@ -1187,49 +1235,55 @@
     (param h-norm F32)
     (match this
       (case .rounded
-        (call sqrt (call max 0.04f32 (- 1.0f32 (* (- (* 2.0f32 t) 1.0f32) (- (* 2.0f32 t) 1.0f32)))))
+        (call sqrt (call max 0.04f32 (- 1.0 (* (- (* 2.0 t) 1.0) (- (* 2.0 t) 1.0)))))
       )
       (case .oval
-        (call pow (call max 0.05f32 (call sin (* t 3.14159265f32))) 0.65f32)
+        (call pow (call max 0.05f32 (call sin (* t 3.14159265))) 0.65f32)
       )
       (case .broad-spreading
-        (call clamp (+ 0.35f32 (* 0.70f32 (call sin (* (call pow t 0.75f32) 3.14159265f32)))) 0.20f32 1.05f32)
+        (call clamp (+ 0.35 (* 0.70 (call sin (* (call pow t 0.75f32) 3.14159265)))) 0.20f32 1.05f32)
       )
       (case .vase
-        (call clamp (+ 0.25f32 (* 0.78f32 (call pow t 0.70f32))) 0.25f32 1.02f32)
+        (call clamp (+ 0.25 (* 0.78 (call pow t 0.70f32))) 0.25f32 1.02f32)
       )
       (case .columnar
-        (call clamp (+ 0.65f32 (* 0.35f32 (call sin (* t 3.14159265f32)))) 0.45f32 1.0f32)
+        (call clamp (+ 0.65 (* 0.35 (call sin (* t 3.14159265)))) 0.45f32 1.0f32)
       )
       (case .pyramidal
-        (call clamp (* (- 1.02f32 (* 0.92f32 t)) (+ 0.85f32 (* 0.15f32 (call sin (* t 3.14159265f32))))) 0.08f32 1.0f32)
+        (call clamp (* (- 1.02 (* 0.92 t)) (+ 0.85 (* 0.15 (call sin (* t 3.14159265))))) 0.08f32 1.0f32)
       )
       (case .conical
-        (call clamp (- 1.02f32 (* 0.96f32 (call pow t 0.92f32))) 0.05f32 1.0f32)
+        (call clamp (- 1.02 (* 0.96 (call pow t 0.92f32))) 0.05f32 1.0f32)
       )
       (case .weeping
-        (call clamp (+ 0.55f32 (* 0.48f32 (call sin (* (call pow t 0.85f32) 3.14159265f32)))) 0.35f32 1.05f32)
+        (call clamp (+ 0.55 (* 0.48 (call sin (* (call pow t 0.85f32) 3.14159265)))) 0.35f32 1.05f32)
       )
       (case .irregular
-        (call clamp (+ 0.45f32 (* 0.55f32 (call sin (* t 3.14159265f32)))) 0.30f32 1.0f32)
+        (call clamp (+ 0.45 (* 0.55 (call sin (* t 3.14159265)))) 0.30f32 1.0f32)
       )
       (case .mounded
-        (call sqrt (call max 0.04f32 (- 1.0f32 (* t t))))
+        (call sqrt (call max 0.04f32 (- 1.0 (* t t))))
       )
       (case .tufted
-        (call clamp (+ 0.25f32 (* 0.75f32 (call sin (* (call clamp (* t 1.15f32) 0.0f32 1.0f32) 3.14159265f32)))) 0.20f32 1.0f32)
+        (call clamp (+ 0.25 (* 0.75 (call sin (* (call clamp (* t 1.15) 0.0f32 1.0f32) 3.14159265)))) 0.20f32 1.0f32)
       )
       (case .rosette
-        (call clamp (- 1.05f32 (* 0.75f32 t)) 0.25f32 1.0f32)
+        (call clamp (- 1.05 (* 0.75 t)) 0.25f32 1.0f32)
       )
       (case .umbrella
-        (call clamp (+ 0.15f32 (* 0.88f32 (call pow t 1.4f32))) 0.15f32 1.05f32)
+        (call clamp (+ 0.15 (* 0.88 (call pow t 1.4f32))) 0.15f32 1.05f32)
       )
       (case .palm-crown
-        (if-expr (< t 0.72f32) 0.14f32 (call clamp (call sin (* (/ (- t 0.72f32) 0.28f32) 3.14159265f32)) 0.15f32 1.0f32))
+        (if-expr (< t 0.72) 0.14f32 (call clamp (call sin (* (/ (- t 0.72) 0.28) 3.14159265)) 0.15f32 1.0f32))
       )
       (case .tiered
-        (call clamp (* (+ 0.48f32 (* 0.52f32 (call sin (* t 3.14159265f32)))) (+ 0.74f32 (* 0.26f32 (call cos (* t 25.132741f32))))) 0.18f32 1.05f32)
+        (call clamp
+          (block
+            (arg (* (+ 0.48 (* 0.52 (call sin (* t 3.14159265)))) (+ 0.74 (* 0.26 (call cos (* t 25.132741))))))
+            (arg 0.18f32)
+            (arg 1.05f32)
+          )
+        )
       )
     )
     (where
@@ -1313,12 +1367,12 @@
   (param h U64)
   (param c LeafComposition)
   (match c
-    (case .simple (call hash-mix h 1u64))
-    (case .trifoliate (call hash-mix h 2u64))
-    (case (call .palmate leaflets) (call hash-size (call hash-mix h 3u64) leaflets))
-    (case (call .pinnate pairs terminal) (call hash-bool (call hash-size (call hash-mix h 4u64) pairs) terminal))
-    (case (call .bipinnate pp lp term) (call hash-bool (call hash-size (call hash-size (call hash-mix h 5u64) pp) lp) term))
-    (case (call .tripinnate pp pn lp) (call hash-size (call hash-size (call hash-size (call hash-mix h 6u64) pp) pn) lp))
+    (case .simple (call hash-mix h 1))
+    (case .trifoliate (call hash-mix h 2))
+    (case (call .palmate leaflets) (call hash-size (call hash-mix h 3) leaflets))
+    (case (call .pinnate pairs terminal) (call hash-bool (call hash-size (call hash-mix h 4) pairs) terminal))
+    (case (call .bipinnate pp lp term) (call hash-bool (call hash-size (call hash-size (call hash-mix h 5) pp) lp) term))
+    (case (call .tripinnate pp pn lp) (call hash-size (call hash-size (call hash-size (call hash-mix h 6) pp) pn) lp))
   )
 )
 
@@ -1820,10 +1874,10 @@
   (fn-do + validate _ (?! PlantProfileError)
     (call check-range-f64 "flowers.spathe.width" width 0.1 2.0)
     (call check-range-f64 "flowers.spathe.lobes" lobes 0.0 0.45)
-    (call check-range-f64 "flowers.spathe.wrap" (as wrap F64) 0.0 175.0)
-    (call check-range-f64 "flowers.spathe.lean" (as lean F64) -60.0 150.0)
-    (call check-range-f64 "flowers.spathe.curl" (as curl F64) -120.0 120.0)
-    (call check-range-f64 "flowers.spathe.fold" (as fold F64) -60.0 60.0)
+    (call check-range-f64 "flowers.spathe.wrap" wrap 0.0 175.0)
+    (call check-range-f64 "flowers.spathe.lean" lean -60.0 150.0)
+    (call check-range-f64 "flowers.spathe.curl" curl -120.0 120.0)
+    (call check-range-f64 "flowers.spathe.fold" fold -60.0 60.0)
   )
 )
 
@@ -1914,34 +1968,132 @@
   (fn-expr + leaf-traits LeafTraits :get
     (match this
       (case .temperate-broadleaf
-        (call LeafTraits (:structure 1.45) (:chlorophyll 40.0) (:carotenoids 8.0) (:thickness 200µm) (:front (call LeafFaceTraits 0.30 0.06 0.0)) (:back (call LeafFaceTraits 0.55 0.08 0.10)))
+        (call LeafTraits
+          (block
+            (:structure 1.45)
+            (:chlorophyll 40.0)
+            (:carotenoids 8.0)
+            (:thickness 200µm)
+            (:front (call LeafFaceTraits 0.30 0.06 0.0))
+            (:back (call LeafFaceTraits 0.55 0.08 0.10))
+          )
+        )
       )
       (case .sclerophyll
-        (call LeafTraits (:structure 1.92) (:chlorophyll 56.0) (:carotenoids 9.5) (:dry-matter 0.015) (:thickness 310µm) (:front (call LeafFaceTraits 0.22 0.10 0.0)) (:back (call LeafFaceTraits 0.54 0.14 0.18)))
+        (call LeafTraits
+          (block
+            (:structure 1.92)
+            (:chlorophyll 56.0)
+            (:carotenoids 9.5)
+            (:dry-matter 0.015)
+            (:thickness 310µm)
+            (:front (call LeafFaceTraits 0.22 0.10 0.0))
+            (:back (call LeafFaceTraits 0.54 0.14 0.18))
+          )
+        )
       )
       (case .conifer-needle
-        (call LeafTraits (:structure 2.05) (:chlorophyll 62.0) (:carotenoids 9.0) (:dry-matter 0.018) (:thickness 360µm) (:front (call LeafFaceTraits 0.34 0.26 0.0)) (:back (call LeafFaceTraits 0.42 0.32 0.0)))
+        (call LeafTraits
+          (block
+            (:structure 2.05)
+            (:chlorophyll 62.0)
+            (:carotenoids 9.0)
+            (:dry-matter 0.018)
+            (:thickness 360µm)
+            (:front (call LeafFaceTraits 0.34 0.26 0.0))
+            (:back (call LeafFaceTraits 0.42 0.32 0.0))
+          )
+        )
       )
       (case .grass-blade
-        (call LeafTraits (:structure 1.38) (:chlorophyll 36.0) (:carotenoids 9.5) (:thickness 150µm) (:front (call LeafFaceTraits 0.46 0.05 0.0)) (:back (call LeafFaceTraits 0.56 0.05 0.0)))
+        (call LeafTraits
+          (block
+            (:structure 1.38)
+            (:chlorophyll 36.0)
+            (:carotenoids 9.5)
+            (:thickness 150µm)
+            (:front (call LeafFaceTraits 0.46 0.05 0.0))
+            (:back (call LeafFaceTraits 0.56 0.05 0.0))
+          )
+        )
       )
       (case .fern-frond
-        (call LeafTraits (:structure 1.12) (:chlorophyll 28.0) (:carotenoids 7.0) (:dry-matter 0.004) (:thickness 100µm) (:front (call LeafFaceTraits 0.38 0.0 0.0)) (:back (call LeafFaceTraits 0.56 0.0 0.0)))
+        (call LeafTraits
+          (block
+            (:structure 1.12)
+            (:chlorophyll 28.0)
+            (:carotenoids 7.0)
+            (:dry-matter 0.004)
+            (:thickness 100µm)
+            (:front (call LeafFaceTraits 0.38 0.0 0.0))
+            (:back (call LeafFaceTraits 0.56 0.0 0.0))
+          )
+        )
       )
       (case .succulent
-        (call LeafTraits (:structure 2.15) (:chlorophyll 54.0) (:carotenoids 4.5) (:water 0.032) (:dry-matter 0.016) (:thickness 420µm) (:front (call LeafFaceTraits 0.36 0.82 0.0)) (:back (call LeafFaceTraits 0.42 0.82 0.0)))
+        (call LeafTraits
+          (block
+            (:structure 2.15)
+            (:chlorophyll 54.0)
+            (:carotenoids 4.5)
+            (:water 0.032)
+            (:dry-matter 0.016)
+            (:thickness 420µm)
+            (:front (call LeafFaceTraits 0.36 0.82 0.0))
+            (:back (call LeafFaceTraits 0.42 0.82 0.0))
+          )
+        )
       )
       (case .glaucous
-        (call LeafTraits (:structure 1.55) (:chlorophyll 68.0) (:carotenoids 1.0) (:thickness 180µm) (:front (call LeafFaceTraits 0.42 0.96 0.0)) (:back (call LeafFaceTraits 0.48 0.96 0.0)))
+        (call LeafTraits
+          (block
+            (:structure 1.55)
+            (:chlorophyll 68.0)
+            (:carotenoids 1.0)
+            (:thickness 180µm)
+            (:front (call LeafFaceTraits 0.42 0.96 0.0))
+            (:back (call LeafFaceTraits 0.48 0.96 0.0))
+          )
+        )
       )
       (case .pubescent
-        (call LeafTraits (:structure 1.85) (:chlorophyll 26.0) (:carotenoids 4.0) (:thickness 320µm) (:front (call LeafFaceTraits 0.80 0.10 0.88)) (:back (call LeafFaceTraits 0.85 0.10 0.95)))
+        (call LeafTraits
+          (block
+            (:structure 1.85)
+            (:chlorophyll 26.0)
+            (:carotenoids 4.0)
+            (:thickness 320µm)
+            (:front (call LeafFaceTraits 0.80 0.10 0.88))
+            (:back (call LeafFaceTraits 0.85 0.10 0.95))
+          )
+        )
       )
       (case .anthocyanin-red
-        (call LeafTraits (:structure 1.25) (:chlorophyll 12.0) (:carotenoids 8.0) (:anthocyanins 30.0) (:thickness 160µm) (:front (call LeafFaceTraits 0.26 0.08 0.0)) (:back (call LeafFaceTraits 0.54 0.06 0.06)))
+        (call LeafTraits
+          (block
+            (:structure 1.25)
+            (:chlorophyll 12.0)
+            (:carotenoids 8.0)
+            (:anthocyanins 30.0)
+            (:thickness 160µm)
+            (:front (call LeafFaceTraits 0.26 0.08 0.0))
+            (:back (call LeafFaceTraits 0.54 0.06 0.06))
+          )
+        )
       )
       (case .petal
-        (call LeafTraits (:structure 1.80) (:chlorophyll 0.0) (:carotenoids 6.0) (:anthocyanins 8.0) (:dry-matter 0.004) (:thickness 150µm) (:front (call LeafFaceTraits 0.46 0.0 0.10)) (:back (call LeafFaceTraits 0.55 0.0 0.10)))
+        (call LeafTraits
+          (block
+            (:structure 1.80)
+            (:chlorophyll 0.0)
+            (:carotenoids 6.0)
+            (:anthocyanins 8.0)
+            (:dry-matter 0.004)
+            (:thickness 150µm)
+            (:front (call LeafFaceTraits 0.46 0.0 0.10))
+            (:back (call LeafFaceTraits 0.55 0.0 0.10))
+          )
+        )
       )
     )
   )
@@ -2025,7 +2177,7 @@
       (call (. phyllotaxis validate) "shoot.phyllotaxis")
     )
     (if twig-radius-threshold
-      (call check-range-f64 "shoot.twig-radius-threshold" (as twig-radius-threshold F64) 0.0 0.10)
+      (call check-range-f64 "shoot.twig-radius-threshold" twig-radius-threshold 0.0 0.10)
     )
     (if insertion-angle
       (call (. insertion-angle validate) "shoot.insertion-angle" 0° 165°)
@@ -2053,7 +2205,7 @@
       (throw (call PlantProfileError "growth.cycles" (str "must be in [1, 64], got " cycles)) (if (or (< cycles 1) (> cycles 64))))
     )
     (if stop-height
-      (call check-range-f64 "growth.stop-height" (as stop-height F64) 0.02 150.0)
+      (call check-range-f64 "growth.stop-height" stop-height 0.02 150.0)
     )
     (if apical-dominance
       (call check-range-f64 "growth.apical-dominance" apical-dominance 0.05 0.99)
@@ -2078,7 +2230,7 @@
       (throw (call PlantProfileError "growth.twig-orders" (str "must be in [0, 6], got " twig-orders)) (if (> twig-orders 6)))
     )
     (if twig-spacing
-      (call check-range-f64 "growth.twig-spacing" (as twig-spacing F64) 0.02 4.0)
+      (call check-range-f64 "growth.twig-spacing" twig-spacing 0.02 4.0)
     )
   )
 )
@@ -2114,11 +2266,11 @@
   (prop + declination (? AngleRange) (= null))
   (prop + rachis-arch (? F64) (= null))
   (prop + rachis-twist (? AngleRange) (= null))
-  (prop + crownshaft Bool (= false))
+  (prop + crownshaft Bool)
   (prop + crownshaft-length (? DistanceRange) (= null))
-  (prop + persistent-leaf-bases Bool (= false))
-  (prop + has-hastula Bool (= false))
-  (prop + blade-tearing F64 (= 0.0))
+  (prop + persistent-leaf-bases Bool)
+  (prop + has-hastula Bool)
+  (prop + blade-tearing F64)
   (prop + crownshaft-color (? RGBA) (= null))
   (prop + crownshaft-base-color (? RGBA) (= null))
   (prop + crownshaft-wax (? F64) (= null))
@@ -2215,13 +2367,13 @@
   (prop + roll Degrees (= 10°))
   (prop + droop AngleRange (= (call AngleRange 15° 35°)))
   (prop + twist AngleRange (= (call AngleRange -12° 12°)))
-  (prop + margin-waviness F64 (= 0.0))
+  (prop + margin-waviness F64)
   (prop + margin-wave-frequency F64 (= 3.0))
   (prop + elevation AngleRange (= (call AngleRange 24° 56°)))
   (fn-do + validate _ (?! PlantProfileError)
-    (call check-range-f64 "leaf.posture.fold" (as fold F64) -85.0 85.0)
-    (call check-range-f64 "leaf.posture.cupping" (as cupping F64) -75.0 75.0)
-    (call check-range-f64 "leaf.posture.roll" (as roll F64) -90.0 90.0)
+    (call check-range-f64 "leaf.posture.fold" fold -85.0 85.0)
+    (call check-range-f64 "leaf.posture.cupping" cupping -75.0 75.0)
+    (call check-range-f64 "leaf.posture.roll" roll -90.0 90.0)
     (call (. droop validate) "leaf.posture.droop" -90° 160°)
     (call (. twist validate) "leaf.posture.twist" -180° 180°)
     (call check-range-f64 "leaf.posture.margin-waviness" margin-waviness 0.0 0.65)
@@ -2283,7 +2435,7 @@
     )
     (call check-range-f64 "leaf.width-taper" width-taper 0.0 1.0)
     (if vein-angle
-      (call check-range-f64 "leaf.vein-angle" (as vein-angle F64) 0.0 88.0)
+      (call check-range-f64 "leaf.vein-angle" vein-angle 0.0 88.0)
     )
     (if vein-curvature
       (call check-range-f64 "leaf.vein-curvature" vein-curvature 0.0 1.0)
@@ -2306,13 +2458,22 @@
     (for (in (tuple field n) (list (tuple "pattern.columns" columns) (tuple "pattern.rows" rows)))
       (throw (call PlantProfileError field (str "must be a power of two up to " leaf-pattern-size-limit ", got " n)) (if (or (< n 1) (> n leaf-pattern-size-limit) (!= (/and/ n (- n 1)) 0))))
     )
-    (throw (call PlantProfileError "pattern.pixels" (str "must hold 4 bytes for each of " columns " × " rows " texels, got " (. pixels length))) (if (!= (. pixels length) (* columns rows 4))))
+    (if (!= (. pixels length) (* columns rows 4))
+      (throw
+        (call PlantProfileError
+          (block
+            (arg "pattern.pixels")
+            (arg (str "must hold 4 bytes for each of " columns " × " rows " texels, got " (. pixels length)))
+          )
+        )
+      )
+    )
     (let out (call (of ArrayBuilder U32)))
     (let level (call (of Array U32) (* columns rows)))
-    (let h (call hash-size (call hash-size 14695981039346656037u64 columns) rows))
+    (let h (call hash-size (call hash-size 14695981039346656037 columns) rows))
     (for (in i (..< 0 (* columns rows)))
       (let at (* i 4))
-      (let texel (/or/ (as ([] pixels at) U32) (/lshift/ (as ([] pixels (+ at 1)) U32) 8u32) (/lshift/ (as ([] pixels (+ at 2)) U32) 16u32) 0xff000000u32))
+      (let texel (/or/ (as ([] pixels at) U32) (/lshift/ (as ([] pixels (+ at 1)) U32) 8) (/lshift/ (as ([] pixels (+ at 2)) U32) 16) 0xff000000))
       (= ([] level i) texel)
       (= h (call hash-mix h (as texel U64)))
       (call (. out append) texel)
@@ -2354,10 +2515,10 @@
   (param b U32)
   (param c U32)
   (param d U32)
-  (/or/ (/and/ (/zrshift/ (+ even 0x00020002u32) 2u32) 0x00ff00ffu32) (/lshift/ (/and/ (/zrshift/ (+ odd 0x00020002u32) 2u32) 0x00ff00ffu32) 8u32))
+  (/or/ (/and/ (/zrshift/ (+ even 0x00020002) 2) 0x00ff00ff) (/lshift/ (/and/ (/zrshift/ (+ odd 0x00020002) 2) 0x00ff00ff) 8))
   (where
-    (lazy even (+ (/and/ a 0x00ff00ffu32) (/and/ b 0x00ff00ffu32) (/and/ c 0x00ff00ffu32) (/and/ d 0x00ff00ffu32)))
-    (lazy odd (+ (/and/ (/zrshift/ a 8u32) 0x00ff00ffu32) (/and/ (/zrshift/ b 8u32) 0x00ff00ffu32) (/and/ (/zrshift/ c 8u32) 0x00ff00ffu32) (/and/ (/zrshift/ d 8u32) 0x00ff00ffu32)))
+    (lazy even (+ (/and/ a 0x00ff00ff) (/and/ b 0x00ff00ff) (/and/ c 0x00ff00ff) (/and/ d 0x00ff00ff)))
+    (lazy odd (+ (/and/ (/zrshift/ a 8) 0x00ff00ff) (/and/ (/zrshift/ b 8) 0x00ff00ff) (/and/ (/zrshift/ c 8) 0x00ff00ff) (/and/ (/zrshift/ d 8) 0x00ff00ff)))
   )
 )
 
@@ -2376,7 +2537,7 @@
   (prop + pattern (? LeafPatternPicture) (= null))
   (prop + mark-color RGBA (= (call RGBA 0.92 0.91 0.74 1.0)))
   (prop + accent-color RGBA (= (call RGBA 0.36 0.08 0.17 1.0)))
-  (prop + mark-depth F64 (= 0.0))
+  (prop + mark-depth F64)
   (fn-do + validate _ (?! PlantProfileError)
     (call check-range-f64 "appearance.color-variation" color-variation 0.0 0.5)
     (call check-range-f64 "appearance.surface-relief" surface-relief 0.0 1.0)
@@ -2406,7 +2567,7 @@
     (let low (call max (call rgb-luminance base) 1.0e-3f32))
     (let high (call max (call rgb-luminance tip) 1.0e-3f32))
     (let brightest (* (call max (. ink x) (call max (. ink y) (. ink z))) (call max low high)))
-    (let scale (call min (/ 2.0f32 (+ low high)) (/ 0.95f32 (call max brightest 1.0e-6f32))))
+    (let scale (call min (/ 2.0 (+ low high)) (/ 0.95 (call max brightest 1.0e-6f32))))
     (return (tuple (* ink (* low scale)) (* ink (* high scale))))
   )
   (fn-do + traits-over LeafTraits
@@ -2453,7 +2614,7 @@
 
 (fn-expr _ rgb-luminance F32 @inline
   (param color Vec3)
-  (+ (* 0.2126f32 (. color x)) (* 0.7152f32 (. color y)) (* 0.0722f32 (. color z)))
+  (+ (* 0.2126 (. color x)) (* 0.7152 (. color y)) (* 0.0722 (. color z)))
 )
 
 (type + PlantPhenology (is Tuple)
@@ -2470,11 +2631,51 @@
   (fn-do + validate _ (?! PlantProfileError)
     (throw (call PlantProfileError "phenology.flush-day" (str "must be in [1, 366], got " flush-day)) (if (or (< flush-day 1) (> flush-day 366))))
     (throw (call PlantProfileError "phenology.full-leaf-day" (str "must be in [1, 366], got " full-leaf-day)) (if (or (< full-leaf-day 1) (> full-leaf-day 366))))
-    (throw (call PlantProfileError "phenology.senescence-start-day" (str "must be in [1, 366], got " senescence-start-day)) (if (or (< senescence-start-day 1) (> senescence-start-day 366))))
+    (if (or (< senescence-start-day 1) (> senescence-start-day 366))
+      (throw
+        (call PlantProfileError
+          (block
+            (arg "phenology.senescence-start-day")
+            (arg (str "must be in [1, 366], got " senescence-start-day))
+          )
+        )
+      )
+    )
     (throw (call PlantProfileError "phenology.leaf-fall-end-day" (str "must be in [1, 366], got " leaf-fall-end-day)) (if (or (< leaf-fall-end-day 1) (> leaf-fall-end-day 366))))
-    (throw (call PlantProfileError "phenology.flush-day" (str "flush-day (" flush-day ") exceeds full-leaf-day (" full-leaf-day ")")) (if (> flush-day full-leaf-day)))
-    (throw (call PlantProfileError "phenology.senescence-start-day" (str "senescence-start-day (" senescence-start-day ") exceeds leaf-fall-end-day (" leaf-fall-end-day ")")) (if (> senescence-start-day leaf-fall-end-day)))
-    (throw (call PlantProfileError "phenology.flowering-start-day" (str "must be in [0, 366], got " flowering-start-day)) (if (or (< flowering-start-day 0) (> flowering-start-day 366))))
+    (if (> flush-day full-leaf-day)
+      (throw
+        (call PlantProfileError
+          (block
+            (arg "phenology.flush-day")
+            (arg (str "flush-day (" flush-day ") exceeds full-leaf-day (" full-leaf-day ")"))
+          )
+        )
+      )
+    )
+    (if (> senescence-start-day leaf-fall-end-day)
+      (throw
+        (call PlantProfileError
+          (block
+            (arg "phenology.senescence-start-day")
+            (arg
+              (paragraph
+                (str "senescence-start-day (" senescence-start-day ") exceeds leaf-fall-end-day (" leaf-fall-end-day ")")
+              )
+            )
+          )
+        )
+      )
+    )
+    (if (or (< flowering-start-day 0) (> flowering-start-day 366))
+      (throw
+        (call PlantProfileError
+          (block
+            (arg "phenology.flowering-start-day")
+            (arg (str "must be in [0, 366], got " flowering-start-day))
+          )
+        )
+      )
+    )
     (throw (call PlantProfileError "phenology.flowering-end-day" (str "must be in [0, 366], got " flowering-end-day)) (if (or (< flowering-end-day 0) (> flowering-end-day 366))))
     (throw (call PlantProfileError "phenology.fruiting-start-day" (str "must be in [0, 366], got " fruiting-start-day)) (if (or (< fruiting-start-day 0) (> fruiting-start-day 366))))
     (throw (call PlantProfileError "phenology.fruiting-end-day" (str "must be in [0, 366], got " fruiting-end-day)) (if (or (< fruiting-end-day 0) (> fruiting-end-day 366))))
@@ -2594,7 +2795,18 @@
     (== allowance (. PlantAllowance tuft))
   )
   (fn-expr + with-tuft-budget PlantQuality :get
-    (call PlantQuality leaf-budget-fraction seed-variants age-stages b0 b1 b2 (?? prefix-scale-cap 2.6) (. PlantAllowance tuft))
+    (call PlantQuality
+      (block
+        (arg leaf-budget-fraction)
+        (arg seed-variants)
+        (arg age-stages)
+        (arg b0)
+        (arg b1)
+        (arg b2)
+        (arg (?? prefix-scale-cap 2.6))
+        (arg (. PlantAllowance tuft))
+      )
+    )
     (where
       (lazy b0 (?? lod0-max-triangles (call max 1400 (call max (?? lod1-max-triangles 0) (?? lod2-max-triangles 0)))))
       (lazy b1 (?? lod1-max-triangles (call max (/ b0 5) (call max 8 (?? lod2-max-triangles 0)))))
@@ -2775,20 +2987,34 @@
     (let spread-ratio (. (. crown shape) spread-ratio))
     (let spread-src (if-expr (!= (. size spread) null) (. FieldSource supplied) (. FieldSource crown-default)))
     (let res-spread
-      (?? (. size spread)
-        (call DistanceRange (* (. (. size height) low) spread-ratio) (* (. (. size height) high) spread-ratio))
+      (block
+        (?? (. size spread) (call DistanceRange (* (. (. size height) low) spread-ratio) (* (. (. size height) high) spread-ratio)))
       )
     )
-    (let res-size (call PlantSize (. size height) res-spread (. size growth-rate) (. size lifespan-years) (. size height-per-spread)))
+    (let res-size
+      (call PlantSize
+        (block
+          (arg (. size height))
+          (arg res-spread)
+          (arg (. size growth-rate))
+          (arg (. size lifespan-years))
+          (arg (. size height-per-spread))
+        )
+      )
+    )
 
     (let raw-sh (. trunk stem-habit))
     (let raw-sc (. trunk stem-count))
     (let is-clustering-hint (or (== raw-sh (. StemHabit clustering)) (and (!= raw-sc null) (> (. raw-sc high) 1))))
     (let arch-src
-      (if-expr (!= architecture null)
-        (. FieldSource supplied)
-        (if-expr (or (== habit (. GrowthHabit tree)) (== habit (. GrowthHabit conifer)) (== habit (. GrowthHabit shrub)))
+      (block
+        (case? (!= architecture null)
+          (. FieldSource supplied)
+        )
+        (case? (or (== habit (. GrowthHabit tree)) (== habit (. GrowthHabit conifer)) (== habit (. GrowthHabit shrub)))
           (. FieldSource crown-default)
+        )
+        (default
           (. FieldSource habit-default)
         )
       )
@@ -2846,9 +3072,16 @@
     )
     (let is-ac (== res-stem-habit (. StemHabit acaulescent)))
     (let stem-count-src
-      (if-expr (!= raw-sc null)
-        (. FieldSource supplied)
-        (if-expr (!= raw-sh null) (. FieldSource derived) (. FieldSource habit-default))
+      (block
+        (case? (!= raw-sc null)
+          (. FieldSource supplied)
+        )
+        (case? (!= raw-sh null)
+          (. FieldSource derived)
+        )
+        (default
+          (. FieldSource habit-default)
+        )
       )
     )
     (let res-stem-count (?? raw-sc (. res-stem-habit default-stem-count)))
@@ -2862,7 +3095,11 @@
         (call clamp (* (call pow (call max h-mid 0.1) 1.15) (if-expr res-woody 0.048 0.018) (/ 1.0 (call sqrt stem-mid))) 0.008 1.2)
       )
     )
-    (let res-diameter (?? (. trunk diameter) (call DistanceRange (as (* auto-dia-m 0.90) Meters) (as (* auto-dia-m 1.10) Meters))))
+    (let res-diameter
+      (block
+        (?? (. trunk diameter) (call DistanceRange (* auto-dia-m 0.90) (* auto-dia-m 1.10)))
+      )
+    )
 
     (let flare-src (if-expr (!= (. trunk basal-flare) null) (. FieldSource supplied) (. FieldSource habit-default)))
     (let default-flare 0.05)
@@ -2885,52 +3122,84 @@
     (let res-fluting (?? (. trunk fluting) default-fluting))
 
     (let fork-src
-      (if-expr (!= (. trunk fork-height) null)
-        (. FieldSource supplied)
-        (if-expr is-ac (. FieldSource habit-default) (. FieldSource architecture-default))
+      (block
+        (case? (!= (. trunk fork-height) null)
+          (. FieldSource supplied)
+        )
+        (case? is-ac
+          (. FieldSource habit-default)
+        )
+        (default
+          (. FieldSource architecture-default)
+        )
       )
     )
     (let fork-frac
-      (if-expr is-ac
-        0.0
-        (if-expr (== habit (. GrowthHabit palm))
+      (block
+        (case? is-ac
+          0.0
+        )
+        (case? (== habit (. GrowthHabit palm))
           0.86
-          (if-expr (== habit (. GrowthHabit shrub))
-            0.12
-            (. res-arch default-fork-height-fraction)
-          )
+        )
+        (case? (== habit (. GrowthHabit shrub))
+          0.12
+        )
+        (default
+          (. res-arch default-fork-height-fraction)
         )
       )
     )
     (let res-fork-height
-      (?? (. trunk fork-height)
-        (call DistanceRange (* (. (. size height) low) fork-frac) (* (. (. size height) high) fork-frac))
+      (block
+        (?? (. trunk fork-height) (call DistanceRange (* (. (. size height) low) fork-frac) (* (. (. size height) high) fork-frac)))
       )
     )
 
     (let lean-src
-      (if-expr (!= (. trunk lean) null)
-        (. FieldSource supplied)
-        (if-expr (or (== res-stem-habit (. StemHabit multi-stemmed)) (== res-stem-habit (. StemHabit clustering)))
+      (block
+        (case? (!= (. trunk lean) null)
+          (. FieldSource supplied)
+        )
+        (case? (or (== res-stem-habit (. StemHabit multi-stemmed)) (== res-stem-habit (. StemHabit clustering)))
           (. FieldSource derived)
+        )
+        (default
           (. FieldSource habit-default)
         )
       )
     )
     (let default-lean
-      (if-expr is-ac
-        (call AngleRange 0° 0°)
-        (if-expr (or (== res-stem-habit (. StemHabit multi-stemmed)) (== res-stem-habit (. StemHabit clustering)))
+      (block
+        (case? is-ac
+          (call AngleRange 0° 0°)
+        )
+        (case? (or (== res-stem-habit (. StemHabit multi-stemmed)) (== res-stem-habit (. StemHabit clustering)))
           (call AngleRange 8° 18°)
-          (if-expr (== habit (. GrowthHabit palm))
-            (call AngleRange 2° 10°)
-            (call AngleRange 0° 4°)
-          )
+        )
+        (case? (== habit (. GrowthHabit palm))
+          (call AngleRange 2° 10°)
+        )
+        (default
+          (call AngleRange 0° 4°)
         )
       )
     )
     (let res-lean (?? (. trunk lean) default-lean))
-    (let res-trunk (call TrunkProfile res-woody res-stem-habit res-stem-count res-diameter res-flare res-fluting res-fork-height res-lean))
+    (let res-trunk
+      (call TrunkProfile
+        (block
+          (arg res-woody)
+          (arg res-stem-habit)
+          (arg res-stem-count)
+          (arg res-diameter)
+          (arg res-flare)
+          (arg res-fluting)
+          (arg res-fork-height)
+          (arg res-lean)
+        )
+      )
+    )
 
     (let bark-recipe-src (if-expr (!= (. bark recipe) null) (. FieldSource supplied) (. FieldSource habit-default)))
     (let res-bark-recipe (?? (. bark recipe) (. habit default-bark)))
@@ -2944,21 +3213,40 @@
     (let res-twig-col (?? (. bark twig-color) (. res-bark-recipe default-twig-color)))
     (let bark-age-src (if-expr (!= (. bark age-blend) null) (. FieldSource supplied) (. FieldSource derived)))
     (let res-bark-age (?? (. bark age-blend) (. res-bark-recipe default-age-blend)))
-    (let res-bark (call BarkProfile res-bark-recipe res-bark-col res-bark-sec res-bark-acc res-twig-col res-bark-age))
+    (let res-bark
+      (call BarkProfile
+        (block
+          (arg res-bark-recipe)
+          (arg res-bark-col)
+          (arg res-bark-sec)
+          (arg res-bark-acc)
+          (arg res-twig-col)
+          (arg res-bark-age)
+        )
+      )
+    )
 
     (let phyl-src
-      (if-expr (!= (. shoot phyllotaxis) null)
-        (. FieldSource supplied)
-        (if-expr (and (not is-ac) (== res-arch (. ArchitectureModel massart)))
+      (block
+        (case? (!= (. shoot phyllotaxis) null)
+          (. FieldSource supplied)
+        )
+        (case? (and (not is-ac) (== res-arch (. ArchitectureModel massart)))
           (. FieldSource architecture-default)
+        )
+        (default
           (. FieldSource habit-default)
         )
       )
     )
     (let default-phyl
-      (if-expr (and (not is-ac) (== res-arch (. ArchitectureModel massart)))
-        (call (. Phyllotaxis whorled) 5)
-        (call (. habit default-phyllotaxis) (. crown clump-spread))
+      (block
+        (case? (and (not is-ac) (== res-arch (. ArchitectureModel massart)))
+          (call (. Phyllotaxis whorled) 5)
+        )
+        (default
+          (call (. habit default-phyllotaxis) (. crown clump-spread))
+        )
       )
     )
     (let res-phyllotaxis (?? (. shoot phyllotaxis) default-phyl))
@@ -2968,9 +3256,16 @@
     (let bl-opt (. leaf blade-length))
     (let wl-opt (. leaf whole-leaf-length))
     (let bl-src
-      (if-expr (!= bl-opt null)
-        (. FieldSource supplied)
-        (if-expr (!= wl-opt null) (. FieldSource derived) (. FieldSource habit-default))
+      (block
+        (case? (!= bl-opt null)
+          (. FieldSource supplied)
+        )
+        (case? (!= wl-opt null)
+          (. FieldSource derived)
+        )
+        (default
+          (. FieldSource habit-default)
+        )
       )
     )
     (let res-blade-length (. habit default-blade-length))
@@ -2982,15 +3277,23 @@
         (let wl-lo (as (. wl low) F64))
         (let wl-hi (as (. wl high) F64))
         (let pet-lo
-          (if-expr (!= pet-opt null)
-            (call min (as (. pet-opt low) F64) (* wl-lo 0.55))
-            (* wl-lo (call min (/ pet-ratio (+ 1.0 pet-ratio)) (if-expr (. comp is-compound) 0.22 0.30)))
+          (block
+            (case? (!= pet-opt null)
+              (call min (as (. pet-opt low) F64) (* wl-lo 0.55))
+            )
+            (default
+              (* wl-lo (call min (/ pet-ratio (+ 1.0 pet-ratio)) (if-expr (. comp is-compound) 0.22 0.30)))
+            )
           )
         )
         (let pet-hi
-          (if-expr (!= pet-opt null)
-            (call min (as (. pet-opt high) F64) (* wl-hi 0.55))
-            (* wl-hi (call min (/ pet-ratio (+ 1.0 pet-ratio)) (if-expr (. comp is-compound) 0.22 0.30)))
+          (block
+            (case? (!= pet-opt null)
+              (call min (as (. pet-opt high) F64) (* wl-hi 0.55))
+            )
+            (default
+              (* wl-hi (call min (/ pet-ratio (+ 1.0 pet-ratio)) (if-expr (. comp is-compound) 0.22 0.30)))
+            )
           )
         )
         (let lam-lo (call max (- wl-lo pet-lo) (* wl-lo 0.45)))
@@ -2998,42 +3301,78 @@
         (let div (. comp leaflet-length-divisor))
         (let b-lo (call max (/ lam-lo div) 0.005))
         (let b-hi (call max (/ lam-hi div) b-lo))
-        (= res-blade-length (call DistanceRange (as b-lo Meters) (as b-hi Meters)))
+        (= res-blade-length (call DistanceRange b-lo b-hi))
       )
     )
 
     (let leaf-mid-m (as (. res-blade-length midpoint) F64))
     (let inter-src (if-expr (!= (. shoot internode-length) null) (. FieldSource supplied) (. FieldSource derived)))
     (let default-inter
-      (if-expr (== habit (. GrowthHabit palm))
-        (call DistanceRange 0.08meters 0.14meters)
-        (call DistanceRange (as (call max (* leaf-mid-m 0.38) 0.008) Meters) (as (call max (* leaf-mid-m 0.56) 0.012) Meters))
+      (match habit
+        (case= (. GrowthHabit palm)
+          (call DistanceRange 0.08meters 0.14meters)
+        )
+        (default
+          (call DistanceRange
+            (block
+              (arg (call max (* leaf-mid-m 0.38) 0.008))
+              (arg (call max (* leaf-mid-m 0.56) 0.012))
+            )
+          )
+        )
       )
     )
     (let res-internode (?? (. shoot internode-length) default-inter))
 
-    (let twig-src (if-expr (!= (. shoot twig-radius-threshold) null) (. FieldSource supplied) (. FieldSource architecture-default)))
+    (let twig-src
+      (block
+        (case? (!= (. shoot twig-radius-threshold) null)
+          (. FieldSource supplied)
+        )
+        (default
+          (. FieldSource architecture-default)
+        )
+      )
+    )
     (let res-twig-thresh (?? (. shoot twig-radius-threshold) (if-expr is-ac 0meters (. res-arch default-twig-radius-threshold))))
 
     (let ins-src
-      (if-expr (!= (. shoot insertion-angle) null)
-        (. FieldSource supplied)
-        (if-expr (== (. crown shape) (. CrownShape columnar)) (. FieldSource crown-default) (. FieldSource architecture-default))
+      (block
+        (case? (!= (. shoot insertion-angle) null)
+          (. FieldSource supplied)
+        )
+        (case? (== (. crown shape) (. CrownShape columnar))
+          (. FieldSource crown-default)
+        )
+        (default
+          (. FieldSource architecture-default)
+        )
       )
     )
     (let default-ins
-      (if-expr (== (. crown shape) (. CrownShape columnar))
-        (call AngleRange 16° 28°)
-        (. res-arch default-insertion-angle)
+      (match (. crown shape)
+        (case= (. CrownShape columnar)
+          (call AngleRange 16° 28°)
+        )
+        (default
+          (. res-arch default-insertion-angle)
+        )
       )
     )
     (let res-ins (?? (. shoot insertion-angle) default-ins))
     (let res-shoot (call ShootProfile res-internode res-phyllotaxis res-twig-thresh res-ins))
 
     (let cycles-src
-      (if-expr (!= (. growth cycles) null)
-        (. FieldSource supplied)
-        (if-expr (or is-monocot is-ac) (. FieldSource architecture-default) (. FieldSource derived))
+      (block
+        (case? (!= (. growth cycles) null)
+          (. FieldSource supplied)
+        )
+        (case? (or is-monocot is-ac)
+          (. FieldSource architecture-default)
+        )
+        (default
+          (. FieldSource derived)
+        )
       )
     )
     (let default-cycles Size
@@ -3047,16 +3386,41 @@
     (let stop-h-src (if-expr (!= (. growth stop-height) null) (. FieldSource supplied) (. FieldSource derived)))
     (let res-stop-h (?? (. growth stop-height) (. (. size height) midpoint)))
 
-    (let ap-src (if-expr (!= (. growth apical-dominance) null) (. FieldSource supplied) (. FieldSource architecture-default)))
+    (let ap-src
+      (block
+        (case? (!= (. growth apical-dominance) null)
+          (. FieldSource supplied)
+        )
+        (default
+          (. FieldSource architecture-default)
+        )
+      )
+    )
     (let res-ap (?? (. growth apical-dominance) (. res-arch default-apical-dominance)))
 
-    (let shed-src (if-expr (!= (. growth shedding-threshold) null) (. FieldSource supplied) (. FieldSource architecture-default)))
+    (let shed-src
+      (block
+        (case? (!= (. growth shedding-threshold) null)
+          (. FieldSource supplied)
+        )
+        (default
+          (. FieldSource architecture-default)
+        )
+      )
+    )
     (let res-shed (?? (. growth shedding-threshold) (. res-arch default-shedding-threshold)))
 
     (let trop-src
-      (if-expr (!= (. growth tropism) null)
-        (. FieldSource supplied)
-        (if-expr (== (. crown shape) (. CrownShape weeping)) (. FieldSource crown-default) (. FieldSource architecture-default))
+      (block
+        (case? (!= (. growth tropism) null)
+          (. FieldSource supplied)
+        )
+        (case? (== (. crown shape) (. CrownShape weeping))
+          (. FieldSource crown-default)
+        )
+        (default
+          (. FieldSource architecture-default)
+        )
       )
     )
     (let default-trop (if-expr (== (. crown shape) (. CrownShape weeping)) -0.55 (. res-arch default-tropism)))
@@ -3068,25 +3432,67 @@
     (let flex-src (if-expr (!= (. growth flexibility) null) (. FieldSource supplied) (. FieldSource habit-default)))
     (let res-flex (?? (. growth flexibility) (. habit default-flexibility)))
 
-    (let pipe-src (if-expr (!= (. growth pipe-exponent) null) (. FieldSource supplied) (. FieldSource architecture-default)))
+    (let pipe-src
+      (block
+        (case? (!= (. growth pipe-exponent) null)
+          (. FieldSource supplied)
+        )
+        (default
+          (. FieldSource architecture-default)
+        )
+      )
+    )
     (let res-pipe (?? (. growth pipe-exponent) (. res-arch default-pipe-exponent)))
 
-    (let res-growth (call GrowthProfile res-cycles res-stop-h res-ap res-shed res-trop res-wd res-flex res-pipe (. growth petiole-flexibility) (. growth twig-orders) (. growth twig-spacing)))
+    (let res-growth
+      (call GrowthProfile
+        (block
+          (arg res-cycles)
+          (arg res-stop-h)
+          (arg res-ap)
+          (arg res-shed)
+          (arg res-trop)
+          (arg res-wd)
+          (arg res-flex)
+          (arg res-pipe)
+          (arg (. growth petiole-flexibility))
+          (arg (. growth twig-orders))
+          (arg (. growth twig-spacing))
+        )
+      )
+    )
 
     (let tlai-src
-      (if-expr (!= (. crown target-lai) null)
-        (. FieldSource supplied)
-        (if-expr (== habit (. GrowthHabit tree)) (. FieldSource crown-default) (. FieldSource habit-default))
+      (block
+        (case? (!= (. crown target-lai) null)
+          (. FieldSource supplied)
+        )
+        (case? (== habit (. GrowthHabit tree))
+          (. FieldSource crown-default)
+        )
+        (default
+          (. FieldSource habit-default)
+        )
       )
     )
     (let res-target-lai (?? (. crown target-lai) (call (. habit default-target-lai) (. crown shape))))
-    (let res-crown (call CrownProfile (. crown shape) (. crown envelope-strength) (. crown density) (. crown clump-spread) res-target-lai))
+    (let res-crown
+      (call CrownProfile
+        (block
+          (arg (. crown shape))
+          (arg (. crown envelope-strength))
+          (arg (. crown density))
+          (arg (. crown clump-spread))
+          (arg res-target-lai)
+        )
+      )
+    )
 
     (let aspect (. (. leaf shape) default-aspect-ratio))
     (let bw-src (if-expr (!= (. leaf blade-width) null) (. FieldSource supplied) (. FieldSource derived)))
     (let res-blade-width
-      (?? (. leaf blade-width)
-        (call DistanceRange (* (. res-blade-length low) aspect) (* (. res-blade-length high) aspect))
+      (block
+        (?? (. leaf blade-width) (call DistanceRange (* (. res-blade-length low) aspect) (* (. res-blade-length high) aspect)))
       )
     )
     (let pet-src (if-expr (!= (. leaf petiole-length) null) (. FieldSource supplied) (. FieldSource derived)))
@@ -3167,9 +3573,16 @@
       (let f-form (. f-in form))
       (let f-fold (?? (. f-in fold) (. f-form default-fold)))
       (= frond-count-src
-        (if-expr (!= (. f-in frond-count) null)
-          (. FieldSource supplied)
-          (if-expr (!= lbc-opt null) (. FieldSource derived) (. FieldSource habit-default))
+        (block
+          (case? (!= (. f-in frond-count) null)
+            (. FieldSource supplied)
+          )
+          (case? (!= lbc-opt null)
+            (. FieldSource derived)
+          )
+          (default
+            (. FieldSource habit-default)
+          )
         )
       )
       (let default-fc (call CountRange 12 20))
@@ -3192,26 +3605,34 @@
       (let res-lp (?? (. f-in leaflet-pairs) (call (. f-form default-leaflet-pairs) comp)))
       (let spread-mid-f (as (. res-spread midpoint) F64))
       (let est-frond-total
-        (if-expr (!= wl-opt null)
-          (as (. wl-opt midpoint) F64)
-          (if-expr (== habit (. GrowthHabit palm))
+        (block
+          (case? (!= wl-opt null)
+            (as (. wl-opt midpoint) F64)
+          )
+          (case? (== habit (. GrowthHabit palm))
             (call clamp (* spread-mid-f 0.56) 0.9 6.5)
+          )
+          (default
             (call max (+ (as (. res-blade-length midpoint) F64) (as (. res-petiole midpoint) F64)) 0.12)
           )
         )
       )
       (= frond-len-src
-        (if-expr (and (!= (. f-in petiole-length) null) (!= (. f-in rachis-length) null) (!= (. f-in blade-length) null))
-          (. FieldSource supplied)
-          (. FieldSource derived)
+        (block
+          (case? (and (!= (. f-in petiole-length) null) (!= (. f-in rachis-length) null) (!= (. f-in blade-length) null))
+            (. FieldSource supplied)
+          )
+          (default
+            (. FieldSource derived)
+          )
         )
       )
       (let res-f-pet
         (?? (. f-in petiole-length)
           (if-expr (== habit (. GrowthHabit palm))
             (if-expr (. f-form is-fan)
-              (call DistanceRange (as (* est-frond-total 0.42) Meters) (as (* est-frond-total 0.54) Meters))
-              (call DistanceRange (as (* est-frond-total 0.20) Meters) (as (* est-frond-total 0.28) Meters))
+              (call DistanceRange (* est-frond-total 0.42) (* est-frond-total 0.54))
+              (call DistanceRange (* est-frond-total 0.20) (* est-frond-total 0.28))
             )
             res-petiole
           )
@@ -3221,8 +3642,8 @@
         (?? (. f-in blade-length)
           (if-expr (== habit (. GrowthHabit palm))
             (if-expr (. f-form is-fan)
-              (call DistanceRange (as (* est-frond-total 0.46) Meters) (as (* est-frond-total 0.60) Meters))
-              (call DistanceRange (as (* est-frond-total 0.72) Meters) (as (* est-frond-total 0.82) Meters))
+              (call DistanceRange (* est-frond-total 0.46) (* est-frond-total 0.60))
+              (call DistanceRange (* est-frond-total 0.72) (* est-frond-total 0.82))
             )
             res-blade-length
           )
@@ -3310,7 +3731,16 @@
     (let leaflets-per-leaf (as (call max (. comp leaflet-count) 1) F64))
     (let whole-leaf-area-est (* leaflet-area-est leaflets-per-leaf))
     (let eff-dens (if-expr (> (. crown density) 0.001) (. crown density) 1.0))
-    (let eff-lai (if-expr (== (. crown target-lai) null) (call clamp (* res-target-lai eff-dens) 0.15 8.5) (call max (* res-target-lai eff-dens) 0.05)))
+    (let eff-lai
+      (match (. crown target-lai)
+        (case= null
+          (call clamp (* res-target-lai eff-dens) 0.15 8.5)
+        )
+        (default
+          (call max (* res-target-lai eff-dens) 0.05)
+        )
+      )
+    )
     (let lai-whole-leaves (call clamp (as (call round (/ (* crown-area-est eff-lai) whole-leaf-area-est)) Size) 1 200000))
     (let bc-src
       (if-expr (!= lbc-opt null)
@@ -3368,7 +3798,15 @@
         (default 0.24)
       )
     )
-    (let derived-vcontrast (call clamp (+ base-vcontrast (if-expr (!= (. appearance midrib-color) null) 0.04 0.0)) 0.08 0.30))
+    (let derived-vcontrast
+      (call clamp
+        (block
+          (arg (+ base-vcontrast (if-expr (!= (. appearance midrib-color) null) 0.04 0.0)))
+          (arg 0.08)
+          (arg 0.30)
+        )
+      )
+    )
     (let vcon-src (if-expr (!= (. appearance vein-contrast) null) (. FieldSource supplied) (. FieldSource derived)))
     (let res-vein-contrast (?? (. appearance vein-contrast) derived-vcontrast))
     (let res-appearance appearance)
@@ -3469,7 +3907,11 @@
     (let spec-b0 Size (call clamp (as (call round (+ 40000.0 (* spec-leaves 27.0))) Size) 56000 6000000))
     (let spec-b1 Size (call clamp (as (call round (+ 8000.0 (* spec-leaves 5.0))) Size) 8000 1500000))
     (let spec-b2 Size (call clamp (as (call round (+ 480.0 (* spec-leaves 0.45))) Size) 480 120000))
-    (let is-tuft (and (. quality is-tuft) (or is-ac (and is-monocot (not is-banana-frond) (!= habit (. GrowthHabit palm))))))
+    (let is-tuft
+      (block
+        (and (. quality is-tuft) (or is-ac (and is-monocot (not is-banana-frond) (!= habit (. GrowthHabit palm)))))
+      )
+    )
     (let allowed (if-expr is-tuft (. quality with-tuft-budget) quality))
     (let q-b0 (?? (. allowed lod0-max-triangles) (only-if spec-b0 (if is-specimen))))
     (let q-b1 (?? (. allowed lod1-max-triangles) (only-if spec-b1 (if is-specimen))))
@@ -3482,13 +3924,30 @@
     (let est-lod2-leaves (call max (/ (if-expr (> res-b2 12) (- res-b2 12) res-b2) 2) 6))
     (let eff-cap-att (as (call min est-attachments 48000) F64))
     (let auto-cap
-      (if-expr (or is-ac (== habit (. GrowthHabit palm)))
-        2.2
-        (call clamp (* (call sqrt (call max (/ eff-cap-att (as est-lod2-leaves F64)) 1.0)) 0.55) 2.2 3.2)
+      (block
+        (case? (or is-ac (== habit (. GrowthHabit palm)))
+          2.2
+        )
+        (default
+          (call clamp (* (call sqrt (call max (/ eff-cap-att (as est-lod2-leaves F64)) 1.0)) 0.55) 2.2 3.2)
+        )
       )
     )
     (let res-cap (?? (. allowed prefix-scale-cap) auto-cap))
-    (let res-quality (call PlantQuality (. quality leaf-budget-fraction) (. quality seed-variants) (. quality age-stages) res-b0 res-b1 res-b2 res-cap (. quality allowance)))
+    (let res-quality
+      (call PlantQuality
+        (block
+          (arg (. quality leaf-budget-fraction))
+          (arg (. quality seed-variants))
+          (arg (. quality age-stages))
+          (arg res-b0)
+          (arg res-b1)
+          (arg res-b2)
+          (arg res-cap)
+          (arg (. quality allowance))
+        )
+      )
+    )
 
     (let res-profile
       (call PlantProfile
@@ -3575,10 +4034,10 @@
   )
   (fn-do + hash U64 :get
     (let h 14695981039346656037u64)
-    (= h (call hash-mix h 0x504c4e5450524f32u64))
+    (= h (call hash-mix h 0x504c4e5450524f32))
     (= h (call hash-size h (. habit case)))
     (let ar architecture)
-    (= h (if-expr (== ar null) (call hash-mix h 0u64) (call hash-size (call hash-mix h 1u64) (. ar case))))
+    (= h (if-expr (== ar null) (call hash-mix h 0) (call hash-size (call hash-mix h 1) (. ar case))))
 
     (= h (call hash-distance-range h (. size height)))
     (= h (call hash-opt-distance-range h (. size spread)))
@@ -3586,13 +4045,13 @@
     (= h (call hash-scalar-range h (. size lifespan-years)))
     (let hps (. size height-per-spread))
     (if hps
-      (= h (call hash-scalar-range (call hash-mix h 0x68707370u64) hps))
+      (= h (call hash-scalar-range (call hash-mix h 0x68707370) hps))
     )
 
     (let tw (. trunk woody))
-    (= h (if-expr (== tw null) (call hash-mix h 0u64) (call hash-bool (call hash-mix h 1u64) tw)))
+    (= h (if-expr (== tw null) (call hash-mix h 0) (call hash-bool (call hash-mix h 1) tw)))
     (let tsh (. trunk stem-habit))
-    (= h (if-expr (== tsh null) (call hash-mix h 0u64) (call hash-size (call hash-mix h 1u64) (. tsh case))))
+    (= h (if-expr (== tsh null) (call hash-mix h 0) (call hash-size (call hash-mix h 1) (. tsh case))))
     (= h (call hash-opt-count-range h (. trunk stem-count)))
     (= h (call hash-opt-distance-range h (. trunk diameter)))
     (= h (call hash-opt-f64 h (. trunk basal-flare)))
@@ -3601,7 +4060,7 @@
     (= h (call hash-opt-angle-range h (. trunk lean)))
 
     (let br (. bark recipe))
-    (= h (if-expr (== br null) (call hash-mix h 0u64) (call hash-size (call hash-mix h 1u64) (. br case))))
+    (= h (if-expr (== br null) (call hash-mix h 0) (call hash-size (call hash-mix h 1) (. br case))))
     (= h (call hash-opt-rgba h (. bark primary-color)))
     (= h (call hash-opt-rgba h (. bark secondary-color)))
     (= h (call hash-opt-rgba h (. bark accent-color)))
@@ -3610,14 +4069,14 @@
 
     (= h (call hash-opt-distance-range h (. shoot internode-length)))
     (let ph (. shoot phyllotaxis))
-    (= h (if-expr (== ph null) (call hash-mix h 0u64) (call hash-phyllotaxis (call hash-mix h 1u64) ph)))
+    (= h (if-expr (== ph null) (call hash-mix h 0) (call hash-phyllotaxis (call hash-mix h 1) ph)))
     (let twt (. shoot twig-radius-threshold))
-    (= h (if-expr (== twt null) (call hash-mix h 0u64) (call hash-f64 (call hash-mix h 1u64) (as twt F64))))
+    (= h (if-expr (== twt null) (call hash-mix h 0) (call hash-f64 (call hash-mix h 1) twt)))
     (= h (call hash-opt-angle-range h (. shoot insertion-angle)))
 
     (= h (call hash-opt-size h (. growth cycles)))
     (let sh (. growth stop-height))
-    (= h (if-expr (== sh null) (call hash-mix h 0u64) (call hash-f64 (call hash-mix h 1u64) (as sh F64))))
+    (= h (if-expr (== sh null) (call hash-mix h 0) (call hash-f64 (call hash-mix h 1) sh)))
     (= h (call hash-opt-f64 h (. growth apical-dominance)))
     (= h (call hash-opt-f64 h (. growth shedding-threshold)))
     (= h (call hash-opt-f64 h (. growth tropism)))
@@ -3626,19 +4085,19 @@
     (= h (call hash-opt-f64 h (. growth pipe-exponent)))
     (= h (call hash-f64 h (. growth petiole-flexibility)))
     (if grows-fine-twigs
-      (= h (call hash-opt-size (call hash-mix h 0x7769u64) (. growth twig-orders)))
+      (= h (call hash-opt-size (call hash-mix h 0x7769) (. growth twig-orders)))
       (let tsp (. growth twig-spacing))
-      (= h (if-expr (== tsp null) (call hash-mix h 0u64) (call hash-f64 (call hash-mix h 1u64) (as tsp F64))))
+      (= h (if-expr (== tsp null) (call hash-mix h 0) (call hash-f64 (call hash-mix h 1) tsp)))
     )
 
     (= h (call hash-size h (. (. crown shape) case)))
     (= h (call hash-f64 h (. crown envelope-strength)))
     (= h (call hash-f64 h (. crown density)))
-    (= h (call hash-f64 h (as (. crown clump-spread) F64)))
+    (= h (call hash-f64 h (. crown clump-spread)))
     (= h (call hash-opt-f64 h (. crown target-lai)))
 
     (let fr frond)
-    (= h (if-expr (== fr null) (call hash-mix h 0u64) (call hash-frond-profile (call hash-mix h 1u64) fr)))
+    (= h (if-expr (== fr null) (call hash-mix h 0) (call hash-frond-profile (call hash-mix h 1) fr)))
 
     (= h (call hash-leaf-composition h (. leaf composition)))
     (= h (call hash-opt-distance-range h (. leaf blade-length)))
@@ -3655,9 +4114,9 @@
     (= h (call hash-size h (. (. leaf venation) case)))
     (= h (call hash-opt-size h (. leaf secondary-veins)))
     (let post (. leaf posture))
-    (= h (call hash-f64 h (as (. post fold) F64)))
-    (= h (call hash-f64 h (as (. post cupping) F64)))
-    (= h (call hash-f64 h (as (. post roll) F64)))
+    (= h (call hash-f64 h (. post fold)))
+    (= h (call hash-f64 h (. post cupping)))
+    (= h (call hash-f64 h (. post roll)))
     (= h (call hash-angle-range h (. post droop)))
     (= h (call hash-angle-range h (. post twist)))
     (= h (call hash-f64 h (. post margin-waviness)))
@@ -3667,11 +4126,11 @@
     (= h (call hash-f64 h (. leaf width-taper)))
     (= h (call hash-opt-distance-range h (. leaf whole-leaf-length)))
     (let va-h (. leaf vein-angle))
-    (= h (if-expr (== va-h null) (call hash-mix h 0u64) (call hash-f64 (call hash-mix h 1u64) (as va-h F64))))
+    (= h (if-expr (== va-h null) (call hash-mix h 0) (call hash-f64 (call hash-mix h 1) va-h)))
     (= h (call hash-opt-f64 h (. leaf vein-curvature)))
 
     (let trt (. appearance traits))
-    (= h (if-expr (== trt null) (call hash-mix h 0u64) (call hash-leaf-traits (call hash-mix h 1u64) trt)))
+    (= h (if-expr (== trt null) (call hash-mix h 0) (call hash-leaf-traits (call hash-mix h 1) trt)))
     (= h (call hash-size h (. (. appearance habit-preset) case)))
     (= h (call hash-rgba h (. appearance base-color)))
     (= h (call hash-rgba h (. appearance tip-color)))
@@ -3698,7 +4157,7 @@
     (= h (call hash-size h (. phenology fruiting-start-day)))
     (= h (call hash-size h (. phenology fruiting-end-day)))
     (let st (. phenology senescent-traits))
-    (= h (if-expr (== st null) (call hash-mix h 0u64) (call hash-leaf-traits (call hash-mix h 1u64) st)))
+    (= h (if-expr (== st null) (call hash-mix h 0) (call hash-leaf-traits (call hash-mix h 1) st)))
 
     (= h (call hash-flower-profile h flowers))
 
@@ -3718,10 +4177,10 @@
     (match (. quality allowance)
       (case .garden)
       (case .specimen
-        (= h (call hash-mix h 0x73706563u64))
+        (= h (call hash-mix h 0x73706563))
       )
       (case .tuft
-        (= h (call hash-mix h 0x74756674u64))
+        (= h (call hash-mix h 0x74756674))
       )
     )
     (return (call hash-finalize h))
@@ -3756,9 +4215,25 @@
           (:habit (. GrowthHabit graminoid))
           (:architecture (. ArchitectureModel tomlinson))
           (:size (call PlantSize (call DistanceRange h-lo h-hi) (call DistanceRange (* tuft-radius 2.0) (* tuft-radius 2.4))))
-          (:trunk (call TrunkProfile (:woody false) (:stem-habit (. StemHabit acaulescent)) (:stem-count (call (. CountRange fixed) 0)) (:fork-height (call (. DistanceRange fixed) 0meters))))
+          (:trunk
+            (call TrunkProfile
+              (block
+                (:woody false)
+                (:stem-habit (. StemHabit acaulescent))
+                (:stem-count (call (. CountRange fixed) 0))
+                (:fork-height (call (. DistanceRange fixed) 0meters))
+              )
+            )
+          )
           (:bark (call BarkProfile (:recipe (. BarkRecipe herbaceous))))
-          (:shoot (call ShootProfile (:phyllotaxis (call (. Phyllotaxis basal-tuft) tuft-radius)) (:twig-radius-threshold 0meters)))
+          (:shoot
+            (call ShootProfile
+              (block
+                (:phyllotaxis (call (. Phyllotaxis basal-tuft) tuft-radius))
+                (:twig-radius-threshold 0meters)
+              )
+            )
+          )
           (:growth (call GrowthProfile (:cycles 1) (:wood-density 0.18) (:flexibility 0.90) (:pipe-exponent 2.0)))
           (:crown (call CrownProfile (:shape (. CrownShape tufted)) (:density 1.0) (:clump-spread tuft-radius)))
           (:frond
@@ -3788,14 +4263,45 @@
                 (:base (. LeafBase sheathing))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass parallel))
-                (:posture (call LeafPosture (:fold 10°) (:cupping 4°) (:roll 4°) (:droop (call AngleRange c-lo c-hi)) (:twist (call AngleRange (- tw-abs) tw-abs)) (:margin-waviness 0.0) (:elevation (call AngleRange spread-lo spread-hi))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 10°)
+                      (:cupping 4°)
+                      (:roll 4°)
+                      (:droop (call AngleRange c-lo c-hi))
+                      (:twist (call AngleRange (- tw-abs) tw-abs))
+                      (:margin-waviness 0.0)
+                      (:elevation (call AngleRange spread-lo spread-hi))
+                    )
+                  )
+                )
                 (:blade-count blades)
                 (:width-taper width-taper)
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics grass-blade)) (:base-color base-color) (:tip-color tip-color) (:color-variation color-variation)))
-          (:quality (call PlantQuality (:lod0-max-triangles 2500) (:lod1-max-triangles 500) (:lod2-max-triangles 64) (:prefix-scale-cap 2.2)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics grass-blade))
+                (:base-color base-color)
+                (:tip-color tip-color)
+                (:color-variation color-variation)
+              )
+            )
+          )
+          (:quality
+            (call PlantQuality
+              (block
+                (:lod0-max-triangles 2500)
+                (:lod1-max-triangles 500)
+                (:lod2-max-triangles 64)
+                (:prefix-scale-cap 2.2)
+              )
+            )
+          )
         )
       )
     )
@@ -3824,7 +4330,11 @@
     (let d-hi (* droop 1.12))
     (let droop-rad (as (as droop Radians) F64))
     (let elev-hi-deg (as (call clamp (* (- 1.38 (* 0.06 droop-rad)) 57.29577951308232) 35.0 84.0) Degrees))
-    (let elev-lo-deg (as (call clamp (* (- 0.96 (* 0.10 droop-rad)) 57.29577951308232) 18.0 (as elev-hi-deg F64)) Degrees))
+    (let elev-lo-deg
+      (block
+        (as (call clamp (* (- 0.96 (* 0.10 droop-rad)) 57.29577951308232) 18.0 (as elev-hi-deg F64)) Degrees)
+      )
+    )
     (let decl-lo (as (call clamp (- 90.0 (as elev-hi-deg F64)) 6.0 75.0) Degrees))
     (let decl-hi (as (call clamp (- 90.0 (as elev-lo-deg F64)) (as decl-lo F64) 75.0) Degrees))
     (let widest (call clamp (+ 0.28 (* 0.34 (- 1.0 tip-taper))) 0.18 0.72))
@@ -3834,10 +4344,33 @@
         (block
           (:habit (. GrowthHabit rosette))
           (:architecture (. ArchitectureModel corner))
-          (:size (call PlantSize (call DistanceRange (* h-est 0.85) (* h-est 1.15)) (call DistanceRange (* leaf-length 1.5) (* leaf-length 2.0))))
-          (:trunk (call TrunkProfile (:woody false) (:stem-habit (. StemHabit acaulescent)) (:stem-count (call (. CountRange fixed) 0)) (:fork-height (call (. DistanceRange fixed) 0meters))))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange (* h-est 0.85) (* h-est 1.15)))
+                (arg (call DistanceRange (* leaf-length 1.5) (* leaf-length 2.0)))
+              )
+            )
+          )
+          (:trunk
+            (call TrunkProfile
+              (block
+                (:woody false)
+                (:stem-habit (. StemHabit acaulescent))
+                (:stem-count (call (. CountRange fixed) 0))
+                (:fork-height (call (. DistanceRange fixed) 0meters))
+              )
+            )
+          )
           (:bark (call BarkProfile (:recipe (. BarkRecipe herbaceous))))
-          (:shoot (call ShootProfile (:phyllotaxis (call (. Phyllotaxis basal-rosette) phyllotaxis-angle spread-radius)) (:twig-radius-threshold 0meters)))
+          (:shoot
+            (call ShootProfile
+              (block
+                (:phyllotaxis (call (. Phyllotaxis basal-rosette) phyllotaxis-angle spread-radius))
+                (:twig-radius-threshold 0meters)
+              )
+            )
+          )
           (:growth (call GrowthProfile (:cycles 1) (:wood-density 0.20) (:flexibility 0.55) (:pipe-exponent 2.0)))
           (:crown (call CrownProfile (:shape (. CrownShape rosette)) (:density 1.0) (:clump-spread spread-radius)))
           (:frond
@@ -3868,14 +4401,46 @@
                 (:base (if-expr (<= pet-clamped 0.06) (. LeafBase cuneate) (. LeafBase rounded)))
                 (:margin (if-expr (> ruffle 0.12) (. LeafMargin undulate) (. LeafMargin entire)))
                 (:venation (. VenationClass arcuate))
-                (:posture (call LeafPosture (:fold curl) (:cupping cup-deg) (:roll 6°) (:droop (call AngleRange d-lo d-hi)) (:twist (call AngleRange -4° 4°)) (:margin-waviness ruffle) (:margin-wave-frequency 4.0) (:elevation (call AngleRange elev-lo-deg elev-hi-deg))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold curl)
+                      (:cupping cup-deg)
+                      (:roll 6°)
+                      (:droop (call AngleRange d-lo d-hi))
+                      (:twist (call AngleRange -4° 4°))
+                      (:margin-waviness ruffle)
+                      (:margin-wave-frequency 4.0)
+                      (:elevation (call AngleRange elev-lo-deg elev-hi-deg))
+                    )
+                  )
+                )
                 (:blade-count leaves)
                 (:width-taper tip-taper)
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics temperate-broadleaf)) (:base-color base-color) (:tip-color tip-color) (:color-variation color-variation)))
-          (:quality (call PlantQuality (:lod0-max-triangles 3000) (:lod1-max-triangles 500) (:lod2-max-triangles 64) (:prefix-scale-cap 2.2)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics temperate-broadleaf))
+                (:base-color base-color)
+                (:tip-color tip-color)
+                (:color-variation color-variation)
+              )
+            )
+          )
+          (:quality
+            (call PlantQuality
+              (block
+                (:lod0-max-triangles 3000)
+                (:lod1-max-triangles 500)
+                (:lod2-max-triangles 64)
+                (:prefix-scale-cap 2.2)
+              )
+            )
+          )
         )
       )
     )
@@ -3958,12 +4523,41 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass pinnate))
-                (:posture (call LeafPosture (:fold 20°) (:cupping 4°) (:roll 18°) (:droop (call AngleRange 12° 28°)) (:twist (call AngleRange -10° 10°)) (:elevation (call AngleRange 26° 64°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 20°)
+                      (:cupping 4°)
+                      (:roll 18°)
+                      (:droop (call AngleRange 12° 28°))
+                      (:twist (call AngleRange -10° 10°))
+                      (:elevation (call AngleRange 26° 64°))
+                    )
+                  )
+                )
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics temperate-broadleaf)) (:base-color leaf-color) (:tip-color leaf-tip-color) (:color-variation color-variation)))
-          (:quality (call PlantQuality (:lod0-max-triangles 4000) (:lod1-max-triangles 700) (:lod2-max-triangles 72)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics temperate-broadleaf))
+                (:base-color leaf-color)
+                (:tip-color leaf-tip-color)
+                (:color-variation color-variation)
+              )
+            )
+          )
+          (:quality
+            (call PlantQuality
+              (block
+                (:lod0-max-triangles 4000)
+                (:lod1-max-triangles 700)
+                (:lod2-max-triangles 72)
+              )
+            )
+          )
         )
       )
     )
@@ -3979,7 +4573,14 @@
         (block
           (:habit (. GrowthHabit shrub))
           (:architecture (. ArchitectureModel champagnat))
-          (:size (call PlantSize (call DistanceRange (* height 0.94) (* height 1.06)) (call DistanceRange (* height 1.05) (* height 1.25))))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange (* height 0.94) (* height 1.06)))
+                (arg (call DistanceRange (* height 1.05) (* height 1.25)))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4018,7 +4619,16 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape mounded)) (:envelope-strength 0.55) (:density 1.35) (:clump-spread 0.08meters)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape mounded))
+                (:envelope-strength 0.55)
+                (:density 1.35)
+                (:clump-spread 0.08meters)
+              )
+            )
+          )
           (:leaf
             (call LeafForm
               (block
@@ -4031,11 +4641,32 @@
                 (:base (. LeafBase rounded))
                 (:margin (. LeafMargin serrate))
                 (:venation (. VenationClass pinnate))
-                (:posture (call LeafPosture (:fold 16°) (:cupping 4°) (:roll 8°) (:droop (call AngleRange 14° 26°)) (:twist (call AngleRange -6° 6°)) (:elevation (call AngleRange 25° 50°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 16°)
+                      (:cupping 4°)
+                      (:roll 8°)
+                      (:droop (call AngleRange 14° 26°))
+                      (:twist (call AngleRange -6° 6°))
+                      (:elevation (call AngleRange 25° 50°))
+                    )
+                  )
+                )
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics temperate-broadleaf)) (:base-color leaf-color) (:tip-color leaf-tip-color) (:color-variation 0.11)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics temperate-broadleaf))
+                (:base-color leaf-color)
+                (:tip-color leaf-tip-color)
+                (:color-variation 0.11)
+              )
+            )
+          )
         )
       )
     )
@@ -4051,7 +4682,14 @@
         (block
           (:habit (. GrowthHabit conifer))
           (:architecture (. ArchitectureModel massart))
-          (:size (call PlantSize (call DistanceRange (* height 0.96) (* height 1.04)) (call DistanceRange (* height 0.56) (* height 0.66))))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange (* height 0.96) (* height 1.04)))
+                (arg (call DistanceRange (* height 0.56) (* height 0.66)))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4103,12 +4741,41 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin serrate))
                 (:venation (. VenationClass single-vein))
-                (:posture (call LeafPosture (:fold 22°) (:cupping 0°) (:roll 12°) (:droop (call AngleRange 4° 16°)) (:twist (call AngleRange -8° 8°)) (:elevation (call AngleRange 8° 28°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 22°)
+                      (:cupping 0°)
+                      (:roll 12°)
+                      (:droop (call AngleRange 4° 16°))
+                      (:twist (call AngleRange -8° 8°))
+                      (:elevation (call AngleRange 8° 28°))
+                    )
+                  )
+                )
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics conifer-needle)) (:base-color leaf-color) (:tip-color leaf-tip-color) (:color-variation 0.10)))
-          (:quality (call PlantQuality (:lod0-max-triangles 8000) (:lod1-max-triangles 1400) (:lod2-max-triangles 160)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics conifer-needle))
+                (:base-color leaf-color)
+                (:tip-color leaf-tip-color)
+                (:color-variation 0.10)
+              )
+            )
+          )
+          (:quality
+            (call PlantQuality
+              (block
+                (:lod0-max-triangles 8000)
+                (:lod1-max-triangles 1400)
+                (:lod2-max-triangles 160)
+              )
+            )
+          )
         )
       )
     )
@@ -4125,7 +4792,14 @@
         (block
           (:habit (. GrowthHabit forb))
           (:architecture (. ArchitectureModel tomlinson))
-          (:size (call PlantSize (call DistanceRange (* height 0.92) (* height 1.08)) (call DistanceRange (* height 0.75) (* height 0.95))))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange (* height 0.92) (* height 1.08)))
+                (arg (call DistanceRange (* height 0.75) (* height 0.95)))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4164,7 +4838,16 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape vase)) (:envelope-strength 0.30) (:density 1.25) (:clump-spread 0.08meters)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape vase))
+                (:envelope-strength 0.30)
+                (:density 1.25)
+                (:clump-spread 0.08meters)
+              )
+            )
+          )
           (:frond
             (call FrondProfile
               (block
@@ -4192,12 +4875,41 @@
                 (:base (. LeafBase sheathing))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass parallel))
-                (:posture (call LeafPosture (:fold 22°) (:cupping 6°) (:roll 3°) (:droop (call AngleRange 26° 44°)) (:twist (call AngleRange -5° 5°)) (:elevation (call AngleRange 32° 52°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 22°)
+                      (:cupping 6°)
+                      (:roll 3°)
+                      (:droop (call AngleRange 26° 44°))
+                      (:twist (call AngleRange -5° 5°))
+                      (:elevation (call AngleRange 32° 52°))
+                    )
+                  )
+                )
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics temperate-broadleaf)) (:base-color leaf-color) (:tip-color leaf-tip-color) (:color-variation 0.10)))
-          (:quality (call PlantQuality (:lod0-max-triangles 3000) (:lod1-max-triangles 550) (:lod2-max-triangles 64)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics temperate-broadleaf))
+                (:base-color leaf-color)
+                (:tip-color leaf-tip-color)
+                (:color-variation 0.10)
+              )
+            )
+          )
+          (:quality
+            (call PlantQuality
+              (block
+                (:lod0-max-triangles 3000)
+                (:lod1-max-triangles 550)
+                (:lod2-max-triangles 64)
+              )
+            )
+          )
         )
       )
     )
@@ -4214,7 +4926,14 @@
         (block
           (:habit (. GrowthHabit tree))
           (:architecture (. ArchitectureModel rauh))
-          (:size (call PlantSize (call DistanceRange (* height 0.95) (* height 1.05)) (call DistanceRange (* height 0.82) (* height 0.96))))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange (* height 0.95) (* height 1.05)))
+                (arg (call DistanceRange (* height 0.82) (* height 0.96)))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4266,11 +4985,32 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin serrate))
                 (:venation (. VenationClass pinnate))
-                (:posture (call LeafPosture (:fold 14°) (:cupping 3°) (:roll 8°) (:droop (call AngleRange 14° 28°)) (:twist (call AngleRange -6° 6°)) (:elevation (call AngleRange 20° 48°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 14°)
+                      (:cupping 3°)
+                      (:roll 8°)
+                      (:droop (call AngleRange 14° 28°))
+                      (:twist (call AngleRange -6° 6°))
+                      (:elevation (call AngleRange 20° 48°))
+                    )
+                  )
+                )
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics temperate-broadleaf)) (:base-color leaf-color) (:tip-color leaf-tip-color) (:color-variation 0.12)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics temperate-broadleaf))
+                (:base-color leaf-color)
+                (:tip-color leaf-tip-color)
+                (:color-variation 0.12)
+              )
+            )
+          )
         )
       )
     )
@@ -4289,7 +5029,14 @@
         (block
           (:habit (. GrowthHabit palm))
           (:architecture (. ArchitectureModel corner))
-          (:size (call PlantSize (call DistanceRange (* height 0.96) (* height 1.04)) (call DistanceRange (* frond-length 1.75) (* frond-length 2.05))))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange (* height 0.96) (* height 1.04)))
+                (arg (call DistanceRange (* frond-length 1.75) (* frond-length 2.05)))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4360,12 +5107,33 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass parallel))
-                (:posture (call LeafPosture (:fold -18°) (:cupping 0°) (:roll 5°) (:droop (call AngleRange 35° 62°)) (:twist (call AngleRange -8° 8°)) (:elevation (call AngleRange 12° 48°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold -18°)
+                      (:cupping 0°)
+                      (:roll 5°)
+                      (:droop (call AngleRange 35° 62°))
+                      (:twist (call AngleRange -8° 8°))
+                      (:elevation (call AngleRange 12° 48°))
+                    )
+                  )
+                )
                 (:width-taper 0.75)
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics sclerophyll)) (:base-color leaf-color) (:tip-color leaf-tip-color) (:color-variation 0.10)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics sclerophyll))
+                (:base-color leaf-color)
+                (:tip-color leaf-tip-color)
+                (:color-variation 0.10)
+              )
+            )
+          )
         )
       )
     )
@@ -4382,7 +5150,14 @@
         (block
           (:habit (. GrowthHabit tree))
           (:architecture (. ArchitectureModel champagnat))
-          (:size (call PlantSize (call DistanceRange (* height 0.96) (* height 1.04)) (call DistanceRange (* height 0.95) (* height 1.15))))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange (* height 0.96) (* height 1.04)))
+                (arg (call DistanceRange (* height 0.95) (* height 1.15)))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4434,11 +5209,32 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin serrate))
                 (:venation (. VenationClass pinnate))
-                (:posture (call LeafPosture (:fold 12°) (:cupping 0°) (:roll 14°) (:droop (call AngleRange 30° 52°)) (:twist (call AngleRange -12° 12°)) (:elevation (call AngleRange -45° 10°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 12°)
+                      (:cupping 0°)
+                      (:roll 14°)
+                      (:droop (call AngleRange 30° 52°))
+                      (:twist (call AngleRange -12° 12°))
+                      (:elevation (call AngleRange -45° 10°))
+                    )
+                  )
+                )
               )
             )
           )
-          (:appearance (call LeafAppearance (:traits leaf-traits) (:habit-preset (. LeafHabitOptics temperate-broadleaf)) (:base-color leaf-color) (:tip-color leaf-tip-color) (:color-variation 0.12)))
+          (:appearance
+            (call LeafAppearance
+              (block
+                (:traits leaf-traits)
+                (:habit-preset (. LeafHabitOptics temperate-broadleaf))
+                (:base-color leaf-color)
+                (:tip-color leaf-tip-color)
+                (:color-variation 0.12)
+              )
+            )
+          )
         )
       )
     )
@@ -4449,7 +5245,16 @@
         (block
           (:habit (. GrowthHabit tree))
           (:architecture (. ArchitectureModel troll))
-          (:size (call PlantSize (call DistanceRange 4.0meters 7.0meters) (call DistanceRange 4.0meters 6.5meters) (. GrowthRate slow) (call ScalarRange 40.0 120.0)))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange 4.0meters 7.0meters))
+                (arg (call DistanceRange 4.0meters 6.5meters))
+                (arg (. GrowthRate slow))
+                (arg (call ScalarRange 40.0 120.0))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4499,7 +5304,17 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape rounded)) (:envelope-strength 0.48) (:density 1.35) (:clump-spread 0.12meters) (:target-lai 4.8)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape rounded))
+                (:envelope-strength 0.48)
+                (:density 1.35)
+                (:clump-spread 0.12meters)
+                (:target-lai 4.8)
+              )
+            )
+          )
           (:leaf
             (call LeafForm
               (block
@@ -4515,14 +5330,38 @@
                 (:secondary-veins 16)
                 (:vein-angle 56°)
                 (:vein-curvature 0.15)
-                (:posture (call LeafPosture (:fold 10°) (:cupping 4°) (:roll 8°) (:droop (call AngleRange 12° 26°)) (:twist (call AngleRange -8° 8°)) (:margin-waviness 0.02) (:elevation (call AngleRange 18° 52°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 10°)
+                      (:cupping 4°)
+                      (:roll 8°)
+                      (:droop (call AngleRange 12° 26°))
+                      (:twist (call AngleRange -8° 8°))
+                      (:margin-waviness 0.02)
+                      (:elevation (call AngleRange 18° 52°))
+                    )
+                  )
+                )
               )
             )
           )
           (:appearance
             (call LeafAppearance
               (block
-                (:traits (call LeafTraits (:structure 1.75) (:chlorophyll 58.0) (:carotenoids 9.0) (:dry-matter 0.014) (:thickness 260µm) (:front (call LeafFaceTraits 0.16 0.08 0.0)) (:back (call LeafFaceTraits 0.44 0.08 0.04))))
+                (:traits
+                  (call LeafTraits
+                    (block
+                      (:structure 1.75)
+                      (:chlorophyll 58.0)
+                      (:carotenoids 9.0)
+                      (:dry-matter 0.014)
+                      (:thickness 260µm)
+                      (:front (call LeafFaceTraits 0.16 0.08 0.0))
+                      (:back (call LeafFaceTraits 0.44 0.08 0.04))
+                    )
+                  )
+                )
                 (:habit-preset (. LeafHabitOptics sclerophyll))
                 (:base-color (call RGBA 0.11 0.30 0.10 1.0))
                 (:tip-color (call RGBA 0.24 0.46 0.16 1.0))
@@ -4533,8 +5372,27 @@
             )
           )
           (:phenology (call PlantPhenology (:foliage (. FoliageHabit evergreen))))
-          (:flowers (call FlowerProfile (:inflorescence (. InflorescenceType fascicle)) (:position (. OrganPosition cauliflorous)) (:flower-size (call DistanceRange 6mm 10mm)) (:color (call RGBA 0.96 0.96 0.92 1.0))))
-          (:fruit (call FruitProfile (:shape (. FruitShape berry)) (:position (. OrganPosition cauliflorous)) (:length (call DistanceRange 2.0cm 3.5cm)) (:width (call DistanceRange 2.0cm 3.5cm)) (:color (call RGBA 0.14 0.07 0.16 1.0))))
+          (:flowers
+            (call FlowerProfile
+              (block
+                (:inflorescence (. InflorescenceType fascicle))
+                (:position (. OrganPosition cauliflorous))
+                (:flower-size (call DistanceRange 6mm 10mm))
+                (:color (call RGBA 0.96 0.96 0.92 1.0))
+              )
+            )
+          )
+          (:fruit
+            (call FruitProfile
+              (block
+                (:shape (. FruitShape berry))
+                (:position (. OrganPosition cauliflorous))
+                (:length (call DistanceRange 2.0cm 3.5cm))
+                (:width (call DistanceRange 2.0cm 3.5cm))
+                (:color (call RGBA 0.14 0.07 0.16 1.0))
+              )
+            )
+          )
         )
       )
     )
@@ -4545,7 +5403,16 @@
         (block
           (:habit (. GrowthHabit palm))
           (:architecture (. ArchitectureModel corner))
-          (:size (call PlantSize (call DistanceRange 14.0meters 22.0meters) (call DistanceRange 7.0meters 10.0meters) (. GrowthRate moderate) (call ScalarRange 60.0 100.0)))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange 14.0meters 22.0meters))
+                (arg (call DistanceRange 7.0meters 10.0meters))
+                (arg (. GrowthRate moderate))
+                (arg (call ScalarRange 60.0 100.0))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4593,7 +5460,16 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape palm-crown)) (:envelope-strength 0.25) (:density 1.0) (:target-lai 3.2)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape palm-crown))
+                (:envelope-strength 0.25)
+                (:density 1.0)
+                (:target-lai 3.2)
+              )
+            )
+          )
           (:frond
             (call FrondProfile
               (block
@@ -4629,7 +5505,18 @@
                 (:base (. LeafBase cuneate))
                 (:margin (. LeafMargin entire))
                 (:venation (. VenationClass parallel))
-                (:posture (call LeafPosture (:fold -28°) (:cupping 0°) (:roll 4°) (:droop (call AngleRange 42° 74°)) (:twist (call AngleRange -6° 6°)) (:elevation (call AngleRange 15° 45°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold -28°)
+                      (:cupping 0°)
+                      (:roll 4°)
+                      (:droop (call AngleRange 42° 74°))
+                      (:twist (call AngleRange -6° 6°))
+                      (:elevation (call AngleRange 15° 45°))
+                    )
+                  )
+                )
                 (:width-taper 0.80)
               )
             )
@@ -4637,7 +5524,19 @@
           (:appearance
             (call LeafAppearance
               (block
-                (:traits (call LeafTraits (:structure 1.92) (:chlorophyll 48.0) (:carotenoids 10.5) (:dry-matter 0.016) (:thickness 330µm) (:front (call LeafFaceTraits 0.24 0.14 0.0)) (:back (call LeafFaceTraits 0.46 0.16 0.0))))
+                (:traits
+                  (call LeafTraits
+                    (block
+                      (:structure 1.92)
+                      (:chlorophyll 48.0)
+                      (:carotenoids 10.5)
+                      (:dry-matter 0.016)
+                      (:thickness 330µm)
+                      (:front (call LeafFaceTraits 0.24 0.14 0.0))
+                      (:back (call LeafFaceTraits 0.46 0.16 0.0))
+                    )
+                  )
+                )
                 (:habit-preset (. LeafHabitOptics sclerophyll))
                 (:base-color (call RGBA 0.18 0.40 0.12 1.0))
                 (:tip-color (call RGBA 0.42 0.62 0.18 1.0))
@@ -4647,7 +5546,17 @@
             )
           )
           (:phenology (call PlantPhenology (:foliage (. FoliageHabit evergreen))))
-          (:fruit (call FruitProfile (:shape (. FruitShape drupe)) (:position (. OrganPosition axillary)) (:length (call DistanceRange 20cm 30cm)) (:width (call DistanceRange 15cm 22cm)) (:color (call RGBA 0.36 0.44 0.16 1.0))))
+          (:fruit
+            (call FruitProfile
+              (block
+                (:shape (. FruitShape drupe))
+                (:position (. OrganPosition axillary))
+                (:length (call DistanceRange 20cm 30cm))
+                (:width (call DistanceRange 15cm 22cm))
+                (:color (call RGBA 0.36 0.44 0.16 1.0))
+              )
+            )
+          )
         )
       )
     )
@@ -4658,7 +5567,16 @@
         (block
           (:habit (. GrowthHabit palm))
           (:architecture (. ArchitectureModel corner))
-          (:size (call PlantSize (call DistanceRange 10.0meters 16.0meters) (call DistanceRange 5.0meters 7.0meters) (. GrowthRate moderate) (call ScalarRange 50.0 100.0)))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange 10.0meters 16.0meters))
+                (arg (call DistanceRange 5.0meters 7.0meters))
+                (arg (. GrowthRate moderate))
+                (arg (call ScalarRange 50.0 100.0))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4706,7 +5624,16 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape palm-crown)) (:envelope-strength 0.30) (:density 1.0) (:target-lai 3.0)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape palm-crown))
+                (:envelope-strength 0.30)
+                (:density 1.0)
+                (:target-lai 3.0)
+              )
+            )
+          )
           (:frond
             (call FrondProfile
               (block
@@ -4742,14 +5669,38 @@
                 (:margin (. LeafMargin lobed))
                 (:lobing (. LeafLobing palmatifid))
                 (:venation (. VenationClass palmate))
-                (:posture (call LeafPosture (:fold 24°) (:cupping -10°) (:roll 2°) (:droop (call AngleRange 12° 24°)) (:twist (call AngleRange -4° 4°)) (:elevation (call AngleRange 15° 65°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 24°)
+                      (:cupping -10°)
+                      (:roll 2°)
+                      (:droop (call AngleRange 12° 24°))
+                      (:twist (call AngleRange -4° 4°))
+                      (:elevation (call AngleRange 15° 65°))
+                    )
+                  )
+                )
               )
             )
           )
           (:appearance
             (call LeafAppearance
               (block
-                (:traits (call LeafTraits (:structure 3.9) (:chlorophyll 28.0) (:carotenoids 1.2) (:anthocyanins 4.8) (:dry-matter 0.135) (:thickness 720µm) (:front (call LeafFaceTraits 0.32 1.0 0.0)) (:back (call LeafFaceTraits 0.40 1.0 0.0))))
+                (:traits
+                  (call LeafTraits
+                    (block
+                      (:structure 3.9)
+                      (:chlorophyll 28.0)
+                      (:carotenoids 1.2)
+                      (:anthocyanins 4.8)
+                      (:dry-matter 0.135)
+                      (:thickness 720µm)
+                      (:front (call LeafFaceTraits 0.32 1.0 0.0))
+                      (:back (call LeafFaceTraits 0.40 1.0 0.0))
+                    )
+                  )
+                )
                 (:habit-preset (. LeafHabitOptics glaucous))
                 (:base-color (call RGBA 0.56 0.69 0.79 1.0))
                 (:tip-color (call RGBA 0.72 0.83 0.91 1.0))
@@ -4769,7 +5720,17 @@
         (block
           (:habit (. GrowthHabit tree))
           (:architecture (. ArchitectureModel scarrone))
-          (:size (call PlantSize (call DistanceRange 8.0meters 14.0meters) (call DistanceRange 10.0meters 16.0meters) (. GrowthRate moderate) (call ScalarRange 60.0 150.0) (call ScalarRange 0.74 0.96)))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange 8.0meters 14.0meters))
+                (arg (call DistanceRange 10.0meters 16.0meters))
+                (arg (. GrowthRate moderate))
+                (arg (call ScalarRange 60.0 150.0))
+                (arg (call ScalarRange 0.74 0.96))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4820,7 +5781,16 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape rounded)) (:envelope-strength 0.46) (:density 1.35) (:target-lai 4.8)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape rounded))
+                (:envelope-strength 0.46)
+                (:density 1.35)
+                (:target-lai 4.8)
+              )
+            )
+          )
           (:leaf
             (call LeafForm
               (block
@@ -4836,14 +5806,39 @@
                 (:secondary-veins 22)
                 (:vein-angle 54°)
                 (:vein-curvature 0.44)
-                (:posture (call LeafPosture (:fold 16°) (:cupping -6°) (:roll 10°) (:droop (call AngleRange 38° 68°)) (:twist (call AngleRange -10° 10°)) (:margin-waviness 0.18) (:margin-wave-frequency 4.5) (:elevation (call AngleRange -15° 28°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 16°)
+                      (:cupping -6°)
+                      (:roll 10°)
+                      (:droop (call AngleRange 38° 68°))
+                      (:twist (call AngleRange -10° 10°))
+                      (:margin-waviness 0.18)
+                      (:margin-wave-frequency 4.5)
+                      (:elevation (call AngleRange -15° 28°))
+                    )
+                  )
+                )
               )
             )
           )
           (:appearance
             (call LeafAppearance
               (block
-                (:traits (call LeafTraits (:structure 1.82) (:chlorophyll 54.0) (:carotenoids 9.0) (:dry-matter 0.015) (:thickness 290µm) (:front (call LeafFaceTraits 0.20 0.10 0.0)) (:back (call LeafFaceTraits 0.48 0.10 0.0))))
+                (:traits
+                  (call LeafTraits
+                    (block
+                      (:structure 1.82)
+                      (:chlorophyll 54.0)
+                      (:carotenoids 9.0)
+                      (:dry-matter 0.015)
+                      (:thickness 290µm)
+                      (:front (call LeafFaceTraits 0.20 0.10 0.0))
+                      (:back (call LeafFaceTraits 0.48 0.10 0.0))
+                    )
+                  )
+                )
                 (:habit-preset (. LeafHabitOptics sclerophyll))
                 (:base-color (call RGBA 0.12 0.31 0.10 1.0))
                 (:tip-color (call RGBA 0.24 0.45 0.15 1.0))
@@ -4855,8 +5850,27 @@
             )
           )
           (:phenology (call PlantPhenology (:foliage (. FoliageHabit evergreen))))
-          (:flowers (call FlowerProfile (:inflorescence (. InflorescenceType panicle)) (:position (. OrganPosition terminal)) (:flower-size (call DistanceRange 5mm 8mm)) (:color (call RGBA 0.94 0.86 0.62 1.0))))
-          (:fruit (call FruitProfile (:shape (. FruitShape drupe)) (:position (. OrganPosition terminal)) (:length (call DistanceRange 8cm 18cm)) (:width (call DistanceRange 6cm 11cm)) (:color (call RGBA 0.88 0.48 0.14 1.0))))
+          (:flowers
+            (call FlowerProfile
+              (block
+                (:inflorescence (. InflorescenceType panicle))
+                (:position (. OrganPosition terminal))
+                (:flower-size (call DistanceRange 5mm 8mm))
+                (:color (call RGBA 0.94 0.86 0.62 1.0))
+              )
+            )
+          )
+          (:fruit
+            (call FruitProfile
+              (block
+                (:shape (. FruitShape drupe))
+                (:position (. OrganPosition terminal))
+                (:length (call DistanceRange 8cm 18cm))
+                (:width (call DistanceRange 6cm 11cm))
+                (:color (call RGBA 0.88 0.48 0.14 1.0))
+              )
+            )
+          )
         )
       )
     )
@@ -4867,7 +5881,16 @@
         (block
           (:habit (. GrowthHabit rosette))
           (:architecture (. ArchitectureModel tomlinson))
-          (:size (call PlantSize (call DistanceRange 3.0meters 5.0meters) (call DistanceRange 3.0meters 4.8meters) (. GrowthRate fast) (call ScalarRange 3.0 15.0)))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange 3.0meters 5.0meters))
+                (arg (call DistanceRange 3.0meters 4.8meters))
+                (arg (. GrowthRate fast))
+                (arg (call ScalarRange 3.0 15.0))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -4915,7 +5938,17 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape rosette)) (:envelope-strength 0.25) (:density 1.0) (:clump-spread 0.32meters) (:target-lai 3.6)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape rosette))
+                (:envelope-strength 0.25)
+                (:density 1.0)
+                (:clump-spread 0.32meters)
+                (:target-lai 3.6)
+              )
+            )
+          )
           (:frond
             (call FrondProfile
               (block
@@ -4954,14 +5987,38 @@
                 (:secondary-veins 60)
                 (:vein-angle 80°)
                 (:vein-curvature 0.04)
-                (:posture (call LeafPosture (:fold -22°) (:cupping -8°) (:roll 4°) (:droop (call AngleRange 35° 68°)) (:twist (call AngleRange -6° 6°)) (:margin-waviness 0.085) (:elevation (call AngleRange 10° 82°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold -22°)
+                      (:cupping -8°)
+                      (:roll 4°)
+                      (:droop (call AngleRange 35° 68°))
+                      (:twist (call AngleRange -6° 6°))
+                      (:margin-waviness 0.085)
+                      (:elevation (call AngleRange 10° 82°))
+                    )
+                  )
+                )
               )
             )
           )
           (:appearance
             (call LeafAppearance
               (block
-                (:traits (call LeafTraits (:structure 1.48) (:chlorophyll 42.0) (:carotenoids 9.0) (:water 0.022) (:thickness 280µm) (:front (call LeafFaceTraits 0.54 0.08 0.0)) (:back (call LeafFaceTraits 0.68 0.14 0.0))))
+                (:traits
+                  (call LeafTraits
+                    (block
+                      (:structure 1.48)
+                      (:chlorophyll 42.0)
+                      (:carotenoids 9.0)
+                      (:water 0.022)
+                      (:thickness 280µm)
+                      (:front (call LeafFaceTraits 0.54 0.08 0.0))
+                      (:back (call LeafFaceTraits 0.68 0.14 0.0))
+                    )
+                  )
+                )
                 (:habit-preset (. LeafHabitOptics temperate-broadleaf))
                 (:base-color (call RGBA 0.18 0.46 0.12 1.0))
                 (:tip-color (call RGBA 0.38 0.64 0.18 1.0))
@@ -4983,7 +6040,16 @@
         (block
           (:habit (. GrowthHabit tree))
           (:architecture (. ArchitectureModel leeuwenberg))
-          (:size (call PlantSize (call DistanceRange 3.5meters 6.5meters) (call DistanceRange 4.0meters 7.0meters) (. GrowthRate moderate) (call ScalarRange 30.0 80.0)))
+          (:size
+            (call PlantSize
+              (block
+                (arg (call DistanceRange 3.5meters 6.5meters))
+                (arg (call DistanceRange 4.0meters 7.0meters))
+                (arg (. GrowthRate moderate))
+                (arg (call ScalarRange 30.0 80.0))
+              )
+            )
+          )
           (:trunk
             (call TrunkProfile
               (block
@@ -5032,7 +6098,16 @@
               )
             )
           )
-          (:crown (call CrownProfile (:shape (. CrownShape vase)) (:envelope-strength 0.30) (:density 0.75) (:target-lai 2.2)))
+          (:crown
+            (call CrownProfile
+              (block
+                (:shape (. CrownShape vase))
+                (:envelope-strength 0.30)
+                (:density 0.75)
+                (:target-lai 2.2)
+              )
+            )
+          )
           (:leaf
             (call LeafForm
               (block
@@ -5048,14 +6123,38 @@
                 (:secondary-veins 28)
                 (:vein-angle 74°)
                 (:vein-curvature 0.08)
-                (:posture (call LeafPosture (:fold 18°) (:cupping 6°) (:roll 6°) (:droop (call AngleRange 16° 34°)) (:twist (call AngleRange -6° 6°)) (:margin-waviness 0.03) (:elevation (call AngleRange 12° 58°))))
+                (:posture
+                  (call LeafPosture
+                    (block
+                      (:fold 18°)
+                      (:cupping 6°)
+                      (:roll 6°)
+                      (:droop (call AngleRange 16° 34°))
+                      (:twist (call AngleRange -6° 6°))
+                      (:margin-waviness 0.03)
+                      (:elevation (call AngleRange 12° 58°))
+                    )
+                  )
+                )
               )
             )
           )
           (:appearance
             (call LeafAppearance
               (block
-                (:traits (call LeafTraits (:structure 1.72) (:chlorophyll 48.0) (:carotenoids 9.0) (:water 0.018) (:thickness 310µm) (:front (call LeafFaceTraits 0.22 0.08 0.0)) (:back (call LeafFaceTraits 0.52 0.08 0.04))))
+                (:traits
+                  (call LeafTraits
+                    (block
+                      (:structure 1.72)
+                      (:chlorophyll 48.0)
+                      (:carotenoids 9.0)
+                      (:water 0.018)
+                      (:thickness 310µm)
+                      (:front (call LeafFaceTraits 0.22 0.08 0.0))
+                      (:back (call LeafFaceTraits 0.52 0.08 0.04))
+                    )
+                  )
+                )
                 (:habit-preset (. LeafHabitOptics sclerophyll))
                 (:base-color (call RGBA 0.16 0.38 0.13 1.0))
                 (:tip-color (call RGBA 0.32 0.54 0.20 1.0))
@@ -5066,7 +6165,16 @@
             )
           )
           (:phenology (call PlantPhenology (:foliage (. FoliageHabit deciduous))))
-          (:flowers (call FlowerProfile (:inflorescence (. InflorescenceType corymb)) (:position (. OrganPosition terminal)) (:flower-size (call DistanceRange 5cm 8cm)) (:color (call RGBA 0.98 0.94 0.80 1.0))))
+          (:flowers
+            (call FlowerProfile
+              (block
+                (:inflorescence (. InflorescenceType corymb))
+                (:position (. OrganPosition terminal))
+                (:flower-size (call DistanceRange 5cm 8cm))
+                (:color (call RGBA 0.98 0.94 0.80 1.0))
+              )
+            )
+          )
         )
       )
     )

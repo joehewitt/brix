@@ -1,10 +1,10 @@
 (import ./constructors)
 (import ./conversions)
 (import ./facts)
-(import ./lint-traces)
-(import ./numeric)
 (import ./frame)
 (import ./instances)
+(import ./lint-traces)
+(import ./numeric)
 (import ./ranking-cache)
 (import ./session)
 (import ./type-env)
@@ -2565,7 +2565,18 @@
     (= tail-default no-type)
     (call bind-defaults scope env module decl receiver fills signature)
     (if (and (!= (. constraints count) 0) (!= conversions null))
-      (call promote-literal-params scope module declarer (. target tree) constraints fills signature receiver)
+      (call promote-literal-params
+        (block
+          (arg scope)
+          (arg module)
+          (arg declarer)
+          (arg (. target tree))
+          (arg constraints)
+          (arg fills)
+          (arg signature)
+          (arg receiver)
+        )
+      )
     )
     (blank)
     (let tails (call TailMatch (. scratch no-fills) (. scratch no-relations)))
@@ -3643,7 +3654,11 @@
               (let literal
                 (scope (or (and has-literal fits-literal) (call whole-unit-literal shape param))
                   (lazy has-literal (!= (. shape literal) 0))
-                  (lazy fits-literal (and (!= conversions null) (call (. conversions fitting-literal) (. shape literal) param)))
+                  (lazy fits-literal
+                    (block
+                      (and (!= conversions null) (call (. conversions fitting-literal) (. shape literal) param))
+                    )
+                  )
                 )
               )
               (let requested
