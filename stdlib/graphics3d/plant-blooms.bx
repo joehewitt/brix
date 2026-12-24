@@ -3,6 +3,7 @@
 (import ./plant-organs)
 (import ./plant-profile)
 (import ./plant-skeleton)
+(import ./plant-spurred)
 (import ./vec)
 (import /graphics/color)
 (import /math)
@@ -34,6 +35,7 @@
   (variant spider)
   (variant florets)
   (variant blossom)
+  (variant spurred)
   (fn-expr + title String :get
     (match this
       (case .rays "Single daisies")
@@ -51,6 +53,7 @@
       (case .spider "Spider lilies")
       (case .florets "Sprays of small flowers")
       (case .blossom "Small open flowers")
+      (case .spurred "Spurred flowers")
     )
   )
   (fn-expr + inflorescence InflorescenceType :get
@@ -215,6 +218,7 @@
   (prop _ stem Vec3)
   (prop _ stem-tip Vec3)
   (prop _ salt Int)
+  (prop _ spurred SpurredBloom)
   (fn-do + This _
     (param form _)
     (param flowers _)
@@ -223,6 +227,7 @@
     (param stem-tip _)
     (param height _)
     (param seed _)
+    (param spurred _ (= (call SpurredBloom)))
     (= size (as (. flowers flower-size midpoint) F32))
     (= long (as (. (?? (. flowers head-length) (. flowers flower-size)) midpoint) F32))
     (= petal-count (call clamp (?? (?. (. flowers bract-count) midpoint) 8) 4 14))
@@ -354,6 +359,22 @@
       )
       (case .blossom
         (call blossom-head acc frame r color spin)
+      )
+      (case .spurred
+        (call append-spurred-bloom
+          (block
+            (arg acc)
+            (arg spurred)
+            (arg (. frame center))
+            (arg (. frame up))
+            (arg (call (. frame out) spin))
+            (arg r)
+            (arg color)
+            (arg (call sway key 41))
+            (arg (call data-at (. frame center z)))
+            (arg detail)
+          )
+        )
       )
       (case .florets
         (call wand acc frame tall (* 1.8 r) color key detail)

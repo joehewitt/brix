@@ -277,11 +277,24 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `florets` | Spray of small flowers | `raceme`, `panicle`, `cyme`, and `plume` or `spike` without a `usual` |
     | `blossom` | One small open flower | `solitary` |
     | `haze`, `trumpet`, `pea`, `star`, `lotus`, `spider` | Airy seed head, trumpet, pea flower, cluster of waxy stars, water lily, spider lily | `usual` alone |
+    | `spurred` | Balsam flower: five petals, a pouch and a spur | `usual` alone |
 
   - **Color:** petals take `flowers.color` and hearts `bract-color`. `tones` mixes other petal
     colors into the same plant.
   - **Detail levels:** forms have five levels of detail. A garden plant uses the first, third and
     fourth, and a tuft the second, fourth and fifth.
+- `plant-spurred.bx`: the `spurred` form, for balsams. A `SpurredBloom` shapes the flower and
+  `append-spurred-bloom` draws it. Every length and width is a share of the flower's half width, so
+  `flower-size` scales the whole flower.
+  - **Petals:** `top` is one `PetalCut`, and `sides` and `lower` are each mirrored into a pair.
+    `angle` turns a petal away from the top one, `notch` splits its tip, `lift` tips it toward the
+    viewer, and `curl` and `cup` bend it along and across. Lift the top petal far for a hood. A cut
+    with no `color` takes the flower's own.
+  - **Face:** `facing` tilts the flower up from the horizontal. `throat` colors the eye out to
+    `throat-reach`, and `streak` runs veins out to `streak-reach`.
+  - **Pouch and spur:** the pouch sits behind the petals, `pouch-depth` long and `pouch-width` wide.
+    From a `pouch-width` of 0.3 it also gets an open mouth. The spur leaves its end, `spur-drop`
+    below level, and bends through `spur-curl`; past 180° it hooks.
 - `plant-cane.bx`: cane shoots (`CaneShootPlantGenerator`), the generator for caulescent monocots
   that are neither palms nor bananas: gingers, spiral gingers, heliconias, cordylines and dracaenas.
   A `CaneSpecies` holds the traits: `clump` (`CaneClumpSpec`: shoots, footprint, age mix), `stem`
@@ -338,10 +351,11 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
 - `plant-herb.bx`: soft herbs (`SoftHerbGenerator`), plants with green or tinted fleshy stems
   instead of wood and bark. A `HerbSpecies` holds `habit`, `height`, `spread`, `stem`
   (`HerbStemSpec`), `leaves` (`HerbLeafSpec`), `blade` (`HerbBladeSpec`), `clover`
-  (`HerbCloverSpec`), `appearance`, `flowers` and `blooms` (`HerbBloomSpec`: the usual `form` and
-  the `tones`). `height` is the foliage height, and flowers stand above it: the profile's
-  `size.height` covers both. `herb-tissue(chlorophyll, roughness, back-anthocyanins)` gives the
-  `LeafTraits` of a thin soft leaf. `soft-herb-module(rank, name, species)` plans a taxon with one.
+  (`HerbCloverSpec`), `appearance`, `flowers` and `blooms` (`HerbBloomSpec`: the usual `form`,
+  the `tones`, the `spurred` flower and the `spacing`). `height` is the foliage height, and flowers
+  stand above it: the profile's `size.height` covers both.
+  `herb-tissue(chlorophyll, roughness, back-anthocyanins)` gives the `LeafTraits` of a thin soft
+  leaf. `soft-herb-module(rank, name, species)` plans a taxon with one.
   - **Habits:** `habit` (`HerbHabit`) picks how the plant fills its space:
 
     | `HerbHabit` | Growth | Generic species |
@@ -389,8 +403,10 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     paints simple pictures: a `centre` patch, a `heart` accent, a pair of stripes from `band-low` to
     `band-high`, a `chevron`, and an accent at the `foot`.
   - **Flower heads:** `flowers` and `blooms.form` pick the `BloomForm`. A terminal
-    `position` puts them on the stem tips and `axillary` along the stems; on a clover they rise from
-    the crown. `head-count` sets how many, or `flowering-share` the share of places that flower.
+    `position` puts them on the stem tips, `axillary` along the stems and `cauliflorous` on the bare
+    stem below the leaves; on a clover they rise from the crown. `head-count` sets how many, or
+    `flowering-share` the share of places that flower. `blooms.spacing` is the least distance between
+    two flowers on any plant but a mat, in flower widths.
     Only `age-stage` 0 and 1 flower.
   - **Detail levels:** a leaf has 16–130 triangles at LOD0, depending on its size and margin, 4–18
     at LOD1 and 2–6 at LOD2. A smooth clover leaflet has 28 or 36, then 6 and 2. The leafiest plants
