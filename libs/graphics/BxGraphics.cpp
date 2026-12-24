@@ -8,6 +8,7 @@
 #include <IOSurface/IOSurfaceRef.h>
 #include <ImageIO/ImageIO.h>
 #include <mach/mach.h>
+#include <os/lock.h>
 
 #include <algorithm>
 #include <atomic>
@@ -51,6 +52,24 @@ struct BxGraphicsDrawState {
     int32_t strokeJoin;
     int32_t blendMode;
     uint64_t compositeSerial;
+    double fillAlpha;
+    double strokeAlpha;
+};
+
+static os_unfair_lock gCGBlendDrawLock = OS_UNFAIR_LOCK_INIT;
+
+struct BxGraphicsCGBlendGuard {
+    bool locked;
+    explicit BxGraphicsCGBlendGuard(bool needed) : locked(needed) {
+        if (locked) {
+            os_unfair_lock_lock(&gCGBlendDrawLock);
+        }
+    }
+    ~BxGraphicsCGBlendGuard() {
+        if (locked) {
+            os_unfair_lock_unlock(&gCGBlendDrawLock);
+        }
+    }
 };
 
 static const size_t bxGraphicsPixelStoreThreshold = 1024 * 1024;
@@ -170,6 +189,7 @@ struct BxGraphicsTextLayout {
     std::vector<BxGraphicsTextFragment> fragments;
     std::vector<BxGraphicsTextPathCommand> outline;
     bool hasOutline = false;
+    bool hasTranslucentColor = false;
     double naturalWidth;
     double constrainedWidth;
     double layoutWidth;
@@ -451,11 +471,43 @@ strokeReach(BxGraphicsCanvas* canvas) {
     return half * (state.strokeJoin == kCGLineJoinMiter ? bxGraphicsMiterLimit : 1.5);
 }
 
+static BxGraphicsDrawState
+defaultDrawState() {
+    return {1, kCGLineJoinMiter, kCGBlendModeNormal, 0, 1, 1};
+}
+
 static void
 resetDrawState(BxGraphicsCanvas* canvas) {
-    canvas->drawState = {1, kCGLineJoinMiter, kCGBlendModeNormal};
+    canvas->drawState = defaultDrawState();
     canvas->drawDepth = 0;
     canvas->widestStroke = 1;
+}
+
+static bool
+isRGBA8Canvas(const BxGraphicsCanvas* canvas) {
+    return canvas && canvas->bytesPerPixel == 4 && canvas->format == BxGraphicsFormatRGBA8;
+}
+
+static bool
+needsCGBlendGuard(const BxGraphicsCanvas* canvas, bool translucent) {
+    if (!isRGBA8Canvas(canvas)) {
+        return false;
+    }
+    if (canvas->drawDepth >= bxGraphicsDrawStateDepth) {
+        return true;
+    }
+    const int32_t mode = canvas->drawState.blendMode;
+    if (mode == kCGBlendModeCopy || mode == kCGBlendModeClear) {
+        return false;
+    }
+    return translucent || mode != kCGBlendModeNormal;
+}
+
+static bool
+needsCGPathDrawGuard(const BxGraphicsCanvas* canvas, bool fill, bool stroke) {
+    const bool translucent = (fill && !(canvas->drawState.fillAlpha >= 1.0)) ||
+        (stroke && !(canvas->drawState.strokeAlpha >= 1.0));
+    return needsCGBlendGuard(canvas, translucent);
 }
 
 static void
@@ -683,6 +735,7 @@ drawCurrentPath(BxGraphicsCanvas* canvas, bool fill, bool stroke, bool evenOdd) 
     }
     invalidateUserRect(canvas, CGContextGetPathBoundingBox(canvas->context), stroke ? strokeReach(canvas) : 0);
 
+    BxGraphicsCGBlendGuard guard(needsCGPathDrawGuard(canvas, fill, stroke));
     if (fill && stroke) {
         CGContextDrawPath(
             canvas->context,
@@ -2110,14 +2163,14 @@ brixGraphicsRestore(void* ptr) {
         }
         CGContextRestoreGState(canvas->context);
         if (canvas->drawDepth <= 0) {
-            canvas->drawState = {1, kCGLineJoinMiter, kCGBlendModeNormal};
+            canvas->drawState = defaultDrawState();
             return;
         }
         --canvas->drawDepth;
         if (canvas->drawDepth < bxGraphicsDrawStateDepth) {
             canvas->drawState = canvas->drawStates[canvas->drawDepth];
         } else {
-            canvas->drawState = {canvas->widestStroke, kCGLineJoinMiter, kCGBlendModeCopy};
+            canvas->drawState = {canvas->widestStroke, kCGLineJoinMiter, kCGBlendModeCopy, 0, 0, 0};
         }
     }
 }
@@ -2264,6 +2317,7 @@ brixGraphicsSetFillColor(void* ptr, double red, double green, double blue, doubl
     BxGraphicsCanvas* canvas = getStateCanvas(ptr);
     if (canvas && canvas->context) {
         setCanvasFillColor(canvas, red, green, blue, alpha);
+        canvas->drawState.fillAlpha = alpha;
     }
 }
 
@@ -2272,6 +2326,7 @@ brixGraphicsSetStrokeColor(void* ptr, double red, double green, double blue, dou
     BxGraphicsCanvas* canvas = getStateCanvas(ptr);
     if (canvas && canvas->context) {
         setCanvasStrokeColor(canvas, red, green, blue, alpha);
+        canvas->drawState.strokeAlpha = alpha;
     }
 }
 
@@ -2785,7 +2840,10 @@ drawPathShadow(
     CGContextTranslateCTM(context, away.width, away.height);
     CGContextBeginPath(context);
     CGContextAddPath(context, shape);
-    CGContextFillPath(context);
+    {
+        BxGraphicsCGBlendGuard guard(isRGBA8Canvas(canvas));
+        CGContextFillPath(context);
+    }
     CGContextRestoreGState(context);
     CGColorRelease(color);
 }
@@ -2961,6 +3019,7 @@ brixGraphicsDrawImage(
     CGRect rect = CGRectMake(0, 0, width, height);
     if (templateAlpha) {
         CGContextClipToMask(canvas->context, rect, image);
+        BxGraphicsCGBlendGuard guard(needsCGPathDrawGuard(canvas, true, false));
         CGContextFillRect(canvas->context, rect);
     } else {
         CGContextDrawImage(canvas->context, rect, image);
@@ -3197,6 +3256,7 @@ brixGraphicsBeginMask(void* ptr) {
     mask->height = mask->pixelHeight;
     mask->scale = canvas->scale;
     mask->contentSerial = nextContentSerial();
+    resetDrawState(mask);
     mask->maskOrigin[0] = bounds.origin.x;
     mask->maskOrigin[1] = bounds.origin.y;
     placeGroup(mask, canvas, bounds, BxGraphicsGroupMask);
@@ -3462,6 +3522,7 @@ beginGroupLayer(BxGraphicsCanvas* canvas, double radius, int32_t kind, const CGR
     layer->height = layer->pixelHeight;
     layer->scale = canvas->scale;
     layer->contentSerial = nextContentSerial();
+    resetDrawState(layer);
     layer->maskOrigin[0] = bounds.origin.x;
     layer->maskOrigin[1] = bounds.origin.y;
     layer->blurRadius = blur;
@@ -5368,6 +5429,7 @@ struct BxGraphicsStyledText {
     CFMutableAttributedStringRef text;
     CTFontRef baseFont;
     int64_t fontCacheMisses;
+    bool hasTranslucentColor;
 };
 
 struct BxGraphicsStyledTextObject {
@@ -5436,6 +5498,7 @@ brixGraphicsStyledTextCreate(
     styled->text = text;
     styled->baseFont = font;
     styled->fontCacheMisses = fontCacheMiss ? 1 : 0;
+    styled->hasTranslucentColor = false;
     return styled;
 }
 
@@ -5478,6 +5541,9 @@ brixGraphicsStyledTextAppendText(
     CFStringRef string = textStringFromUTF8(text);
     CFNumberRef tagNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &tag);
     CGColorRef color = hasColor ? createSRGBColor(red, green, blue, alpha) : nullptr;
+    if (color && !(alpha >= 1.0)) {
+        styled->hasTranslucentColor = true;
+    }
     const void* keys[] = {
         kCTFontAttributeName,
         styledTextTagAttributeName,
@@ -5664,6 +5730,7 @@ brixGraphicsStyledTextLayoutCreate(
     );
     CFAttributedStringBeginEditing(styled->text);
     if (layout) {
+        layout->hasTranslucentColor = styled->hasTranslucentColor;
         collectTextLayoutFragments(layout);
     }
     return layout;
@@ -6297,7 +6364,12 @@ brixGraphicsDrawTextLayout(
     CGContextSaveGState(canvas->context);
     CGContextClipToRect(canvas->context, CGRectMake(x, y, width, height));
     setCanvasFillColor(canvas, red, green, blue, alpha);
-    drawTextLines(canvas->context, layout, x, y, width, height, alignment);
+    {
+        BxGraphicsCGBlendGuard guard(
+            needsCGBlendGuard(canvas, !(alpha >= 1.0) || layout->hasTranslucentColor)
+        );
+        drawTextLines(canvas->context, layout, x, y, width, height, alignment);
+    }
     CGContextRestoreGState(canvas->context);
 }
 
