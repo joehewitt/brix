@@ -266,7 +266,9 @@
     (let host (. ([] content-hosts (- top 1)) operand))
     (call keep-captured slot host (. region host) id)
     (call keep-captured (+ slot 1) made (. ([] (. instances signatures) (. region create)) returns) id)
-    (let callback (call make-callback (call (. tables live-adapter-of) code) (call written-environment id) id))
+    (let env (call written-environment id))
+    (call hold-stacks id (. ([] (. instances rows) (. region updater)) decl) env)
+    (let callback (call make-callback (call (. tables live-adapter-of) code) env id))
     (let owner
       (block
         (case? (or (. region rooted) (. region hosted))
@@ -444,7 +446,9 @@
     (let made-type (. ([] (. instances signatures) (. region create)) returns))
     (call keep-captured slot (. ([] content-hosts (- top 1)) operand) (. region host) id)
     (call keep-captured (+ slot 1) made made-type id)
-    (let callback (call make-callback (call (. tables live-adapter-of) code) (call written-environment id) id))
+    (let env (call written-environment id))
+    (call hold-stacks id (. ([] (. instances rows) (. region updater)) decl) env)
+    (let callback (call make-callback (call (. tables live-adapter-of) code) env id))
     (let owner
       (block
         (case? (. region rooted)
@@ -978,13 +982,15 @@
     (if (== site 0)
       (call keep-captured slot made type statement)
     )
+    (let env (call written-environment at))
+    (call hold-stacks at (. ([] (. instances rows) (. (!! row) rerun)) decl) env)
     (if (== (. (!! row) owned) no-instance)
       (let action
         (call make-action
           (block
             (arg (call load-local trackers at))
             (arg (call (. tables live-adapter-of) code))
-            (arg (call written-environment at))
+            (arg env)
             (arg at)
           )
         )
@@ -992,7 +998,7 @@
       (call attach-action made (. action operand) at)
       (return)
     )
-    (let callback (call make-callback (call (. tables live-adapter-of) code) (call written-environment at) at))
+    (let callback (call make-callback (call (. tables live-adapter-of) code) env at))
     (let written (if-expr (!= element 0) element (call (. tree attribute-element) statement)))
     (if (== written 0)
       (= written (call (. tree content-element) statement))

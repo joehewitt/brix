@@ -596,7 +596,14 @@
     (call jump done)
     (call (. ir start-block) done)
     (call keep-hidden lone (+ slot 2) stream broadcaster clause)
-    (let environment (if-expr (!= lone no-local) (call load-local lone clause) (call written-environment clause)))
+    (let environment (call make-operand .operand-void 0))
+    (if (!= lone no-local)
+      (= environment (call load-local lone clause))
+      (else
+        (= environment (call written-environment clause))
+        (call hold-stacks clause (. ([] (. instances rows) (. retest rerun)) decl) environment)
+      )
+    )
     (if by-case
       (let action (call make-action (call load-local trackers clause) (call (. tables live-adapter-of) code) environment clause))
       (call attach-action activation (. action operand) clause)
@@ -1075,13 +1082,15 @@
         (= owned (call (. tables is-class) (. emitted type)))
       )
     )
+    (let env (call written-environment id))
+    (call hold-stacks id (. ([] (. instances rows) (. row rerun)) decl) env)
     (let adapter (call (. tables live-adapter-of) code))
     (if (!= (. row owned) no-instance)
       (if (or (not owned) (!= held (. row holder)))
         (call refuse .refused-statement id)
         (return)
       )
-      (let callback (call make-callback adapter (call written-environment id) id))
+      (let callback (call make-callback adapter env id))
       (let given
         (call convert
           (block
@@ -1099,7 +1108,7 @@
       (call attach-action owner (. made operand) id)
       (return)
     )
-    (let action (call make-action (call load-local trackers id) adapter (call written-environment id) id))
+    (let action (call make-action (call load-local trackers id) adapter env id))
     (if owned
       (call attach-action owner (. action operand) id)
     )
@@ -2831,9 +2840,11 @@
       (inline (call call-protocol id write (. channel operand) type (. value operand) held))
     )
     (call keep-captured slot (. channel operand) type id)
+    (let env (call written-environment id))
+    (call hold-stacks id (. ([] (. instances rows) (. (!! row) rerun)) decl) env)
     (do
       (inline
-        (call make-action (call load-local trackers id) adapter (call written-environment id) id
+        (call make-action (call load-local trackers id) adapter env id
           (block
             (lazy adapter (call (. tables live-adapter-of) code))
           )

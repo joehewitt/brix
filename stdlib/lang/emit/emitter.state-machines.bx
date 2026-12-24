@@ -98,8 +98,16 @@
     ; Calls a machine's function where it is written, given the environment in force here.
     (let nothing (call make-operand .operand-void 0))
     (let lone (if-expr (!= (. unit reading) (. unit instance)) (call lone-environment id no-slot) no-local))
+    (let env (call make-operand .operand-void 0))
+    (if (!= lone no-local)
+      (= env (call load-local lone id))
+      (else
+        (= env (call written-environment id))
+        (call hold-stacks id (. ([] (. instances rows) callee) decl) env)
+      )
+    )
     (let mark (. pending length))
-    (+= pending (if-expr (!= lone no-local) (call load-local lone id) (call written-environment id)))
+    (+= pending env)
     (let raising (!= (. ([] (. instances signatures) callee) errors count) 0))
     (= takes-result raising)
     (let answer (call call-instance callee id mark))

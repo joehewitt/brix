@@ -2476,6 +2476,9 @@
       )
       (+= pending ([] pending index))
     )
+    (let saved (call prepare-stacks (. kept owner) id))
+    (let checked (and (. target may-panic) (not in-landing)))
+    (let restoring (call restore-block checked saved))
     (if in-zone
       (call cross-zone id false)
     )
@@ -2487,13 +2490,16 @@
           (arg mark)
           (arg .callee-function)
           (arg returns)
-          (arg (and (. target may-panic) (not in-landing)))
+          (arg checked)
+          (arg false)
+          (arg restoring)
         )
       )
     )
     (if in-zone
       (call cross-zone id true)
     )
+    (call finish-stacks (. kept owner) saved restoring id)
     (return (call Typed result (. kept type)))
   )
   (fn-expr _ takes-default Bool
