@@ -113,7 +113,7 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `LeafBase.oblique` and `sagittate`, and `LeafMargin.serrulate`, `doubly-serrate`, and `sinuate`
     all alter leaf outline or 3D organ geometry; `BarkRecipe` supplies bark colors, roughness, and
     age blend. `FlowerProfile` shapes flower heads on cane shoots, petiolate crowns, tank rosettes
-    and soft herbs only (see `plant-heads.bx` below); on every other plant it is a stored botanical
+    and soft herbs only (see `plant-heads.bx` and `plant-blooms.bx` below); on every other plant it is a stored botanical
     trait hint, as `FruitProfile` is everywhere, because those organ meshes are not yet generated.
   - **Botanical sources for the schema and six reference species:**
     - Hallé, F., Oldeman, R. A. A., & Tomlinson, P. B. (1978). *Tropical Trees and Forests: An
@@ -225,8 +225,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     midrib, `0.0` at the left outer hull, `1.0` at the right outer hull). Because the convex hull
     bridges slits and ignores interior holes, vertices on lobes, slit margins, and hole rims keep
     identical `(u, v)` coordinates across hole/slit variations and across all three LODs.
-- `plant-heads.bx`: the flower heads that cane shoots, petiolate crowns, tank rosettes and soft
-  herbs share.
+- `plant-heads.bx`: the flower heads that cane shoots, petiolate crowns and tank rosettes share.
+  Soft herbs draw theirs with `plant-blooms.bx`, which uses the bract heads and blossoms from here.
   `resolve-flower-head` turns a `FlowerProfile` into a `FlowerHeadSpec`, and a `FlowerHeadMount`
   over a plant's three wood levels draws it at the end of a stem at every level.
   - **Kinds:** `inflorescence` picks the shape, and types missing here draw nothing:
@@ -262,6 +262,26 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     shorter than 6 cm at LOD2. Plumes with a `flower-size` below 1 cm draw simpler florets at every
     level. On a tuft, each level takes the most detailed head that leaves room for the plant's other
     heads, down to a three-sided silhouette in the head's own colors.
+- `plant-blooms.bx`: the flowers of soft herbs. A `BloomPainter` draws one `BloomForm` into a wood
+  level at a `BloomFrame`, which holds where the bloom sits, which way it faces, and the `nod` that
+  curves a long head over. `SoftStalk` is the curved stem under it.
+  - **Forms:** `bloom-form-for(flowers, usual)` picks the form from the `FlowerProfile`, and `usual`
+    decides where an inflorescence could be several:
+
+    | `BloomForm` | Flower | Chosen by |
+    | --- | --- | --- |
+    | `rays`, `double`, `pompon` | Daisy, layered or ball-shaped head | `capitulum` with up to 14, 44 or more petals (`bract-count`) |
+    | `sun` | Wide dark disc in a ring of rays | `capitulum` when `usual` is `sun` |
+    | `globe` | Round button of florets | `glomerule` |
+    | `plume`, `spike` | Feathery plume, or whorls of petals up a spike | `plume` and `spike` when `usual` is set |
+    | `florets` | Spray of small flowers | `raceme`, `panicle`, `cyme`, and `plume` or `spike` without a `usual` |
+    | `blossom` | One small open flower | `solitary` |
+    | `haze`, `trumpet`, `pea`, `star`, `lotus`, `spider` | Airy seed head, trumpet, pea flower, cluster of waxy stars, water lily, spider lily | `usual` alone |
+
+  - **Color:** petals take `flowers.color` and hearts `bract-color`. `tones` mixes other petal
+    colors into the same plant.
+  - **Detail levels:** forms have five levels of detail. A garden plant uses the first, third and
+    fourth, and a tuft the second, fourth and fifth.
 - `plant-cane.bx`: cane shoots (`CaneShootPlantGenerator`), the generator for caulescent monocots
   that are neither palms nor bananas: gingers, spiral gingers, heliconias, cordylines and dracaenas.
   A `CaneSpecies` holds the traits: `clump` (`CaneClumpSpec`: shoots, footprint, age mix), `stem`
@@ -318,9 +338,10 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
 - `plant-herb.bx`: soft herbs (`SoftHerbGenerator`), plants with green or tinted fleshy stems
   instead of wood and bark. A `HerbSpecies` holds `habit`, `height`, `spread`, `stem`
   (`HerbStemSpec`), `leaves` (`HerbLeafSpec`), `blade` (`HerbBladeSpec`), `clover`
-  (`HerbCloverSpec`), `appearance` and `flowers`. `height` is the foliage height, and flowers stand
-  above it: the profile's `size.height` covers both. `soft-herb-module(rank, name, species)` plans a
-  taxon with one.
+  (`HerbCloverSpec`), `appearance`, `flowers` and `blooms` (`HerbBloomSpec`: the usual `form` and
+  the `tones`). `height` is the foliage height, and flowers stand above it: the profile's
+  `size.height` covers both. `herb-tissue(chlorophyll, roughness, back-anthocyanins)` gives the
+  `LeafTraits` of a thin soft leaf. `soft-herb-module(rank, name, species)` plans a taxon with one.
   - **Habits:** `habit` (`HerbHabit`) picks how the plant fills its space:
 
     | `HerbHabit` | Growth | Generic species |
@@ -329,17 +350,35 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `creeping-mat` | Rooted stems creep over bare ground until leaves cover it | `creeping-herb-mat`, `fleck-flower-mat` |
     | `trailing-runner` | Lax stems arch out from a crown and run along the ground | `trailing-herb-runner` |
     | `clover-cluster` | Thin petioles rise from a crown, each with a whorl of leaflets | `button-clover`, `four-leaf-clover` |
+    | `upright-stems` | Straight leafy stems fan out from a crown and flower at their tips | `spike-flower-stand` |
+    | `arching-canes` | Tall top-heavy canes rise, bow outward and nod toward the ground | `arching-cane-bush` |
+    | `strap-tussock` | Long narrow blades fountain from a crown under bare flower stalks | `fountain-tussock` |
+    | `trailing-mound` | Lax leafy stems spill from a crown into a low flowering dome | `trumpet-flower-mound` |
+    | `floating-pads` | Round notched leaves lie on water, with flowers held just above | `floating-lily-pads` |
+
+    Every habit holds itself up; none climbs a support.
 
   - **Stems:** `color`, `tip-color` and the optional `node-color` tint the stems from base to tip
     and at the joints, and leaf stalks take `tip-color`. `count`, `lean`, `arch`, `sway` and the
     `branch-` fields shape them. `crown-radius` is where they start, except on a mat, whose stems
-    root wherever cover is thinnest. On a clover, `count` and branching do nothing, `color` tints
+    root wherever cover is thinnest. `laterals` is the number of flowering side shoots on each
+    upright stem or cane. On a clover, `count` and branching do nothing, `color` tints
     the foot of the petioles, and `HerbCloverSpec.petiole-color` tints their tops.
+  - **Arching canes:** `lean` tilts a cane at its foot, from the middle canes to the outer ones, and
+    `arch` is how far gravity then turns the outer canes over: past about 90° the tips point down.
+    Most of the bend falls in the upper half. The canes reach about as far as `spread`, but a cane
+    never folds up to fit a `spread` too small for its height. Blooms sit at the tips of canes and
+    laterals, and along the canes too when `position` is `axillary`. `carriage` aims them: `erect`
+    ones turn back up to the light, `nodding` ones follow the arch and `pendant` ones hang.
   - **Leaves:** `phyllotaxis`, `internode` and `bare` place the leaves, `angle` opens them from the
     stem, and `light-seeking` turns their faces up. `inner-share` is the share of shaded leaves kept
     inside a bush, and `cover` the leaf layers that a mat or runner may stack over the same ground.
-    `limit` caps the leaves, and a plant too big for them branches less. `HerbCloverSpec.leaves` and
-    `leaflets` (3–6) count the leaves of a clover and the leaflets on each.
+    `nodes` sets the leaf pairs on each upright stem, cane or trailing stem in place of `internode`.
+    `limit` caps the leaves, and a plant too big for them branches less; a tussock or floating plant
+    grows that many. Leave `limit` null on upright stems and arching canes with `nodes` set,
+    and `HerbSpecies.leaf-limit` makes room for every leaf that the stems and laterals carry. On any
+    other plant a null `limit` means 420. `HerbCloverSpec.leaves` and `leaflets` (3–6) count the
+    leaves of a clover and the leaflets on each.
   - **Blades:** `shape` is `oval`, `lance`, `notched-heart` or `asymmetric-wing`, and `margin` is
     `smooth`, `wavy`, `scalloped` or `serrated`, with `margin-count` teeth a side (at most 11, or 7
     on blades under 8 cm) and `margin-depth` as a share of the blade's half width. `widest-at` moves
@@ -349,10 +388,10 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     three detail levels, and each clover leaflet carries the whole picture. `herb-leaf-picture`
     paints simple pictures: a `centre` patch, a `heart` accent, a pair of stripes from `band-low` to
     `band-high`, a `chevron`, and an accent at the `foot`.
-  - **Flower heads:** `solitary` scatters open blossoms, `glomerule` buttons and `plume` spikes. A
-    terminal `position` puts them on the stem tips and `axillary` along the stems; on a clover they
-    rise from the crown. `head-count` sets how many, or `flowering-share` the share of places that
-    flower. Only `age-stage` 0 and 1 flower.
+  - **Flower heads:** `flowers` and `blooms.form` pick the `BloomForm`. A terminal
+    `position` puts them on the stem tips and `axillary` along the stems; on a clover they rise from
+    the crown. `head-count` sets how many, or `flowering-share` the share of places that flower.
+    Only `age-stage` 0 and 1 flower.
   - **Detail levels:** a leaf has 16–130 triangles at LOD0, depending on its size and margin, 4–18
     at LOD1 and 2–6 at LOD2. A smooth clover leaflet has 28 or 36, then 6 and 2. The leafiest plants
     keep about half their leaves at LOD1 and a third at LOD2, drawn larger to hold the same cover.
@@ -489,7 +528,9 @@ pattern pictures and seeds stay the same.
   Stems, petioles and flower heads count against it and take about half of a level or less on most
   plants, and leaves fill the rest. Explicit `lod0/1/2-max-triangles` and `prefix-scale-cap` win. When only LOD0
   is set, each coarser level gets a fifth of the one above; below about 1000 triangles, canes with
-  heads start to lose their leaves at LOD2.
+  heads start to lose their leaves at LOD2. A soft herb that flowers, or has one of the last five
+  habits, gets at least 4200, 560 and 120 triangles. Its stems and flowers take up to 58% of each,
+  and a level without room for every flower draws the rest simpler, or fewer of them a little larger.
 - **Plants it fits:** soft herbs, clovers, canes, petiolate crowns, tank rosettes, ferns, straps,
   grass tufts and rosettes. Woody plants, palms and bananas keep their garden budgets.
 - **What changes:** generators build lighter organs from the start rather than thin a garden plant,
