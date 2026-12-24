@@ -8771,3 +8771,68 @@ jump:2
 jump:9
 99:-1:fast
 ```
+
+### A class delegates an interface to a property typed as that interface, forwarding required and defaulted members to the delegate while keeping its own overrides.
+
+```brix
+(main
+  (let wrapper (call Wrapper (call Console)))
+  (print (call (. wrapper tools)))
+  (print (call (. wrapper tag)))
+  (print (call (. wrapper describe)))
+  (let sink Sink wrapper)
+  (print (call (. sink tools)))
+  (print (call (. sink tag)))
+  (print (call (. sink describe)))
+  (print (call (. sink run) "go"))
+)
+
+(type + Sink (is Interface)
+  (fn-do + tools String)
+  (fn-do + tag String
+    (return "default tag")
+  )
+  (fn-do + describe String
+    (return (str "<" (call tag) ">"))
+  )
+  (fn-do + run String
+    (param text String)
+  )
+)
+
+(type + Console
+  (implements Sink)
+  (fn-do + tools String
+    (return "console tools")
+  )
+  (fn-do + tag String
+    (return "console tag")
+  )
+  (fn-do + run String
+    (param text String)
+    (return text)
+  )
+)
+
+(type + Wrapper
+  (delegate Sink)
+  (prop + base Sink)
+  (fn-do + This _
+    (param base _)
+  )
+  (fn-do + run String
+    (param text String)
+    (return (str "wrap:" (call (. base run) text)))
+  )
+)
+```
+
+```output
+console tools
+console tag
+<console tag>
+console tools
+console tag
+<console tag>
+wrap:go
+```
