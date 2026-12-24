@@ -58,6 +58,7 @@ enum BxPollWaitStart {
 };
 
 void brixProcessExited(int pid);
+void brixSignalReceived(int sig, uint64_t count);
 
 // *************************************************************************************************
 

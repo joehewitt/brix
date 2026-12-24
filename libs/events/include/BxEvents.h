@@ -148,7 +148,8 @@ extern "C" BRIX_WITHOUT_BLOCKING bool brixSuspendActiveTaskUntilProcExit(
     int pid, BxSemaphore* sem);
 extern "C" BRIX_WITHOUT_BLOCKING bool brixSuspendActiveTaskUntilFileChange(
     int fd, int type, BxSemaphore* sem);
-extern "C" BRIX_WITHOUT_BLOCKING bool brixSuspendActiveTaskUntilSignal(int sig, BxSemaphore* sem);
+extern "C" uint64_t brixWatchSignal(int sig);
+extern "C" BRIX_WITHOUT_BLOCKING bool brixSuspendActiveTaskUntilSignal(uint64_t watch);
 extern "C" BRIX_WITHOUT_BLOCKING bool brixSuspendActiveTaskUntilTime(long int us, BxSemaphore* sem);
 extern "C" uint64_t brixMonotonicTimeNanoseconds();
 extern "C" uint64_t brixNextScheduledWorkDeadlineNanoseconds();
@@ -159,7 +160,7 @@ extern "C" BRIX_WITHOUT_BLOCKING bool brixSuspendActiveTaskUntilAbsoluteTime(
 extern "C" void brixReleaseEventDescriptor(int fd);
 extern "C" void brixCancelProcExitEventListener(int pid, BxSemaphore* sem);
 extern "C" void brixCancelFileChangeEventListener(int fd, int type, BxSemaphore* sem);
-extern "C" void brixCancelSignalEventListener(int sig, BxSemaphore* sem);
+extern "C" void brixUnwatchSignal(uint64_t watch);
 extern "C" void brixCancelTimerEventListener(BxSemaphore* sem);
 
 extern "C" void* brixPathWatchCreate(const char* path, bool isRecursive);

@@ -37,13 +37,13 @@ public:
 
     bool watchProcExit(int pid);
     void onFileChange(int fd, int type, BxTask* task);
-    void onSignal(int sig, BxTask* task);
+    bool watchSignal(int sig);
     void onTimer(uint64_t deadlineNanoseconds, uint64_t id, BxTask* task);
 
     void unwatchProcExit(int pid);
     void cancelFileChange(int fd, int type);
     void cancelTimer(uint64_t id);
-    void cancelSignal(int sig);
+    void unwatchSignal(int sig);
 
     void start();
     void stop();

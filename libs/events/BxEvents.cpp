@@ -86,6 +86,18 @@ struct BxProcessWaiterList {
 
 static pthread_mutex_t gProcessWaitersLock = PTHREAD_MUTEX_INITIALIZER;
 static std::unordered_map<int, BxProcessWaiterList> gProcessWaiters;
+
+struct BxSignalWatch {
+    uint64_t id;
+    int sig;
+    uint64_t pending;
+    BxTask* waiter;
+};
+
+static std::atomic<uint64_t> gSignalWatchIdCounter(1);
+static pthread_mutex_t gSignalWatchesLock = PTHREAD_MUTEX_INITIALIZER;
+static std::unordered_map<uint64_t, BxSignalWatch*> gSignalWatchesById;
+static std::unordered_map<int, std::vector<BxSignalWatch*>> gSignalWatchesBySig;
 #if defined(__APPLE__)
 static pthread_once_t gMachTimebaseOnce = PTHREAD_ONCE_INIT;
 static mach_timebase_info_data_t gMachTimebaseInfo = {0, 0};
@@ -1442,22 +1454,94 @@ brixSuspendActiveTaskUntilFileChange(int fd, int type, BxSemaphore* sem) {
     }
 }
 
+void
+brixSignalReceived(int sig, uint64_t count) {
+    if (!count) {
+        return;
+    }
+
+    std::vector<BxTask*> tasks;
+    pthread_mutex_lock(&gSignalWatchesLock);
+    auto found = gSignalWatchesBySig.find(sig);
+    if (found != gSignalWatchesBySig.end()) {
+        for (BxSignalWatch* watch : found->second) {
+            watch->pending += count;
+            if (watch->waiter) {
+                BxTask* task = watch->waiter;
+                watch->waiter = NULL;
+                task->pin();
+                tasks.push_back(task);
+            }
+        }
+    }
+    pthread_mutex_unlock(&gSignalWatchesLock);
+
+    for (BxTask* task : tasks) {
+        task->getTaskQueue()->scheduleTask(task, true);
+        task->unpinHandle();
+    }
+}
+
+extern "C" uint64_t
+brixWatchSignal(int sig) {
+    if (!gPollLoop || sig <= 0) {
+        return 0;
+    }
+
+    pthread_mutex_lock(&gSignalWatchesLock);
+    std::vector<BxSignalWatch*>& list = gSignalWatchesBySig[sig];
+    if (list.empty() && !gPollLoop->watchSignal(sig)) {
+        gSignalWatchesBySig.erase(sig);
+        pthread_mutex_unlock(&gSignalWatchesLock);
+        return 0;
+    }
+
+    uint64_t id = gSignalWatchIdCounter.fetch_add(1, std::memory_order_relaxed);
+    if (!id) {
+        id = gSignalWatchIdCounter.fetch_add(1, std::memory_order_relaxed);
+    }
+    BxSignalWatch* watch = new BxSignalWatch{id, sig, 0, NULL};
+    gSignalWatchesById[id] = watch;
+    list.push_back(watch);
+    pthread_mutex_unlock(&gSignalWatchesLock);
+    return id;
+}
+
 extern "C" bool
-brixSuspendActiveTaskUntilSignal(int sig, BxSemaphore* sem) {
+brixSuspendActiveTaskUntilSignal(uint64_t watchId) {
     BxThread* thread = brixGetActiveThread();
     BxTask* task = thread->getActiveTask();
-    if (task->getCanceled()) {
+    if (task->getCanceled() || !watchId) {
         return true;
     }
 
-    gPollLoop->onSignal(sig, task);
+    pthread_mutex_lock(&gSignalWatchesLock);
+    while (true) {
+        auto found = gSignalWatchesById.find(watchId);
+        if (found == gSignalWatchesById.end()) {
+            pthread_mutex_unlock(&gSignalWatchesLock);
+            return true;
+        }
+        BxSignalWatch* watch = found->second;
+        if (watch->waiter == task) {
+            watch->waiter = NULL;
+        }
+        if (task->getCanceled()) {
+            pthread_mutex_unlock(&gSignalWatchesLock);
+            return true;
+        }
+        if (watch->pending > 0) {
+            watch->pending -= 1;
+            pthread_mutex_unlock(&gSignalWatchesLock);
+            return false;
+        }
+        watch->waiter = task;
+        pthread_mutex_unlock(&gSignalWatchesLock);
 
-    if (sem) {
-        int cancelled = 0;
-        sem->wait(thread, task, &cancelled, sizeof(cancelled), NULL);
-        return cancelled || task->getCanceled();
-    } else {
-        return task->getCanceled();
+        thread->suspendTask(task, NULL, BxTaskGCStateBlocked);
+        thread = brixGetActiveThread();
+
+        pthread_mutex_lock(&gSignalWatchesLock);
     }
 }
 
@@ -1592,12 +1676,47 @@ brixCancelFileChangeEventListener(int fd, int type, BxSemaphore* sem) {
 }
 
 extern "C" void
-brixCancelSignalEventListener(int sig, BxSemaphore* sem) {
-    gPollLoop->cancelSignal(sig);
+brixUnwatchSignal(uint64_t watchId) {
+    if (!watchId) {
+        return;
+    }
 
-    if (sem) {
-        int cancelled = 1;
-        sem->post(&cancelled, sizeof(cancelled), true);
+    BxTask* waiter = NULL;
+    pthread_mutex_lock(&gSignalWatchesLock);
+    auto found = gSignalWatchesById.find(watchId);
+    if (found != gSignalWatchesById.end()) {
+        BxSignalWatch* watch = found->second;
+        int sig = watch->sig;
+        waiter = watch->waiter;
+        watch->waiter = NULL;
+        if (waiter) {
+            waiter->pin();
+        }
+        gSignalWatchesById.erase(found);
+
+        auto sigFound = gSignalWatchesBySig.find(sig);
+        if (sigFound != gSignalWatchesBySig.end()) {
+            std::vector<BxSignalWatch*>& list = sigFound->second;
+            for (size_t i = 0; i < list.size(); ++i) {
+                if (list[i] == watch) {
+                    list.erase(list.begin() + i);
+                    break;
+                }
+            }
+            if (list.empty()) {
+                gSignalWatchesBySig.erase(sigFound);
+                if (gPollLoop) {
+                    gPollLoop->unwatchSignal(sig);
+                }
+            }
+        }
+        delete watch;
+    }
+    pthread_mutex_unlock(&gSignalWatchesLock);
+
+    if (waiter) {
+        waiter->getTaskQueue()->scheduleTask(waiter, true);
+        waiter->unpinHandle();
     }
 }
 

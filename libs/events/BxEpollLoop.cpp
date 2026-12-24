@@ -208,17 +208,17 @@ void
 BxEpollLoop::onFileChange(int, int, BxTask*) {
 }
 
-void
-BxEpollLoop::onSignal(int sig, BxTask* task) {
-    pthread_mutex_lock(&lock);
-    signalWatches[sig] = task;
-    pthread_mutex_unlock(&lock);
+bool
+BxEpollLoop::watchSignal(int sig) {
+    if (sig <= 0 || sig > 255) {
+        return false;
+    }
 
     struct sigaction action = {};
     action.sa_handler = brixSignalHandler;
     sigemptyset(&action.sa_mask);
     action.sa_flags = SA_RESTART;
-    sigaction(sig, &action, NULL);
+    return sigaction(sig, &action, NULL) == 0;
 }
 
 void
@@ -254,10 +254,11 @@ BxEpollLoop::cancelFileChange(int, int) {
 }
 
 void
-BxEpollLoop::cancelSignal(int sig) {
-    pthread_mutex_lock(&lock);
-    signalWatches.erase(sig);
-    pthread_mutex_unlock(&lock);
+BxEpollLoop::unwatchSignal(int sig) {
+    struct sigaction action = {};
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    sigaction(sig, &action, NULL);
 }
 
 void
@@ -342,6 +343,7 @@ BxEpollLoop::runEventLoop() {
     struct epoll_event events[kBxEventBatchSize];
     std::vector<BxTask*> tasks;
     std::vector<int> exited;
+    std::vector<int> signaled;
     bool stopping = false;
 
     while (!stopping) {
@@ -380,12 +382,16 @@ BxEpollLoop::runEventLoop() {
                 timerDeadlineNanoseconds = UINT64_MAX;
                 break;
             case kBxSignalEvent:
-                signalsReadyLocked(tasks);
+                signalsReadyLocked(signaled);
                 break;
             case kBxProcessEvent:
                 processExitedLocked(value, exited);
                 break;
             }
+        }
+        size_t heldSignals = signaled.size();
+        if (heldSignals) {
+            heldTaskCount.fetch_add(heldSignals, std::memory_order_acq_rel);
         }
         holdTasksLocked(tasks);
         pthread_mutex_unlock(&lock);
@@ -395,6 +401,13 @@ BxEpollLoop::runEventLoop() {
                 brixProcessExited(pid);
             }
             exited.clear();
+        }
+        if (heldSignals) {
+            for (int sig : signaled) {
+                brixSignalReceived(sig, 1);
+            }
+            signaled.clear();
+            heldTaskCount.fetch_sub(heldSignals, std::memory_order_acq_rel);
         }
     }
 }
@@ -520,16 +533,18 @@ BxEpollLoop::processExitedLocked(int pid, std::vector<int>& exited) {
 }
 
 void
-BxEpollLoop::signalsReadyLocked(std::vector<BxTask*>& tasks) {
+BxEpollLoop::signalsReadyLocked(std::vector<int>& signaled) {
     unsigned char received[64];
-    ssize_t count;
-    while ((count = read(signalDescriptor, received, sizeof(received))) > 0) {
-        for (ssize_t i = 0; i < count; ++i) {
-            auto found = signalWatches.find(received[i]);
-            if (found != signalWatches.end()) {
-                tasks.push_back(found->second);
-                signalWatches.erase(found);
+    while (true) {
+        ssize_t count = read(signalDescriptor, received, sizeof(received));
+        if (count > 0) {
+            for (ssize_t i = 0; i < count; ++i) {
+                signaled.push_back(static_cast<int>(received[i]));
             }
+        } else if (count < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
         }
     }
 }

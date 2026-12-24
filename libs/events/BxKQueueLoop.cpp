@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <poll.h>
 #include <unistd.h>
@@ -163,11 +164,33 @@ BxKQueueLoop::onFileChange(int fd, int type, BxTask* task) {
     submit(change);
 }
 
-void
-BxKQueueLoop::onSignal(int sig, BxTask* task) {
+bool
+BxKQueueLoop::watchSignal(int sig) {
+    if (kq < 0 || sig <= 0) {
+        return false;
+    }
+
     struct kevent change;
-    EV_SET(&change, sig, EVFILT_SIGNAL, EV_ADD | EV_ONESHOT, 0, 0, task);
-    submit(change);
+    EV_SET(&change, sig, EVFILT_SIGNAL, EV_ADD | EV_CLEAR, 0, 0, NULL);
+    int result;
+    do {
+        result = kevent(kq, &change, 1, NULL, 0, NULL);
+    } while (result < 0 && errno == EINTR);
+    if (result != 0) {
+        return false;
+    }
+
+    struct sigaction action = {};
+    action.sa_handler = SIG_IGN;
+    sigemptyset(&action.sa_mask);
+    if (sigaction(sig, &action, NULL) != 0) {
+        EV_SET(&change, sig, EVFILT_SIGNAL, EV_DELETE, 0, 0, NULL);
+        do {
+            result = kevent(kq, &change, 1, NULL, 0, NULL);
+        } while (result < 0 && errno == EINTR);
+        return false;
+    }
+    return true;
 }
 
 void
@@ -202,10 +225,21 @@ BxKQueueLoop::cancelFileChange(int fd, int type) {
 }
 
 void
-BxKQueueLoop::cancelSignal(int sig) {
+BxKQueueLoop::unwatchSignal(int sig) {
+    struct sigaction action = {};
+    action.sa_handler = SIG_DFL;
+    sigemptyset(&action.sa_mask);
+    sigaction(sig, &action, NULL);
+
+    if (kq < 0) {
+        return;
+    }
     struct kevent change;
     EV_SET(&change, sig, EVFILT_SIGNAL, EV_DELETE, 0, 0, NULL);
-    submit(change);
+    int result;
+    do {
+        result = kevent(kq, &change, 1, NULL, 0, NULL);
+    } while (result < 0 && errno == EINTR);
 }
 
 void
@@ -270,9 +304,15 @@ BxKQueueLoop::join() {
 
 void
 BxKQueueLoop::runEventLoop() {
+    struct BxPendingSignal {
+        int sig;
+        uint64_t count;
+    };
+
     struct kevent events[kBxEventBatchSize];
     std::vector<BxTask*> tasks;
     std::vector<int> exited;
+    std::vector<BxPendingSignal> signaled;
     bool stopping = false;
 
     while (!stopping) {
@@ -314,9 +354,16 @@ BxKQueueLoop::runEventLoop() {
                 descriptorReadyLocked(static_cast<int>(event.ident), event.filter, tasks);
             } else if (event.filter == EVFILT_PROC) {
                 exited.push_back(static_cast<int>(event.ident));
+            } else if (event.filter == EVFILT_SIGNAL) {
+                uint64_t delivered = event.data > 0 ? static_cast<uint64_t>(event.data) : 1;
+                signaled.push_back({static_cast<int>(event.ident), delivered});
             } else if (event.udata) {
                 tasks.push_back(static_cast<BxTask*>(event.udata));
             }
+        }
+        size_t heldSignals = signaled.size();
+        if (heldSignals) {
+            heldTaskCount.fetch_add(heldSignals, std::memory_order_acq_rel);
         }
         holdTasksLocked(tasks);
         pthread_mutex_unlock(&lock);
@@ -326,6 +373,13 @@ BxKQueueLoop::runEventLoop() {
                 brixProcessExited(pid);
             }
             exited.clear();
+        }
+        if (heldSignals) {
+            for (const BxPendingSignal& entry : signaled) {
+                brixSignalReceived(entry.sig, entry.count);
+            }
+            signaled.clear();
+            heldTaskCount.fetch_sub(heldSignals, std::memory_order_acq_rel);
         }
     }
 }
