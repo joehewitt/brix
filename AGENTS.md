@@ -8,6 +8,7 @@ repo. Read each guide below before the work it covers:
 | Writing code in the Brix language | `docs/style/agent-brix-correctness.md` |
 | Writing or editing a `.bx` file | The required sections of `docs/style/agent-brix.md`; look up an unfamiliar form or uncertain syntax there as needed |
 | Writing GUI markup | `docs/style/agent-brix-gui-checklist.md` |
+| Writing a GUI that a surface host embeds, with `PanelWindow` | `docs/agent/gui-panel-hosting.md` |
 | Adding or changing a Brix diagnostic or rule | `docs/style/agent-brix-enforcement.md` |
 | Reviewing Brix style, only when explicitly asked | `docs/style/agent-brix-review.md` |
 

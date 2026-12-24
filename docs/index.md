@@ -11,6 +11,9 @@ standard library and these docs.
 - [Style](style/agent-brix-style.md): how Brix is written, rule by rule.
   - For a GUI app, read [the GUI checklist](style/agent-brix-gui-checklist.md).
     [GUI style](style/agent-brix-style-gui.md) gives each of its rules in full.
+  - For a GUI that another app, a surface host, shows inside its own window, read
+    [panel hosting](agent/gui-panel-hosting.md) before choosing between `Window` and
+    `PanelWindow`.
   - For markup, read [markup style](style/agent-brix-style-markup.md).
   - For a terminal app, read [TUI style](style/agent-brix-style-tui.md).
 - [Brix](style/agent-brix.md): Brix's S-expression form, written in `.bx` files. Read its first
