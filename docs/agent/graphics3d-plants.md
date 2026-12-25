@@ -86,8 +86,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `leaflet-pairs`, `petiole-length`, `rachis-length`, `blade-length`, `fused-fraction`,
     `declination`, `rachis-arch`, `rachis-twist`, `crownshaft`, `crownshaft-length`,
     `persistent-leaf-bases`, `has-hastula`, `blade-tearing`, and `sheath-remains` (`0` to `1`: how
-    much dry leaf sheath a young crownshaft palm keeps around its base; unset leaves the trunk
-    clean but for two dry pieces at most).
+    much dry leaf sheath a young crownshaft palm keeps wrapped around its base; unset leaves two
+    small torn leaf bases at the foot at most, and none on stems under 4 cm thick).
   - **Leaf extensions:** `LeafPosture` adds `cupping`, `margin-waviness`, and
     `margin-wave-frequency`; `LeafForm` adds `lobe-count` and `lobe-depth`; `VenationClass` adds
     `intramarginal` (`has-intramarginal-vein`, characteristic of Myrtaceae and Apocynaceae);
