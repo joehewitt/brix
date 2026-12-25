@@ -2458,7 +2458,8 @@
     ; A type named as a pattern, as the type pass planned it. A value the pattern has a
     ; conversion for is tested where the conversion can fail, and converted. An optional it has
     ; none for is tested for a value, and matched as what it holds. A union it has none for is
-    ; matched by its cases. `Null` and an optional type take an optional that holds nothing too.
+    ; matched by its cases, and a row of a table of unions as the union it is read as. `Null` and an
+    ; optional type take an optional that holds nothing too.
     (let nothing (call make-operand .operand-void 0))
     (let held value)
     (let given (call pattern-row pattern (. held type)))
@@ -2470,6 +2471,9 @@
       (let tested (call present pattern held))
       (call pass-or-fail (. tested operand) failed)
       (= held (call payload pattern (call Typed (. held operand) type)))
+    )
+    (if (and (!= given no-fact) (call holds-row (. held type)) (!= (. ([] (. facts conversions) given) to) (call (. facts pattern-type) (. unit reading) pattern)))
+      (= held (call convert-one pattern ([] (. facts conversions) given) held))
     )
     (let whole (call pattern-row pattern (. held type)))
     (if (!= whole no-fact)
@@ -2641,9 +2645,8 @@
     ; it does not match. A union matches text only where it holds the case the type pass picked for
     ; text, though cast to text it gives the text of any case. A case that holds text gives its text
     ; as it is, and any other case is cast to text. A value of an interface is of the type it holds.
-    ; A value that is no object cast up has no shape here. A value already of the type asked for
-    ; passes as it is, but an object tested for its class alone, which may be of a class derived
-    ; from the one it is known by.
+    ; A value already of the type asked for passes as it is, but an object tested for its class
+    ; alone, which may be of a class derived from the one it is known by.
     (if (!= (. row from) (. value type))
       (call refuse .refused-conversion pattern)
       (return value)
@@ -2659,8 +2662,7 @@
       )
       (return value)
     )
-    (let objects (and (call (. tables is-class) (. row from)) (call (. tables is-class) (. row to))))
-    (if (or (== kind .relation-illegal) (and (== kind .relation-up-cast) (not objects)))
+    (if (== kind .relation-illegal)
       (call refuse .refused-conversion pattern)
       (return value)
     )

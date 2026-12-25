@@ -7621,7 +7621,8 @@
       (return (call could-match (call (. types optional-inner) subject) target kind))
     )
     (if (or (== intrinsic .table-row) (== intrinsic .immutable-table-row))
-      (return true)
+      (let row (call row-struct-of subject))
+      (return (or (== row no-type) (!= (call (. types intrinsic-of) row) .union) (call could-match row target kind)))
     )
     (if (!= intrinsic .union)
       (return false)
@@ -14601,7 +14602,7 @@
     )
     (if (and (!= target no-type) (call could-match subject target kind))
       (call plan-leaves right subject target kind (. U32 max))
-      (call plan-exact right kind)
+      (call plan-exact right target kind)
       (else
         (call (. facts set-plan) instance right .plan-never)
       )
@@ -14671,9 +14672,11 @@
     (param target TypeId)
     (param subject TypeId)
     (param kind Specificity)
+    (param depth U32 (= 0))
     ; A generic named with its arguments left out, completed from the value it is tested
-    ; against: the generic the value is, or for a union the first of its cases that is one. No
-    ; type where the value is none, and the test is never true.
+    ; against: the generic the value is, or for a union the first of its cases that is one, or else
+    ; the first that a union one of them holds has. No type where the value is none, and the test is
+    ; never true.
     (let given (if-expr (call (. types is-optional) subject) (call (. types optional-inner) subject) subject))
     (if (== (call (. types intrinsic-of) given) .union)
       (for (in fact (call (. types cases-of) given))
@@ -14683,6 +14686,14 @@
             (return (. held to))
           )
         )
+      )
+      (for (in fact (call (. types cases-of) given))
+        (if (or (>= depth deepest-case) (== (. fact type) no-type) (== (. fact type) invalid-type))
+          (continue)
+        )
+        (let held (if-expr (call (. types is-optional) (. fact type)) (call (. types optional-inner) (. fact type)) (. fact type)))
+        (let found (if-expr (== (call (. types intrinsic-of) held) .union) (call complete-named target held kind (+ depth 1)) no-type))
+        (return-if found (if (!= found no-type)))
       )
       (return no-type)
     )

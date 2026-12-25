@@ -940,6 +940,66 @@
     )
     (return false)
   )
+  (fn-do + picked-relation Relation
+    (param held TypeId)
+    (param target TypeId)
+    (param caller (? ModuleId) (= null))
+    (let whole (call compare-pattern held target caller))
+    (if (and (== (. whole kind) .relation-side-cast) (call (. types is-optional) target))
+      (= whole (call compare-pattern held (call (. types optional-inner) target) caller))
+    )
+    (if (and (!= (. whole kind) .relation-unwrap-cast) (!= (. whole kind) .relation-down-cast))
+      (= (. whole case-index) (. U32 max))
+    )
+    (return whole)
+  )
+  (fn-expr + case-kind Specificity
+    (param picked Relation)
+    (param index U32)
+    (param kind Specificity)
+    (if-expr (and (== kind .convertible) (!= (. picked case-index) (. U32 max)) (!= (. picked case-index) index)) .similar kind)
+  )
+  (fn-expr + leaves-null Bool
+    (param union TypeId)
+    (param index Size)
+    (param target TypeId)
+    (and (== target (. types null-type)) (!= own (. U32 max)) (!= own index))
+    (where
+      (lazy own (call (. types null-case) union))
+    )
+  )
+  (fn-do + reaches-in-part Bool
+    (param held TypeId)
+    (param target TypeId)
+    (param kind Specificity)
+    (param caller (? ModuleId) (= null))
+    (let relation (call compare-pattern held target caller))
+    (if (or (not (call holds-as relation kind)) (and (== kind .exact) is-class))
+      (return true)
+    )
+    (lazy is-class (and (!= held (. types null-type)) (call intrinsic-is-class (. ([] (. types completions) held) intrinsic))))
+    (if (and (== (. relation kind) .relation-side-cast) (call (. types is-optional) target))
+      (return-if false (if (== held (. types null-type))))
+      (let given (if-expr (call (. types is-optional) held) (call (. types optional-inner) held) held))
+      (return (call reaches-in-part given (call (. types optional-inner) target) kind caller))
+    )
+    (return
+      (match (. relation kind)
+        (case= .relation-unwrap-cast
+          true
+        )
+        (case= .relation-down-cast
+          true
+        )
+        (case= .relation-interface-down-cast
+          true
+        )
+        (default
+          false
+        )
+      )
+    )
+  )
   (fn-expr + holds-as Bool
     (param relation Relation)
     (param required Specificity)
@@ -1985,7 +2045,7 @@
   (fn-expr _ class-may-be Bool
     (param from TypeId)
     (param to TypeId)
-    (case? (or (not (call intrinsic-is-class (. ([] (. types completions) from) intrinsic))) not-interface)
+    (case? (or (== from (. types null-type)) (not (call intrinsic-is-class (. ([] (. types completions) from) intrinsic))) not-interface)
       false
     )
     (default

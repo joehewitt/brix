@@ -8614,3 +8614,532 @@ Exception: Operator "==" is not defined for Held and Null
       (print (== held null))
              ^^^^^^^^^^^^^^
 ```
+
+### A type pattern matches every case that holds the type: one of its own, one of a nested union and an optional.
+
+```brix
+(main
+  (let outers
+    (list Outer)
+    (list
+      (as "a" Outer)
+      (call (. Outer inner) "bc")
+      (call (. Outer inner) 3)
+      (as 4 Outer)
+      (call (. Outer maybe) 5)
+      (call (. Outer maybe) null)
+    )
+  )
+  (for (in outer outers)
+    (print (str (call named outer) ", " (call unnamed outer)))
+    (print (str (is outer String) " " (is-not outer String) " " (is outer Int) " " (is-not outer Int)))
+  )
+)
+
+(fn-expr _ named String
+  (param outer Outer)
+  (match outer
+    (case (: text String)
+      (str "text " text)
+    )
+    (case (: number Int)
+      (str "number " number)
+    )
+    (case= null
+      "nothing"
+    )
+  )
+)
+
+(fn-expr _ unnamed String
+  (param outer Outer)
+  (match outer
+    (case Int
+      (str "number " it)
+    )
+    (case String
+      (str "text " it)
+    )
+    (case Null
+      "nothing"
+    )
+  )
+)
+
+(type _ Outer (is Union)
+  (variant String)
+  (variant Int)
+  (variant inner (tuple Inner))
+  (variant maybe (tuple (? Int)))
+)
+
+(type _ Inner (is Union)
+  (variant String)
+  (variant Int)
+)
+```
+
+```output
+text a, text a
+true false false true
+text bc, text bc
+true false false true
+number 3, number 3
+false true true false
+number 4, number 4
+false true true false
+number 5, number 5
+false true true false
+nothing, nothing
+false true false true
+```
+
+### Passing or failing a test for a type leaves each case that may hold it, or that may hold something else.
+
+```brix
+(main
+  (let outers (list Outer) (list (as "a" Outer) (call (. Outer inner) "bc") (call (. Outer inner) 3)))
+  (for (in outer outers)
+    (print (call after-is outer))
+    (print (call after-is-not outer))
+  )
+)
+
+(fn-do _ after-is String
+  (param outer Outer)
+  (if (is outer String)
+    (return (str "passed, " (call describe outer)))
+    (else
+      (return (str "failed, " (call describe outer)))
+    )
+  )
+)
+
+(fn-do _ after-is-not String
+  (param outer Outer)
+  (if (is-not outer String)
+    (return (str "failed, " (call describe outer)))
+  )
+  (return (str "passed, " (call describe outer)))
+)
+
+(fn-expr _ describe String
+  (param outer Outer)
+  (match outer
+    (case (call .inner (: text String))
+      (str "inner text " text)
+    )
+    (case (call .inner (: number Int))
+      (str "inner number " number)
+    )
+    (case (: text String)
+      (str "text " text)
+    )
+  )
+)
+
+(type _ Outer (is Union)
+  (variant String)
+  (variant inner (tuple Inner))
+)
+
+(type _ Inner (is Union)
+  (variant String)
+  (variant Int)
+)
+```
+
+```output
+passed, text a
+passed, text a
+passed, inner text bc
+passed, inner text bc
+failed, inner number 3
+failed, inner number 3
+```
+
+```brix compile-error
+(main
+  (call show (call (. Outer inner) "bc"))
+)
+
+(fn-do _ show _
+  (param outer Outer)
+  (if (is outer String)
+    (print (. outer length))
+  )
+)
+
+(type _ Outer (is Union)
+  (variant String)
+  (variant inner (tuple Inner))
+)
+
+(type _ Inner (is Union)
+  (variant String)
+  (variant Int)
+)
+```
+
+```output
+Exception: Union case 'inner' has no complete dispatch for getter 'length'
+<no file:9>
+        (print (. outer length))
+               ^^^^^^^^^^^^^^^^
+```
+
+### A test for a type that no case of a union holds, though one converts to it, narrows nothing where it fails.
+
+```brix compile-error
+(main
+  (let held Held 2.5)
+  (if (is held Int)
+    (print "number")
+    (else
+      (print (. held length))
+    )
+  )
+)
+
+(type _ Held (is Union)
+  (variant Float)
+  (variant String)
+)
+```
+
+```output
+Exception: Union case #0 (F64) has no complete dispatch for getter 'length'
+<no file:7>
+          (print (. held length))
+                 ^^^^^^^^^^^^^^^
+```
+
+### A type pattern matches cases that hold a type derived from it, a tuple's or a text's.
+
+```brix
+(main
+  (let helds (list Held) (list (call Point 1) (call Pixel 2 "red") (call (. Held word) "a") (call (. Held name) (as "b" Name))))
+  (for (in held helds)
+    (match held
+      (case (: point Point)
+        (print (str "point " (. point x)))
+      )
+      (case (: text String)
+        (print (str "text " text))
+      )
+    )
+    (print (str (is held Point) " " (is held Pixel) " " (is held String) " " (is held Name)))
+  )
+)
+
+(type _ Point (is Tuple)
+  (prop + x Int)
+)
+
+(type _ Pixel (is Point)
+  (prop + color String)
+)
+
+(type _ Name (is String))
+
+(type _ Held (is Union)
+  (variant Point)
+  (variant Pixel)
+  (variant word (tuple String))
+  (variant name (tuple Name))
+)
+```
+
+```output
+point 1
+true false false false
+point 2
+true true false false
+text a
+false false true false
+text b
+false false true true
+```
+
+### A pattern for a generic type written bare takes the one type of it that the pattern is of, wherever a case holds that.
+
+```brix
+(main
+  (let helds (list Held) (list (as "w" Held) (call (. Held inner) (list 1 2)) (call (. Held inner) 3) (call (. Held maybe) (list 4)) (call (. Held maybe) null)))
+  (for (in held helds)
+    (match held
+      (case (: items List)
+        (print (str "list " (+ ([] items 0) 10)))
+      )
+      (case (: text String)
+        (print text)
+      )
+      (case (: number Int)
+        (print number)
+      )
+      (case= null
+        (print "null")
+      )
+    )
+  )
+)
+
+(type _ Held (is Union)
+  (variant String)
+  (variant inner (tuple Inner))
+  (variant maybe (tuple (? (list Int))))
+)
+
+(type _ Inner (is Union)
+  (variant Int)
+  (variant (list Int))
+)
+```
+
+```output
+w
+list 11
+3
+list 14
+null
+```
+
+```brix compile-error
+(main
+  (let held Held (call (. Held words) (list "x")))
+  (match held
+    (case (: items List)
+      (print (. items length))
+    )
+  )
+)
+
+(type _ Held (is Union)
+  (variant numbers (tuple (list Int)))
+  (variant words (tuple (list String)))
+)
+```
+
+```output
+Exception: This match on Held does not handle .words; add a case for it, or "(default …)" for the rest
+<no file:5>
+        (case (: items List)
+        ^^^^^^^^^^^^^^^^^^^
+```
+
+### A `similar` pattern leaves a case it does not convert to be handled.
+
+```brix compile-error
+(main
+  (let held Held 2.5)
+  (match held
+    (case (: number (similar Int))
+      (print number)
+    )
+  )
+)
+
+(type _ Held (is Union)
+  (variant Int)
+  (variant Float)
+)
+```
+
+```output
+Exception: This match on Held does not handle F64; add a case for it, or "(default …)" for the rest
+<no file:5>
+        (case (: number (similar Int))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### A test for exactly a class is false for a subclass object held in the class's case.
+
+```brix
+(main
+  (let hidden Base (call Derived))
+  (let helds (list Held) (list (as (call Base) Held) (as hidden Held) (as "text" Held)))
+  (for (in held helds)
+    (print (str (is held Base) " " (is! held Base)))
+    (match held
+      (case (: base (exact Base))
+        (print "base")
+      )
+      (case Base
+        (print "derived from base")
+      )
+      (case (: text String)
+        (print text)
+      )
+    )
+  )
+)
+
+(type _ Base)
+
+(type _ Derived (is Base))
+
+(type _ Held (is Union)
+  (variant Base)
+  (variant String)
+)
+```
+
+```output
+true true
+base
+true false
+derived from base
+false false
+text
+```
+
+### Null held in a union is no object of an interface.
+
+```brix
+(main
+  (let helds (list Held) (list (as null Held) (as (call Cat) Held) (as (call Dog) Held)))
+  (for (in held helds)
+    (match held
+      (case (: animal Animal)
+        (print (. animal sound))
+      )
+      (case Null
+        (print "null")
+      )
+    )
+    (print (is held Animal))
+  )
+)
+
+(type _ Animal (is Interface)
+  (fn-expr + sound String :get)
+)
+
+(type _ Cat
+  (implements Animal)
+  (fn-expr + sound _ :get "meow")
+)
+
+(type _ Dog
+  (implements Animal)
+  (fn-expr + sound _ :get "woof")
+)
+
+(type _ Held (is Union)
+  (variant Null)
+  (variant Cat)
+  (variant Dog)
+)
+```
+
+```output
+null
+false
+meow
+true
+woof
+true
+```
+
+### A test for exactly `Null` finds it in a nested union and in an optional case.
+
+```brix
+(main
+  (let empty Inner null)
+  (for (in cell (list (call (. Cell inner) empty) (as 4 Cell) (call (. Cell inner) "a") (call (. Cell maybe) null) (call (. Cell maybe) 2.5)))
+    (match cell
+      (case (exact Null)
+        (print "null")
+      )
+      (case (exact Int)
+        (print (str "int " it))
+      )
+      (case (exact String)
+        (print (str "text " it))
+      )
+      (case (exact Float)
+        (print (str "float " it))
+      )
+    )
+    (print (str (is! cell Null) " " (is cell Null)))
+  )
+  (for (in item (list empty "b"))
+    (if (is! item Null)
+      (print "none")
+      (else
+        (print (. item length))
+      )
+    )
+  )
+)
+
+(type _ Cell (is Union)
+  (variant Int)
+  (variant inner (tuple Inner))
+  (variant maybe (tuple (? Float)))
+)
+
+(type _ Inner (is Union)
+  (variant Null)
+  (variant String)
+)
+```
+
+```output
+null
+true true
+int 4
+false false
+text a
+false false
+null
+true true
+float 2.5
+false false
+none
+1
+```
+
+### A type pattern matches the union that a row of a table holds.
+
+```brix
+(import /core/table)
+
+(main
+  (let rows (call (of Table Mark) 2))
+  (= ([] rows 0) (call Point 1))
+  (= ([] rows 1) (call Pixel 2 3))
+  (for (in row rows)
+    (match row
+      (case (: point Point)
+        (print (str "point " (. point x)))
+      )
+      (case (: pixel Pixel)
+        (print (str "pixel " (. pixel x) " " (. pixel y)))
+      )
+    )
+    (print (str (is row Point) " " (is-not row Pixel)))
+  )
+)
+
+(type _ Point (is Tuple)
+  (prop + x Int)
+)
+
+(type _ Pixel (is Tuple)
+  (prop + x Int)
+  (prop + y Int)
+)
+
+(type _ Mark (is Union)
+  (variant Point)
+  (variant Pixel)
+)
+```
+
+```output
+point 1
+true true
+pixel 2 3
+false false
+```
