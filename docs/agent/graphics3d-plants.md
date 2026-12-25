@@ -93,7 +93,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `old-bases` is the length of trunk below the crown that keeps cut leaf bases, each `base-stub`
     long and leaning out by `base-lean`; `fiber` is the length of trunk below the crown wrapped in
     leaf-sheath fiber; `spines` is the spine length; `cover-color` colors the fiber and spines; and
-    `dead-fronds` counts the dry fronds hanging against the trunk.
+    `dead-fronds` counts the dry fronds hanging against the trunk. `petiole-spines` is the length of
+    the spines along the back of each leaf stalk, on any feather palm.
+    A `PaddleBlade` in `paddle` draws each leaf of a palm as one undivided, forked or lobed blade.
   - **Leaf extensions:** `LeafPosture` adds `cupping`, `margin-waviness`, and
     `margin-wave-frequency`; `LeafForm` adds `lobe-count` and `lobe-depth`; `VenationClass` adds
     `intramarginal` (`has-intramarginal-vein`, characteristic of Myrtaceae and Apocynaceae);
@@ -208,6 +210,18 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   wraps the trunk in hair. Every leaf stays at every detail level, and the farthest level keeps at
   least three quarters of each blade's area.
   Without a `fan`, an undivided blade opens in front of its stalk and other blades go around it.
+- `plant-paddle.bx` palms with whole leaves: `FrondProfile.paddle` is a `PaddleBlade`, used by a
+  palm of any `form`. The blade is `rachis-length` long, or `blade-length` on a fan form, measured
+  from the stalk to the tips, and `breadth` of that wide at `widest`. `base-curve`, `tip-curve` and
+  `shoulder` shape its edges, `tip-width` is the width left at the tip, and `notch` is the depth of
+  the fork. `veins` counts the pleats on each side; those in the first `wedge` of the edge start at
+  the stalk and the rest leave the midrib in turn. `lobes` cuts each side into broad segments,
+  `lobe-depth` toward the midrib and `lobe-gap` apart, with `end-lobe` of the edge kept for the last
+  one. `tooth` notches the edge between pleats, and `splits` tears older blades along their pleats.
+  `cup` raises the two halves and `sag` lowers them with age. `litter` fills the crown with fallen
+  leaves, and `dead-leaves` hang against the trunk. Every leaf stays at every detail level, and
+  farther levels draw it with fewer triangles over the same area. A young palm has fewer lobes,
+  veins and splits.
 - `plant-monocot.bx` palms: a young palm is not a small adult. `PalmMaturity` (`trunk`, `girth`,
   `leaf-length`, `leaf-count`, each a share of the mature size) reshapes a profile with
   `PalmMaturity.shape`, so a young palm has a few short leaves on a full-width base and gains its
