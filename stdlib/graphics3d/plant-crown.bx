@@ -83,6 +83,7 @@
 
 (type + CrownBladeSpec (is Tuple)
   (prop + form CrownBladeForm (= (call CrownBladeForm)))
+  (prop + outline (? BladeOutline) (= null))
   (prop + veins BladeVeins (= (call BladeVeins)))
   (prop + size-variation F64 (= 0.12))
   (prop + venation VenationClass (= (. VenationClass intramarginal)))
@@ -147,6 +148,34 @@
   (= f (= (. f split-width) (as (* (as (. form split-width) F64) k) Meters)))
   (= f (= (. f lobe-rounding) (as (* (as (. form lobe-rounding) F64) k) Meters)))
   (return f)
+)
+
+(fn-expr _ blade-points-scaled (list BladePoint)
+  (param points (list BladePoint))
+  (param k F64)
+  (call (of List BladePoint) (in (* each k) points))
+)
+
+(fn-do _ blade-outline-scaled BladeOutline
+  (param outline BladeOutline)
+  (param k F64)
+  (let ribs (call (of List BladeRib)))
+  (for (in rib (. outline ribs))
+    (+= ribs (= (. rib points) (call blade-points-scaled (. rib points) k)))
+  )
+  (let tip (. outline landmarks tip))
+  (return
+    (call BladeOutline
+      (block
+        (:outer (call blade-points-scaled (. outline outer) k))
+        (:holes (call (of List (list BladePoint)) (in (call blade-points-scaled each k) (. outline holes))))
+        (:attachment (* (. outline attachment) k))
+        (:ribs ribs)
+        (:landmarks (call BladeLandmarks (only-if (* tip k) (if tip)) (call blade-points-scaled (. outline landmarks lobe-tips) k)))
+        (:margin-ripple (. outline margin-ripple))
+      )
+    )
+  )
 )
 
 (fn-do + crown-blade-veins-scaled BladeVeins
@@ -471,6 +500,35 @@
   (+= out (. (. t back) spongy))
 )
 
+(fn-do _ crown-push-points _
+  (param out (list F64))
+  (param points (list BladePoint))
+  (+= out (as (. points length) F64))
+  (for (in p points)
+    (+= out (as (. p x) F64))
+    (+= out (as (. p y) F64))
+  )
+)
+
+(fn-do _ crown-push-outline _
+  (param out (list F64))
+  (param outline BladeOutline)
+  (call crown-push-points out (. outline outer))
+  (for (in hole (. outline holes))
+    (call crown-push-points out hole)
+  )
+  (call crown-push-points out (list (. outline attachment)))
+  (for (in rib (. outline ribs))
+    (+= out (as (. rib kind case) F64))
+    (+= out (. rib weight))
+    (+= out (. rib fade))
+    (call crown-push-points out (. rib points))
+  )
+  (for (in v (. outline margin-ripple))
+    (+= out v)
+  )
+)
+
 (fn-do _ crown-species-values (list F64)
   (param sp CrownSpecies)
   (let out (call (of List F64)))
@@ -526,6 +584,10 @@
   (call crown-push-rgba out (. pt band-color))
   (let bl (. sp blade))
   (call crown-push-form out (. bl form))
+  (let drawn (. bl outline))
+  (if drawn
+    (call crown-push-outline out drawn)
+  )
   (let vn (. bl veins))
   (+= out (as (. vn midrib-base) F64))
   (+= out (as (. vn midrib-tip) F64))
@@ -992,7 +1054,8 @@
   (= veins (= (. veins look) (call LeafVeinLook (. bl vein-softness) (. bl vein-halo) (. bl vein-halo-strength) (. bl vein-core) (:core-hub (. bl vein-core-hub)) (:core-reach (. bl vein-core-reach)))))
   (let ref-len (call max (+ (call plant-meters-f32 (. form length)) (call plant-meters-f32 (. form basal-lobe-length))) 0.01f32))
   (let ref-w (call max (call plant-meters-f32 (. form width)) 0.005f32))
-  (let outline (call crown-blade-outline form (call plant-mix-seed seed 207u64 1u64)))
+  (let drawn-outline (. bl outline))
+  (let outline (if-expr drawn-outline (call blade-outline-scaled drawn-outline form-k) (call crown-blade-outline form (call plant-mix-seed seed 207u64 1u64))))
   (let sv (as (call clamp (. bl size-variation) 0.0 0.5) F32))
   (let quality (. (. request profile) quality))
   (let is-tuft (. quality is-tuft))

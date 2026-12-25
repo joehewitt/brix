@@ -382,6 +382,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   `CrownBladeForm` outline, `BladeVeins`, pitch by age, colors, `optics`), `height`, `spread` and
   `flowers`. Three generic species ship as statics: `flat-spathe-crown`, `hooded-spathe-crown` and
   `prayer-leaf-crown`. `petiolate-crown-module(rank, name, species)` plans a taxon with one.
+  - **Drawn blades:** set `blade.outline` to a `BladeOutline`, with the stalk joint at the origin and
+    the tip toward positive y, to mesh that contour and those ribs instead of the outline that
+    `blade.form` makes. Keep `form` at the same size, because the crown still scales by it.
   - **Flower heads:** `flowers` is null by default, which draws none. Heads rise from the leaf axils
     at `age-stage` 0 and 1, never on the younger stages 2 and 3; `head-count` sets how many each
     crown carries, and `flowering-share` how many suckers flower.
