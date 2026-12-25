@@ -1264,6 +1264,9 @@
         (if (and (!= given no-type) (!= given invalid-type) (call (. types is-optional) given))
           (= given (call (. types optional-inner) given))
         )
+        (if (and (!= given no-type) (!= given invalid-type) (call refuses-named-case pattern (. row type) (. row name)))
+          (return)
+        )
         (let holders (call case-holders (. row type) (. row name) given))
         (if (> (. holders length) 1)
           (call refuse-holders pattern (. row name) given holders)
@@ -2175,10 +2178,11 @@
       (call (. frame diagnose) pattern .stated (call (. program store-atom) "Type not found"))
       (return)
     )
-    (let shown (call type-short-name types subject))
+    (let completion (call (. types completion-of) subject))
+    (let shown (if-expr (. completion has-variables) (call type-display types subject) (call type-short-name types subject)))
     (let message
       (block
-        (case? (== (call (. types intrinsic-of) subject) .union)
+        (case? (or (== (. completion intrinsic) .union) (. completion has-enums))
           (str "Case \"." (. name text) "\" not found in " shown)
         )
         (default
@@ -2187,6 +2191,37 @@
       )
     )
     (call (. frame diagnose) pattern .stated (call (. program store-atom) message))
+  )
+  (fn-do _ refuses-named-case Bool
+    (param pattern SyntaxId)
+    (param type SyntaxId)
+    (param name Atom)
+    (if (== type 0)
+      (return false)
+    )
+    (let named (call held-subject (call (. types evaluate-type) module tree type (. frame env))))
+    (if (or (== named no-type) (== named invalid-type))
+      (return false)
+    )
+    (let owner (call row-union named))
+    (if (or (== owner no-type) (== owner invalid-type) (call declares-case owner name))
+      (return false)
+    )
+    (call missing-case pattern name owner)
+    (return true)
+  )
+  (fn-do _ declares-case Bool
+    (param type TypeId)
+    (param name Atom)
+    (let completion (call (. types completion-of) type))
+    (let is-union (== (. completion intrinsic) .union))
+    (if (or (!= (. completion completion) .completion-done) (and (. completion has-variables) (not is-union)))
+      (return true)
+    )
+    (if (or (call names-case type name) (call enum-case-decl types program type name))
+      (return true)
+    )
+    (return (and is-union (!= (call refined-payload type name) no-type)))
   )
   (fn-do _ names-nothing-case Bool
     (param pattern SyntaxId)
@@ -2207,10 +2242,13 @@
     (param inside Bool)
     ; Whether a pattern that names a case could match a subject: one that is a union with a case of
     ; that name, or that holds one (`case-holders`), an optional of one, or a row. The arm of no
-    ; other is compiled, and where the pattern names no type and no type it could mean has a case or
-    ; a value of the name, that is reported. As a field of a tuple the pattern keeps its arm also
-    ; where the type it means is the field's, or what a named case of the field holds: it matches
-    ; nothing there.
+    ; other is compiled, and where the type the pattern names, or else every type it could mean, has
+    ; no case or value of the name, that is reported. As a field of a tuple the pattern keeps its arm
+    ; also where the type it means is the field's, or what a named case of the field holds: it
+    ; matches nothing there.
+    (if (call refuses-named-case pattern type name)
+      (return false)
+    )
     (let given (if-expr (call (. types is-optional) subject) (call (. types optional-inner) subject) subject))
     (let kind (call (. types intrinsic-of) given))
     (if (or (== kind .table-row) (== kind .immutable-table-row) (call names-case given name))

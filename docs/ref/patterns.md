@@ -363,7 +363,7 @@ converts to 4
 
 `.case` fits a union value holding the case, and `(call .case a b)`{.brix} also matches the case's
 values against patterns. A case of another union can be named in full, as in
-`(. Light green)`{.brix}.
+`(. Light green)`{.brix}, which is an error where the type named has no such case.
 
 - `.case` passes on the union value. `(call .case pattern)`{.brix} passes on what its pattern
   passed.

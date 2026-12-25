@@ -139,6 +139,210 @@ Exception: Case ".thrid" not found; did you mean ".third"?
                      ^^^^^^
 ```
 
+### a case named in full that its type does not have, in the arm of a match
+
+The error names the type written, also over an optional of it, another union that holds it, and what
+`catch` gives.
+
+```brix crash
+(main
+  (print (call plain (. Shape dot)))
+  (print (call optional (. Shape dot)))
+  (print (call holder (. Shape dot)))
+  (print (call caught 0))
+)
+
+(fn-expr _ plain String
+  (param shape Shape)
+  (match shape
+    (case (. Shape square)
+      "square"
+    )
+    (default
+      "other"
+    )
+  )
+)
+
+(fn-expr _ optional String
+  (param shape (? Shape))
+  (match shape
+    (case (call (. Shape square) side)
+      (str "square " side)
+    )
+    (default
+      "other"
+    )
+  )
+)
+
+(fn-expr _ holder String
+  (param item Item)
+  (match item
+    (case (: shape (. Shape square))
+      (str "square " (. shape name))
+    )
+    (default
+      "other"
+    )
+  )
+)
+
+(fn-expr _ caught String
+  (param n Int)
+  (match (catch (call load n))
+    (case (. Shape square)
+      "square"
+    )
+    (default
+      "other"
+    )
+  )
+)
+
+(fn-do _ load Shape (?! Error)
+  (param n Int)
+  (throw (call Error "none") (if (== n 0)))
+  (return (. Shape dot))
+)
+
+(type _ Shape (is Union)
+  (variant circle (tuple Int))
+  (variant dot)
+)
+
+(type _ Item (is Union)
+  (variant String)
+  (variant Shape)
+)
+```
+
+```output
+Exception: Case ".square" not found in Shape
+<no file:12>
+        (case (. Shape square)
+              ^^^^^^^^^^^^^^^^
+
+Exception: Case ".square" not found in Shape
+<no file:24>
+        (case (call (. Shape square) side)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Exception: Case ".square" not found in Shape
+<no file:36>
+        (case (: shape (. Shape square))
+                       ^^^^^^^^^^^^^^^^
+
+Exception: Case ".square" not found in Shape
+<no file:48>
+        (case (. Shape square)
+              ^^^^^^^^^^^^^^^^
+```
+
+### a case named in full that its type does not have, after "is"
+
+```brix crash
+(main
+  (print (call plain (. Shape dot)))
+  (print (call optional (. Shape dot)))
+  (print (call holder (. Shape dot)))
+)
+
+(fn-expr _ plain Bool
+  (param shape Shape)
+  (is shape (. Shape square))
+)
+
+(fn-expr _ optional Bool
+  (param shape (? Shape))
+  (is-not shape (. Shape square))
+)
+
+(fn-expr _ holder Bool
+  (param item Item)
+  (is item (. Shape square))
+)
+
+(type _ Shape (is Union)
+  (variant circle (tuple Int))
+  (variant dot)
+)
+
+(type _ Item (is Union)
+  (variant String)
+  (variant Shape)
+)
+```
+
+```output
+Exception: Case ".square" not found in Shape
+<no file:10>
+      (is shape (. Shape square))
+                ^^^^^^^^^^^^^^^^
+
+Exception: Case ".square" not found in Shape
+<no file:15>
+      (is-not shape (. Shape square))
+                    ^^^^^^^^^^^^^^^^
+
+Exception: Case ".square" not found in Shape
+<no file:20>
+      (is item (. Shape square))
+               ^^^^^^^^^^^^^^^^
+```
+
+### a case named in full that an enum, a generic union or a type with no cases does not have
+
+```brix crash
+(main
+  (print (call enum (. Kind first)))
+  (print (call generic (. (of Maybe Int) none)))
+  (print (call number 3))
+)
+
+(fn-expr _ enum Bool
+  (param kind Kind)
+  (is kind (. Kind thrid))
+)
+
+(fn-expr _ generic Bool
+  (param maybe (of Maybe Int))
+  (is maybe (. Maybe any))
+)
+
+(fn-expr _ number Bool
+  (param count Int)
+  (is count (. Int max))
+)
+
+(type _ Kind (is U32)
+  (variant first (= 0))
+  (variant third (= 1))
+)
+
+(type _ (of Maybe Value) (is Union)
+  (variant some (tuple Value))
+  (variant none)
+)
+```
+
+```output
+Exception: Case ".thrid" not found in Kind
+<no file:10>
+      (is kind (. Kind thrid))
+               ^^^^^^^^^^^^^^
+
+Exception: Case ".any" not found in Maybe
+<no file:15>
+      (is maybe (. Maybe any))
+                ^^^^^^^^^^^^^
+
+Exception: Case ".max" not found: I64 has no cases
+<no file:20>
+      (is count (. Int max))
+                ^^^^^^^^^^^
+```
+
 ### a case named alone whose type is in a module this one does not import
 
 ```brix crash
