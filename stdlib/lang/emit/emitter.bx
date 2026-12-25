@@ -21407,9 +21407,8 @@
     (param target TypeId)
     ; Whether an instance takes, after the arguments a binding holds, those of a function type,
     ; and returns what the type returns: each as it is, or by a conversion the type pass
-    ; recorded for it. A type that returns nothing takes any answer that needs no memory of the
-    ; caller. A type that carries errors returns its value or one of them, which the type pass
-    ; kept for the type.
+    ; recorded for it. A type that returns nothing takes any answer, which the call drops. A type
+    ; that carries errors returns its value or one of them, which the type pass kept for the type.
     (let fn (call function-row types target))
     (if (or (== fn no-type) (and (call carries fn) (== (call (. facts carried-result) fn) no-type)))
       (return false)
@@ -21434,7 +21433,7 @@
         )
         (lazy converted (call (. facts passed-conversion) callee .reason-return (. signature returns) returns))
         (let answered ([] (. tables layouts values) (. signature returns)))
-        (return (and (== returns (. types void-type)) (!= answered no-layout) (not (call (. tables layouts is-large) answered))))
+        (return (and (== returns (. types void-type)) (!= answered no-layout)))
       )
     )
     (return false)
