@@ -1202,6 +1202,22 @@
     (+= path-stable stable)
     (return (call path-key-at (as (- (. path-bases length) 1) U32)))
   )
+  (fn-do + copy-paths _
+    (param other Frame)
+    (++= path-bases (. other path-bases))
+    (++= path-names (. other path-names))
+    (++= path-declared (. other path-declared))
+    (++= path-stable (. other path-stable))
+  )
+  (fn-do + know _
+    (param key NarrowingKey)
+    (param declared TypeId)
+    (param held TypeId)
+    (if (and (call is-member-key key) (not (call is-stable-path key)))
+      (call note-member key declared)
+    )
+    (call push-narrowing key held)
+  )
   (fn-do + find-path-key (? NarrowingKey)
     (param base NarrowingKey)
     (param name Atom)
@@ -1332,16 +1348,16 @@
   )
   (fn-expr + is-evaluated Bool
     (param slot SlotId)
-    ; Whether every way here passed a read of a lazy local kept behind a flag, so that the local
-    ; has its value here and a read of it evaluates nothing.
-    (!= (call (. scratch narrowed-since) narrow-start (call evaluated-key slot)) no-type)
+    ; Whether every way here passed a read of a lazy local kept behind a flag, or of one declared
+    ; together with it, so that the local has its value here and a read of it evaluates nothing.
+    (!= (call (. scratch narrowed-since) narrow-start (call evaluated-key (call (. bindings first-together) slot))) no-type)
   )
   (fn-do + note-evaluated _
     (param slot SlotId)
     ; A read of a lazy local kept behind a flag gave it its value: what follows in the region the
     ; read is in, and no further, has it.
     (if (not (call is-evaluated slot))
-      (call (. scratch push-narrowing) (call Narrowed (call evaluated-key slot) (. types bool-type)))
+      (call (. scratch push-narrowing) (call Narrowed (call evaluated-key (call (. bindings first-together) slot)) (. types bool-type)))
     )
   )
   (fn-do + tested-locals (list SlotId)

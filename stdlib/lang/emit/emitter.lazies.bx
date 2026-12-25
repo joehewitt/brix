@@ -496,12 +496,12 @@
       (let ready (call (. ir reserve-block)))
       (call branch (call load-local flag id) ready evaluate)
       (call (. ir start-block) evaluate)
-      (let wavers (call read-wavers slot id))
-      (if wavers
+      (let dominated (call reads-dominated id))
+      (if dominated
         (+= shared-depth 1)
       )
       (call evaluate-lazy slot offset id)
-      (if wavers
+      (if dominated
         (-= shared-depth 1)
       )
       (call store-local flag (call integer .machine-u8 1) id)
@@ -528,7 +528,7 @@
     (if (or (not once) (not (call is-own-slot slot)) (call is-captured slot) (call (. bindings lazy-together) slot))
       (return false)
     )
-    (if (or (call read-wavers slot id) (call (. facts address-claim-of) (. unit reading) (. ([] (. bindings slots) slot) group)))
+    (if (or (call reads-dominated id) (call (. facts address-claim-of) (. unit reading) (. ([] (. bindings slots) slot) group)))
       (return false)
     )
     (let kept (call (. facts slot-type) (. unit instance) (- slot (. unit slot-start))))
@@ -656,16 +656,8 @@
       (= unit (= (. unit lender) owner))
       (= unit (= (. unit reading) owner))
     )
-    (let wavers
-      (scope (or (call (. facts lazy-wavers) owner slot) dominated-read)
-        (lazy dominated-read
-          (block
-            (and (== (. own-unit reading) (. unit instance)) (call (. facts is-dominated-read) (. unit instance) id))
-          )
-        )
-      )
-    )
-    (if wavers
+    (let dominated (and (== (. own-unit reading) (. unit instance)) (call (. facts is-dominated-read) (. unit instance) id)))
+    (if dominated
       (+= shared-depth 1)
     )
     (+= sharing 1)
@@ -705,7 +697,7 @@
       )
     )
     (call (. lazy-open pop))
-    (if wavers
+    (if dominated
       (-= shared-depth 1)
     )
     (-= sharing 1)
@@ -1037,7 +1029,7 @@
     (if (or (call (. tables holds-lazy) slot) (call (. bindings lazy-together) slot) (call (. facts lazy-unheld) (. unit reading) slot))
       (return no-slot)
     )
-    (if (call read-wavers slot name)
+    (if (call reads-dominated name)
       (return no-slot)
     )
     (for (in open lazy-open)

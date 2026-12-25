@@ -3357,3 +3357,553 @@ unknown
 6
 1 6 2
 ```
+
+### The value of a lazy local first read where a property is known to hold something, and read again where it may hold nothing, is typed at the later read too, where a call in it takes what the property holds.
+
+```brix compile-error
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (if time
+      (print x)
+    )
+    (print x)
+    (lazy x (call scaled time))
+  )
+)
+
+(fn-expr + scaled Int
+  (param at Int)
+  (+ at 1)
+)
+```
+
+```output
+Exception: No function "scaled" accepts (I64?); it is declared as "scaled(at Int)"
+<no file:16>
+        (lazy x (call scaled time))
+                ^^^^^^^^^^^^^^^^^^
+```
+
+### The value may read the property through the receiver.
+
+```brix compile-error
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (if time
+      (print x)
+    )
+    (print x)
+    (lazy x (call scaled (. this time)))
+  )
+)
+
+(fn-expr + scaled Int
+  (param at Int)
+  (+ at 1)
+)
+```
+
+```output
+Exception: No function "scaled" accepts (I64?); it is declared as "scaled(at Int)"
+<no file:16>
+        (lazy x (call scaled (. this time)))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### The value may read a property of a local.
+
+```brix compile-error
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (let held this)
+    (if (. held time)
+      (print x)
+    )
+    (print x)
+    (lazy x (call scaled (. held time)))
+  )
+)
+
+(fn-expr + scaled Int
+  (param at Int)
+  (+ at 1)
+)
+```
+
+```output
+Exception: No function "scaled" accepts (I64?); it is declared as "scaled(at Int)"
+<no file:17>
+        (lazy x (call scaled (. held time)))
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### The value may read another lazy local, whose value reads the property and is evaluated with it.
+
+```brix compile-error
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (if time
+      (print x)
+    )
+    (print x)
+    (lazy x (+ y 1))
+    (lazy y (call scaled time))
+  )
+)
+
+(fn-expr + scaled Int
+  (param at Int)
+  (+ at 1)
+)
+```
+
+```output
+Exception: No function "scaled" accepts (I64?); it is declared as "scaled(at Int)"
+<no file:17>
+        (lazy y (call scaled time))
+                ^^^^^^^^^^^^^^^^^^
+```
+
+### The value may be evaluated in a closure, for a lazy local of the function the closure is written in.
+
+```brix compile-error
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (let held time)
+    (let run
+      (=> () :do
+        (block
+          (if held
+            (print x)
+          )
+          (print x)
+          (lazy x (+ y 1))
+        )
+      )
+    )
+    (call run)
+    (lazy y (call scaled held))
+  )
+)
+
+(fn-expr + scaled Int
+  (param at Int)
+  (+ at 1)
+)
+```
+
+```output
+Exception: No function "scaled" accepts (I64?); it is declared as "scaled(at Int)"
+<no file:25>
+        (lazy y (call scaled held))
+                ^^^^^^^^^^^^^^^^^^
+```
+
+### A value that takes the property as an optional too, where the first read converts what it holds, is told to test it.
+
+```brix compile-error
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (if time
+      (print x)
+    )
+    (print x)
+    (lazy x (str time))
+  )
+)
+```
+
+```output
+Exception: "time" is I64 where this lazy value is first read, but I64? at a later read that may evaluate it, so test "time" in the value
+<no file:16>
+        (lazy x (str time))
+                     ^^^^
+```
+
+### A lazy local read where what its value tests is known to hold something, and again where it is not, takes it as its type: a property, one of the receiver or of a local, by `??`, `?.`, a condition and a comparison with null.
+
+```brix
+(main
+  (let box (call Box))
+  (call (. box show) box)
+  (= (. box time) 5)
+  (= (. box next) box)
+  (call (. box show) box)
+)
+
+(type + Box
+  (prop + time (? Int))
+  (prop + next (? Box))
+  (fn-do + show _
+    (param held Box)
+    (if time
+      (print (str a " " b " " c " " d))
+    )
+    (print (str a " " b " " c " " d))
+    (if (. held time)
+      (print (str e " " f))
+    )
+    (print (str e " " f))
+    (if next
+      (print (str g))
+    )
+    (print (str g))
+    (lazy a (?? time 0))
+    (lazy b (if-expr time (+ time 1) 0))
+    (lazy c (== time null))
+    (lazy d (?? (. this time) 1))
+    (lazy e (?? (. held time) 2))
+    (lazy f (if-expr (!= (. held time) null) (* (. held time) 2) 3))
+    (lazy g (?? (?. next time) 4))
+  )
+)
+```
+
+```output
+0 0 true 1
+2 3
+4
+5 6 false 5
+5 6 false 5
+5 10
+5 10
+5
+5
+```
+
+### A lazy local whose value reads another that tests the property is right at both reads.
+
+```brix
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (if time
+      (print x)
+    )
+    (print x)
+    (lazy x (+ y 1))
+    (lazy y (?? time 40))
+  )
+)
+```
+
+```output
+41
+6
+6
+```
+
+### Lazy locals declared together, one read where a test found a property to hold something, all have their values there, so a call before the read of another does not type the value again.
+
+```brix
+(main
+  (let box (call Box))
+  (call (. box show))
+  (= (. box time) 5)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (prop + touches _ (= 0))
+  (fn-do + show _
+    (if (not time)
+      (print "none")
+      (return)
+    )
+    (print a)
+    (call touch)
+    (print (str b " " touches))
+    (lazy (tuple a b) (call pair time))
+  )
+  (fn-do + touch _
+    (+= touches 1)
+  )
+)
+
+(fn-expr + pair (tuple Int Int)
+  (param at Int)
+  (tuple at (+ at 1))
+)
+```
+
+```output
+none
+5
+6 1
+```
+
+### A property forced in the value is tested where the value is evaluated, though the first read knows it to hold something.
+
+```brix crash
+(main
+  (let box (call Box))
+  (= (. box time) 5)
+  (call (. box show))
+  (= (. box time) null)
+  (call (. box show))
+)
+
+(type + Box
+  (prop + time (? Int))
+  (fn-do + show _
+    (if time
+      (print x)
+    )
+    (print x)
+    (lazy x (+ (!! time) 1))
+  )
+)
+```
+
+```stderr
+Unhandled panic: Optional'core/number:I64 is null
+<no file:17>
+
+Task 1
+
+Stack trace:
+  0  __source__:Box:show no file:17:16
+  1  __source__:main no file:7:3
+  2  __source__:init.__source__ no file
+  3  __source__:brix.main no file
+```
+
+```output
+6
+6
+```
+
+### A local forced in the value of a captured lazy local, first read in a closure that knows it to hold something, is tested where the closure evaluates it.
+
+```brix crash
+(main
+  (call show 5)
+  (call show null)
+)
+
+(fn-do + show _
+  (param time (? Int))
+  (let held time)
+  (let run
+    (=> () :do
+      (block
+        (if held
+          (print x)
+        )
+        (print x)
+        (lazy x (+ y 1))
+      )
+    )
+  )
+  (call run)
+  (lazy y (+ (!! held) 1))
+)
+```
+
+```stderr
+Unhandled panic: Optional'core/number:I64 is null
+<no file:22>
+
+Task 1
+
+Stack trace:
+  0  __source__:run no file:22:14
+  1  __source__:show no file:21:3
+  2  __source__:main no file:4:3
+  3  __source__:init.__source__ no file
+  4  __source__:brix.main no file
+```
+
+```output
+7
+7
+```
+
+### A closure that evaluates a lazy local where a test found what its value forces to hold something is emitted to panic there, as the function that evaluates it elsewhere does.
+
+```brix crash
+(main
+  (print (call show 5))
+  (print (call show null))
+)
+
+(fn-do + show Int
+  (param time (? Int))
+  (let held time)
+  (let total 0)
+  (if held
+    (let from (=> () x))
+    (+= total (call from))
+  )
+  (+= total x)
+  (return total)
+  (lazy x (+ (!! held) 1))
+)
+```
+
+```stderr
+Unhandled panic: Optional'core/number:I64 is null
+<no file:17>
+
+Task 1
+
+Stack trace:
+  0  __source__:show no file:17:14
+  1  __source__:main no file:4:10
+  2  __source__:init.__source__ no file
+  3  __source__:brix.main no file
+```
+
+```output
+12
+```
+
+### A lazy local first read where a property is known to hold one case of a union, and read again where it may hold another, is right at both reads where the value tests the case.
+
+```brix
+(main
+  (let box (call Box (call Circle 3)))
+  (call (. box show))
+  (= (. box held) (call Square 4))
+  (call (. box show))
+)
+
+(type + Circle (is Tuple)
+  (prop + radius Int)
+)
+
+(type + Square (is Tuple)
+  (prop + side Int)
+)
+
+(type + Shape (is Union)
+  (variant Circle)
+  (variant Square)
+)
+
+(type + Box
+  (prop + held Shape)
+  (fn-do + This _
+    (param held Shape)
+  )
+  (fn-do + show _
+    (if (is held Circle)
+      (print x)
+    )
+    (print x)
+    (lazy x (if-expr (is held Circle) (. held radius) 0))
+  )
+)
+```
+
+```output
+3
+3
+0
+```
+
+### A value that takes the case with no test of its own is an error.
+
+```brix compile-error
+(main
+  (let box (call Box (call Circle 3)))
+  (call (. box show))
+  (= (. box held) (call Square 4))
+  (call (. box show))
+)
+
+(type + Circle (is Tuple)
+  (prop + radius Int)
+)
+
+(type + Square (is Tuple)
+  (prop + side Int)
+)
+
+(type + Shape (is Union)
+  (variant Circle)
+  (variant Square)
+)
+
+(type + Box
+  (prop + held Shape)
+  (fn-do + This _
+    (param held Shape)
+  )
+  (fn-do + show _
+    (if (is held Circle)
+      (print x)
+    )
+    (print x)
+    (lazy x (call sized held))
+  )
+)
+
+(fn-expr + sized Int
+  (param of Circle)
+  (. of radius)
+)
+```
+
+```output
+Exception: No function "sized" accepts (Shape); it is declared as "sized(of Circle)"
+<no file:32>
+        (lazy x (call sized held))
+                ^^^^^^^^^^^^^^^^^
+```

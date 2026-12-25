@@ -2750,9 +2750,9 @@
   (prop + rewind FactId)
 )
 
-(type + WaveringLazy (is Struct)
-  ; A lazy local of an instance read where a local its value reads is known otherwise than
-  ; where the first read typed the value.
+(type + UnheldLazy (is Struct)
+  ; A lazy local of an instance whose value lets errors out, read where other transformers are
+  ; declared than where its first read typed it.
   (blank)
   (prop + instance InstanceId)
   (prop + slot SlotId)
@@ -3022,8 +3022,7 @@
   (prop _ spanning-its (of Map Size TypeId ArenaBacking))
   (prop + action-slots (of List SlotId ArenaBacking))
   (prop + action-types (of List TypeId ArenaBacking))
-  (prop + wavering (of Table WaveringLazy))
-  (prop + unheld-lazies (of Table WaveringLazy))
+  (prop + unheld-lazies (of Table UnheldLazy))
   (prop + unheld-transforms (list U32))
   (prop _ key-scratch (of Array U32 ArenaBacking))
   (prop _ passed-heads (of Map Size U32 ArenaBacking))
@@ -3243,8 +3242,7 @@
     (lazy spanning-its (call (of Map Size TypeId) arena))
     (lazy action-slots (call (of List SlotId) arena))
     (lazy action-types (call (of List TypeId) arena))
-    (lazy wavering (call (of Table WaveringLazy) arena 4))
-    (lazy unheld-lazies (call (of Table WaveringLazy) arena 4))
+    (lazy unheld-lazies (call (of Table UnheldLazy) arena 4))
     (lazy key-scratch (call (of Array U32) arena 4))
     (lazy passed-heads (call (of Map Size U32) arena))
     (lazy cast-heads (call (of Map Size U32) arena))
@@ -5834,7 +5832,7 @@
     (param instance InstanceId)
     (param slot SlotId)
     (if (not (call lazy-unheld instance slot))
-      (call (. unheld-lazies append) (call WaveringLazy instance slot))
+      (call (. unheld-lazies append) (call UnheldLazy instance slot))
     )
   )
   (fn-do + lazy-unheld Bool
@@ -5843,25 +5841,6 @@
     ; Whether a lazy local whose value lets errors out is read where other transformers are
     ; declared than where its first read typed it.
     (for (in row unheld-lazies)
-      (if (and (== (. row instance) instance) (== (. row slot) slot))
-        (return true)
-      )
-    )
-    (return false)
-  )
-  (fn-do + note-wavering _
-    (param instance InstanceId)
-    (param slot SlotId)
-    (if (not (call lazy-wavers instance slot))
-      (call (. wavering append) (call WaveringLazy instance slot))
-    )
-  )
-  (fn-do + lazy-wavers Bool
-    (param instance InstanceId)
-    (param slot SlotId)
-    ; Whether a lazy local of an instance is read where a local its value reads is known
-    ; otherwise than where the first read typed the value.
-    (for (in row wavering)
       (if (and (== (. row instance) instance) (== (. row slot) slot))
         (return true)
       )
@@ -7797,11 +7776,6 @@
         (= (. ([] observer-bodies position) instance) dead)
       )
     )
-    (for (in position (..< 0 (. wavering length)))
-      (if (call held-by retired (. ([] wavering position) instance))
-        (= (. ([] wavering position) instance) dead)
-      )
-    )
     (for (in position (..< 0 (. unheld-lazies length)))
       (if (call held-by retired (. ([] unheld-lazies position) instance))
         (= (. ([] unheld-lazies position) instance) dead)
@@ -9543,14 +9517,9 @@
         (call note-made (call (. ids instance) writer) (as (/and/ key 0xffffffff) DeclId) slots types)
       )
     )
-    (for (in row (. peer wavering))
-      (if (call (. ids owns) (. row instance))
-        (call (. wavering append) (call WaveringLazy (call (. ids instance) (. row instance)) (call (. ids slot) (. row slot))))
-      )
-    )
     (for (in row (. peer unheld-lazies))
       (if (call (. ids owns) (. row instance))
-        (call (. unheld-lazies append) (call WaveringLazy (call (. ids instance) (. row instance)) (call (. ids slot) (. row slot))))
+        (call (. unheld-lazies append) (call UnheldLazy (call (. ids instance) (. row instance)) (call (. ids slot) (. row slot))))
       )
     )
     (for (in fact (. peer unheld-transforms))

@@ -372,6 +372,11 @@ Exception: Operator "+" is not defined for I64? and I64
 - **A function value that assigns the local.** Once it is called or passed on, every call and
   print ends the narrowing, since any of them could run it. So does the start of a loop it is
   written in or before. A function value that only reads the local ends nothing.
+- **Values of lazy locals.** The value of a lazy local knows what was known where the lazy local
+  is first read. When a later read may evaluate it where that no longer holds, using what a test
+  found is an error in the value. What the value itself tests, as in
+  `(lazy shown (?? count 0))`{.brix}, holds at every read, and `!!` in the value is tested where
+  the value is evaluated.
 - **Function values.** A function value knows of the locals around it what was known where it is
   made, not where it is called. In `(if value (call run (=> () (+ value 1))))`{.brix}, `value` is
   narrowed inside the function value. In one made before the test, it is not, even when the test

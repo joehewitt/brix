@@ -1275,17 +1275,24 @@
     )
     (return (and plain (== (. use refs) 0)))
   )
+  (fn-do + first-together SlotId
+    (param slot SlotId)
+    (let first slot)
+    (if (call lazy-together slot)
+      (let group (. ([] slots slot) group))
+      (while (and (!= first 0) (== (. ([] slots (- first 1)) group) group))
+        (-= first 1)
+      )
+    )
+    (return first)
+  )
   (fn-do _ settles-together Bool
     (param slot SlotId)
     ; Whether the locals a lazy declaration names together can all be evaluated by the first
     ; read of any: the slots of one declaration follow one another. Those declared in a loop are
     ; evaluated again by the first read of each turn.
     (let group (. ([] slots slot) group))
-    (let first slot)
-    (while (and (!= first 0) (== (. ([] slots (- first 1)) group) group))
-      (-= first 1)
-    )
-    (let position first)
+    (let position (call first-together slot))
     (while (and (< position (. slots length)) (== (. ([] slots position) group) group))
       (let row ([] slots position))
       (if (or (!= (. row kind) .slot-lazy) (== (. row use) (. U32 max)))

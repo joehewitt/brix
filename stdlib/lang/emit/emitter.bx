@@ -1235,17 +1235,18 @@
   ; located in that module's file, as none is otherwise. `lazy-open` are the lazy locals whose
   ; values are being evaluated. `lent-lazies` are the lazy locals declared inside the value of one a
   ; function written in the one declaring them evaluates (`open-lent-lazies`). `shared-depth` counts
-  ; the values of lazy locals that more than one read may evaluate where the type pass found a read
-  ; that knows a local the value reads otherwise than the first: such a value is typed where it is
-  ; first read, under what the flow knows there, so nothing in it that was settled by the flow has a
-  ; shape, but what a test the value itself made settled (`is-inside-read`), which holds wherever
-  ; the value is evaluated. `sharing` counts those a function written in the one that declares them
-  ; is evaluating (`read-shared`). `ready-lazies` are the flags of the lazy locals kept behind one,
-  ; and `shared-ready` the lazy locals nested functions capture, each with the block where an
-  ; evaluation of it emitted in the function has ended (`evaluated-before`). `home-owner` is the
-  ; instance `find-captured` found to declare the slot it was asked for, and `home-layout` the
-  ; layout of the environment that holds it there. `in-zone` is whether the code being emitted runs
-  ; where the collector never sees it: the body of a function marked so, until it raises.
+  ; the values of lazy locals emitted at a read the type pass found to evaluate nothing, where a
+  ; local the value reads is known otherwise than at the first (`is-dominated-read`): such a value
+  ; is typed where it is first read, under what the flow knows there, so nothing in it that was
+  ; settled by the flow has a shape, but what a test the value itself made settled
+  ; (`is-inside-read`), which holds wherever the value is evaluated. `sharing` counts those a
+  ; function written in the one that declares them is evaluating (`read-shared`). `ready-lazies` are
+  ; the flags of the lazy locals kept behind one, and `shared-ready` the lazy locals nested
+  ; functions capture, each with the block where an evaluation of it emitted in the function has
+  ; ended (`evaluated-before`). `home-owner` is the instance `find-captured` found to declare the
+  ; slot it was asked for, and `home-layout` the layout of the environment that holds it there.
+  ; `in-zone` is whether the code being emitted runs where the collector never sees it: the body of
+  ; a function marked so, until it raises.
   ; `zone-answer` says, of the value the last call that raises errors answered where that zone has
   ; to do with it, what its path does to the zone: 1 nothing, 2 enters it, 3 leaves it; an error
   ; comes back outside it. It is 0 where the zone has nothing to do with the call, and whoever takes
@@ -2274,6 +2275,9 @@
     )
     (let value (call take (call captured-base id) field id))
     (if (== held type)
+      (return (call Typed value held))
+    )
+    (if (and (call at-site stored-read id) (not cased))
       (return (call Typed value held))
     )
     (if (!= shared-depth 0)
@@ -11713,6 +11717,9 @@
             (if tracking
               (call track-collection id (call Typed value (. named type)))
             )
+            (if (call at-site stored-read id)
+              (= type (. named type))
+            )
           )
         )
       )
@@ -11885,11 +11892,15 @@
       (case (call .node-get-expression row)
         (if (and (call is-link id) (not (call is-pinned (. row object))))
           (= value (. (call emit-chained id) operand))
-          (else-if (and (. row is-tracked) (or (!= (. live-actions length) 0) (call (. facts pulls) (. unit reading) id)))
-            (= value (. (call emit-tracked-get id (. row object) (. row name)) operand))
-          )
           (else
-            (= value (. (call emit-get id (. row object) (. row name)) operand))
+            (let tracking (and (. row is-tracked) (or (!= (. live-actions length) 0) (call (. facts pulls) (. unit reading) id))))
+            (let member
+              (if-expr tracking (call emit-tracked-get id (. row object) (. row name)) (call emit-get id (. row object) (. row name)))
+            )
+            (= value (. member operand))
+            (if (call at-site stored-read id)
+              (= type (. member type))
+            )
           )
         )
       )
@@ -16101,14 +16112,9 @@
     )
     (return false)
   )
-  (fn-expr _ read-wavers Bool
-    (param slot SlotId)
+  (fn-expr _ reads-dominated Bool
     (param site SyntaxId)
-    ; Whether the value of a lazy local evaluated by a read is typed where what the flow knows of
-    ; what it reads may not hold here: the type pass found a read that knows a local the value
-    ; reads otherwise than the first, or found this read of the emitted function's own to evaluate
-    ; nothing where it does.
-    (or (call (. facts lazy-wavers) (. unit reading) slot) (and (== (. unit reading) (. unit instance)) (call (. facts is-dominated-read) (. unit instance) site)))
+    (and (== (. unit reading) (. unit instance)) (call (. facts is-dominated-read) (. unit instance) site))
   )
   (fn-do _ force-held _
     (param slot SlotId)
@@ -16116,8 +16122,7 @@
     ; Gives a lazy local the emitted function declares and holds as an eager local is its value
     ; where it has none yet: tests the flag the function keeps for it, and evaluates the value
     ; where it is clear, stores it in the environment and sets the flag. What the flow knows in the
-    ; value holds here as at a read, unless the type pass found a read where a local the value reads
-    ; is known otherwise.
+    ; value holds here as at a read, unless the type pass found the read to evaluate nothing.
     (let offset (call slot-offset slot site))
     (let flag ([] (. unit lazy-flags) offset))
     (let field (call find-captured slot site))
@@ -16133,8 +16138,8 @@
     (let ready (call (. ir reserve-block)))
     (call branch (call load-local flag site) ready evaluate)
     (call (. ir start-block) evaluate)
-    (let wavers (call read-wavers slot site))
-    (if wavers
+    (let dominated (call reads-dominated site))
+    (if dominated
       (+= shared-depth 1)
     )
     (+= lazy-open slot)
@@ -16162,7 +16167,7 @@
       )
     )
     (call (. lazy-open pop))
-    (if wavers
+    (if dominated
       (-= shared-depth 1)
     )
     (call keep-captured slot value (. field type) site)
