@@ -131,6 +131,7 @@ static void guiResumePendingFocus(BxGuiWindowHost* guiWindow);
 static int32_t guiBrixDepth = 0;
 static bool guiWindowSuspended(BxGuiWindowHost* guiWindow);
 static void guiAttachContainers(void);
+static void guiPresentWaitingSheets(void);
 static void guiDetachContainers(void);
 static void guiUpdateRootNow(void);
 
@@ -948,6 +949,7 @@ struct BxGuiTouchClaim {
     bool navigationBarHidden;
     bool hidesTabBar;
     bool sheetPresented;
+    dispatch_block_t waitingSheet;
     CGFloat sheetMaximumHeight;
     CGFloat sheetHiddenHeight;
     NSString* screenTitle;
@@ -986,6 +988,7 @@ struct BxGuiTouchClaim {
 - (void)screenDidDisappear;
 - (void)dispatchScreenEvent:(uint32_t)kind value:(uint64_t)value;
 - (void)presentSheetWithDetents:(uint32_t)detents grabber:(bool)grabber dismissible:(bool)dismissible;
+- (void)presentWaitingSheet;
 - (void)dismissSheet;
 - (void)finishSheetWithReason:(uint32_t)reason;
 
@@ -1769,6 +1772,9 @@ guiDismissScreen(BxGuiWindowHost* screen) {
     guiUpdateRootNow();
     guiFrameSchedulerResume();
     guiScheduleOpenURLs(connectionOptions.URLContexts);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        guiPresentWaitingSheets();
+    });
 }
 
 - (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
@@ -2268,6 +2274,17 @@ guiTopPresenter(void) {
     return presenter;
 }
 
+static NSMutableArray<BxGuiWindowHost*>* guiWaitingSheets = nil;
+
+static void
+guiPresentWaitingSheets(void) {
+    NSArray<BxGuiWindowHost*>* sheets = guiWaitingSheets;
+    guiWaitingSheets = nil;
+    for (BxGuiWindowHost* sheet in sheets) {
+        [sheet presentWaitingSheet];
+    }
+}
+
 static void
 guiDismissSheetController(UIViewController* sheetController) {
     UIViewController* presenter = sheetController.presentingViewController;
@@ -2465,10 +2482,19 @@ guiDismissSheetController(UIViewController* sheetController) {
 }
 
 - (void)presentSheetWithDetents:(uint32_t)detents grabber:(bool)grabber dismissible:(bool)dismissible {
-    BxGuiScreenViewController* sheetController = controller;
-    if (closed || sheetPresented) {
+    if (closed || sheetPresented || waitingSheet) {
         return;
     }
+    if (!guiAppWindow) {
+        __weak BxGuiWindowHost* weakSelf = self;
+        waitingSheet = ^{
+            [weakSelf presentSheetWithDetents:detents grabber:grabber dismissible:dismissible];
+        };
+        guiWaitingSheets = guiWaitingSheets ?: [NSMutableArray array];
+        [guiWaitingSheets addObject:self];
+        return;
+    }
+    BxGuiScreenViewController* sheetController = controller;
     UIViewController* presenter = guiTopPresenter();
     if (!sheetController || !presenter || presenter == sheetController || sheetController.parentViewController ||
         sheetController.presentingViewController) {
@@ -2507,8 +2533,20 @@ guiDismissSheetController(UIViewController* sheetController) {
     [presenter presentViewController:sheetController animated:YES completion:nil];
 }
 
+- (void)presentWaitingSheet {
+    dispatch_block_t present = waitingSheet;
+    waitingSheet = nil;
+    if (present) {
+        present();
+    }
+}
+
 - (void)dismissSheet {
-    if (sheetPresented) {
+    if (waitingSheet) {
+        waitingSheet = nil;
+        [guiWaitingSheets removeObjectIdenticalTo:self];
+        [self dispatchScreenEvent:kGuiScreenEventSheetDismissed value:0];
+    } else if (sheetPresented) {
         guiDismissSheetController(controller);
     }
 }
