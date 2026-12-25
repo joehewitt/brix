@@ -7057,3 +7057,34 @@ true3
 true
 other
 ```
+
+### A name declared with a case pattern handles the case, as the pattern does without the name.
+
+```brix
+(main
+  (print (call describe (call (. Shape circle) 4)))
+  (print (call describe (. Shape empty)))
+)
+
+(fn-expr _ describe String
+  (param shape Shape)
+  (match shape
+    (case (: radius (call .circle _))
+      (str radius)
+    )
+    (case (: empty .empty)
+      (str (is empty .empty))
+    )
+  )
+)
+
+(type _ Shape (is Union)
+  (variant circle Int)
+  (variant empty)
+)
+```
+
+```output
+4
+true
+```
