@@ -1109,6 +1109,23 @@
   )
 )
 
+(fn-expr _ bract-petal-station (tuple F32 F32)
+  (param row Index)
+  (param stations Size)
+  (case? (== row 0)
+    (tuple 0.0f32 0.25f32)
+  )
+  (case? (== stations 2)
+    (tuple 0.62f32 1.0f32)
+  )
+  (case? (== row 1)
+    (tuple 0.40f32 0.94f32)
+  )
+  (default
+    (tuple 0.76f32 0.86f32)
+  )
+)
+
 (fn-do _ append-bract-wand _
   (param acc MonocotWoodBuilder)
   (param curve MonocotAxisCurve)
@@ -1159,7 +1176,8 @@
     (let h (/ (+ (as i F32) 0.35) (as nodes F32)))
     (let smp (call eval-axis-curve curve (+ t0 (* span 0.97 h))))
     (let turn (+ (* (as (% i 2) F32) plant-pi-f32 0.5) (* 0.35 (call plant-hash-signed seed (as i U64) 541))))
-    (let grown (* (call plant-lerp-f32 1.0 0.34 (call pow h 1.3)) (+ 0.86 (* 0.28 (call plant-hash-unit seed (as i U64) 547)))))
+    (let vigor (+ 0.86 (* 0.28 (call plant-hash-unit seed (as i U64) 547))))
+    (let grown (* (call plant-lerp-f32 1.0 0.34 (call pow h 1.3)) vigor))
     (for (in b (..< 0 2))
       (let sc-t (call sin-cos (+ turn (* plant-pi-f32 (as b F32)))))
       (let radial (+ (* (. smp u) ([] sc-t 1)) (* (. smp v) ([] sc-t 0))))
@@ -1167,7 +1185,8 @@
       (let hub (+ (. smp center) (* radial (+ (. smp radius) (* bract 0.10 grown)))))
       (for (in k (..< 0 petals))
         (let lane (as (+ (* i 16) (* b 8) k) U64))
-        (let sc-a (call sin-cos (+ (/ (* plant-two-pi-f32 (+ (as k F32) 0.25)) (as petals F32)) (* 0.40 (call plant-hash-signed seed lane 557)))))
+        (let slot (/ (* plant-two-pi-f32 (+ (as k F32) 0.25)) (as petals F32)))
+        (let sc-a (call sin-cos (+ slot (* 0.40 (call plant-hash-signed seed lane 557)))))
         (let lean
           (call plant-lerp-f32
             (block
@@ -1186,8 +1205,8 @@
         (let half (* len 0.29 fatten))
         (let points (call (of Array Vec3) (* 2 stations)))
         (for (in r (..< 0 stations))
-          (let along (if-expr (== r 0) 0.0f32 (if-expr (== stations 2) 0.62f32 (if-expr (== r 1) 0.40f32 0.76f32))))
-          (let wide (* half (if-expr (== r 0) 0.25f32 (if-expr (== stations 2) 1.0f32 (if-expr (== r 1) 0.94f32 0.86f32)))))
+          (let (tuple along breadth) (call bract-petal-station r stations))
+          (let wide (* half breadth))
           (let spot
             (block
               (+ hub (* dir (* len along)) (* open (* len 0.09 (call sin (* plant-pi-f32 along)))))

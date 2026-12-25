@@ -68,7 +68,12 @@
     (and (!= this (. HerbHabit clover-cluster)) (not has-basal-leaves))
   )
   (fn-expr + has-basal-leaves Bool :get
-    (or (== this (. HerbHabit strap-tussock)) (== this (. HerbHabit floating-pads)) (== this (. HerbHabit stalked-crown)))
+    (match this
+      (case .strap-tussock true)
+      (case .floating-pads true)
+      (case .stalked-crown true)
+      (default false)
+    )
   )
   (fn-expr + is-trailing Bool :get
     (or (== this (. HerbHabit trailing-runner)) (== this (. HerbHabit trailing-mound)))
@@ -286,7 +291,8 @@
     )
     (match shape
       (case .oval
-        (= form (= (. form shape) (if-expr (< widest 0.42) (. LeafShape ovate) (if-expr (> widest 0.56) (. LeafShape obovate) (. LeafShape elliptic)))))
+        (let broad (if-expr (> widest 0.56) (. LeafShape obovate) (. LeafShape elliptic)))
+        (= form (= (. form shape) (if-expr (< widest 0.42) (. LeafShape ovate) broad)))
         (= form (= (. form base) (if-expr (> lobes 0.05) (. LeafBase cordate) (. LeafBase rounded))))
       )
       (case .lance
@@ -1760,17 +1766,23 @@
     (case .clover-cluster (* (call herb-detail-triangles (call herb-blade-detail (. species blade) lod true is-light)) (call herb-leaflet-count species)))
     (case .strap-tussock (. (call herb-strap-cut (. species blade) lod is-light) triangle-count))
     (case .floating-pads (call herb-pad-corners lod is-light))
-    (default (?? (call herb-outline-triangles (. species blade) lod is-light) (call herb-detail-triangles (call herb-blade-detail (. species blade) lod false is-light))))
+    (default (?? outlined (call herb-detail-triangles detail)))
+  )
+  (where
+    (lazy outlined (call herb-outline-triangles (. species blade) lod is-light))
+    (lazy detail (call herb-blade-detail (. species blade) lod false is-light))
   )
 )
 
-(fn-do _ herb-outline-triangles (? Size)
+(fn-expr _ herb-outline-triangles (? Size)
   (param blade HerbBladeSpec)
   (param lod Index)
   (param is-light Bool)
-  (let outline (. blade outline))
-  (return-if null (if (not outline)))
-  (return (+ (. (call herb-blade-detail blade lod false is-light) petiole-triangles) (call (. outline triangles-at) lod is-light)))
+  (only-if (+ stalk (call (. outline triangles-at) lod is-light)) (if outline))
+  (where
+    (lazy outline (. blade outline))
+    (lazy stalk (. (call herb-blade-detail blade lod false is-light) petiole-triangles))
+  )
 )
 
 (fn-do _ herb-fan-stops (list F32)
@@ -3852,6 +3864,10 @@
     (let count crown-leaves)
     (let stalk (* (call plant-meters-f32 (. sp stem stalk-radius)) (call plant-lerp-f32 0.7 1.0 (. growth leaf-scale))))
     (let angle (. sp leaves angle))
+    (let least-hang (call plant-radians-f32 (. angle low)))
+    (let most-hang (call plant-radians-f32 (. angle high)))
+    (let tip-size (as (. sp leaves tip-size) F32))
+    (let base-size (as (. sp leaves base-size) F32))
     (for (in i (..< 0 stem-count))
       (let out (call ring-out (+ (/ (* plant-two-pi-f32 (as i F32)) (as stem-count F32)) (* 0.5 (call sway i 3)))))
       (call stem
@@ -3885,7 +3901,8 @@
       )
       (let foot (+ (* out (call min (* crown share) (* 0.6 far))) (* herb-sky girth)))
       (let hub (+ (* out far) (* herb-sky tall)))
-      (let knee (+ foot (* (- (* out far) (* out (. (call Vec3 (. foot x) (. foot y) 0.0) length))) 0.28) (* herb-sky (* 0.72 tall))))
+      (let foot-far (. (call Vec3 (. foot x) (. foot y) 0.0) length))
+      (let knee (+ foot (* (- (* out far) (* out foot-far)) 0.28) (* herb-sky (* 0.72 tall))))
       (call append-herb-petiole-sweep
         (block
           (arg growth)
@@ -3897,14 +3914,15 @@
           (arg (== (% i 2) 0))
         )
       )
-      (let hang (+ (call plant-lerp-f32 (call plant-radians-f32 (. angle low)) (call plant-radians-f32 (. angle high)) share) (* 0.16 (call sway i 207))))
+      (let hang (+ (call plant-lerp-f32 least-hang most-hang share) (* 0.16 (call sway i 207))))
       (let facing (call ring-out (+ turn (* 0.55 (call sway i 209)))))
       (let is-young (< (as i F64) (* (. sp leaves young-share) (as count F64))))
+      (let size (call plant-lerp-f32 tip-size base-size share))
       (call leaf-row
         (block
           (arg hub)
           (arg (+ (* facing (call sin hang)) (* herb-sky (call cos hang))))
-          (arg (* (call plant-lerp-f32 (as (. sp leaves tip-size) F32) (as (. sp leaves base-size) F32) share) (+ 0.88 (* 0.24 (call dice i 211))) (if-expr is-young 0.74f32 1.0f32)))
+          (arg (* size (+ 0.88 (* 0.24 (call dice i 211))) (if-expr is-young 0.74f32 1.0f32)))
           (arg (+ 0.55 (* 0.45 (/ tall height))))
           (arg i)
           (arg is-young)
@@ -4013,7 +4031,9 @@
     (let at (call (. path at) t))
     (let up (call plant-safe-norm (call (. path along) t) herb-sky))
     (let angle (. sp leaves angle))
-    (let hang (+ (call plant-lerp-f32 (call plant-radians-f32 (. angle high)) (call plant-radians-f32 (. angle low)) t) (* 0.14 (call sway key 65))))
+    (let least-hang (call plant-radians-f32 (. angle low)))
+    (let most-hang (call plant-radians-f32 (. angle high)))
+    (let hang (+ (call plant-lerp-f32 most-hang least-hang t) (* 0.14 (call sway key 65))))
     (let across (* (call ring-across (. path away)) (if-expr (== (% index 2) 0) 1.0f32 -1.0f32)))
     (let side
       (call plant-safe-norm
@@ -4341,6 +4361,8 @@
   (let pick (if-expr is-young 0.10 (if-expr (== variant 1) 0.78 (if-expr is-strap 0.30 0.42))))
   (let droop (call plant-radians-f32 (call (. (. post droop) sample) pick)))
   (let waviness (as (. post margin-waviness) F32))
+  (let young-flush (if-expr (. species appearance flush-under-marks) 1.0f32 0.85f32))
+  (let turned-flush (* (if-expr (== variant 1) 1.0f32 0.3f32) (as (. species leaves turning) F32)))
   (return
     (call HerbBladePose
       (block
@@ -4355,7 +4377,7 @@
         (:wave-phase (* 2.1 (as variant F32)))
         (:petiole (if-expr (== (. species habit) (. HerbHabit clover-cluster)) 0.0f32 (call plant-meters-f32 (. blade petiole))))
         (:mirrored (and (or is-wing (. blade outline)) (== variant 1)))
-        (:flush (if-expr is-young (if-expr (. species appearance flush-under-marks) 1.0f32 0.85f32) (* (if-expr (== variant 1) 1.0f32 0.3f32) (as (. species leaves turning) F32))))
+        (:flush (if-expr is-young young-flush turned-flush))
       )
     )
   )

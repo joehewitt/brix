@@ -1,4 +1,3 @@
-(import ./geometry)
 (import ./mesh)
 (import ./plant-heads)
 (import ./plant-monocot)
@@ -46,32 +45,31 @@
   (fn-do + params-hash U64 :get
     (let h (call plant-hash-string 0x4645524e name))
     (= h (call plant-hash-string h source))
-    (for (in v
-        (list
-          (as (. height low) F64)
-          (as (. height high) F64)
-          (as frond-length F64)
-          (as fronds F64)
-          stipe-share
-          (as (. rise low) F64)
-          (as (. rise high) F64)
-          (as (. fall low) F64)
-          (as (. fall high) F64)
-          (as pinna-pairs F64)
-          (as pinna-length F64)
-          (as pinna-width F64)
-          (as (. pinna-droop low) F64)
-          (as (. pinna-droop high) F64)
-          (as pinnules F64)
-          (as stipe-radius F64)
-          (as trunk-radius F64)
-          (as least-trunk F64)
-          (as croziers F64)
-        )
-      )
+    (for (in v values)
       (= h (call plant-checksum-mix h (call plant-hash-f64-bits v)))
     )
     (return h)
+  )
+  (fn-expr _ values (list F64) :get
+    (item (as (. height low) F64))
+    (item (as (. height high) F64))
+    (item (as frond-length F64))
+    (item (as fronds F64))
+    (item stipe-share)
+    (item (as (. rise low) F64))
+    (item (as (. rise high) F64))
+    (item (as (. fall low) F64))
+    (item (as (. fall high) F64))
+    (item (as pinna-pairs F64))
+    (item (as pinna-length F64))
+    (item (as pinna-width F64))
+    (item (as (. pinna-droop low) F64))
+    (item (as (. pinna-droop high) F64))
+    (item (as pinnules F64))
+    (item (as stipe-radius F64))
+    (item (as trunk-radius F64))
+    (item (as least-trunk F64))
+    (item (as croziers F64))
   )
 )
 
@@ -141,7 +139,10 @@
 
 (fn-expr _ pinna-share F32
   (param u F32)
-  (* (call plant-lerp-f32 0.58 1.0 (call plant-smoothstep-f32 0.0 0.36 u)) (call pow (call max (- 1.0 (call pow u 2.1)) 0.0f32) 0.80))
+  (* widening (call pow (call max (- 1.0 (call pow u 2.1)) 0.0f32) 0.80))
+  (where
+    (lazy widening (call plant-lerp-f32 0.58 1.0 (call plant-smoothstep-f32 0.0 0.36 u)))
+  )
 )
 
 (fn-do + build-fern-pinna-organ OrganMesh
@@ -153,8 +154,22 @@
   (param arena Arena)
   (let verts (call (of Table MeshVertex) arena 160))
   (let indices (call (of ArrayBuilder U32)))
-  (let spine (=> (t) (call Vec3 0.0 (* length t (call cos (* 0.55 droop t))) (* -1.0 length t (call sin (* 0.55 droop t))))))
-  (let half-at (=> (t) (* 0.5 width (call plant-lerp-f32 0.72 1.0 (call plant-smoothstep-f32 0.0 0.30 t)) (call pow (call max (- 1.0 (* t t)) 0.0f32) 0.62))))
+  (let spine
+    (=> (t)
+      (block
+        (call Vec3 0.0 (* length t (call cos bend)) (* -1.0 length t (call sin bend)))
+        (lazy bend (* 0.55 droop t))
+      )
+    )
+  )
+  (let half-at
+    (=> (t)
+      (block
+        (* 0.5 width widening (call pow (call max (- 1.0 (* t t)) 0.0f32) 0.62))
+        (lazy widening (call plant-lerp-f32 0.72 1.0 (call plant-smoothstep-f32 0.0 0.30 t)))
+      )
+    )
+  )
   (let spot
     (=> (p t side) :do
       (block
@@ -373,13 +388,15 @@
       )
     )
     (let rise (call plant-radians-f32 (call (. species rise sample) (as age F64))))
-    (let fall (+ (call plant-radians-f32 (call (. species fall sample) (as (call plant-lerp-f32 0.1 1.0 age) F64))) (* 0.10 (call plant-hash-signed key 2 3))))
+    (let hang (call (. species fall sample) (as (call plant-lerp-f32 0.1 1.0 age) F64)))
+    (let fall (+ (call plant-radians-f32 hang) (* 0.10 (call plant-hash-signed key 2 3))))
     (let reach
       (block
         (* long (- 1.0 (* 0.18 (call plant-hash-unit key 3 5))) (if-expr (== i 0) 0.80f32 1.0f32))
       )
     )
-    (let foot (+ (* sky (- trunk (* 0.10 age trunk-radius 4.0))) (* out (* trunk-radius (call plant-lerp-f32 0.25 0.72 age)))))
+    (let seat (* sky (- trunk (* 0.10 age trunk-radius 4.0))))
+    (let foot (+ seat (* out (* trunk-radius (call plant-lerp-f32 0.25 0.72 age)))))
     (call (. groups append)
       (block
         (arg
@@ -739,7 +756,7 @@
         (block
           (arg (+ hub (* spoke wide)))
           (arg spoke)
-          (arg (* aside (if-expr (== k 0) -1.0f32 -1.0f32)))
+          (arg (* aside -1.0))
           (arg (* radius (call plant-lerp-f32 0.95 0.45 s)))
           (arg color)
           (arg (call plant-lerp-f32 0.95 0.75 s))
@@ -793,6 +810,11 @@
   (param aliases (list String) (= (call (of List String))))
   (param version U32 (= 1u32))
   (call PlantModule (str "tree-fern:" name) version rank name aliases
-    (=> (ctx) (call PlantPlan (call TreeFernPlantGenerator species version) (call tree-fern-profile species (. ctx profile) (. ctx supplied))))
+    (=> (ctx)
+      (block
+        (call PlantPlan (call TreeFernPlantGenerator species version) grown)
+        (lazy grown (call tree-fern-profile species (. ctx profile) (. ctx supplied)))
+      )
+    )
   )
 )

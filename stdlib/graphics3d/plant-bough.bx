@@ -1,4 +1,3 @@
-(import ./geometry)
 (import ./mesh)
 (import ./plant-heads)
 (import ./plant-herb)
@@ -34,11 +33,14 @@
   (prop + fill F64 (= 0.45))
   (fn-expr + rim F32
     (param rise F32)
-    (if-expr (< rise turn)
+    (case? (< rise turn)
       (call plant-lerp-f32 low 1.0 (call plant-smoothstep-f32 0.0 1.0 (/ rise turn)))
-      (call pow (call max (- 1.0 (call pow (/ (- rise turn) (- 1.0 turn)) power)) 0.0f32) (/ 1.0 power))
+    )
+    (default
+      (call pow (call max (- 1.0 (call pow past power)) 0.0f32) (/ 1.0 power))
     )
     (where
+      (lazy past (/ (- rise turn) (- 1.0 turn)))
       (lazy turn (as (call clamp widest 0.05 0.95) F32))
       (lazy low (as skirt F32))
       (lazy power (as dome F32))
@@ -70,22 +72,18 @@
   (prop + tip-radius Meters (= 0.004meters))
   (prop + crown BoughCrown (= (call BoughCrown)))
   (fn-expr + values (list F64) :get
-    (++
-      (list
-        (as (. stems low) F64)
-        (as (. stems high) F64)
-        foot
-        clear
-        (as arms F64)
-        (as shoots F64)
-        fork-reach
-        upturn
-        crook
-        (as girth F64)
-        (as tip-radius F64)
-      )
-      (. crown values)
-    )
+    (item (as (. stems low) F64))
+    (item (as (. stems high) F64))
+    (item foot)
+    (item clear)
+    (item (as arms F64))
+    (item (as shoots F64))
+    (item fork-reach)
+    (item upturn)
+    (item crook)
+    (item (as girth F64))
+    (item (as tip-radius F64))
+    (spread (. crown values))
   )
 )
 
@@ -564,7 +562,10 @@
     (let long (* (. away length) (as (. frame fork-reach) F32) (+ 0.88 (* 0.24 (call plant-hash-unit key 7 9)))))
     (let (tuple x y) (call plant-orthonormal-basis aim))
     (let bent (* long (as (. frame crook) F32)))
-    (let knee (+ from (* (call plant-safe-norm (+ heading aim) aim) (* long 0.5)) (* x (* bent (call plant-hash-signed key 11 1))) (* y (* bent (call plant-hash-signed key 11 2)))))
+    (let halfway (* (call plant-safe-norm (+ heading aim) aim) (* long 0.5)))
+    (let sideways (* x (* bent (call plant-hash-signed key 11 1))))
+    (let upward (* y (* bent (call plant-hash-signed key 11 2))))
+    (let knee (+ from halfway sideways upward))
     (let fork (+ from (* aim long)))
     (let thick (call thickness count))
     (let low (call limb parent from knee thick (* thick 0.95) order group flags))
@@ -664,7 +665,11 @@
   (fn-expr + light-at F32
     (param at Vec3)
     (param depth F32)
-    (call plant-clamp-f32 (- (+ 0.42 (* 0.36 (/ (. at z) height)) (* 0.30 (/ (call sqrt (+ (* (. at x) (. at x)) (* (. at y) (. at y)))) radius))) (* 0.18 depth)) 0.30 1.0)
+    (call plant-clamp-f32 (- (+ 0.42 (* 0.36 rise) (* 0.30 (/ reach radius))) (* 0.18 depth)) 0.30 1.0)
+    (where
+      (lazy rise (/ (. at z) height))
+      (lazy reach (call sqrt (+ (* (. at x) (. at x)) (* (. at y) (. at y)))))
+    )
   )
   (fn-do + dress _
     (param leaves BoughLeaves)
@@ -674,7 +679,8 @@
       (let key (. made key))
       (let start (* plant-two-pi-f32 (call plant-hash-unit key 31 33)))
       (for (in j (..< 0 (. leaves nodes)))
-        (let back (* (call plant-meters-f32 (. leaves spacing)) (as j F32) (call plant-lerp-f32 0.45 1.0 (call min (/ (as j F32) 3.0) 1.0f32))))
+        (let opened (call plant-lerp-f32 0.45 1.0 (call min (/ (as j F32) 3.0) 1.0f32)))
+        (let back (* (call plant-meters-f32 (. leaves spacing)) (as j F32) opened))
         (if (and (> j 0) (> back (* 0.94 (. made length))))
           (break)
         )
@@ -689,7 +695,9 @@
         (for (in b (..< 0 (. leaves node-leaves)))
           (let turn (call leaf-turn (. leaves phyllotaxis) start j b))
           (let radial (call plant-rotate-axis side axis turn))
-          (let open (+ (call plant-radians-f32 (call (. leaves angle sample) (as (call pow depth 0.8) F64))) (* 0.12 (call plant-hash-signed key (as (+ (* j 7) b) U64) 37))))
+          (let angle (call (. leaves angle sample) (as (call pow depth 0.8) F64)))
+          (let jitter (* 0.12 (call plant-hash-signed key (as (+ (* j 7) b) U64) 37)))
+          (let open (+ (call plant-radians-f32 angle) jitter))
           (let sc (call sin-cos open))
           (call seat-leaf
             (block
@@ -807,30 +815,30 @@
   )
 )
 
-(fn-do _ bough-blade-pose HerbBladePose
+(fn-expr _ bough-blade-pose HerbBladePose
   (param blade HerbBladeSpec)
   (param length F32)
   (param look Index)
-  (let post (. blade posture))
-  (let is-young (== look 2))
-  (let pick (if-expr is-young 0.12 (if-expr (== look 1) 0.80 0.42)))
-  (return
-    (call HerbBladePose
-      (block
-        (:length length)
-        (:droop (call plant-radians-f32 (call (. post droop sample) pick)))
-        (:fold (* (call plant-radians-f32 (. post fold)) (if-expr is-young 1.7f32 1.0f32)))
-        (:cupping (call plant-radians-f32 (. post cupping)))
-        (:twist (call plant-radians-f32 (call (. post twist sample) (if-expr (== look 1) 0.85 0.20))))
-        (:bend (+ (call plant-radians-f32 (. blade bend)) (if-expr (== look 1) 0.10f32 0.0f32)))
-        (:wave (as (. post margin-waviness) F32))
-        (:wave-count (as (. post margin-wave-frequency) F32))
-        (:wave-phase (* 2.1 (as look F32)))
-        (:petiole (call plant-meters-f32 (. blade petiole)))
-        (:mirrored (== look 1))
-        (:flush (if-expr is-young 1.0f32 0.0f32))
-      )
+  (call HerbBladePose
+    (block
+      (:length length)
+      (:droop (call plant-radians-f32 (call (. post droop sample) pick)))
+      (:fold (* (call plant-radians-f32 (. post fold)) (if-expr is-young 1.7f32 1.0f32)))
+      (:cupping (call plant-radians-f32 (. post cupping)))
+      (:twist (call plant-radians-f32 (call (. post twist sample) (if-expr (== look 1) 0.85 0.20))))
+      (:bend (+ (call plant-radians-f32 (. blade bend)) (if-expr (== look 1) 0.10f32 0.0f32)))
+      (:wave (as (. post margin-waviness) F32))
+      (:wave-count (as (. post margin-wave-frequency) F32))
+      (:wave-phase (* 2.1 (as look F32)))
+      (:petiole (call plant-meters-f32 (. blade petiole)))
+      (:mirrored (== look 1))
+      (:flush (if-expr is-young 1.0f32 0.0f32))
     )
+  )
+  (where
+    (lazy post (. blade posture))
+    (lazy is-young (== look 2))
+    (lazy pick (if-expr is-young 0.12 (if-expr (== look 1) 0.80 0.42)))
   )
 )
 
@@ -949,7 +957,9 @@
   (for (in i (..< 0 count))
     (let turn (* span (- (/ (+ (as i F32) 0.5) (as count F32)) 0.5)))
     (let behind (/ (call abs turn) plant-pi-f32))
-    (let size (* (call plant-lerp-f32 1.0 (as (. umbrella back-size) F32) (* behind behind)) fatten (+ 1.0 (* 0.08 (call plant-hash-signed 77 (as (+ i (* look 31)) U64) 5)))))
+    (let shrunk (call plant-lerp-f32 1.0 (as (. umbrella back-size) F32) (* behind behind)))
+    (let jitter (* 0.08 (call plant-hash-signed 77 (as (+ i (* look 31)) U64) 5)))
+    (let size (* shrunk fatten (+ 1.0 jitter)))
     (let sc (call sin-cos turn))
     (let fall (call sin-cos (* splay (+ 0.85 (* 0.30 (call plant-hash-unit 79 (as (+ i (* look 37)) U64) 7))))))
     (let flat (call Vec3 ([] sc 0) ([] sc 1) 0.0))
@@ -1035,7 +1045,8 @@
     )
     (for (in b (..< 0 2))
       (let lane (as (+ (* 2 j) b (* 17 look)) U64))
-      (let turn (+ (* plant-pi-f32 (as b F32)) (* plant-half-pi-f32 (as (% j 2) F32)) (* 0.30 (call plant-hash-signed 83 lane 3)) 0.35))
+      (let quarter (+ (* plant-pi-f32 (as b F32)) (* plant-half-pi-f32 (as (% j 2) F32))))
+      (let turn (+ quarter (* 0.30 (call plant-hash-signed 83 lane 3)) 0.35))
       (let st (call sin-cos turn))
       (let radial (call Vec3 ([] st 1) 0.0 ([] st 0)))
       (let way (+ (* ahead ([] sc 1)) (* radial ([] sc 0))))
@@ -1056,17 +1067,26 @@
   (return (call finalize-organ-with-normals (. sketch verts) (. sketch indices)))
 )
 
-(fn-do + build-bough-organ OrganMesh
+(fn-expr + build-bough-organ OrganMesh
   (param leaves BoughLeaves)
   (param look Index)
   (param lod Index)
   (param arena Arena)
-  (let length (call plant-meters-f32 (. leaves blade length midpoint)))
-  (let umbrella (. leaves umbrella))
-  (return-if (call build-umbrella leaves umbrella length look lod arena) (if umbrella))
-  (let sprig (. leaves sprig))
-  (return-if (call build-sprig leaves sprig length look lod arena) (if sprig))
-  (return (call build-herb-leaf-organ (. leaves blade) (call bough-blade-pose (. leaves blade) length look) lod arena))
+  (case? umbrella
+    (call build-umbrella leaves umbrella length look lod arena)
+  )
+  (case? sprig
+    (call build-sprig leaves sprig length look lod arena)
+  )
+  (default
+    (call build-herb-leaf-organ blade (call bough-blade-pose blade length look) lod arena)
+  )
+  (where
+    (lazy umbrella (. leaves umbrella))
+    (lazy sprig (. leaves sprig))
+    (lazy blade (. leaves blade))
+    (lazy length (call plant-meters-f32 (. blade length midpoint)))
+  )
 )
 
 (fn-do _ append-fruit-bunch _
@@ -1468,14 +1488,25 @@
     (= p (= (. p size) size))
     (let trunk (. p trunk))
     (= trunk (= (. trunk woody) true))
-    (= trunk (= (. trunk stem-habit) (if-expr (> (. frame stems high) 1) (. StemHabit multi-stemmed) (. StemHabit solitary))))
+    (let is-multi-stemmed (> (. frame stems high) 1))
+    (let habit (if-expr is-multi-stemmed (. StemHabit multi-stemmed) (. StemHabit solitary)))
+    (= trunk (= (. trunk stem-habit) habit))
     (= trunk (= (. trunk stem-count) (. frame stems)))
     (= trunk (= (. trunk diameter) (call (. DistanceRange fixed) (* (. frame girth) 2.0))))
     (= trunk (= (. trunk fork-height) (call (. species height scaled) (. frame clear))))
     (= p (= (. p trunk) trunk))
   )
   (= p (= (. p bark) (. species bark)))
-  (= p (= (. p shoot) (call ShootProfile (:internode-length (call (. DistanceRange fixed) (. leaves spacing))) (:phyllotaxis (. leaves phyllotaxis)) (:insertion-angle (. leaves angle)))))
+  (let shoot
+    (call ShootProfile
+      (block
+        (:internode-length (call (. DistanceRange fixed) (. leaves spacing)))
+        (:phyllotaxis (. leaves phyllotaxis))
+        (:insertion-angle (. leaves angle))
+      )
+    )
+  )
+  (= p (= (. p shoot) shoot))
   (= p (= (. p frond) null))
   (= p (= (. p leaf) form))
   (= p (= (. p appearance) (call (. species appearance with-overrides) (. supplied appearance))))
