@@ -87,7 +87,13 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `declination`, `rachis-arch`, `rachis-twist`, `crownshaft`, `crownshaft-length`,
     `persistent-leaf-bases`, `has-hastula`, `blade-tearing`, and `sheath-remains` (`0` to `1`: how
     much dry leaf sheath a young crownshaft palm keeps wrapped around its base; unset leaves two
-    small torn leaf bases at the foot at most, and none on stems under 4 cm thick).
+    small torn leaf bases at the foot at most, and none on stems under 4 cm thick), and `feather`.
+    A `FeatherTrim` in `feather` dresses a feather palm. `tip-width` (`0` pointed to `1` blunt and
+    slanted) shapes leaflet ends on any feather palm. The rest needs a trunk without a crownshaft:
+    `old-bases` is the length of trunk below the crown that keeps cut leaf bases, each `base-stub`
+    long and leaning out by `base-lean`; `fiber` is the length of trunk below the crown wrapped in
+    leaf-sheath fiber; `spines` is the spine length; `cover-color` colors the fiber and spines; and
+    `dead-fronds` counts the dry fronds hanging against the trunk.
   - **Leaf extensions:** `LeafPosture` adds `cupping`, `margin-waviness`, and
     `margin-wave-frequency`; `LeafForm` adds `lobe-count` and `lobe-depth`; `VenationClass` adds
     `intramarginal` (`has-intramarginal-vein`, characteristic of Myrtaceae and Apocynaceae);
@@ -200,6 +206,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   fronds, by the posture's `droop`. Feather palms set `fill-leaf-budgets` on their parts, which
   spends the whole `lod2` triangle budget on leaflets and keeps at least half of them at `lod1`
   where its budget allows, so a crown stays full at a distance.
+  On a feather palm without a crownshaft (`plant-feather.bx`), fronds attach along a stretch of
+  upper trunk set by `feather-crown-zone`, and leaflets widen where the detail level or the
+  leaflet limit draws fewer than the palm has. A `bipinnate` frond gets fishtail pinnae.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds
