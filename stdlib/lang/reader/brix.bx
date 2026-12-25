@@ -5299,11 +5299,23 @@
     (lazy loc (call located (call begin-at index) index))
     (lazy is-pattern-pipe (== op .grammar-pipe-op))
     (if (or (== op .is-op) (== op .is-not-op) is-exact-test is-similar-test)
-      (return-if (call pattern index) (if (or (call (. tape is-text) index) (call atom-is index "_") (== (call head index) .list-head) (== (call head index) .map-head) (== (call head index) .all-head) (call is-remainder-atom index))))
+      (return-if (call pattern index) (if (or (call (. tape is-text) index) (call atom-is index "_") (== (call head index) .list-head) (== (call head index) .map-head) (== (call head index) .all-head) (call is-remainder-atom index) (call names-case index))))
     )
     (lazy is-exact-test (or (== op .is-exactly-op) (== op .is-not-exactly-op)))
     (lazy is-similar-test (or (== op .is-similar-op) (== op .is-not-similar-op)))
     (return (call expression index))
+  )
+  (fn-expr _ names-case Bool
+    (param index Index)
+    (case? (or (!= (call head index) .member-head) (not (call is-type-name (+ index 2))))
+      false
+    )
+    (default
+      (and (call (. tape is-atom) last) (not (call is-type-name last)))
+    )
+    (where
+      (lazy last (call last-item (+ index 2) (call (. tape close-of) index)))
+    )
   )
   (fn-do _ user-binary SyntaxId (?! BrixSyntaxError)
     (param index Index)

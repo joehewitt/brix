@@ -167,7 +167,7 @@
     (let cases (. completion cases))
     (let mark (. scratch words mark))
     (let target (call tested-type rhs))
-    (let partial (call matching-cases op rhs target cases))
+    (let partial (call matching-cases op rhs target cases subject))
     (let matching U64)
     (for (in position (..< mark (. scratch words mark)))
       (if (< ([] (. scratch words) position) 64)
@@ -458,6 +458,7 @@
     (param rhs SyntaxId)
     (param target TypeId)
     (param cases (of RowRange TypeId))
+    (param subject TypeId)
     ; Pushes the cases of a union the condition `op rhs` tests for, of the type `target` where it
     ; names one, and answers those it allows only in part (`holding-cases`).
     (match? ([] (. tree nodes) rhs)
@@ -466,7 +467,9 @@
         (return 0)
       )
       (case (call .node-type-case row)
-        (call add-cases-named (. row name) cases)
+        (if (== (call (. types evaluate-type) (. frame module) tree (. row type) (. frame env)) subject)
+          (call add-cases-named (. row name) cases)
+        )
         (return 0)
       )
     )

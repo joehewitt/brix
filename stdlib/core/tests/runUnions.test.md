@@ -7302,3 +7302,44 @@ circle 4
 dot
 nothing
 ```
+
+### A test for a case named in full matches that case of that union alone, and narrows to what it holds.
+
+```brix
+(main
+  (let items (list Item) (list (call (. Shape circle) 4 5) (. Shape dot) (. Color dot) (. Item dot)))
+  (for (in item items)
+    (print (str (is item (. Shape dot)) " " (is-not item (. Color dot)) " " (is item (. Item dot))))
+  )
+  (let shape (call (. Shape circle) 4 5))
+  (if (is shape (. Shape circle))
+    (print (+ (. shape radius) (. shape tag)))
+  )
+  (print (is shape (. Shape dot)))
+)
+
+(type _ Item (is Union)
+  (variant Shape)
+  (variant Color)
+  (variant dot)
+)
+
+(type _ Shape (is Union)
+  (variant circle (tuple (: radius Int) (: tag Int)))
+  (variant dot)
+)
+
+(type _ Color (is Union)
+  (variant red)
+  (variant dot)
+)
+```
+
+```output
+false true false
+true true false
+false false false
+false true true
+9
+false
+```
