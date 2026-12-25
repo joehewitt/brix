@@ -164,6 +164,8 @@
   (prop + inner-share F64 (= 0.35))
   (prop + cover F64 (= 1.8))
   (prop + limit (? Size) (= null))
+  (prop + young-share F64 (= 0.09))
+  (prop + turning F64 (= 0))
   (prop + nodes (? Size) (= null))
   (fn-expr + is-ranked Bool :get
     (== phyllotaxis (. Phyllotaxis distichous))
@@ -1402,6 +1404,8 @@
       (item (. lv light-seeking))
       (item (. lv inner-share))
       (item (. lv cover))
+      (item (. lv young-share))
+      (item (. lv turning))
       (item (as (. sp leaf-limit) F64))
       (item (as (. (. bl shape) case) F64))
       (item (. bl width-ratio))
@@ -3803,7 +3807,7 @@
       (call append-herb-petiole-sweep growth foot knee hub stalk (tuple (. look color) (. look tip-color)) (== (% i 2) 0))
       (let hang (+ (call plant-lerp-f32 (call plant-radians-f32 (. angle low)) (call plant-radians-f32 (. angle high)) share) (* 0.16 (call sway i 207))))
       (let facing (call ring-out (+ turn (* 0.55 (call sway i 209)))))
-      (let is-young (< (* 11 i) count))
+      (let is-young (< (as i F64) (* (. sp leaves young-share) (as count F64))))
       (call leaf-row
         (block
           (arg hub)
@@ -4196,7 +4200,7 @@
         (:wave-phase (* 2.1 (as variant F32)))
         (:petiole (if-expr (== (. species habit) (. HerbHabit clover-cluster)) 0.0f32 (call plant-meters-f32 (. blade petiole))))
         (:mirrored (and (or is-wing (. blade outline)) (== variant 1)))
-        (:flush (if-expr is-young 0.85f32 0.0f32))
+        (:flush (if-expr is-young (if-expr (. species appearance flush-under-marks) 1.0f32 0.85f32) (* (if-expr (== variant 1) 1.0f32 0.3f32) (as (. species leaves turning) F32))))
       )
     )
   )

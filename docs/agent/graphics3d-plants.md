@@ -441,6 +441,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     stem, and `light-seeking` turns their faces up. `inner-share` is the share of shaded leaves kept
     inside a bush, and `cover` the leaf layers that a mat or runner may stack over the same ground.
     `nodes` sets the leaf pairs on each upright stem, cane or trailing stem in place of `internode`.
+    `young-share` is the share of a stalked crown's leaves that are still young, in the middle of the
+    crown, and `turning` how much of the `flush-color` its grown leaves keep, some more than others.
     `limit` caps the leaves, and a plant too big for them branches less; a tussock or floating plant
     grows that many. Leave `limit` null on upright stems and arching canes with `nodes` set,
     and `HerbSpecies.leaf-limit` makes room for every leaf that the stems and laterals carry. On any
@@ -531,6 +533,7 @@ its hue comes from `LeafTraits`. To color the top face, or draw markings on it, 
 | `variegation` | `F64` | `1.0` | Strength of the whole picture; `0` hides it |
 | `mark-depth` | `F64` | `0.0` | How much of the marks shows on the underside, from none to all |
 | `pattern-relief` | `Meters` | `0` | How far apart the lowest and highest parts of the picture lie |
+| `flush-under-marks` | `Bool` | `false` | Whether `flush-color` tints the ink below the picture rather than the marks too |
 
 ```text
 (let looks (call LeafAppearance
