@@ -3003,6 +3003,369 @@ Exception: This match on Held does not handle Tuple:(I64 and core/string:String)
         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+### An arm that takes a tuple apart by its fields matches the case of a union that is a tuple of as many.
+
+```brix
+(main
+  (print (call describe 5))
+  (print (call describe (tuple 3 "three")))
+  (print (call describe (tuple 4 "four")))
+  (print (call describe (tuple 1 2 3)))
+  (print (call describe null))
+  (for (in n (list 1 10))
+    (match (catch (call pair-of n))
+      (case (tuple a b)
+        (print (str a " " b " " (. it 1)))
+      )
+      (case (: error Error)
+        (print (. error message))
+      )
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant Int)
+  (variant (tuple Int String))
+  (variant (tuple Int Int Int))
+)
+
+(fn-expr + describe String
+  (param held (? Held))
+  (match held
+    (case (tuple 3 word)
+      (str "literal " word)
+    )
+    (case (: pair (tuple (: a Int) (: b String)))
+      (str "typed " a " " b " " (. pair a) " " (. pair b))
+    )
+    (case (: three (tuple a b c))
+      (str "bare " (+ a b c) " " (. three 2))
+    )
+    (case (: n Int)
+      (str "alone " n)
+    )
+    (case= null
+      "nothing"
+    )
+  )
+)
+
+(fn-do + pair-of (tuple Int String)
+  (param n Int)
+  (throw (call Error "big") (if (> n 9)))
+  (return (tuple n "small"))
+)
+```
+
+```output
+alone 5
+literal three
+typed 4 four 4 four
+bare 6 3
+nothing
+1 small small
+big
+```
+
+### Of the cases of a union that are tuples of as many fields, a pattern of fields matches the one whose fields its types fit.
+
+```brix
+(main
+  (print (call describe (tuple 3 "three")))
+  (print (call describe (tuple "four" 4)))
+  (print (call describe 5))
+)
+
+(fn-expr + describe String
+  (param held Held)
+  (match held
+    (case (tuple (: a Int) (: b String))
+      (str "number " a ", text " b)
+    )
+    (case (tuple (: a String) b)
+      (str "text " a ", number " (+ b 1))
+    )
+    (case (: n Int)
+      (str "alone " n)
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant Int)
+  (variant (tuple Int String))
+  (variant (tuple String Int))
+)
+```
+
+```output
+number 3, text three
+text four, number 5
+alone 5
+```
+
+### A pattern of fields that fits cases of a union of more than one type is an error that names them.
+
+```brix crash
+(main
+  (let held Held (tuple 3 "three"))
+  (match held
+    (case (tuple a b)
+      (print a)
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant Int)
+  (variant (tuple Int String))
+  (variant (tuple String Int))
+)
+```
+
+```output
+Exception: This pattern fits more than one case of Held: (tuple I64 String), (tuple String I64); match one by its type, as in "(case (: name (tuple I64 String)) …)"
+<no file:5>
+        (case (tuple a b)
+              ^^^^^^^^^^^
+```
+
+### A pattern of fields matches every case that holds the same tuple, one an optional case holds, and one of a union that is a case.
+
+```brix
+(main
+  (call show (call (. Held first) 1 2))
+  (call show (call (. Held second) 3 4))
+  (call show (call (. Held maybe) (as (tuple 5 6) Spot)))
+  (call show (call (. Held maybe) null))
+  (call show (call (. Held inner) (as (tuple 7 8) Spot)))
+  (call show (call (. Held inner) true))
+)
+
+(fn-do + show _
+  (param held Held)
+  (match held
+    (case (tuple x y)
+      (print (str x " " y " " (. it x)))
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+
+(type + Spot (is (tuple (: x Int) (: y Int))))
+
+(type + Inner (is Union)
+  (variant Bool)
+  (variant Spot)
+)
+
+(type + Held (is Union)
+  (variant first (tuple (: spot Spot)))
+  (variant second (tuple (: spot Spot)))
+  (variant maybe (tuple (: spot (? Spot))))
+  (variant inner (tuple (: inner Inner)))
+)
+```
+
+```output
+1 2 1
+3 4 3
+5 6 5
+other
+7 8 7
+other
+```
+
+### A pattern of fields leaves a case of a union not handled where a field it names does not take every value.
+
+```brix crash
+(main
+  (let held Held (tuple null "three"))
+  (match held
+    (case (tuple (: a Int) b)
+      (print b)
+    )
+    (case (: n Int)
+      (print n)
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant Int)
+  (variant (tuple (? Int) String))
+)
+```
+
+```output
+Exception: This match on Held does not handle Tuple:(Optional:(I64) and core/string:String); add a case for each, or "(default …)" for the rest
+<no file:5>
+        (case (tuple (: a Int) b)
+        ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### A name declared with a tuple of types holds that tuple, though the fields it matched are unions or optionals.
+
+```brix
+(main
+  (call show (tuple 1 (tuple 2 "two")))
+  (call show (tuple 1 (tuple "one" "two")))
+  (call show (tuple 1 (tuple null "two")))
+)
+
+(fn-do + show _
+  (param held (tuple Word (tuple (? Word) Word)))
+  (match held
+    (case (: whole (tuple Int (tuple Int String)))
+      (print (str (+ (. whole 0) (. whole 1 0)) " " (. whole 1 1 length)))
+    )
+    (case (: whole (tuple (: a Int) (: rest (tuple (: b String) (: c String)))))
+      (print (str (+ (. whole a) 1) " " (. b length) " " (. rest c) " " (. whole rest b)))
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+
+(type + Word (is Union)
+  (variant Int)
+  (variant String)
+)
+```
+
+```output
+3 3
+2 3 two one
+other
+```
+
+### A tuple of types written in a list or a map is a type, so the list may hold any number of them.
+
+```brix
+(main
+  (let pairs (list (tuple 1 "one") (tuple 2 "two")))
+  (call show pairs)
+  (call show 5)
+  (match pairs
+    (case (list (tuple (: n Int) _))
+      (print n)
+    )
+    (case (: all (list (tuple Int String)))
+      (print (. all length))
+    )
+  )
+  (print (is pairs (list (tuple Int String))))
+)
+
+(fn-do + show _
+  (param held Held)
+  (match held
+    (case (: pairs (list (tuple Int String)))
+      (print (. ([] pairs 1) 1))
+    )
+    (case (: n Int)
+      (print n)
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant Int)
+  (variant (list (tuple Int String)))
+)
+```
+
+```output
+two
+5
+2
+true
+```
+
+### A pattern of items or of keys gives `it`, and a name declared with it, the list or the map a union or an optional holds.
+
+```brix
+(main
+  (call show (list 1 2))
+  (call show (list 3))
+  (let ages (call (of Map String Int)))
+  (= ([] ages "ann") 30)
+  (call show ages)
+  (call show null)
+)
+
+(fn-do + show _
+  (param held (? Held))
+  (match held
+    (case (list a _)
+      (print (str a " of " (. it length)))
+    )
+    (case (: only (list (: a Int)))
+      (print (str a " of " (. only length)))
+    )
+    (case (: ages (list (= "ann" age)))
+      (print (str age " of " (. ages length)))
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant (list Int))
+  (variant (of Map String Int))
+)
+```
+
+```output
+1 of 2
+3 of 1
+30 of 1
+other
+```
+
+### A type named as a pattern matches every case of a union that holds a value of it.
+
+```brix
+(main
+  (call show (call (. Held left) 1))
+  (call show (call (. Held right) 2))
+  (call show (call (. Held word) "three"))
+)
+
+(fn-do + show _
+  (param held Held)
+  (match held
+    (case (: n Int)
+      (print (str n " " (is held Int)))
+    )
+    (case (: word String)
+      (print (str word " " (is held Int)))
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant left Int)
+  (variant right Int)
+  (variant word String)
+)
+```
+
+```output
+1 true
+2 true
+three false
+```
+
 ### A cast under catch gives the error raised by the function that converts its value.
 
 ```brix

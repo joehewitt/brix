@@ -375,9 +375,14 @@ written in parentheses, as in `(x, y)`{.rows}. A field pattern can be any patter
 `(case (tuple (: x ({} (> it 5))) _) value)`{.brix}, or a literal, as in
 `(case (tuple 1 name) value)`{.brix}.
 
-Where every field is a type, as in `(case (tuple Int String) value)`{.brix} or
-`(case (: pair (tuple Int String)) value)`{.brix}, the pattern also fits a union value holding a
-case of that tuple type, and names the case's tuple.
+The pattern also fits a union value holding a tuple of as many fields, and names the case's tuple.
+Where cases of more than one type have that many fields, the types written for the fields choose
+among them, as in `(case (tuple (: a Int) (: b String)) value)`{.brix}, and a pattern that still
+fits more than one is an error. Where every field is a type, as in
+`(case (tuple Int String) value)`{.brix}, the pattern fits only a case of that tuple type.
+
+In `(case (: pair (tuple Int String)) value)`{.brix}, `pair` has the type written, also where the
+fields it was matched against are unions or optionals.
 
 ### Lists
 
@@ -425,7 +430,7 @@ two: 5 and 6
   `Indexable`. It reads the length first, then the items it tests. It never fits text, which has
   patterns of its own.
 - **One item.** In `(case (list (: only Int)) value)`{.brix}, the pattern is a list of one item.
-  In a type, `(list Int)`{.brix} is a list type.
+  In a type, `(list Int)`{.brix} is a list type, as is `(list (tuple Int String))`{.brix}.
 
 ### Maps
 
