@@ -1404,7 +1404,11 @@ guiDismissScreen(BxGuiWindowHost* screen) {
         return 0;
     }
     CALayer* layer = keyboardTracker.layer;
-    CALayer* current = layer.presentationLayer ?: layer;
+    if (layer.bounds.size.width <= 0) {
+        return 0;
+    }
+    CALayer* presented = layer.animationKeys.count > 0 ? layer.presentationLayer : nil;
+    CALayer* current = presented ?: layer;
     double height = rootView.bounds.size.height;
     double top = CGRectGetMinY(current.frame);
     return std::max(0.0, std::min(height, height - top));
