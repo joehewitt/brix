@@ -2699,7 +2699,8 @@
     (param inner SyntaxId)
     (param value Typed)
     (param failed IRBlockId)
-    ; A pattern that names a case of a union, by the number the type pass recorded. An optional is
+    ; A pattern that names a case of a union, by the number the type pass recorded. A union that holds
+    ; the one with the case is matched for that first, by the conversions recorded. An optional is
     ; tested for a value first. With a pattern written for what the case holds, that is matched and
     ; what it passes is passed; with none, the union is, but where `is` tests a state machine it is
     ; the case's flag that is tested, unless the tag is (`tests-tag`), and where it tests a value of
@@ -2709,13 +2710,14 @@
     ; the machine adds is tested as `refined-case` reads it, and matches nothing where no object
     ; reaches the test (`unreached-refined`).
     (let nothing (call make-operand .operand-void 0))
-    (if (or (== (call (. facts plan-of) (. unit reading) pattern) .plan-never) (call unreached-refined (. matching case-subject) pattern))
+    (let plan (call (. facts plan-of) (. unit reading) pattern))
+    (if (or (== plan .plan-never) (call unreached-refined (. matching case-subject) pattern))
       (call jump failed)
       (+= fail-jumps 1)
       (call (. ir start-block) (call (. ir reserve-block)))
       (return value)
     )
-    (if (== (call (. facts plan-of) (. unit reading) pattern) .plan-refined-case)
+    (if (== plan .plan-refined-case)
       (let union (. value type))
       (let held (call refined-case (. matching case-subject) pattern (!= inner 0) false))
       (call pass-or-fail (call load-local refined-flag pattern) failed)
@@ -2733,6 +2735,13 @@
       )
     )
     (let held value)
+    (let is-held (== plan .plan-held-case))
+    (if is-held
+      (let own-matching matching)
+      (= matching (= (. matching testing) false))
+      (= held (call match-type pattern value failed))
+      (= matching own-matching)
+    )
     (if (call (. types is-optional) (. held type))
       (let type (. held type))
       (let tested (call present pattern held))
@@ -2745,7 +2754,7 @@
     )
     (let index (call (. facts case-of) (. unit reading) pattern))
     (let layout (call layout-of union pattern))
-    (if (or (!= (call (. facts plan-of) (. unit reading) pattern) .plan-case) (== index (. U32 max)) not-union)
+    (if (or (and (not is-held) (!= plan .plan-case)) (== index (. U32 max)) not-union)
       (call refuse .refused-expression pattern)
       (return (call Typed nothing no-type))
     )
@@ -3077,7 +3086,8 @@
     (let type (. value type))
     (let place (call (. tables unions of) (call table-row-type type)))
     (let index (call (. facts case-of) (. unit reading) pattern))
-    (if (or (== place (. U32 max)) (!= (call (. facts plan-of) (. unit reading) pattern) .plan-case) (== index (. U32 max)))
+    (let plan (call (. facts plan-of) (. unit reading) pattern))
+    (if (or (== place (. U32 max)) (and (!= plan .plan-case) (!= plan .plan-held-case)) (== index (. U32 max)))
       (call refuse .refused-expression pattern)
       (return (call Typed nothing no-type))
     )

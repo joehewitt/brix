@@ -7088,3 +7088,217 @@ other
 4
 true
 ```
+
+### A case pattern matches the union that a caught value holds, and never an error.
+
+```brix
+(main
+  (for (in n (list 0 1 2))
+    (match (catch (call load n))
+      (case (call .size n)
+        (print (str "size " n " " (+ it 1)))
+      )
+      (case .empty
+        (print (str (. it name) " " (call is-empty it)))
+      )
+      (case (: denied Denied)
+        (print "denied")
+      )
+    )
+    (match (catch (call load n))
+      (case (: size (call (. Item size) n))
+        (print (+ size n))
+      )
+      (case (: empty .empty)
+        (print (call is-empty empty))
+      )
+      (default
+        (print "other")
+      )
+    )
+    (print (is (catch (call load n)) .size))
+    (print (match? (catch (call find n)) (case .size (. it name))))
+    (print (match? (catch (call wrap n)) (case (call .some item) (call is-empty item))))
+  )
+)
+
+(type _ Denied (is Error))
+
+(type _ Item (is Union)
+  (variant size (tuple (: n Int)))
+  (variant empty)
+)
+
+(type _ (of Maybe Value) (is Union)
+  (variant some (tuple Value))
+  (variant none)
+)
+
+(fn-expr _ is-empty Bool
+  (param item Item)
+  (is item .empty)
+)
+
+(fn-do _ load Item (?! Denied)
+  (param n Int)
+  (throw (call Denied) (if (== n 0)))
+  (return-if .empty (if (== n 2)))
+  (return (call (. Item size) 4))
+)
+
+(fn-do _ find (? Item) (?! Denied)
+  (param n Int)
+  (return-if null (if (== n 2)))
+  (return (call load n))
+)
+
+(fn-do _ wrap (of Maybe Item) (?! Denied)
+  (param n Int)
+  (return (call .some (call load n)))
+)
+```
+
+```output
+denied
+other
+false
+unknown
+unknown
+size 4 5
+8
+true
+size
+false
+empty true
+true
+false
+unknown
+true
+```
+
+### A case pattern matches the union that a union of types holds, and is an error where two of them have the case.
+
+```brix
+(main
+  (let items (list Item) (list (call (. Shape circle) 4) (. Shape dot) (. Color red) 5))
+  (for (in item items)
+    (print (call describe item))
+  )
+)
+
+(fn-expr _ describe String
+  (param item Item)
+  (match item
+    (case (call .circle radius)
+      (str "circle " radius)
+    )
+    (case (. Shape dot)
+      "shape"
+    )
+    (case (. Color dot)
+      "color"
+    )
+    (case .red
+      "red"
+    )
+    (case (: n Int)
+      (str "number " n)
+    )
+  )
+)
+
+(type _ Item (is Union)
+  (variant Shape)
+  (variant Color)
+  (variant Int)
+)
+
+(type _ Shape (is Union)
+  (variant circle (tuple (: radius Int)))
+  (variant dot)
+)
+
+(type _ Color (is Union)
+  (variant red)
+  (variant dot)
+)
+```
+
+```output
+circle 4
+shape
+red
+number 5
+```
+
+```brix compile-error
+(main
+  (let item Item (. Shape dot))
+  (match item
+    (case .dot
+      (print "dot")
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+
+(type _ Item (is Union)
+  (variant Shape)
+  (variant Color)
+)
+
+(type _ Shape (is Union)
+  (variant circle)
+  (variant dot)
+)
+
+(type _ Color (is Union)
+  (variant red)
+  (variant dot)
+)
+```
+
+```output
+Exception: More than one union that Item holds has a case ".dot": Shape, Color; name the union, as in "(. Shape dot)"
+<no file:5>
+        (case .dot
+              ^^^^
+```
+
+### Arms for the cases of a union cover an optional of it together.
+
+```brix
+(main
+  (print (call describe (call (. Shape circle) 4)))
+  (print (call describe (. Shape dot)))
+  (print (call describe null))
+)
+
+(fn-expr _ describe String
+  (param shape (? Shape))
+  (match shape
+    (case (call .circle radius)
+      (str "circle " radius)
+    )
+    (case .dot
+      "dot"
+    )
+    (case= null
+      "nothing"
+    )
+  )
+)
+
+(type _ Shape (is Union)
+  (variant circle Int)
+  (variant dot)
+)
+```
+
+```output
+circle 4
+dot
+nothing
+```

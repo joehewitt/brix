@@ -364,6 +364,9 @@ values against patterns. A case of another union can be named in full, as in
 
 - `.case` passes on the union value. `(call .case pattern)`{.brix} passes on what its pattern
   passed.
+- The pattern also fits a value that holds the union, such as what `catch` gives, or a union with
+  the union among its types, and passes on the union it found. An error never fits. Where the value
+  may hold more than one union with a case of that name, name the case in full.
 - Anonymous cases, made with `(call ..case value)`{.brix}, are matched the same way.
 - See Unions and enums for unions, and for matching values of enums.
 
@@ -688,7 +691,7 @@ a `(default value)`{.brix} arm, unless it is a `match?`. The fixed sets are:
 | --- | --- |
 | `Bool` | `(case= true value)`{.brix} and `(case= false value)`{.brix}. |
 | An optional | An arm for `null`, such as `(case= null value)`{.brix}, and arms that cover the value. |
-| A union | An arm for each case: `.case`, a pattern of the case's type, or `_`. |
+| A union | An arm for each case: `.case`, a pattern of the case's type, or `_`. A case that is a union itself is also covered by an arm for each of its cases. |
 | An enum | `(case= (. Type value) result)`{.brix} for each value. |
 
 ```brix compile-error
