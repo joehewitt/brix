@@ -246,7 +246,8 @@ it is 3 m
 - **Step bodies.** `(fn-to-do + (of Iterable Item) body)`{.brix} can give a stream, yielding its
   items; see Streams.
 - **Errors.** A `from` that can raise an error raises it wherever it converts: in a declaration,
-  an argument, an assignment, a return, `as` or a call of the type.
+  an argument, an assignment, a return, `as` or a call of the type. `(catch (as text Code))`{.brix}
+  and `(catch (call Code text))`{.brix} give the error in place of the value; see Errors.
 - **Public.** A conversion cannot be private: `Converters must be public`.
 - **Extensions.** An extension can declare conversions for a type declared elsewhere; see Types.
 

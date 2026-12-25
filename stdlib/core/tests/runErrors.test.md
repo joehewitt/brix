@@ -4714,6 +4714,42 @@ code 3
 error Invalid code no
 ```
 
+### An error raised converting an argument of a call under catch leaves the function the call is written in
+
+```brix
+(main
+  (print (catch (call relay "two")))
+  (print (catch (call relay "three")))
+)
+
+(type + Even (is Tuple)
+  (prop + value Int)
+  (fn-from-do + (: text String)
+    (throw (call SyntaxError (str text " is odd")) (if (!= text "two")))
+    (return (call Even 2))
+  )
+)
+
+(type + Unshown (is Error))
+
+(fn-do + show String
+  (param even Even)
+  (throw (call Unshown "not shown") (if (== (. even value) 2)))
+  (return (str "even " (. even value)))
+)
+
+(fn-do + relay String (?! SyntaxError)
+  (param text String)
+  (let shown (catch (call show text)))
+  (return (str "caught " shown))
+)
+```
+
+```output
+caught not shown
+three is odd
+```
+
 ### A call of a type that converts a value raises from the function, and gives its error under catch
 
 ```brix crash

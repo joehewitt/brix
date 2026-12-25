@@ -461,7 +461,7 @@
     )
     (let runs-function (or (== (. relation kind) .relation-fromverter) (== (. relation kind) .relation-converter)))
     (if (and runs-function (!= callee no-instance) host (not tests))
-      (= (. ([] (. facts conversions) id) raise) (call settle-raise callee value))
+      (= (. ([] (. facts conversions) id) raise) (call settle-raise callee value reason))
       (if (== reason .reason-join)
         (call agree-raise id)
       )
@@ -940,10 +940,12 @@
   (fn-do _ settle-raise ConversionRaise
     (param callee InstanceId)
     (param value SyntaxId)
+    (param reason ConversionReason)
     ; Says what becomes of an error given by the function a conversion, or a part of one, calls.
     ; Where the value is a text written in source the error is a panic. Of any other value the
-    ; errors leave the function the conversion is written in. Under `catch`, or where no node is
-    ; the value, nothing is settled.
+    ; errors leave the function the conversion is written in, as they do for an argument of a call
+    ; under `catch`. A cast there gives them in place of its value. For any other conversion there,
+    ; or where no node is the value, nothing is settled.
     (call (. (!! host) demand-errors) callee)
     (let signature ([] (. instances signatures) callee))
     (if (or (== (. signature errors count) 0) (== value 0))
@@ -954,8 +956,8 @@
       (call demand-error-report)
       (return .raise-panics)
     )
-    (if (!= (. frame surround catch-depth) 0)
-      (return .raise-unsettled)
+    (if (and (!= (. frame surround catch-depth) 0) (!= reason .reason-argument))
+      (return (if-expr (== reason .reason-explicit) .raise-caught .raise-unsettled))
     )
     (for (in offset (..< 0 (. signature errors count)))
       (call note-outgoing ([] (. instances signature-types) (+ (. signature errors start) offset)) value)
@@ -1134,7 +1136,7 @@
     (call demand-witness part part-site)
     (let id (call (. facts record-part) (. frame instance) part reason callee))
     (if (and (!= callee no-instance) host (!= part-value 0))
-      (= (. ([] (. facts conversion-parts) id) raise) (call settle-raise callee part-value))
+      (= (. ([] (. facts conversion-parts) id) raise) (call settle-raise callee part-value reason))
     )
     (let runs (if-expr (!= held target) (call runs-of (. part from) (. part to)) no-instance))
     (if (!= runs no-instance)

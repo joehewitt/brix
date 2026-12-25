@@ -2905,6 +2905,126 @@ error
 number 42
 ```
 
+### A cast under catch gives the error raised by the function that converts its value.
+
+```brix
+(main
+  (for (in text (list "two" "three"))
+    (let found (catch? (as text Even)))
+    (print (str text " " (if-expr found (. found value) -1)))
+    (print (call describe (catch (as text Even))))
+    (print (?? (catch? (as (call Reading text) Int)) 0))
+  )
+)
+
+(type + Even (is Tuple)
+  (prop + value Int)
+  (fn-from-expr + (: text String)
+    (match text
+      (case "two"
+        (call Even 2)
+      )
+      (throw (call Error "odd"))
+    )
+  )
+)
+
+(type + Reading
+  (prop + text String)
+  (fn-do + This _
+    (param text _)
+  )
+  (fn-to-do + Int
+    (throw (call Error "unread") (if (!= text "two")))
+    (return 20)
+  )
+)
+
+(fn-expr + describe String
+  (param result _)
+  (match result
+    (case (: even Even)
+      (str "even " (. even value))
+    )
+    (case (: error Error)
+      (str "error " (. error message))
+    )
+  )
+)
+```
+
+```output
+two 2
+even 2
+20
+three -1
+error odd
+0
+```
+
+### A cast under catch to an optional or a tuple gives the errors raised by the functions that convert what it holds.
+
+```brix
+(main
+  (for (in text (list "one" "two" "late"))
+    (let found (catch? (as text (? Odd))))
+    (print (if-expr found (. found value) -1))
+    (print (call describe text "two"))
+  )
+  (print (call describe "one" "three"))
+)
+
+(type + Late (is Error))
+
+(type + Wrong (is Error))
+
+(type + Odd (is Tuple)
+  (prop + value Int)
+  (fn-from-do + (: text String)
+    (throw (call Late "too late") (if (== text "late")))
+    (throw (call Wrong "not odd") (if (== text "two")))
+    (return (call Odd 1))
+  )
+)
+
+(type + Even (is Tuple)
+  (prop + value Int)
+  (fn-from-do + (: text String)
+    (throw (call Error "not even") (if (!= text "two")))
+    (return (call Even 2))
+  )
+)
+
+(fn-expr + describe String
+  (param left String)
+  (param right String)
+  (match (catch (as (tuple left right) (tuple Odd Even)))
+    (case (: late Late)
+      (str "Late: " (. late message))
+    )
+    (case (: wrong Wrong)
+      (str "Wrong: " (. wrong message))
+    )
+    (case (: error Error)
+      (str "Error: " (. error message))
+    )
+    (default
+      "both"
+    )
+  )
+)
+```
+
+```output
+1
+both
+-1
+Wrong: not odd
+-1
+Late: too late
+Error: not even
+```
+
 ### A pattern of a type matches a case that is an optional of it where the case holds a value
 
 ```brix

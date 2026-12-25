@@ -232,6 +232,17 @@
   (prop + checked-made U32 (= (. U32 max)))
 )
 
+(type _ Catching (is Tuple)
+  ; The cast under `catch` whose conversion the walker emits, where that runs a function that raises
+  ; errors: `made` is the memory of the value or error the cast gives, `layout` its layout, and
+  ; `joined` the block the path of an error goes on to once it is stored there. No block outside
+  ; such a cast.
+  (blank)
+  (prop + made Operand (= 0))
+  (prop + layout LayoutId (= void-layout))
+  (prop + joined IRBlockId (= no-block))
+)
+
 (type _ Making (is Tuple)
   ; The tuple or struct the walker gives the fields of their first values: `memory` is where it
   ; lies, `type` its type, `layout` its layout and `site` where it is made. `made` says which fields
@@ -1286,7 +1297,7 @@
   ; made for a member a union forwards takes, while its cases are called, of the type
   ; `dispatch-type`, and `dispatch-columns` the columns found where its storage was checked; no type
   ; where it takes none. `made-rows` are the rows `t[i]` made values. `matching` is the pattern
-  ; being emitted (`Match`).
+  ; being emitted (`Match`), and `catching` the cast under `catch` being converted (`Catching`).
   (blank)
   (prop + ir IRFunction)
   (prop + refusal Refusal)
@@ -1307,6 +1318,7 @@
   (prop _ writes (list WriteEach))
   (prop _ matching _ (= (call Match)))
   (prop _ fail-jumps U32)
+  (prop _ catching _ (= (call Catching)))
   (prop _ bound (list BoundValue))
   (prop _ stream-captures (list StreamCapture))
   (prop _ capture-levels (list CaptureLevel))
@@ -7485,9 +7497,11 @@
     (param id SyntaxId)
     (param held TypeId)
     (param result Operand)
+    (param caught Bool (= false))
     ; The value of what a call answered with, of a type that holds a value or one of several
     ; errors, where the errors leave the function with the call. An error that came back outside
-    ; the zone the collector never sees leaves from there.
+    ; the zone the collector never sees leaves from there. Where the errors are `caught`, by the
+    ; cast being converted, they are held as what it gives, in the zone the caller runs in.
     (let nothing (call make-operand .operand-void 0))
     (let answer (call take-zone-answer))
     (let layout (call layout-of held id))
@@ -7507,6 +7521,9 @@
     (if (!= answer 0)
       (= in-zone false)
     )
+    (if caught
+      (call rejoin-zone id answer zoned)
+    )
     (for (in index (..< 1 count))
       (let field (call (. tables layouts case-field) layout index))
       (let next no-block)
@@ -7516,7 +7533,12 @@
         (call branch (call case-test id result index) held next)
         (call (. ir start-block) held)
       )
-      (call leave-with (call take result field id) (. field type) id)
+      (if caught
+        (call hold-error id (call Typed (call take result field id) (. field type)))
+        (else
+          (call leave-with (call take result field id) (. field type) id)
+        )
+      )
       (if (!= next no-block)
         (call (. ir start-block) next)
       )
@@ -11763,6 +11785,9 @@
         )
         (if (== (call (. facts plan-of) (. unit reading) id) .plan-caught-cast)
           (= value (. (call emit-caught-cast id (. row lhs)) operand))
+          (else-if (== (call (. facts plan-of) (. unit reading) id) .plan-caught-conversion)
+            (= value (. (call emit-caught-conversion id (. row lhs)) operand))
+          )
           (else-if (== (call (. facts plan-of) (. unit reading) id) .plan-reinterpret)
             (= value (. (call reinterpret id (call emit-expression (. row lhs)) type) operand))
           )
@@ -12384,6 +12409,35 @@
       (call put made second error id)
       (call jump joined)
     )
+    (call (. ir start-block) joined)
+    (return (call Typed made type))
+  )
+  (fn-do _ emit-caught-conversion Typed
+    (param id SyntaxId)
+    (param lhs SyntaxId)
+    ; A cast written under `catch` whose conversion runs a function that raises errors: the value it
+    ; converts to, as the value of what may be an error, or the error raised in its place, which
+    ; `hold-error` stores.
+    (let type (call (. facts node-type) (. unit reading) id))
+    (let layout (call layout-of type id))
+    (if (or (not (call carries-error type)) (not (call (. tables layouts is-union) layout)))
+      (call refuse .refused-expression id)
+      (return (call Typed (call make-operand .operand-void 0) no-type))
+    )
+    (let value (call emit-expression lhs))
+    (let first (call (. tables layouts case-field) layout 0))
+    (let made (call frame layout))
+    (call zero made layout)
+    (let joined (call (. ir reserve-block)))
+    (let own-catching catching)
+    (= catching (call Catching made layout joined))
+    (let held (call convert id .reason-explicit value))
+    (= catching own-catching)
+    (if (!= (. held type) (. first type))
+      (call refuse .refused-conversion id)
+    )
+    (call put made first (. held operand) id)
+    (call jump joined)
     (call (. ir start-block) joined)
     (return (call Typed made type))
   )
@@ -13495,16 +13549,34 @@
     (param row ConversionFact)
     (param result Operand)
     ; The value of a conversion by a function that raises errors, as the type pass settled it:
-    ; an error leaves the function, or is a panic where the value is a text written in source.
-    ; Where the type pass settled nothing there is no shape.
+    ; an error leaves the function, is a panic where the value is a text written in source, or is
+    ; what a cast under `catch` gives. Where the type pass settled nothing there is no shape.
     (if (== (. row raise) .raise-leaves)
       (return (call propagate site (. row callee) result))
     )
     (if (== (. row raise) .raise-panics)
       (return (call panic-on-error site (. row callee) result))
     )
+    (if (and (== (. row raise) .raise-caught) (!= (. catching joined) no-block))
+      (return (call propagate-held site (. ([] (. instances signatures) (. row callee)) result) result true))
+    )
     (call refuse .refused-conversion site)
     (return (call Typed result no-type))
+  )
+  (fn-do _ hold-error _
+    (param site SyntaxId)
+    (param error Typed)
+    ; Stores an error a function gave that a cast under `catch` runs as what the cast gives, and
+    ; goes on after the cast.
+    (let layout (. catching layout))
+    (let index (call error-case-of layout (. error type)))
+    (if (== index (. U32 max))
+      (call refuse .refused-conversion site)
+      (return)
+    )
+    (call store (. catching made) 0 (call integer .machine-u8 index) false site)
+    (call put (. catching made) (call (. tables layouts case-field) layout index) (. error operand) site)
+    (call jump (. catching joined))
   )
   (fn-do _ number-enum Typed
     (param site SyntaxId)
