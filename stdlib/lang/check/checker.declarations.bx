@@ -531,6 +531,9 @@
         )
         (case (call .decl-property property)
           (call check-shared-access (. property syntax) (. property access) (. property owner))
+          (if (== (. property owner) 0)
+            (call check-redefined (as index DeclId) property)
+          )
           (if (not (call is-class (. property owner)))
             (call check-member-property (as index DeclId) property)
           )
@@ -2191,6 +2194,13 @@
     (if repeated
       (let message (str "Duplicate definition of " (. fn-name text) " with the same signature"))
       (call (. frame diagnose) (. fn syntax) .stated (call (. program store-atom) message))
+    )
+  )
+  (fn-do _ check-redefined _
+    (param decl DeclId)
+    (param property PropertyDecl)
+    (if (and (. property name) (!= (call (. program first-property) module (. property name)) decl))
+      (call (. frame diagnose) (. property syntax) .stated (call (. program store-atom) "Redefinition of property"))
     )
   )
   (fn-do _ same-definition Bool

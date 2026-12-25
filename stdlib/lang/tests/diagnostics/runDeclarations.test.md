@@ -144,3 +144,43 @@ Exception: "n" is declared I32, but its value is Pair, which can never be I32; c
       (let n I32 (call Pair 1 2))
            ^^^^^
 ```
+
+### a module property declared twice
+
+```brix crash
+(prop _ limit I64 (= 1))
+(prop _ limit I64 (= 2))
+
+(main
+  (print limit)
+)
+```
+
+```output
+Exception: This module declares "limit" twice (first on line 2); remove one of them, or rename it
+<no file:3>
+    (prop _ limit I64 (= 2))
+    ^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### a public module property an import declares twice
+
+```brix crash
+(import ./lib/limits)
+
+(main
+  (print limit)
+)
+```
+
+```brix file=lib/limits.bx
+(prop + limit I64 (= 1))
+(prop + limit I64 (= 2))
+```
+
+```output
+Exception: This module declares "limit" twice (first on line 1); remove one of them, or rename it
+<lib/limits.bx:2>
+    (prop + limit I64 (= 2))
+    ^^^^^^^^^^^^^^^^^^^^^^^^
+```
