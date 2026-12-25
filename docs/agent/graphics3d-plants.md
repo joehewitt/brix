@@ -621,6 +621,10 @@ rows unchanged:
   TAA velocity shaders derive the previous frame's prefix and LOD from `prevProjScale` and
   `prevCamPos`, evaluate wind at the previous expanded position, and reject history when organs do
   not correspond across a LOD change.
+- **Wind field:** `wind-sway` scales three motions, which the main, shadow and velocity passes share:
+  a lean that grows with height over `wind-span`, a slower nod of whatever reaches out from the
+  stem, and a leaf flutter. Trunks and stem bases hold still, so give meshes that join end to end,
+  or that hold up other instances, little or no sway.
 - **Per-node LOD thresholds:** GPU culling stores per-batch `lod0-threshold` and `lod1-threshold`
   in `GPUCullBatchDesc` (and hashes geometry identity plus effective thresholds into the Hi-Z
   occluder signature so threshold edits invalidate occlusion skip caches). When
