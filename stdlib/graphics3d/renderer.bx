@@ -905,6 +905,7 @@
   (param shading (? PlantLeafShading) (= null))
   (param pattern-mark Vec4 (= (call (. Vec4 zero))))
   (param pattern-accent Vec4 (= (call (. Vec4 zero))))
+  (param pattern-relief F32 (= 0))
   (let vp (if-expr shading (call Vec4 (as (. shading venation-class) F32) (. shading secondary-veins) (. shading vein-angle-rad) (. shading vein-curvature)) (call (. Vec4 zero))))
   (let vg (if-expr shading (call Vec4 (. shading blade-length-m) (. shading half-blade-width-m) (. shading widest-point) (. shading vein-contrast)) (call (. Vec4 zero))))
   (let mr (if-expr shading (call Vec4 (. shading midrib-color) (. shading surface-relief)) (call (. Vec4 zero))))
@@ -923,7 +924,7 @@
       (. packed body-trans-and-thickness)
       (. packed face-params)
       (call Vec4 (. packed front-ebar) (. packed back-ebar) (as leaf-hair-hemispherical-albedo F32) normal-bend)
-      (call Vec4 normal-center 0.0f32)
+      (call Vec4 normal-center pattern-relief)
       front-color-norm
       back-color-norm
       (/or/ 1u32 (/or/ (call leaf-face-mode-bits face-mode) (if-expr apply-ao 4u32 0u32)))
@@ -1356,6 +1357,7 @@
   (prop + leaf-pattern G3DHandle)
   (prop + pattern-mark Vec4)
   (prop + pattern-accent Vec4)
+  (prop + pattern-relief F32)
   (prop + leaf-record-id U64)
   (prop + last-frame U64 (= 0u64))
   (prop _ pinned-model (? PlantModel) (= null))
@@ -1380,6 +1382,7 @@
     (param leaf-pattern G3DHandle)
     (param pattern-mark Vec4)
     (param pattern-accent Vec4)
+    (param pattern-relief F32)
     (param leaf-record-id U64)
   )
   (fn-expr + wood-for WoodMeshGPU
@@ -4584,6 +4587,7 @@
           (arg leaf-pattern)
           (arg (call Vec4 (call plant-rgba-to-linear (. app mark-color)) (if-expr pattern (as (. app variegation) F32) 0.0f32)))
           (arg (call Vec4 (call plant-rgba-to-linear (. app accent-color)) (as (. app mark-depth) F32)))
+          (arg (if-expr pattern (as (. app pattern-relief) F32) 0.0f32))
           (arg (call alloc-leaf-record-id))
         )
       )
@@ -12177,7 +12181,7 @@
             )
             (else
               (let bend (if-expr leaf-normal-bending (. prec leaf-normal-bend) 0.0f32))
-              (let lu (call build-leaf-uniforms packed 0u8 0u32 generator-ao (. prec leaf-normal-center) bend (. prec leaf-color-norm) (. prec leaf-color-norm) (. prec leaf-shading) (. prec pattern-mark) (. prec pattern-accent)))
+              (let lu (call build-leaf-uniforms packed 0u8 0u32 generator-ao (. prec leaf-normal-center) bend (. prec leaf-color-norm) (. prec leaf-color-norm) (. prec leaf-shading) (. prec pattern-mark) (. prec pattern-accent) (. prec pattern-relief)))
               (let h (call hash-leaf-uniforms lu))
               (let idx (call push-staged-leaf-uniforms lu h))
               (= (. packed cached-record-id) rec-id)

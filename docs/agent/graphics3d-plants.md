@@ -503,6 +503,7 @@ its hue comes from `LeafTraits`. To color the top face, or draw markings on it, 
 | `accent-color` | `RGBA` | burgundy | Color painted over the marks where the picture is green |
 | `variegation` | `F64` | `1.0` | Strength of the whole picture; `0` hides it |
 | `mark-depth` | `F64` | `0.0` | How much of the marks shows on the underside, from none to all |
+| `pattern-relief` | `Meters` | `0` | How far apart the lowest and highest parts of the picture lie |
 
 ```text
 (let looks (call LeafAppearance
@@ -519,7 +520,9 @@ its hue comes from `LeafTraits`. To color the top face, or draw markings on it, 
 - **Picture:** `LeafPatternPicture(columns, rows, pixels)` takes 4 bytes per texel, row by row, so
   the premultiplied pixels of a `RasterCanvas` painted in red, green and blue on opaque black fit
   as they are. Red is the cover of the mark color, green the cover of the accent color, and blue
-  makes the face shinier for metallic marks; the fourth byte is ignored. Partial cover blends.
+  makes the face shinier for metallic marks. Partial cover blends. The fourth byte is the height
+  that `pattern-relief` scales, with 128 level with the blade, 0 sunken and 255 raised; it shades
+  veins and pebbles without adding triangles, and counts for nothing while `pattern-relief` is 0.
   Both sizes must be powers of two up to `leaf-pattern-size-limit` (2048), otherwise
   `PlantProfileError` is thrown. Mip levels are built once, on construction.
 - **Blade space:** `u` runs across the blade and `v` along it. `u = 0.5` is the base-to-tip axis,
