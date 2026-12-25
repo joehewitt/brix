@@ -893,6 +893,42 @@
   )
 )
 
+(fn-expr _ leaf-flush-sign F32 @inline
+  (param shading PlantLeafShading)
+  (case? (not (. shading has-flush))
+    0.0
+  )
+  (case? (. shading flush-under-marks)
+    -1.0
+  )
+  (default
+    1.0
+  )
+)
+
+(fn-expr _ build-plant-leaf-uniforms LeafUniforms @inline
+  (param packed PackedLeafOptics)
+  (param plant PlantModelGPURecord)
+  (param apply-ao Bool)
+  (param normal-bend F32)
+  (call build-leaf-uniforms
+    (block
+      (arg packed)
+      (arg 0)
+      (arg 0)
+      (arg apply-ao)
+      (arg (. plant leaf-normal-center))
+      (arg normal-bend)
+      (arg (. plant leaf-color-norm))
+      (arg (. plant leaf-color-norm))
+      (arg (. plant leaf-shading))
+      (arg (. plant pattern-mark))
+      (arg (. plant pattern-accent))
+      (arg (. plant pattern-relief))
+    )
+  )
+)
+
 (fn-do _ build-leaf-uniforms LeafUniforms @inline
   (param packed PackedLeafOptics)
   (param face-mode U8)
@@ -941,7 +977,16 @@
     )
   )
   (let mr (if-expr shading (call Vec4 (. shading midrib-color) (. shading surface-relief)) (call (. Vec4 zero))))
-  (let fl (if-expr shading (call Vec4 (. shading flush-color) (if-expr (. shading has-flush) (if-expr (. shading flush-under-marks) -1.0f32 1.0f32) 0.0f32)) (call (. Vec4 zero))))
+  (let fl
+    (block
+      (case? shading
+        (call Vec4 (. shading flush-color) (call leaf-flush-sign shading))
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
   (let tw (if-expr shading (call Vec4 (. shading twig-color) 1.0f32) (call (. Vec4 zero))))
   (let vx
     (block
@@ -7941,7 +7986,23 @@
     )
     (let chosen (call find-free-slot-index slot-frames current-slot active-ring-size frame-completed))
     (let offset (* (as chosen U64) draw-uniform-stride))
-    (= ([] storage 0) (call DrawUniforms linear-color next-roughness next-metalness next-wind-sway use-vis-u32 fade-start fade-end size-fade-radius wind-span next-detail next-water))
+    (= ([] storage 0)
+      (call DrawUniforms
+        (block
+          (arg linear-color)
+          (arg next-roughness)
+          (arg next-metalness)
+          (arg next-wind-sway)
+          (arg use-vis-u32)
+          (arg fade-start)
+          (arg fade-end)
+          (arg size-fade-radius)
+          (arg wind-span)
+          (arg next-detail)
+          (arg next-water)
+        )
+      )
+    )
     (call push-cmd
       (call cmd-upload-buffer buffer offset (. storage data address) upload-bytes 0u32)
     )
@@ -9845,7 +9906,8 @@
     (let base-radius (. mesh-source origin-bounding-radius))
     (let clamped-sway (call clamp-wind-sway wind-sway))
     (let wind-amp (* wind-strength clamped-sway))
-    (let bounding-radius (if-expr (> wind-amp 0.0) (* base-radius (+ 1.0 (* 0.5 (call min wind-amp 1.0f32)))) base-radius))
+    (let sway-growth (+ 1.0 (* 0.5 (call min wind-amp 1.0f32))))
+    (let bounding-radius (if-expr (> wind-amp 0.0) (* base-radius sway-growth) base-radius))
     (let def-t0 lod0-threshold)
     (let def-t1 lod1-threshold)
     (if plant-model
@@ -12293,7 +12355,7 @@
             )
             (else
               (let bend (if-expr leaf-normal-bending (. prec leaf-normal-bend) 0.0f32))
-              (let lu (call build-leaf-uniforms packed 0 0 generator-ao (. prec leaf-normal-center) bend (. prec leaf-color-norm) (. prec leaf-color-norm) (. prec leaf-shading) (. prec pattern-mark) (. prec pattern-accent) (. prec pattern-relief)))
+              (let lu (call build-plant-leaf-uniforms packed prec generator-ao bend))
               (let h (call hash-leaf-uniforms lu))
               (let idx (call push-staged-leaf-uniforms lu h))
               (= (. packed cached-record-id) rec-id)
