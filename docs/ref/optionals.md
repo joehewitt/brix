@@ -369,7 +369,13 @@ Exception: Operator "+" is not defined for I64? and I64
 - **Loops.** A narrowed local stays narrowed in a loop only when every path back to the loop's
   start keeps it: `Narrowing of 'value' is used in the loop but does not hold when the loop
   repeats`.
-- **A function value that assigns the local.** Calling one ends it. Other calls do not.
+- **A function value that assigns the local.** Once it is called or passed on, every call and
+  print ends the narrowing, since any of them could run it. So does the start of a loop it is
+  written in or before. A function value that only reads the local ends nothing.
+- **Function values.** One may run after the local it reads is assigned again. So where something
+  assigns a local after its declaration, a test outside a function value does not narrow the local
+  inside it. Test the local inside, where every call and print ends the narrowing, or copy it to a
+  new local and test that.
 - **Cleanups.** A `finally` form runs however its block is left, so in it a local is narrowed only
   when it is narrowed where the form is written and every assignment after that keeps it. An
   `on-failure` arm sees in the same way what was known where its task began.

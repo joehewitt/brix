@@ -835,10 +835,6 @@
     (call hold-transforms no-type syntax)
     (call (. frame defer-outgoing) callee syntax)
   )
-  (fn-expr _ in-zone-body Bool :get
-    ; Whether the instance is the body of a `do without gc` block.
-    (== (. frame declaration kind) .region-decl)
-  )
   (fn-do + retire _
     ; Hands the checker's kit back once nothing is running on it.
     (+= (. scratch idle) kit)
@@ -1906,7 +1902,7 @@
     (throw (call Panic "A body gave a return type other than the one its header promised") (if (and promises (!= (. ([] (. instances signatures) instance) returns) promised))))
     (blank)
     (call demand-materialized declaration)
-    (if in-zone-body
+    (if (. frame is-zone-body)
       (call leave-region)
     )
     (call close)
@@ -4074,7 +4070,7 @@
           (call check-declare (. row left) (call (. tree machine-or-value) (. row left) (. row right)) (. row is-lazy))
         )
         (if (or (. row is-lazy) (and (not (call (. tree is-plain-name) (. row left))) (not (call is-typed-name (. row left)))))
-          (call (. frame doubt-members))
+          (call (. frame doubt-members) false)
         )
         (return no-type)
       )
@@ -4136,6 +4132,7 @@
         (if (or cleans-up (!= loop-depth 0))
           (call (. frame doubt-members))
         )
+        (call (. frame forget-shared))
         (return no-type)
       )
       (case (call .node-do-block row)
@@ -5918,7 +5915,7 @@
       (if (== (. ([] (. bindings slots) slot) kind) .slot-lazy)
         (call let-out-lazy slot (if-expr (!= site 0) site (. ([] (. bindings slots) slot) group)))
       )
-      (return found)
+      (return (if-expr (and (call (. frame is-remote) slot) (!= found no-type) (!= found invalid-type)) (call (. frame slot-type) slot) found))
     )
     (if (!= (call (. lazy-slots find) slot) null)
       (call (. frame diagnose) (call (. bindings lazy-pattern) (. this tree) slot) .circular-reference)
@@ -6441,72 +6438,10 @@
     (let found (only-if (call property-named (. frame self-type) name) (if (!= (. frame self-type) no-type))))
     (return (if-expr found (call member-type ([] (. types properties) found) (. frame self-type)) no-type))
   )
-  (fn-do _ wavers Bool
-    (param slot SlotId)
-    ; Whether a local is read as more than its type where that may not hold: by its own
-    ; function after a nested function that captures it was typed, or by a nested function at
-    ; all, when something assigns it. In a loop the call that types the nested function may be
-    ; written after the read and run before it, so there a local a nested function captures
-    ; wavers wherever something assigns it. The body of a `do without gc` block runs where it is
-    ; written, so a local it reads wavers only as the read would in the function around it.
-    (if (and outer (call (. frame is-captured) slot) in-zone-body)
-      (return (call (. outer wavers) slot))
-    )
-    (if (and outer (call (. frame is-captured) slot))
-      (return (call (. outer holds-narrowed) slot))
-    )
-    (if (call (. frame wavers) slot)
-      (return true)
-    )
-    (let shared (/or/ (. SlotFlag slot-captured) (. SlotFlag slot-assigned)))
-    (return
-      (scope (and (!= (. loop-marks length) 0) shared-flags (call (. frame is-narrowed) slot) (call closes-over slot))
-        (lazy shared-flags (== (/and/ (. ([] (. bindings slots) slot) flags) shared) shared))
-      )
-    )
-  )
-  (fn-do _ closes-over Bool
-    (param slot SlotId)
-    ; Whether a nested function of the binding captures a local, other than the body of a
-    ; `do without gc` block, which runs where it is written.
-    (let row ([] (. bindings bindings) (. frame binding)))
-    (for (in offset (..< 0 (. row nested count)))
-      (let nested ([] (. bindings nested) (+ (. row nested start) offset)))
-      (if (call is-region-body (. nested decl))
-        (continue)
-      )
-      (for (in index (..< 0 (. nested captures count)))
-        (if (== (. ([] (. bindings captures) (+ (. nested captures start) index)) slot) slot)
-          (return true)
-        )
-      )
-    )
-    (return false)
-  )
-  (fn-expr _ holds-narrowed Bool
-    (param slot SlotId)
-    (case? (and outer (call (. frame is-captured) slot))
-      (call (. outer holds-narrowed) slot)
-    )
-    (default
-      (and (!= (/and/ (. ([] (. bindings slots) slot) flags) (. SlotFlag slot-assigned)) 0) (call (. frame is-narrowed) slot))
-    )
-  )
-  (fn-expr _ holds-tested Bool
-    (param slot SlotId)
-    ; Whether a local something assigns is held where the type pass stands as what a test found of
-    ; it.
-    (case? (and outer (call (. frame is-captured) slot))
-      (call (. outer holds-tested) slot)
-    )
-    (default
-      (and (!= (/and/ (. ([] (. bindings slots) slot) flags) (. SlotFlag slot-assigned)) 0) (call (. frame is-tested) slot))
-    )
-  )
   (fn-do _ share-captures _
     (param nested-decl DeclId)
-    ; A nested function written in this one is typed for the first time. Each local it
-    ; captures that something assigns is shared from here, in the frame that declares it.
+    ; A nested function written in this one is typed for the first time. Each local it captures and
+    ; assigns is shared from here (`Frame.share`).
     (let row ([] (. bindings bindings) (. frame binding)))
     (for (in offset (..< 0 (. row nested count)))
       (let nested ([] (. bindings nested) (+ (. row nested start) offset)))
@@ -6514,19 +6449,10 @@
         (continue)
       )
       (for (in index (..< 0 (. nested captures count)))
-        (let slot (. ([] (. bindings captures) (+ (. nested captures start) index)) slot))
-        (if (!= (/and/ (. ([] (. bindings slots) slot) flags) (. SlotFlag slot-assigned)) 0)
-          (call share slot)
+        (let capture ([] (. bindings captures) (+ (. nested captures start) index)))
+        (if (!= (/and/ (. capture flags) (. CaptureFlag capture-assigned)) 0)
+          (call (. frame share) (. capture slot))
         )
-      )
-    )
-  )
-  (fn-do _ share _
-    (param slot SlotId)
-    (if (and outer (call (. frame is-captured) slot))
-      (call (. outer share) slot)
-      (else
-        (call (. frame share) slot)
       )
     )
   )
@@ -7640,14 +7566,14 @@
     ; Notes a read of a local that relies on what was known of it before a loop around the read
     ; began: nothing in the loop has told more of it since. The body of a `do without gc` block notes
     ; a read of a local it captures for the function around it, where it runs.
-    (if (and outer (call (. frame is-captured) slot) in-zone-body)
+    (if (and outer (. frame is-zone-body) (call (. frame is-captured) slot))
       (call (. outer note-carried) id slot)
       (return)
     )
-    (if (or (== (. loop-marks length) 0) (and outer (call (. frame is-captured) slot)))
+    (if (or (== (. loop-marks length) 0) (call (. frame is-remote) slot))
       (return)
     )
-    (if (== (call (. frame slot-type) slot) (call (. frame known) slot))
+    (if (== (call (. frame slot-type) slot) (call slot-known slot))
       (return)
     )
     (for (in index (..< 0 (. loop-marks length)))
@@ -7693,7 +7619,7 @@
     (param inferred TypeId)
     ; Keeps the type a node was found to have, where it has one, and ends what is known of
     ; properties where the node may change them (`unsettles`).
-    (if (and (. frame members-narrowed) (call unsettles id))
+    (if (and (or (. frame members-narrowed) (. frame knows-shared)) (call unsettles id))
       (call (. frame doubt-members))
     )
     (if (!= inferred no-type)
@@ -9474,12 +9400,6 @@
     (for (in offset (..< 0 (. row nested count)))
       (let nested ([] (. bindings nested) (+ (. row nested start) offset)))
       (if (== (. nested syntax) id)
-        (for (in index (..< 0 (. nested captures count)))
-          (if (call holds-tested (. ([] (. bindings captures) (+ (. nested captures start) index)) slot))
-            (call decline id)
-            (return invalid-type)
-          )
-        )
         (if (!= (. nested captures count) 0)
           (call (. frame check-allocates) id)
         )
@@ -10523,10 +10443,7 @@
           (return (call Found invalid-type))
         )
         (call note-carried id (. resolution slot))
-        (if (call wavers (. resolution slot))
-          (call decline id)
-          (return (call Found invalid-type))
-        )
+        (call (. frame settle-slot) (. resolution slot))
         (let read (call read-slot (. resolution slot) id))
         (if (and in-lazy (!= (call (. scratch narrowed-since) last-mark (call slot-key (. resolution slot))) no-type))
           (call (. facts note-inside-read) instance id)

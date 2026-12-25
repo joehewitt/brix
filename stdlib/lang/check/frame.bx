@@ -273,6 +273,14 @@
   (prop + member-declared (list TypeId))
   (prop _ kept-members (list NarrowingKey))
   (prop _ shared-slots (list SlotId))
+  (prop _ looped-slots (list SlotId))
+  (prop _ looped-starts (list Size))
+  (prop _ forgotten-slots (list SlotId))
+  (prop _ untested-label (? Atom) (= null))
+  (prop _ untested-slot SlotId (= no-slot))
+  (prop _ untested-read SyntaxId (= 0))
+  (prop _ shared-calls Size (= 0))
+  (prop _ shared-conversions Size (= 0))
   (prop _ watching Size (= 0))
   (prop + settled-log (list Narrowed))
   (prop + transforms (list ErrorTransform))
@@ -336,6 +344,14 @@
     (call (. member-declared clear))
     (call (. kept-members clear))
     (call (. shared-slots clear))
+    (call (. looped-slots clear))
+    (call (. looped-starts clear))
+    (call (. forgotten-slots clear))
+    (= untested-label null)
+    (= untested-slot no-slot)
+    (= untested-read 0)
+    (= shared-calls 0)
+    (= shared-conversions 0)
     (= watching 0)
     (call (. settled-log clear))
     (call (. transforms clear))
@@ -525,16 +541,27 @@
       (lazy index (- slot (. slots start)))
     )
   )
+  (fn-expr + is-remote Bool
+    (param slot SlotId)
+    (and outer (call is-assigned slot) (call is-captured slot) (not is-zone-body) (not (call holds-copy slot)))
+  )
+  (fn-expr _ is-assigned Bool
+    (param slot SlotId)
+    (!= (/and/ (. ([] (. bindings slots) slot) flags) (. SlotFlag slot-assigned)) 0)
+  )
+  (fn-expr + is-zone-body Bool :get
+    (== (. declaration kind) .region-decl)
+  )
   (fn-expr + slot-type TypeId
     (param slot SlotId)
-    (case? (and outer (call is-captured slot))
+    (case? (and outer (call is-captured slot) (not (call is-remote slot)))
       (call (. outer slot-type) slot)
     )
     (case? (!= narrowed no-type)
       narrowed
     )
     (default
-      (call known slot)
+      (call declared-of slot)
     )
     (where
       (lazy narrowed (call (. scratch narrowed-since) narrow-start (call slot-key slot)))
@@ -625,12 +652,11 @@
     )
   )
   (fn-do + forget-shared _
-    ; A call ran. It ends what is known of a local this function assigns that a nested function
-    ; typed by now captures, where what is known is that an optional holds a value. Anything else
-    ; known is kept, and a read of the local wavers.
+    (= shared-calls (. facts calls length))
+    (= shared-conversions (. facts conversions length))
     (for (in index (..< 0 (. path-bases length)))
       (let base ([] path-bases index))
-      (if (and ([] path-stable index) (not (call is-member-key base)) (call is-changed-elsewhere (call key-slot base)))
+      (if (and ([] path-stable index) (not (call is-member-key base)) (call is-changeable (call key-slot base)))
         (let key (call path-key-at (as index U32)))
         (if (call is-narrowed-path key)
           (call push-assigned key ([] path-declared index))
@@ -639,22 +665,110 @@
       )
     )
     (for (in slot shared-slots)
-      (if (or (== (/and/ (. ([] (. bindings slots) slot) flags) (. SlotFlag slot-assigned-own)) 0) (not (call is-narrowed slot)))
+      (call forget-slot slot)
+    )
+    (for (in slot looped-slots)
+      (call forget-slot slot)
+    )
+    (for (in offset (..< 0 (. captures count)))
+      (let slot (. ([] (. bindings captures) (+ (. captures start) offset)) slot))
+      (if (and (call is-assigned slot) (call is-changeable slot))
+        (call forget-slot slot)
+      )
+    )
+  )
+  (fn-do + forget-across _
+    (param node SyntaxId)
+    (if (and knows-shared (or (call calls-since 0 node) (call converts-since 0 node)))
+      (call forget-shared)
+    )
+  )
+  (fn-do _ forget-slot _
+    (param slot SlotId)
+    (if (call knows-more slot)
+      (call push-assigned (call slot-key slot) (call declared-of slot))
+      (if (== (call (. forgotten-slots find) slot) null)
+        (+= forgotten-slots slot)
+      )
+    )
+  )
+  (fn-expr _ knows-more Bool
+    (param slot SlotId)
+    (and (!= declared no-type) (!= declared invalid-type) (or (!= (call slot-type slot) declared) (!= (call narrowed-cases (call slot-key slot)) 0)))
+    (where
+      (lazy declared (call declared-of slot))
+    )
+  )
+  (fn-do + settle-shared _
+    (let shares (or (!= (. shared-slots length) 0) (!= (. looped-slots length) 0) (!= (. captures count) 0)))
+    (let ran (and shares (or (call calls-since shared-calls) (call converts-since shared-conversions))))
+    (= shared-calls (. facts calls length))
+    (= shared-conversions (. facts conversions length))
+    (if ran
+      (call forget-shared)
+    )
+  )
+  (fn-do + settle-slot _
+    (param slot SlotId)
+    (if (and (!= slot no-slot) (call is-changeable slot))
+      (call settle-shared)
+    )
+  )
+  (fn-expr + is-changeable Bool
+    (param slot SlotId)
+    (case? (or (!= (call (. shared-slots find) slot) null) (!= (call (. looped-slots find) slot) null))
+      true
+    )
+    (case? (and outer is-zone-body (call is-captured slot))
+      (call (. outer is-changeable) slot)
+    )
+    (default
+      (call is-remote slot)
+    )
+  )
+  (fn-do + enter-loop _
+    (param loop SyntaxId)
+    (call settle-shared)
+    (+= looped-starts (. looped-slots length))
+    (let row ([] (. bindings bindings) binding))
+    (for (in nested ([] (. bindings nested) (..< (. row nested start) (. row nested end))))
+      (if (or (> (. nested syntax) loop) (call runs-in-place (. nested decl)))
         (continue)
       )
-      (let held (call known slot))
-      (let found (call (. scratch narrowed-since) narrow-start (call slot-key slot)))
-      (if (and (call (. types is-optional) held) (== (call (. types optional-inner) held) found))
-        (call push-assigned (call slot-key slot) held)
+      (for (in capture ([] (. bindings captures) (..< (. nested captures start) (. nested captures end))))
+        (if (and (!= (/and/ (. capture flags) (. CaptureFlag capture-assigned)) 0) (== (call (. looped-slots find) (. capture slot)) null))
+          (+= looped-slots (. capture slot))
+        )
+      )
+    )
+    (call forget-members)
+  )
+  (fn-do + leave-loop _
+    (let start ([] looped-starts (- (. looped-starts length) 1)))
+    (call (. looped-starts pop))
+    (-= ([] looped-slots (..< start (. looped-slots length))))
+  )
+  (fn-expr _ runs-in-place Bool
+    (param nested DeclId)
+    (match ([] (. ([] (. program modules) module) decls) nested)
+      (case (call .decl-function row)
+        (== (. row kind) .region-decl)
+      )
+      (default
+        false
       )
     )
   )
   (fn-do + share _
     (param slot SlotId)
-    ; A nested function that captures a local of this frame is typed: from here the local may
-    ; change wherever anything runs.
-    (if (== (call (. shared-slots find) slot) null)
-      (+= shared-slots slot)
+    ; A nested function that assigns a local is typed: from here the local may change wherever
+    ; anything runs, in the frame that declares it or that holds the copy the function reads.
+    (if (and outer (call is-captured slot) (not (call holds-copy slot)))
+      (call (. outer share) slot)
+      (else-if (== (call (. shared-slots find) slot) null)
+        (call settle-shared)
+        (+= shared-slots slot)
+      )
     )
   )
   (fn-expr + is-narrowed Bool
@@ -664,36 +778,43 @@
       (lazy narrowed (call (. scratch narrowed-since) narrow-start (call slot-key slot)))
     )
   )
-  (fn-expr + is-tested Bool
-    (param slot SlotId)
-    ; Whether what is known of a local beyond its type is what a test found, not what an
-    ; assignment left.
-    (and (call is-narrowed slot) (not (call (. scratch was-assigned) narrow-start (call slot-key slot))))
-  )
-  (fn-expr + wavers Bool
-    (param slot SlotId)
-    ; Whether the flow knows more of a local than its type where a nested function may have assigned
-    ; it since.
-    (and (!= (call (. shared-slots find) slot) null) (call is-narrowed slot))
-  )
   (fn-do + knows-properties Bool
-    ; Whether the flow knows anything a call ends: of a property, or of a local a nested function
+    ; Whether the flow knows anything a call ends: of a property, or of a local another function
     ; may assign.
     (for (in key narrowed-members)
       (if (call is-live key)
         (return true)
       )
     )
+    (return knows-shared)
+  )
+  (fn-do + knows-shared Bool :get
     (for (in slot shared-slots)
-      (if (call is-narrowed slot)
+      (if (call knows-more slot)
+        (return true)
+      )
+    )
+    (for (in slot looped-slots)
+      (if (call knows-more slot)
+        (return true)
+      )
+    )
+    (for (in offset (..< 0 (. captures count)))
+      (let slot (. ([] (. bindings captures) (+ (. captures start) offset)) slot))
+      (if (and (call is-assigned slot) (call knows-more slot) (call is-changeable slot))
         (return true)
       )
     )
     (return false)
   )
   (fn-do + doubt-members _
-    ; Something ran that may end what is known of properties, where this pass does not.
+    (param shared Bool (= true))
+    ; Something ran that may end what is known of properties, where this pass does not, and of the
+    ; locals other functions share, where `shared`.
     (= members-doubted true)
+    (if shared
+      (call forget-shared)
+    )
   )
   (fn-do + doubt-members-at _
     (param narrowed Bool)
@@ -755,10 +876,12 @@
   )
   (fn-do _ calls-since Bool
     (param start Size)
-    ; Whether a call this frame's instance makes was recorded since `start`, but for one the
-    ; compiler answers with no call of its own (`answers-in-place`) and one a probe makes of the
-    ; probes module, which changes no property. The calls of other functions typed meanwhile, as
-    ; what a conversion or a call demands, are not this one's.
+    (param under SyntaxId (= 0))
+    ; Whether a call this frame's instance makes was recorded since `start`, at a node `under` one
+    ; where one is given, but for one the compiler answers with no call of its own
+    ; (`answers-in-place`) and one a probe makes of the probes module, which changes no property.
+    ; The calls of other functions typed meanwhile, as what a conversion or a call demands, are not
+    ; this one's.
     (let position (call (. facts latest-call-of) instance))
     (while (and (!= position no-fact) (>= (as position Size) start))
       (let call ([] (. facts calls) position))
@@ -767,7 +890,7 @@
           (lazy plain-probe (or (== (. call form) .call-probe) (== (. call form) .call-probe-head)))
         )
       )
-      (if (and (not probes) (not (call (. facts answers-in-place) instance (. call syntax))) (not (call keeps-properties (. call callee))))
+      (if (and (not probes) (call is-under (. call syntax) under) (not (call (. facts answers-in-place) instance (. call syntax))) (not (call keeps-properties (. call callee))))
         (return true)
       )
       (= position (call (. facts prior-call) position))
@@ -792,13 +915,20 @@
       )
     )
   )
+  (fn-expr _ is-under Bool
+    (param syntax SyntaxId)
+    (param node SyntaxId)
+    (or (== node 0) (and (<= syntax node) (>= syntax (call (. tree subtree-start) node))))
+  )
   (fn-do _ converts-since Bool
     (param start Size)
-    ; Whether a conversion recorded since `start` may be a call: any but one that takes a value as
-    ; what it is, as a class it derives from or an optional of it, or as a number, a truth value or
-    ; a pointer, which is made in place, one that takes a function named as a C function's, whose
-    ; value is the address of its code, and one a pattern tests a value by that runs no function.
-    ; The conversions of other functions typed meanwhile are not this one's.
+    (param under SyntaxId (= 0))
+    ; Whether a conversion recorded since `start`, at a node `under` one where one is given, may be
+    ; a call: any but one that takes a value as what it is, as a class it derives from or an
+    ; optional of it, or as a number, a truth value or a pointer, which is made in place, one that
+    ; takes a function named as a C function's, whose value is the address of its code, and one a
+    ; pattern tests a value by that runs no function. The conversions of other functions typed
+    ; meanwhile are not this one's.
     (let position (call (. facts latest-conversion-of) instance))
     (while (and (!= position no-fact) (>= (as position Size) start))
       (let fact ([] (. facts conversions) position))
@@ -811,7 +941,7 @@
           (lazy plain (or (== kind .relation-same) (== kind .relation-equal) (== kind .relation-up-cast)))
         )
       )
-      (if (and (not in-place) (not (call is-code-address fact)))
+      (if (and (not in-place) (call is-under (. fact syntax) under) (not (call is-code-address fact)))
         (return true)
       )
       (= position (call (. facts prior-conversion) position))
@@ -831,8 +961,9 @@
     (= members-calls (. facts calls length))
     (= members-conversions (. facts conversions length))
   )
-  (fn-expr + save-members MemberState
-    (call MemberState members-narrowed is-unsure members-floor live-stores)
+  (fn-do + save-members MemberState
+    (call settle-shared)
+    (return (call MemberState members-narrowed is-unsure members-floor live-stores))
   )
   (fn-do + restore-members _
     (param state MemberState)
@@ -998,17 +1129,11 @@
       (lazy held (call (. scratch narrowed-since) narrow-start key))
     )
   )
-  (fn-expr _ is-changed-elsewhere Bool
-    (param slot SlotId)
-    (and assigned (or (!= (call (. shared-slots find) slot) null) (call is-captured slot)))
-    (where
-      (lazy assigned (!= (/and/ (. ([] (. bindings slots) slot) flags) (. SlotFlag slot-assigned)) 0))
-    )
-  )
   (fn-do + push-narrowing ScratchMark
     (param key NarrowingKey)
     (param projected TypeId)
     (param cases U64 (= 0))
+    (call settle-slot (call key-slot key))
     (let mark (. scratch narrowings mark))
     (call (. scratch push-narrowing) (call Narrowed key projected cases))
     (return mark)
@@ -1019,6 +1144,7 @@
     (param cases U64 (= 0))
     ; What an assignment leaves a key as, which holds past the end of the region it is made in. It is
     ; logged while an exit is watched.
+    (call settle-slot (call key-slot key))
     (let settled (call Narrowed key projected cases true))
     (call (. scratch push-narrowing) settled)
     (if (!= watching 0)
@@ -1092,9 +1218,10 @@
     )
     (return found)
   )
-  (fn-expr + assigned-since (list Narrowed)
+  (fn-do + assigned-since (list Narrowed)
     (param mark ScratchMark)
-    (call (. scratch assigned-since) mark)
+    (call settle-shared)
+    (return (call (. scratch assigned-since) mark))
   )
   (fn-expr + assigned-in-frame (list Narrowed) :get
     ; What each key an assignment settled in this frame is narrowed to now (`assigned-since`).
@@ -1237,6 +1364,75 @@
     (param source TypeId (= no-type))
     (param target TypeId (= no-type))
     (call (. facts record-diagnostic) instance module syntax kind name source target)
+    (match kind
+      (case= .property-not-found
+        (call relate-untested syntax)
+      )
+      (case= .function-not-found
+        (call relate-untested syntax)
+      )
+      (case= .illegal-operation
+        (call relate-untested syntax)
+      )
+      (case= .unasked-unwrap
+        (call relate-untested syntax)
+      )
+      (default)
+    )
+  )
+  (fn-do _ relate-untested _
+    (param syntax SyntaxId)
+    (if (== binding no-binding)
+      (return)
+    )
+    (for (in id (.. (call (. tree subtree-start) syntax) syntax))
+      (if (not (is ([] (. tree nodes) id) .node-identifier))
+        (continue)
+      )
+      (let resolution (call (. bindings resolution-of) binding id))
+      (if (or (!= (. resolution kind) .resolve-slot) (!= (call (. facts node-type) instance id) (call declared-of (. resolution slot))))
+        (continue)
+      )
+      (let why (call untested-reason (. resolution slot)))
+      (if why
+        (let name (. ([] (. bindings slots) (. resolution slot)) name text))
+        (call note-untested (call (. program store-atom) (str "\"" name "\" " why)) (. resolution slot) id)
+        (break)
+      )
+    )
+    (if (and untested-label (call is-under untested-read syntax))
+      (call (. facts relate-diagnostic) untested-label module (. ([] (. bindings slots) untested-slot) syntax))
+    )
+  )
+  (fn-do _ note-untested _
+    (param label Atom)
+    (param slot SlotId)
+    (param read SyntaxId)
+    (= untested-label label)
+    (= untested-slot slot)
+    (= untested-read read)
+    (if outer
+      (call (. outer note-untested) label slot read)
+    )
+  )
+  (fn-expr _ untested-reason (? String)
+    (param slot SlotId)
+    (case? (call knows-more slot)
+      null
+    )
+    (case? (call is-known-around slot)
+      "is assigned after it is declared, so a test outside a nested function does not hold inside it; test it inside, or test a copy"
+    )
+    (case? (and (call is-changeable slot) (!= (call (. forgotten-slots find) slot) null))
+      "is assigned by another function, so a test of it holds only until code runs that may call that function; test a copy"
+    )
+    (default
+      null
+    )
+  )
+  (fn-expr _ is-known-around Bool
+    (param slot SlotId)
+    (and (call is-remote slot) (or (call (. (!! outer) knows-more) slot) (call (. (!! outer) is-known-around) slot)))
   )
   (fn-do + mention _
     (param mentioned (list TypeId))

@@ -3223,6 +3223,191 @@ touch
 11
 ```
 
+### A local assigned again narrows in its function where a closure only reads it, and the closure reads its value at each call.
+
+```brix
+(main
+  (let region (? String))
+  (= region "x")
+  (let peek (=> () (not region)))
+  (if region
+    (print (. region length))
+    (print (call peek))
+    (print (. region length))
+  )
+  (print (call peek))
+  (= region null)
+  (print (call peek))
+  (= region "abc")
+  (print (call peek))
+)
+```
+
+```output
+1
+false
+1
+false
+true
+false
+```
+
+### A local a loop assigns is tested in a closure given to a call, and narrows after it.
+
+```brix
+(main
+  (call show (list "header" "body"))
+  (call show (list "header"))
+)
+
+(fn-do _ show _
+  (param found (list String))
+  (let region (? String))
+  (for (in name found)
+    (if (!= name "header")
+      (= region name)
+    )
+  )
+  (let is-aside (call any-of found (=> (name) (and (not region) (== name "header")))))
+  (let size (if-expr region (. region length) -1))
+  (print is-aside)
+  (print size)
+)
+
+(fn-do _ any-of Bool
+  (param names (list String))
+  (param test (fn-type Bool (param name String)))
+  (for (in name names)
+    (if (call test name)
+      (return true)
+    )
+  )
+  (return false)
+)
+```
+
+```output
+false
+4
+true
+-1
+```
+
+### A closure narrows a captured local that is assigned again by what it tests itself.
+
+```brix
+(main
+  (let count (? Int) 4)
+  (let shape Shape 5)
+  (let show
+    (=> () :do
+      (block
+        (if count
+          (print (+ count 1))
+          (else
+            (print "none")
+          )
+        )
+        (if (is shape Int)
+          (print (+ shape 1))
+          (else
+            (print (. shape length))
+          )
+        )
+      )
+    )
+  )
+  (call show)
+  (= count null)
+  (= shape "abc")
+  (call show)
+  (= count 9)
+  (if count
+    (call show)
+    (print count)
+  )
+)
+
+(type _ Shape (is Union)
+  (variant whole Int)
+  (variant text String)
+)
+```
+
+```output
+5
+6
+none
+3
+10
+3
+9
+```
+
+### A closure made where a local was tested reads what the local holds when the closure runs.
+
+```brix
+(main
+  (let region (? String) null)
+  (let peeks (list (fn-type Bool)))
+  (= region "abc")
+  (if region
+    (+= peeks (=> () (not region)))
+    (print (. region length))
+  )
+  (= region null)
+  (for (in peek peeks)
+    (print (call peek))
+  )
+)
+```
+
+```output
+3
+true
+```
+
+### A local a closure tests and clears narrows again after each test and assignment, in a loop too.
+
+```brix
+(main
+  (let current (? String) null)
+  (let flush
+    (=> () :do
+      (block
+        (if current
+          (print (. current length))
+        )
+        (= current null)
+      )
+    )
+  )
+  (call flush)
+  (for (in item (list "a" "bb" "ccc"))
+    (if current
+      (= current (++ current item))
+      (else
+        (= current item)
+      )
+    )
+    (print (. current length))
+    (if (== item "bb")
+      (call flush)
+    )
+  )
+  (call flush)
+  (call flush)
+)
+```
+
+```output
+1
+3
+3
+3
+3
+```
+
 ### `is~` of a list and a list of another item answers whether the value converts.
 
 ```brix

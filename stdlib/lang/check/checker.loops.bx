@@ -64,7 +64,7 @@
     (param id SyntaxId)
     (param condition SyntaxId)
     (param body SyntaxId)
-    (call (. frame forget-members))
+    (call (. frame enter-loop) id)
     (call reset-assigned-paths body)
     (call note-poll)
     (+= loop-marks (. scratch narrowings mark))
@@ -188,6 +188,7 @@
     (-= ([] carried-loops (..< kept (. carried-loops length))))
     (-= ([] carried-sites (..< kept (. carried-sites length))))
     (call (. loop-marks pop))
+    (call (. frame leave-loop))
   )
   (fn-do + check-for _
     (param id SyntaxId)
@@ -233,7 +234,7 @@
             (return)
           )
         )
-        (call (. frame forget-members))
+        (call (. frame enter-loop) id)
         (call reset-assigned-paths body)
         (let alone (and (== (. row next) 0) (not (. row is-subscriber)) (not (. row is-match))))
         (if (and (!= (. container item) no-type) alone)
@@ -269,6 +270,7 @@
     ; over the rows of a table keeps until it begins. A pattern written as a match with no arms
     ; gives the item as it fitted, but one that names a case of a union leaves it the union. A
     ; `keyed by` keys only the rows of a markup loop region, which is not checked here.
+    (call (. frame forget-shared))
     (match? ([] (. tree nodes) loop)
       (case (call .node-loop-syntax row)
         (if (not (. row is-subscriber))
@@ -1936,7 +1938,7 @@
       (call (. frame check-for-all-violation) id "cannot nest `for-all` inside another `for-all`")
       (return)
     )
-    (call (. frame forget-members))
+    (call (. frame enter-loop) id)
     (call reset-assigned-paths body)
     (call note-poll)
     (+= loop-marks (. scratch narrowings mark))

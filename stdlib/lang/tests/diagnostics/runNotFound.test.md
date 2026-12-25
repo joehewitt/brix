@@ -225,6 +225,59 @@ Exception: Property "alert" was tested earlier, but code ran since that may chan
                                                                  ^^^^^
 ```
 
+### property of a captured optional that is assigned again, tested only outside the closure
+
+```brix crash
+(main
+  (let region (? String) null)
+  (= region "abc")
+  (if region
+    (let measure (=> () (. region length)))
+    (print (call measure))
+  )
+)
+```
+
+```output
+Exception: Property "length" is read from String?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:6>
+        (let measure (=> () (. region length)))
+                            ^^^^^^^^^^^^^^^^^
+"region" is assigned after it is declared, so a test outside a nested function does not hold inside it; test it inside, or test a copy:
+<no file:3>
+      (let region (? String) null)
+```
+
+### property of an optional a closure assigns, read after a call that may run the closure
+
+```brix crash
+(main
+  (let region (? String) null)
+  (let clear (=> () :do (= region null)))
+  (call clear)
+  (= region "abc")
+  (if (and region (call is-ready clear))
+    (print (. region length))
+  )
+)
+
+(fn-do _ is-ready Bool
+  (param before (fn-type Void))
+  (call before)
+  (return true)
+)
+```
+
+```output
+Exception: Property "length" is read from String?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:8>
+        (print (. region length))
+               ^^^^^^^^^^^^^^^^^
+"region" is assigned by another function, so a test of it holds only until code runs that may call that function; test a copy:
+<no file:3>
+      (let region (? String) null)
+```
+
 ### method of an optional
 
 ```brix crash
