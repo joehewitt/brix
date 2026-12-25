@@ -128,7 +128,7 @@
     "            </array>"
     "        </dict>"
     "    </dict>"
-    (str background-modes "    <key>UIDeviceFamily</key>")
+    (str url-types background-modes "    <key>UIDeviceFamily</key>")
     "    <array>"
     "        <integer>1</integer>"
     "        <integer>2</integer>"
@@ -166,6 +166,7 @@
         )
       )
     )
+    (lazy url-types (if-expr (. product url-schemes) (str (call url-types-plist product) "\n") ""))
     (lazy orientations (call orientations-plist (. product orientations)))
     (lazy usage-descriptions (call usage-descriptions-plist product))
   )
@@ -221,6 +222,26 @@
   )
 )
 
+(fn-expr _ url-types-plist String
+  (param product AppProduct)
+  (paragraph
+    "    <key>CFBundleURLTypes</key>"
+    "    <array>"
+    "        <dict>"
+    "            <key>CFBundleURLName</key>"
+    (str "            " (call plist-string (. product id)))
+    "            <key>CFBundleURLSchemes</key>"
+    "            <array>"
+    (str schemes)
+    "            </array>"
+    "        </dict>"
+    "    </array>"
+  )
+  (where
+    (lazy schemes (call (. "\n" join) (in (str "                " (call plist-string each)) (. product url-schemes))))
+  )
+)
+
 (fn-do _ usage-descriptions-plist String
   (param product AppProduct)
   (let lines (list String))
@@ -269,6 +290,9 @@
     )
     (case= "UIBackgroundModes"
       "background-modes"
+    )
+    (case= "CFBundleURLTypes"
+      "url-schemes"
     )
     (case= "CFBundleIcons"
       "icon"

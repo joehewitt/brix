@@ -29,6 +29,7 @@
   (prop + vector-geometry-table _ (:= (call VectorGeometryTable)))
   (prop + accents (? GUIAccents))
   (event + open-requested (list Path))
+  (event + open-url-requested String)
   (event + backgrounded App)
   (event + foregrounded App)
   (prop _ has-run _ (= false))
@@ -54,6 +55,7 @@
       )
     )
     (call C:brixGuiAppSetOpenCallback (!! native) (as gui-app-native-open GuiAppOpenCallback) (as this Pointer))
+    (call C:brixGuiAppSetOpenURLCallback (!! native) (as gui-app-native-open-url GuiAppOpenURLCallback) (as this Pointer))
     (call C:brixGuiAppSetSystemCallback (!! native) (as gui-app-native-system GuiAppCallback) (as this Pointer))
     (call title-changed)
     (call when-main-ends autorun)
@@ -342,6 +344,8 @@
 
 (type + GuiAppOpenCallback (is (c-fn-type Void (param app-pointer Pointer) (param paths (of CPointer (of CPointer Char8))) (param count I32))))
 
+(type + GuiAppOpenURLCallback (is (c-fn-type Void (param app-pointer Pointer) (param url (of CPointer Char8)))))
+
 (type + GuiQuickLookPreviewCallback (is (c-fn-type Void (param context Pointer) (param host Pointer) (param path (of CPointer Char8)) (param completion Pointer))))
 
 (type + GuiQuickLookCloseCallback (is (c-fn-type Void (param context Pointer) (param host Pointer))))
@@ -423,4 +427,10 @@
     (+= opened (call Path ([] paths index) 0))
   )
   (<- (. (call (of gc-object-from-pointer App) app-pointer) open-requested) opened)
+)
+
+(fn-do _ gui-app-native-open-url _
+  (param app-pointer Pointer)
+  (param url (of CPointer Char8))
+  (<- (. (call (of gc-object-from-pointer App) app-pointer) open-url-requested) (as url String))
 )

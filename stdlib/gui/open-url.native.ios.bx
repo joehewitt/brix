@@ -1,0 +1,18 @@
+(import /BxAppleGUI/BxAppleGUI.h)
+(import /BxEvents/BxEvents.h)
+(import /os/file)
+(import /unistd.h)
+(blank)
+
+(fn-do + open-native-url Bool
+  (param url String)
+  (let fd (call C:brixGuiOpenURLStart url))
+  (return-if false (if (< fd 0)))
+  (blank)
+  (finally
+    (call C:brixReleaseEventDescriptor fd)
+    (call C:close fd)
+  )
+  (catch (call wait-until-readable fd))
+  (return (call C:brixGuiOpenURLFinish fd))
+)

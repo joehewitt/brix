@@ -354,6 +354,15 @@ markers, hit-tests them top down, and shows a scale bar, a compass and attributi
 own, such as `/gui/icons/lucide/star`, and so are the icons of AI providers, such as
 `/gui/icons/ai/claude`.
 
+An iOS app handles links of its own when its `IOSApp` lists their schemes in `url-schemes`, such as
+`(list "notes")` for `notes://…`. Each URL reaches the `App` as text in an `open-url-requested`
+event: after `main` ends when the link launched the app, and just before `foregrounded` when it
+brought the app back. Any app can send one, so check the text before acting on it. A `MacApp` can't
+declare schemes yet.
+
+`open-url` opens a URL in the app that handles it, and is false when none did. On iOS it waits for
+the answer, because iOS may first ask the user whether one app may open another.
+
 Every icon is an `Icon`: a vector image drawn in the current text color, 16 points square alone and
 sized by the control it sits in, such as a button's slot. `(• text …)` colors it, and a component
 sizes the icons inside it with a nested `(rule Icon …)`. An icon inside another icon fills it.
@@ -621,7 +630,7 @@ These libraries serve the toolchain rather than programs.
   `/lang/product/ios-app` declare the app bundle a program builds into, with its name, id, icon,
   document types and usage texts (such as `microphone-usage`, `location-usage` and
   `location-always-usage`), and on `IOSApp` its `background-modes`, such as
-  `(list "audio" "location")`.
+  `(list "audio" "location")`, and the `url-schemes` of the links it handles.
 - **probes** reads the records that probes write, for `brix probes`. Writing probes needs no
   import; see Probes.
 - **test** is the library test modules use: `/test` declares test cases and how they report. See

@@ -14,6 +14,7 @@
 
 typedef void (*BxGuiActionCallback)(void* context);
 typedef void (*BxGuiOpenCallback)(void* context, const char* const* paths, int32_t count);
+typedef void (*BxGuiOpenURLCallback)(void* context, const char* url);
 typedef void (*BxGuiSizeCallback)(void* context, double width, double height);
 typedef void (*BxGuiTextInputEventCallback)(
     void* context,
@@ -90,6 +91,7 @@ extern "C" void brixGuiAppSetQuitCallback(void* app, BxGuiActionCallback callbac
 extern "C" void brixGuiAppSetBackgroundCallback(void* app, BxGuiActionCallback callback, void* context);
 extern "C" void brixGuiAppSetForegroundCallback(void* app, BxGuiActionCallback callback, void* context);
 extern "C" void brixGuiAppSetOpenCallback(void* app, BxGuiOpenCallback callback, void* context);
+extern "C" void brixGuiAppSetOpenURLCallback(void* app, BxGuiOpenURLCallback callback, void* context);
 extern "C" void brixGuiAppSetKeepsDisplayAwake(void* app, bool keeps);
 extern "C" uint32_t brixGuiSystemAppearance(void);
 extern "C" void brixGuiAppSetSystemCallback(void* app, BxGuiActionCallback callback, void* context);
@@ -561,6 +563,8 @@ extern "C" bool brixGuiTrashPath(const char* path);
 extern "C" bool brixGuiRevealPath(const char* path);
 extern "C" bool brixGuiShowPathInfo(const char* path);
 extern "C" bool brixGuiOpenURL(const char* url);
+extern "C" int32_t brixGuiOpenURLStart(const char* url);
+extern "C" bool brixGuiOpenURLFinish(int32_t descriptor);
 extern "C" bool brixGuiOpenPath(const char* path);
 extern "C" bool brixGuiOpenPathWithApp(const char* path, const char* appPath);
 extern "C" const char* brixGuiPathDisplayName(const char* path);

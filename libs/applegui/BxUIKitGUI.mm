@@ -16,9 +16,12 @@
 #import <objc/runtime.h>
 
 #include <crt_externs.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -108,6 +111,8 @@ static BxGuiActionCallback guiAppBackgroundCallback = nullptr;
 static void* guiAppBackgroundContext = nullptr;
 static BxGuiActionCallback guiAppForegroundCallback = nullptr;
 static void* guiAppForegroundContext = nullptr;
+static BxGuiOpenURLCallback guiAppOpenURLCallback = nullptr;
+static void* guiAppOpenURLContext = nullptr;
 static bool guiAppInBackground = false;
 static BxGuiActionCallback guiAppSystemCallback = nullptr;
 static void* guiAppSystemContext = nullptr;
@@ -316,6 +321,38 @@ guiScheduleActionCallback(
         new BxGuiActionCallbackRecord(callback, context, idleDeadlineNanoseconds, isDisplayFrame);
     if (!brixScheduleMainTaskFromNative(guiRunActionCallback, record)) {
         delete record;
+    }
+}
+
+struct BxGuiOpenURLCallbackRecord : BxGuiCallbackRecord {
+    BxGuiOpenURLCallbackRecord(BxGuiOpenURLCallback aCallback, void* aContext, NSURL* aURL):
+        BxGuiCallbackRecord(aContext),
+        callback(aCallback),
+        url([[aURL absoluteString] UTF8String] ?: "") {}
+    BxGuiOpenURLCallback callback;
+    std::string url;
+};
+
+static void
+guiRunOpenURLCallback(void* closure) {
+    BxGuiOpenURLCallbackRecord* record = static_cast<BxGuiOpenURLCallbackRecord*>(closure);
+    if (!brixProcessTerminationRequested()) {
+        record->callback(record->context, record->url.c_str());
+    }
+    guiFinishCallbackTask(record);
+}
+
+static void
+guiScheduleOpenURLs(NSSet<UIOpenURLContext*>* contexts) {
+    if (!guiAppOpenURLCallback) {
+        return;
+    }
+    for (UIOpenURLContext* opened in contexts) {
+        BxGuiOpenURLCallbackRecord* record =
+            new BxGuiOpenURLCallbackRecord(guiAppOpenURLCallback, guiAppOpenURLContext, opened.URL);
+        if (!brixScheduleMainTaskFromNative(guiRunOpenURLCallback, record)) {
+            delete record;
+        }
     }
 }
 
@@ -1727,6 +1764,11 @@ guiDismissScreen(BxGuiWindowHost* screen) {
     guiAttachContainers();
     guiUpdateRootNow();
     guiFrameSchedulerResume();
+    guiScheduleOpenURLs(connectionOptions.URLContexts);
+}
+
+- (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
+    guiScheduleOpenURLs(contexts);
 }
 
 - (void)sceneDidDisconnect:(UIScene*)scene {
@@ -3172,6 +3214,8 @@ brixGuiAppRelease(void* ptr) {
     guiAppBackgroundContext = nullptr;
     guiAppForegroundCallback = nullptr;
     guiAppForegroundContext = nullptr;
+    guiAppOpenURLCallback = nullptr;
+    guiAppOpenURLContext = nullptr;
     guiAppInBackground = false;
     guiAppSystemCallback = nullptr;
     guiAppSystemContext = nullptr;
@@ -3266,6 +3310,12 @@ brixGuiAppSetForegroundCallback(void* ptr, BxGuiActionCallback callback, void* c
 
 extern "C" void
 brixGuiAppSetOpenCallback(void* ptr, BxGuiOpenCallback callback, void* context) {}
+
+extern "C" void
+brixGuiAppSetOpenURLCallback(void* ptr, BxGuiOpenURLCallback callback, void* context) {
+    guiAppOpenURLCallback = callback;
+    guiAppOpenURLContext = context;
+}
 
 extern "C" void
 brixGuiAppSetKeepsDisplayAwake(void* ptr, bool keeps) {
@@ -7303,14 +7353,45 @@ extern "C" bool brixGuiTrashPath(const char* path) { return false; }
 extern "C" bool brixGuiRevealPath(const char* path) { return false; }
 extern "C" bool brixGuiShowPathInfo(const char* path) { return false; }
 
-extern "C" bool
-brixGuiOpenURL(const char* url) {
-    NSURL* target = url ? [NSURL URLWithString:[NSString stringWithUTF8String:url]] : nil;
-    if (!target) {
-        return false;
+static void
+guiFinishOpeningURL(int writeEnd, bool opened) {
+    uint8_t value = opened ? 1 : 0;
+    ssize_t written = write(writeEnd, &value, 1);
+    (void)written;
+    close(writeEnd);
+}
+
+extern "C" int32_t
+brixGuiOpenURLStart(const char* url) {
+    NSURL* target = url ? [NSURL URLWithString:guiString(url)] : nil;
+    int ends[2];
+    if (!target.scheme.length || pipe(ends) != 0) {
+        return -1;
     }
-    [[UIApplication sharedApplication] openURL:target options:@{} completionHandler:nil];
-    return true;
+    for (int end : ends) {
+        fcntl(end, F_SETFD, FD_CLOEXEC);
+        fcntl(end, F_SETFL, fcntl(end, F_GETFL) | O_NONBLOCK);
+    }
+    fcntl(ends[1], F_SETNOSIGPIPE, 1);
+    int writeEnd = ends[1];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[UIApplication sharedApplication] openURL:target
+                                           options:@{}
+                                 completionHandler:^(BOOL opened) {
+                                     guiFinishOpeningURL(writeEnd, opened);
+                                 }];
+    });
+    return ends[0];
+}
+
+extern "C" bool
+brixGuiOpenURLFinish(int32_t descriptor) {
+    uint8_t value = 0;
+    ssize_t count = 0;
+    do {
+        count = read(descriptor, &value, 1);
+    } while (count < 0 && errno == EINTR);
+    return count == 1 && value == 1;
 }
 
 static const CGFloat kGuiTextFieldInset = 2;
