@@ -36,6 +36,7 @@
   (variant florets)
   (variant blossom)
   (variant spurred)
+  (variant clusters)
   (fn-expr + title String :get
     (match this
       (case .rays "Single daisies")
@@ -54,6 +55,7 @@
       (case .florets "Sprays of small flowers")
       (case .blossom "Small open flowers")
       (case .spurred "Spurred flowers")
+      (case .clusters "Loose clusters of broad flowers")
     )
   )
   (fn-expr + inflorescence InflorescenceType :get
@@ -67,6 +69,7 @@
       (case .spike (. InflorescenceType spike))
       (case .haze (. InflorescenceType panicle))
       (case .star (. InflorescenceType cyme))
+      (case .clusters (. InflorescenceType cyme))
       (case .spider (. InflorescenceType umbel))
       (case .florets (. InflorescenceType raceme))
       (default (. InflorescenceType solitary))
@@ -379,6 +382,9 @@
       (case .florets
         (call wand acc frame tall (* 1.8 r) color key detail)
       )
+      (case .clusters
+        (call cluster-head acc frame tall r color spin detail)
+      )
     )
   )
   (fn-do _ bract-head _
@@ -441,6 +447,32 @@
     (let width (* r (call min (/ 4.1 (as count F32)) 0.92f32)))
     (call petals acc frame count (* 0.08 r) r width tilt 0.0 (call (. color lerp) eye 0.4) color spin 0.78)
     (call button acc frame (* 0.17 r) (* 0.16 r) eye 4)
+  )
+  (fn-do _ cluster-head _
+    (param acc MonocotWoodBuilder)
+    (param frame BloomFrame)
+    (param tall F32)
+    (param r F32)
+    (param color Vec3)
+    (param spin F32)
+    (param detail Index)
+    (let count ([] (list 8 7 5 3 1) detail))
+    (for (in k (..< 0 count))
+      (let f (/ (+ (as k F32) 0.5) (as count F32)))
+      (let out (call (. frame out) (+ spin (* bloom-golden (as k F32)))))
+      (let place (+ (call (. frame along) (* tall (+ 0.18 (* 0.78 f)))) (* out (* r (+ 1.5 (* -0.7 f))))))
+      (let face (call bloom-frame-at place (+ (* out 0.9) (* (. frame up) (+ 0.25 (* 0.5 f))) (* bloom-sky 0.3))))
+      (if (>= detail 2)
+        (call disc acc face (* r (if-expr (== detail 2) 1.15f32 1.6f32)) 0.1 1.0 (if-expr (== detail 2) 4 3) color (* color 0.88) (as k F32))
+        (continue)
+      )
+      (let pale (call (. color lerp) (call Vec3 1.0 0.94 0.92) (* 0.16 (call dice (+ salt k) 67))))
+      (call petals acc face 2 0.0 r (* 0.98 r) 0.22 -0.10 (* pale 0.80) pale (as k F32))
+      (call petals acc face 2 0.0 (* 0.86 r) (* 0.56 r) 0.34 -0.06 (* pale 0.74) (* pale 0.94) (+ (as k F32) plant-half-pi-f32))
+      (if (== detail 0)
+        (call stub acc face (* 0.17 r) (* 0.26 r) eye)
+      )
+    )
   )
   (fn-do _ rays-head _
     (param acc MonocotWoodBuilder)

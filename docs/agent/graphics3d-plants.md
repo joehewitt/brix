@@ -324,6 +324,7 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `plume`, `spike` | Feathery plume, or whorls of petals up a spike | `plume` and `spike` when `usual` is set |
     | `florets` | Spray of small flowers | `raceme`, `panicle`, `cyme`, and `plume` or `spike` without a `usual` |
     | `blossom` | One small open flower | `solitary` |
+    | `clusters` | Loose hanging or upright cluster of broad flowers | `cyme` when `usual` is `clusters` |
     | `haze`, `trumpet`, `pea`, `star`, `lotus`, `spider` | Airy seed head, trumpet, pea flower, cluster of waxy stars, water lily, spider lily | `usual` alone |
     | `spurred` | Balsam flower: five petals, a pouch and a spur | `usual` alone |
 
@@ -417,6 +418,7 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `strap-tussock` | Long narrow blades fountain from a crown under bare flower stalks | `fountain-tussock` |
     | `trailing-mound` | Lax leafy stems spill from a crown into a low flowering dome | `trumpet-flower-mound` |
     | `floating-pads` | Round notched leaves lie on water, with flowers held just above | `floating-lily-pads` |
+    | `stalked-crown` | Broad leaves on stalks of their own rise in a mound from creeping rhizomes | None; pass a species |
 
     Every habit holds itself up; none climbs a support.
 
@@ -440,12 +442,20 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     grows that many. Leave `limit` null on upright stems and arching canes with `nodes` set,
     and `HerbSpecies.leaf-limit` makes room for every leaf that the stems and laterals carry. On any
     other plant a null `limit` means 420. `HerbCloverSpec.leaves` and `leaflets` (3–6) count the
-    leaves of a clover and the leaflets on each.
+    leaves of a clover and the leaflets on each. On arching canes, a `distichous` `phyllotaxis`
+    sets one leaf at each node, on alternate sides, and closes the nodes up toward the tip.
   - **Blades:** `shape` is `oval`, `lance`, `notched-heart` or `asymmetric-wing`, and `margin` is
     `smooth`, `wavy`, `scalloped` or `serrated`, with `margin-count` teeth a side (at most 11, or 7
     on blades under 8 cm) and `margin-depth` as a share of the blade's half width. `widest-at` moves
     the widest point, `lobes` hangs basal lobes below the stalk, `notch` cuts the tip of a heart,
     and `skew` sets how lopsided a wing is.
+    `outline` replaces all of these with a leaf shape of your own: a `HerbBladeOutline` holds one
+    list of `HerbOutlineLeaf`s for each detail level (two or more make a compound leaf), each a
+    `spine` with a `right` and a `left` rim, for a blade one unit long with its stalk at the origin.
+    A `HerbRimPoint` gives the point, how far the margin ruffles up there, and the spine point it
+    joins. `reach`, `low` and `high` bound the shape and set its blade coordinates. Every second leaf
+    is mirrored, so a lopsided outline leans both ways along a stem. Plants with an `outline` take
+    their triangles from its points, so keep the middle and far lists short.
     Every blade carries the blade coordinates described in "Leaf Inks And Pattern Pictures" at all
     three detail levels, and each clover leaflet carries the whole picture. `herb-leaf-picture`
     paints simple pictures: a `centre` patch, a `heart` accent, a pair of stripes from `band-low` to
