@@ -11642,9 +11642,13 @@
   )
   (fn-do _ reach-made-interface _
     (param fact ConversionFact)
-    ; Reaches the witness table of a value a conversion makes one of an interface.
+    ; Reaches the witness table of a value a conversion makes one of an interface, which may be
+    ; one an optional holds.
     (if (== (. fact kind) .relation-interface-cast)
       (call reach-witness (. fact from) (. fact to))
+      (else-if (and (== (. fact kind) .relation-unwrap-cast) (== (call (. types intrinsic-of) (. fact to)) .interface) (call (. types is-optional) (. fact from)))
+        (call reach-witness (call (. types optional-inner) (. fact from)) (. fact to))
+      )
     )
   )
   (fn-do _ writes-panics Bool

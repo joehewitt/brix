@@ -8836,3 +8836,94 @@ console tag
 <console tag>
 wrap:go
 ```
+
+### An optional cast to an interface its class implements, and to a base class, is what it holds; so is an optional tuple.
+
+```brix
+(main
+  (let dog (? Dog) (call Dog))
+  (print (call spoken dog))
+  (print (call sounded dog))
+  (print (call spoken (call Puppy)))
+  (print (call numbered 7))
+)
+
+(type + Speaker (is Interface)
+  (fn-expr + speak String)
+)
+
+(type + Animal
+  (fn-expr + sound String "...")
+)
+
+(type + Dog (is Animal)
+  (implements Speaker)
+  (fn-expr + sound String "bark")
+  (fn-expr + speak String "woof")
+)
+
+(type + Puppy (is Dog)
+  (fn-expr + speak String "yip")
+)
+
+(type + Pair (is Tuple)
+  (implements Speaker)
+  (prop + at Int)
+  (fn-expr + speak String (str "pair " at))
+)
+
+(fn-expr + spoken String
+  (param dog (? Dog))
+  (call (. (as dog Speaker) speak))
+)
+
+(fn-expr + sounded String
+  (param dog (? Dog))
+  (call (. (as dog Animal) sound))
+)
+
+(fn-expr + numbered String
+  (param at Int)
+  (call (. (as pair Speaker) speak))
+  (where
+    (lazy pair (? Pair) (call Pair at))
+  )
+)
+```
+
+```output
+woof
+bark
+yip
+pair 7
+```
+
+### An optional that holds nothing, cast to an interface, panics.
+
+```brix crash
+(main
+  (let dog (? Dog))
+  (print (call (. (as dog Speaker) speak)))
+)
+
+(type + Speaker (is Interface)
+  (fn-expr + speak String)
+)
+
+(type + Dog
+  (implements Speaker)
+  (fn-expr + speak String "woof")
+)
+```
+
+```stderr
+Unhandled panic: Optional'[Object __source__:Dog] is null
+<no file:4>
+
+Task 1
+
+Stack trace:
+  0  __source__:main no file:4:19
+  1  __source__:init.__source__ no file
+  2  __source__:brix.main no file
+```

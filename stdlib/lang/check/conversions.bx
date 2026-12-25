@@ -553,14 +553,19 @@
     (param relation Relation)
     (param site SyntaxId (= 0))
     ; A value that becomes a value of an interface needs the witness of its type for that
-    ; interface. One made so inside an optional is the optional's part. A value that is no object
+    ; interface. One made so inside an optional is the optional's part, and one an optional holds
+    ; that is cast to an interface becomes one as it does alone. A value that is no object
     ; and no whole number is copied into an object the collector owns, where it converts.
+    (let made relation)
+    (if (and (== (. relation kind) .relation-unwrap-cast) (== (call (. types intrinsic-of) (. relation to)) .interface) (call (. types is-optional) (. relation from)))
+      (= made (call (. relations compare) (call (. types optional-inner) (. relation from)) (. relation to)))
+    )
     (if (not host)
       (return)
     )
-    (if (== (. relation kind) .relation-interface-cast)
-      (call (. host record-witness) (. relation from) (. relation to))
-      (if (and (!= site 0) (call boxes (. relation from)))
+    (if (== (. made kind) .relation-interface-cast)
+      (call (. host record-witness) (. made from) (. made to))
+      (if (and (!= site 0) (call boxes (. made from)))
         (call (. frame check-allocates) site)
       )
     )
