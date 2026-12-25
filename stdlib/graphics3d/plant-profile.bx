@@ -92,6 +92,10 @@
     (param value Meters)
     (call DistanceRange value value)
   )
+  (fn-expr + scaled DistanceRange @inline
+    (param share F64)
+    (call DistanceRange (* low share) (* high share))
+  )
   (fn-expr + midpoint Meters :get @inline
     (* (+ low high) 0.5)
   )
@@ -3224,7 +3228,7 @@
     (let spread-src (if-expr (!= (. size spread) null) (. FieldSource supplied) (. FieldSource crown-default)))
     (let res-spread
       (block
-        (?? (. size spread) (call DistanceRange (* (. (. size height) low) spread-ratio) (* (. (. size height) high) spread-ratio)))
+        (?? (. size spread) (call (. size height scaled) spread-ratio))
       )
     )
     (let res-size
@@ -3383,7 +3387,7 @@
         )
       )
     )
-    (let own-fork (call DistanceRange (* (. (. size height) low) fork-frac) (* (. (. size height) high) fork-frac)))
+    (let own-fork (call (. size height scaled) fork-frac))
     (if (and (== habit (. GrowthHabit palm)) (not is-ac))
       (let rise (call palm-crown-rise frond res-spread))
       (= own-fork (call DistanceRange (call max (- (. (. size height) low) rise) 0meters) (call max (- (. (. size height) high) rise) 0meters)))
@@ -3726,18 +3730,18 @@
     (let bw-src (if-expr (!= (. leaf blade-width) null) (. FieldSource supplied) (. FieldSource derived)))
     (let res-blade-width
       (block
-        (?? (. leaf blade-width) (call DistanceRange (* (. res-blade-length low) aspect) (* (. res-blade-length high) aspect)))
+        (?? (. leaf blade-width) (call (. res-blade-length scaled) aspect))
       )
     )
     (let pet-src (if-expr (!= (. leaf petiole-length) null) (. FieldSource supplied) (. FieldSource derived)))
-    (let res-petiole (call DistanceRange (* (. res-blade-length low) pet-ratio) (* (. res-blade-length high) pet-ratio)))
+    (let res-petiole (call (. res-blade-length scaled) pet-ratio))
     (let leaf-pet-opt (. leaf petiole-length))
     (if (!= leaf-pet-opt null)
       (= res-petiole leaf-pet-opt)
       (else-if (and (!= wl-opt null) (. comp is-compound))
         (let wl wl-opt)
         (let p-frac (call min (/ pet-ratio (+ 1.0 pet-ratio)) 0.22))
-        (= res-petiole (call DistanceRange (* (. wl low) p-frac) (* (. wl high) p-frac)))
+        (= res-petiole (call (. wl scaled) p-frac))
       )
     )
     (let wp-src (if-expr (!= (. leaf widest-point) null) (. FieldSource supplied) (. FieldSource derived)))
