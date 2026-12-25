@@ -60,7 +60,7 @@
 (type + BoughFrame (is Tuple)
   (prop + stems CountRange (= (call (. CountRange fixed) 1)))
   (prop + foot F64 (= 0.06))
-  (prop + clear F64 (= 0.0))
+  (prop + clear F64)
   (prop + arms Size (= 3))
   (prop + shoots Size (= 48))
   (prop + fork-reach F64 (= 0.44))
@@ -129,33 +129,35 @@
   )
   (fn-do + values (list F64) :get
     (let all
-      (list
-        (as (. blade length low) F64)
-        (as (. blade length high) F64)
-        (. blade width-ratio)
-        (?? (. blade widest-at) 0.0)
-        (. blade lobes)
-        (. blade margin-depth)
-        (as (. blade margin case) F64)
-        (as (. blade shape case) F64)
-        (as (. blade petiole) F64)
-        (as (. blade posture droop low) F64)
-        (as (. blade posture droop high) F64)
-        (as (. blade posture fold) F64)
-        (as (. blade posture cupping) F64)
-        (as node-leaves F64)
-        (as (. phyllotaxis case) F64)
-        (as nodes F64)
-        (as spacing F64)
-        (as (. angle low) F64)
-        (as (. angle high) F64)
-        (as sag F64)
-        light-seeking
-        (as young F64)
-        young-share
-        tip-size
-        size-jitter
-        (as (?? veins 0) F64)
+      (call List
+        (block
+          (item (as (. blade length low) F64))
+          (item (as (. blade length high) F64))
+          (item (. blade width-ratio))
+          (item (?? (. blade widest-at) 0.0))
+          (item (. blade lobes))
+          (item (. blade margin-depth))
+          (item (as (. blade margin case) F64))
+          (item (as (. blade shape case) F64))
+          (item (as (. blade petiole) F64))
+          (item (as (. blade posture droop low) F64))
+          (item (as (. blade posture droop high) F64))
+          (item (as (. blade posture fold) F64))
+          (item (as (. blade posture cupping) F64))
+          (item (as node-leaves F64))
+          (item (as (. phyllotaxis case) F64))
+          (item (as nodes F64))
+          (item (as spacing F64))
+          (item (as (. angle low) F64))
+          (item (as (. angle high) F64))
+          (item (as sag F64))
+          (item light-seeking)
+          (item (as young F64))
+          (item young-share)
+          (item tip-size)
+          (item size-jitter)
+          (item (as (?? veins 0) F64))
+        )
       )
     )
     (let outline (. blade outline))
@@ -224,7 +226,7 @@
   (param step F32)
   (- at (call floor at))
   (where
-    (lazy at (+ (call plant-hash-unit seed lane 41u64) (* (as index F32) step)))
+    (lazy at (+ (call plant-hash-unit seed lane 41) (* (as index F32) step)))
   )
 )
 
@@ -285,7 +287,22 @@
     (= groups (call (of Table WindGroup) arena 32))
     (= sway (call plant-clamp-f32 (* 0.11 (call sqrt height)) 0.03 0.42))
     (= pace (call plant-clamp-f32 (/ 1.15 (call sqrt (call max height 0.2f32))) 0.4 2.4))
-    (call (. groups append) (call WindGroup (call (. Vec3 zero)) sky height sway pace (call pack-wind-group-meta 255 0 (* (call plant-hash-unit seed 5 6) plant-two-pi-f32))))
+    (call (. groups append)
+      (block
+        (arg
+          (call WindGroup
+            (block
+              (arg (call (. Vec3 zero)))
+              (arg sky)
+              (arg height)
+              (arg sway)
+              (arg pace)
+              (arg (call pack-wind-group-meta 255 0 (* (call plant-hash-unit seed 5 6) plant-two-pi-f32)))
+            )
+          )
+        )
+      )
+    )
   )
   (fn-expr _ thickness F32
     (param count Size)
@@ -319,7 +336,20 @@
     (let group (as (. groups length) U32))
     (let loose (as order F32))
     (call (. groups append)
-      (call WindGroup pivot axis (call max reach 0.1f32) (* sway (- 0.95 (* 0.12 loose))) (* pace (+ 0.95 (* 0.28 loose))) (call pack-wind-group-meta parent order (* (call plant-hash-unit key 13 14) plant-two-pi-f32)))
+      (block
+        (arg
+          (call WindGroup
+            (block
+              (arg pivot)
+              (arg axis)
+              (arg (call max reach 0.1f32))
+              (arg (* sway (- 0.95 (* 0.12 loose))))
+              (arg (* pace (+ 0.95 (* 0.28 loose))))
+              (arg (call pack-wind-group-meta parent order (* (call plant-hash-unit key 13 14) plant-two-pi-f32)))
+            )
+          )
+        )
+      )
     )
     (return group)
   )
@@ -328,7 +358,7 @@
     (param clear F32)
     (let crown (. frame crown))
     (let low (call max (* height (as (. crown floor) F32)) (call min (* clear 0.85) (* height 0.8))))
-    (let inner (- 1.0f32 (as (. crown fill) F32)))
+    (let inner (- 1.0 (as (. crown fill) F32)))
     (let phase (* plant-two-pi-f32 (call plant-hash-unit seed 3 7)))
     (+= tips (+ (* sky height) (* (call plant-bearing phase) (* radius 0.06))))
     (let flat (call plant-smoothstep-f32 least-flat most-flat (/ radius (call max (- height low) 0.01f32))))
@@ -452,15 +482,41 @@
     (param clear F32)
     (let thick (call thickness (. members length)))
     (let key (call plant-mix-seed seed 97 101))
-    (let lean (* (call plant-bearing (* plant-two-pi-f32 (call plant-hash-unit key 3 5))) (* clear (as (. frame crook) F32))))
+    (let lean
+      (block
+        (* (call plant-bearing (* plant-two-pi-f32 (call plant-hash-unit key 3 5))) (* clear (as (. frame crook) F32)))
+      )
+    )
     (let steps Size 4)
     (let at (call (. Vec3 zero)))
     (let parent -1i32)
     (for (in k (.. 1 steps))
       (let s (/ (as k F32) (as steps F32)))
       (let next (+ (* sky (* (call max clear 0.04f32) s)) (* lean (call sin (* s 2.2)))))
-      (let flags (if-expr (== k 1) skeleton-flag-leader (/or/ skeleton-flag-leader skeleton-flag-continuation)))
-      (= parent (call limb parent at next (* thick (call plant-lerp-f32 1.0 0.9 (- s 0.25))) (* thick (call plant-lerp-f32 1.0 0.9 s)) 0 0 flags))
+      (let flags
+        (match k
+          (case= 1
+            skeleton-flag-leader
+          )
+          (default
+            (/or/ skeleton-flag-leader skeleton-flag-continuation)
+          )
+        )
+      )
+      (= parent
+        (call limb
+          (block
+            (arg parent)
+            (arg at)
+            (arg next)
+            (arg (* thick (call plant-lerp-f32 1.0 0.9 (- s 0.25))))
+            (arg (* thick (call plant-lerp-f32 1.0 0.9 s)))
+            (arg 0)
+            (arg 0)
+            (arg flags)
+          )
+        )
+      )
       (= at next)
     )
     (if (== (. members length) 1)
@@ -473,7 +529,19 @@
       (let own (call plant-mix-seed key (as i U64) 103))
       (let away (- (call middle part) at))
       (let group (call sway-group at (call (. away normalized)) (. away length) 0 1 own))
-      (call spread parent at sky part 1 group own (if-expr (== i 0) skeleton-flag-continuation 0u32) 2)
+      (call spread
+        (block
+          (arg parent)
+          (arg at)
+          (arg sky)
+          (arg part)
+          (arg 1)
+          (arg group)
+          (arg own)
+          (arg (if-expr (== i 0) skeleton-flag-continuation 0u32))
+          (arg 2)
+        )
+      )
     )
   )
   (fn-do _ spread _
@@ -508,8 +576,29 @@
       (let own (call plant-mix-seed key (as i U64) 107))
       (let branch (- (call middle part) fork))
       (let next (if-expr (== i 0) order (+ order 1)))
-      (let its-group (if-expr (and (< order 3) (> (. part length) 1)) (call sway-group fork (call (. branch normalized)) (. branch length) group (+ order 1) own) group))
-      (call spread high fork onward part next its-group own (if-expr (== i 0) skeleton-flag-continuation 0u32) 2)
+      (let its-group
+        (block
+          (case? (and (< order 3) (> (. part length) 1))
+            (call sway-group fork (call (. branch normalized)) (. branch length) group (+ order 1) own)
+          )
+          (default
+            group
+          )
+        )
+      )
+      (call spread
+        (block
+          (arg high)
+          (arg fork)
+          (arg onward)
+          (arg part)
+          (arg next)
+          (arg its-group)
+          (arg own)
+          (arg (if-expr (== i 0) skeleton-flag-continuation 0u32))
+          (arg 2)
+        )
+      )
     )
   )
   (fn-do _ shoot _
@@ -524,9 +613,29 @@
     (let away (- to from))
     (let long (call max (. away length) 0.01f32))
     (let up (as (. frame upturn) F32))
-    (let finish (call plant-safe-norm (+ (* (call level-of away sky) (* 0.7 (- 1.0 up))) (* sky up) (* away (/ 0.45 long))) sky))
-    (let made (call BoughShoot from (+ from (* heading (* long 0.34))) (- to (* finish (* long 0.36))) to long tip-radius group key))
-    (let steps (call clamp (as (call ceil (/ long 0.16f32)) Size) 2 4))
+    (let finish
+      (call plant-safe-norm
+        (block
+          (arg (+ (* (call level-of away sky) (* 0.7 (- 1.0 up))) (* sky up) (* away (/ 0.45 long))))
+          (arg sky)
+        )
+      )
+    )
+    (let made
+      (call BoughShoot
+        (block
+          (arg from)
+          (arg (+ from (* heading (* long 0.34))))
+          (arg (- to (* finish (* long 0.36))))
+          (arg to)
+          (arg long)
+          (arg tip-radius)
+          (arg group)
+          (arg key)
+        )
+      )
+    )
+    (let steps (call clamp (as (call ceil (/ long 0.16)) Size) 2 4))
     (let at from)
     (let last parent)
     (for (in k (.. 1 steps))
@@ -534,7 +643,20 @@
       (let next (call (. made at) s))
       (let ends (if-expr (== k steps) skeleton-flag-terminal 0u32))
       (let r0 (* tip-radius (call plant-lerp-f32 1.0 0.62 (- s (/ 1.0 (as steps F32))))))
-      (= last (call limb last at next r0 (* tip-radius (call plant-lerp-f32 1.0 0.62 s)) (+ order 1) group (/or/ ends (if-expr (== k 1) flags skeleton-flag-continuation))))
+      (= last
+        (call limb
+          (block
+            (arg last)
+            (arg at)
+            (arg next)
+            (arg r0)
+            (arg (* tip-radius (call plant-lerp-f32 1.0 0.62 s)))
+            (arg (+ order 1))
+            (arg group)
+            (arg (/or/ ends (if-expr (== k 1) flags skeleton-flag-continuation)))
+          )
+        )
+      )
       (= at next)
     )
     (+= shoots made)
@@ -567,9 +689,22 @@
         (for (in b (..< 0 (. leaves node-leaves)))
           (let turn (call leaf-turn (. leaves phyllotaxis) start j b))
           (let radial (call plant-rotate-axis side axis turn))
-          (let open (+ (call plant-radians-f32 (call (. leaves angle sample) (as (call pow depth 0.8f32) F64))) (* 0.12 (call plant-hash-signed key (as (+ (* j 7) b) U64) 37))))
+          (let open (+ (call plant-radians-f32 (call (. leaves angle sample) (as (call pow depth 0.8) F64))) (* 0.12 (call plant-hash-signed key (as (+ (* j 7) b) U64) 37))))
           (let sc (call sin-cos open))
-          (call seat-leaf leaves rows made at axis (+ (* axis ([] sc 1)) (* radial ([] sc 0))) radial j b depth)
+          (call seat-leaf
+            (block
+              (arg leaves)
+              (arg rows)
+              (arg made)
+              (arg at)
+              (arg axis)
+              (arg (+ (* axis ([] sc 1)) (* radial ([] sc 0))))
+              (arg radial)
+              (arg j)
+              (arg b)
+              (arg depth)
+            )
+          )
         )
       )
     )
@@ -591,7 +726,15 @@
     (let out (call plant-safe-norm (- way (* sky drop)) way))
     (let seek (call plant-safe-norm (call (. axis lerp) sky (as (. leaves light-seeking) F32)) sky))
     (let face (call plant-safe-norm (- seek (* out (call (. out dot) seek))) (- axis (* out (call (. out dot) axis)))))
-    (let right (call plant-rotate-axis (call plant-safe-norm (call (. out cross) face) radial) out (* 0.26 (call plant-hash-signed key lane 43))))
+    (let right
+      (call plant-rotate-axis
+        (block
+          (arg (call plant-safe-norm (call (. out cross) face) radial))
+          (arg out)
+          (arg (* 0.26 (call plant-hash-signed key lane 43)))
+        )
+      )
+    )
     (let turned (call plant-quat-from-axes right out (call plant-safe-norm (call (. right cross) out) face)))
     (let grown (call plant-lerp-f32 (as (. leaves tip-size) F32) 1.0 (call plant-smoothstep-f32 0.0 0.35 depth)))
     (let scale (* grown (+ 1.0 (* (as (. leaves size-jitter) F32) (call plant-hash-signed key lane 47)))))
@@ -599,7 +742,11 @@
     (let look (if-expr is-young 2 (if-expr (< (call plant-hash-unit key lane 53) 0.5) 0 1)))
     (let seat (+ at (* radial (* (. made radius) 0.6))))
     (let hash (as (call plant-mix-seed key lane 59) U32))
-    (call (. ([] rows look) append) (call RawAttachment seat turned scale (. made group) (- 1.0 (* 0.4 depth)) hash (call light-at at depth)))
+    (call (. ([] rows look) append)
+      (block
+        (arg (call RawAttachment seat turned scale (. made group) (- 1.0 (* 0.4 depth)) hash (call light-at at depth)))
+      )
+    )
   )
 )
 
@@ -703,7 +850,11 @@
       (let p ([] (. rows position) i))
       (let n ([] (. rows normal) i))
       (let spot (+ at (* (+ (* right (. p x)) (* ahead (. p y)) (* above (. p z))) size)))
-      (call (. verts append) (call MeshVertex spot (+ (* right (. n x)) (* ahead (. n y)) (* above (. n z))) ([] (. rows uv) i) ([] (. rows color) i)))
+      (call (. verts append)
+        (block
+          (arg (call MeshVertex spot (+ (* right (. n x)) (* ahead (. n y)) (* above (. n z))) ([] (. rows uv) i) ([] (. rows color) i)))
+        )
+      )
     )
     (for (in i (. organ indices))
       (call (. indices append) (+ base i))
@@ -727,7 +878,20 @@
         (let sc (call sin-cos (/ (* plant-two-pi-f32 (as s F32)) (as sides F32))))
         (let n (if-expr (== sides 2) up (+ (* across ([] sc 1)) (* up ([] sc 0)))))
         (let off (+ (* across (* wide ([] sc 1))) (* up (* wide ([] sc 0)))))
-        (call (. verts append) (call MeshVertex (+ at off) n (call Vec2 part 0.0) (call Vec4 0.0 (/ (as s F32) (as sides F32)) 0.92 (if-expr (== r 0) 0.72f32 0.92f32))))
+        (call (. verts append)
+          (block
+            (arg
+              (call MeshVertex
+                (block
+                  (arg (+ at off))
+                  (arg n)
+                  (arg (call Vec2 part 0.0))
+                  (arg (call Vec4 0.0 (/ (as s F32) (as sides F32)) 0.92 (if-expr (== r 0) 0.72f32 0.92f32)))
+                )
+              )
+            )
+          )
+        )
       )
     )
     (let n (as sides U32))
@@ -768,7 +932,16 @@
   (let hub (call Vec3 0.0 petiole (* petiole 0.10)))
   (let thick (call plant-meters-f32 (. umbrella stalk-radius)))
   (if (and (< lod 2) (> petiole 0.004))
-    (call (. sketch stalk) (call (. Vec3 zero)) hub (* thick 1.3) thick (if-expr (== lod 0) 3 2) organ-part-petiole)
+    (call (. sketch stalk)
+      (block
+        (arg (call (. Vec3 zero)))
+        (arg hub)
+        (arg (* thick 1.3))
+        (arg thick)
+        (arg (if-expr (== lod 0) 3 2))
+        (arg organ-part-petiole)
+      )
+    )
   )
   (let span (call plant-radians-f32 (. umbrella span)))
   (let folds (if-expr (== look 2) 2.2f32 1.0f32))
@@ -806,7 +979,17 @@
   )
   (let looks (call (of List OrganMesh)))
   (for (in kind (list 0 1 2))
-    (+= looks (call build-herb-leaf-organ (. leaves blade) (call bough-blade-pose (. leaves blade) length kind) lod scratch true))
+    (+= looks
+      (call build-herb-leaf-organ
+        (block
+          (arg (. leaves blade))
+          (arg (call bough-blade-pose (. leaves blade) length kind))
+          (arg lod)
+          (arg scratch)
+          (arg true)
+        )
+      )
+    )
   )
   (let sketch (call organ-sketch arena 256))
   (let long (call plant-meters-f32 (. sprig length)))
@@ -814,9 +997,27 @@
   (let ahead (call Vec3 0.0 1.0 0.0))
   (if (== lod 0)
     (call (. sketch stalk) (call sprig-bow long 0.0) (call sprig-bow long 0.5) thick (* thick 0.8) 3 organ-part-twig)
-    (call (. sketch stalk) (call sprig-bow long 0.5) (call sprig-bow long 1.0) (* thick 0.8) (* thick 0.4) 3 organ-part-twig)
+    (call (. sketch stalk)
+      (block
+        (arg (call sprig-bow long 0.5))
+        (arg (call sprig-bow long 1.0))
+        (arg (* thick 0.8))
+        (arg (* thick 0.4))
+        (arg 3)
+        (arg organ-part-twig)
+      )
+    )
     (else-if (== lod 1)
-      (call (. sketch stalk) (call sprig-bow long 0.0) (call sprig-bow long 1.0) (* thick 1.2) (* thick 0.6) 2 organ-part-twig)
+      (call (. sketch stalk)
+        (block
+          (arg (call sprig-bow long 0.0))
+          (arg (call sprig-bow long 1.0))
+          (arg (* thick 1.2))
+          (arg (* thick 0.6))
+          (arg 2)
+          (arg organ-part-twig)
+        )
+      )
     )
   )
   (let pairs (if-expr (== lod 0) (. sprig pairs) (call max (/ (. sprig pairs) 2) 1)))
@@ -827,7 +1028,11 @@
     (let is-young (and (>= t 0.60) (== look 2)))
     (let a (* open (call plant-lerp-f32 1.15 0.55 (* t t))))
     (let sc (call sin-cos a))
-    (let grown (* fatten (if-expr is-young 0.62f32 (call plant-lerp-f32 0.92 1.0 (call sin (* t plant-pi-f32))))))
+    (let grown
+      (block
+        (* fatten (if-expr is-young 0.62f32 (call plant-lerp-f32 0.92 1.0 (call sin (* t plant-pi-f32)))))
+      )
+    )
     (for (in b (..< 0 2))
       (let lane (as (+ (* 2 j) b (* 17 look)) U64))
       (let turn (+ (* plant-pi-f32 (as b F32)) (* plant-half-pi-f32 (as (% j 2) F32)) (* 0.30 (call plant-hash-signed 83 lane 3)) 0.35))
@@ -837,7 +1042,15 @@
       (let seek (call plant-safe-norm (+ (* ahead 0.55) (* sky 0.60)) sky))
       (let face (call plant-safe-norm (- seek (* way (call (. way dot) seek))) ahead))
       (let right (call plant-safe-norm (call (. way cross) face) (call Vec3 1.0 0.0 0.0)))
-      (call (. sketch place) ([] looks (if-expr is-young 2 (% (+ j b) 2))) (+ (call sprig-bow long t) (* radial thick)) right way (* grown (+ 1.0 (* 0.14 (call plant-hash-signed 89 lane 5)))))
+      (call (. sketch place)
+        (block
+          (arg ([] looks (if-expr is-young 2 (% (+ j b) 2))))
+          (arg (+ (call sprig-bow long t) (* radial thick)))
+          (arg right)
+          (arg way)
+          (arg (* grown (+ 1.0 (* 0.14 (call plant-hash-signed 89 lane 5)))))
+        )
+      )
     )
   )
   (return (call finalize-organ-with-normals (. sketch verts) (. sketch indices)))
@@ -874,27 +1087,78 @@
   (if (== lod 2)
     (let blob (call (of List WoodRing)))
     (for (in (tuple h r) (list (tuple 0.0f32 0.6f32) (tuple 0.45f32 2.6f32) (tuple 0.95f32 1.2f32)))
-      (+= blob (call WoodRing (+ from (* down (+ stalk (* long h)))) east (* north -1.0) (* size r) green (call plant-lerp-f32 0.95 0.7 h)))
+      (+= blob
+        (call WoodRing
+          (block
+            (arg (+ from (* down (+ stalk (* long h)))))
+            (arg east)
+            (arg (* north -1.0))
+            (arg (* size r))
+            (arg green)
+            (arg (call plant-lerp-f32 0.95 0.7 h))
+          )
+        )
+      )
     )
     (call append-wood-rings wood blob 4 plant-data (. PetalFinish waxy))
     (return)
   )
-  (call append-wood-rings wood (list (call WoodRing from east (* north -1.0) (* size 0.35) (call plant-shade-rgb green 0.8) 0.8) (call WoodRing (+ from (* down (+ stalk (* long 0.7)))) east (* north -1.0) (* size 0.2) (call plant-shade-rgb green 0.8) 0.7)) 3 plant-data)
+  (call append-wood-rings
+    (block
+      (arg wood)
+      (arg
+        (call List
+          (block
+            (item (call WoodRing from east (* north -1.0) (* size 0.35) (call plant-shade-rgb green 0.8) 0.8))
+            (item
+              (call WoodRing
+                (block
+                  (arg (+ from (* down (+ stalk (* long 0.7)))))
+                  (arg east)
+                  (arg (* north -1.0))
+                  (arg (* size 0.2))
+                  (arg (call plant-shade-rgb green 0.8))
+                  (arg 0.7)
+                )
+              )
+            )
+          )
+        )
+      )
+      (arg 3)
+      (arg plant-data)
+    )
+  )
   (let count (if-expr (== lod 0) (. bunches fruits) (call max (/ (* 2 (. bunches fruits)) 5) 4)))
   (let grown (* size (if-expr (== lod 0) 1.0f32 1.45f32)))
   (for (in i (..< 0 count))
     (let lane (as i U64))
     (let h (/ (+ (as i F32) 0.5) (as count F32)))
-    (let wide (* size (+ 0.7 (* 2.0 (call sin (* plant-pi-f32 (call pow h 0.8f32)))))))
-    (let way (call plant-bearing (* plant-golden-rad-f32 (+ (as i F32) (* 0.3 (call plant-hash-signed key lane 3))))))
+    (let wide (* size (+ 0.7 (* 2.0 (call sin (* plant-pi-f32 (call pow h 0.8)))))))
+    (let way
+      (call plant-bearing
+        (block
+          (arg (* plant-golden-rad-f32 (+ (as i F32) (* 0.3 (call plant-hash-signed key lane 3)))))
+        )
+      )
+    )
     (let at (+ from (* down (+ stalk (* long h))) (* way wide)))
     (let is-ripe (< (call plant-hash-unit key lane 7) (as (. bunches ripe-share) F32)))
-    (let color (call plant-shade-rgb (if-expr is-ripe ripe green) (+ 0.85 (* 0.3 (call plant-hash-unit key lane 9)))))
+    (let color
+      (call plant-shade-rgb
+        (block
+          (arg (if-expr is-ripe ripe green))
+          (arg (+ 0.85 (* 0.3 (call plant-hash-unit key lane 9))))
+        )
+      )
+    )
     (let r (* grown (+ 0.9 (* 0.2 (call plant-hash-unit key lane 11)))))
     (let rings
-      (list
-        (call WoodRing (- at (* down (* r 0.75))) east (* north -1.0) (* r 0.62) color 0.86)
-        (call WoodRing at east (* north -1.0) r color 0.95)
+      (call List
+        (block
+          (item (call WoodRing (- at (* down (* r 0.75))) east (* north -1.0) (* r 0.62) color 0.86))
+          (item (call WoodRing at east (* north -1.0) r color 0.95))
+        )
       )
     )
     (if (== lod 0)
@@ -910,7 +1174,21 @@
   (let rows (. level vertices))
   (let wood (call make-wood-builder arena (+ (. rows length) 1024)))
   (for (in i (..< 0 (. rows length)))
-    (call (. wood verts append) (call PlantWoodVertex ([] (. rows position) i) ([] (. rows normal) i) ([] (. rows uv) i) ([] (. rows color) i) ([] (. rows plant-data) i)))
+    (call (. wood verts append)
+      (block
+        (arg
+          (call PlantWoodVertex
+            (block
+              (arg ([] (. rows position) i))
+              (arg ([] (. rows normal) i))
+              (arg ([] (. rows uv) i))
+              (arg ([] (. rows color) i))
+              (arg ([] (. rows plant-data) i))
+            )
+          )
+        )
+      )
+    )
   )
   (for (in i (. level indices))
     (call (. wood indices append) i)
@@ -956,15 +1234,37 @@
   (let radius (* 0.5 (call plant-meters-f32 (. (?? (. p size spread) (. species spread)) midpoint)) share))
   (let girth (* 0.5 (call plant-meters-f32 (?? (?. (. p trunk diameter) midpoint) (* (. frame girth) 2.0))) share))
   (let blade (call plant-meters-f32 (. leaves blade length midpoint)))
-  (let reach (+ (call plant-meters-f32 (. leaves blade petiole)) (* blade (if-expr (. leaves umbrella) 0.75f32 0.85f32))))
+  (let reach
+    (block
+      (+ (call plant-meters-f32 (. leaves blade petiole)) (* blade (if-expr (. leaves umbrella) 0.75f32 0.85f32)))
+    )
+  )
   (let wood-height (call max (- height (* reach 0.42)) (* height 0.55)))
   (let wood-radius (call max (- radius (* reach 0.68)) (* radius 0.45)))
-  (let whole (call crown-measure (* 0.5 (call plant-meters-f32 (. species spread midpoint))) (call plant-meters-f32 (. species height midpoint))))
-  (let filled (call plant-clamp-f32 (call pow (/ (call crown-measure radius height) whole) 0.72f32) 0.02 1.6))
+  (let whole
+    (call crown-measure
+      (block
+        (arg (* 0.5 (call plant-meters-f32 (. species spread midpoint))))
+        (arg (call plant-meters-f32 (. species height midpoint)))
+      )
+    )
+  )
+  (let filled (call plant-clamp-f32 (call pow (/ (call crown-measure radius height) whole) 0.72) 0.02 1.6))
   (let count (call clamp (as (call round (* filled (as (. frame shoots) F32))) Size) 1 most-bough-tips))
   (let stems-full (call (. frame stems sample) (as (call plant-hash-unit seed 5 3) F64)))
-  (let stems (call clamp (as (call round (* (as stems-full F32) (call min 1.0f32 (call pow filled 0.4f32)))) Size) 1 count))
-  (let growth (call BoughGrowth arena frame wood-height wood-radius (call max girth (* 1.2 (call plant-meters-f32 (. frame tip-radius)))) seed))
+  (let stems (call clamp (as (call round (* (as stems-full F32) (call min 1.0f32 (call pow filled 0.4)))) Size) 1 count))
+  (let growth
+    (call BoughGrowth
+      (block
+        (arg arena)
+        (arg frame)
+        (arg wood-height)
+        (arg wood-radius)
+        (arg (call max girth (* 1.2 (call plant-meters-f32 (. frame tip-radius)))))
+        (arg seed)
+      )
+    )
+  )
   (call (. growth grow) count stems (* wood-height (as (. frame clear) F32)))
 
   (let skeleton (call (. growth nodes finish)))
@@ -1007,8 +1307,33 @@
     (if (== (. ([] rows look) length) 0)
       (continue)
     )
-    (let organ (call (. parts add-organ) (call OrganMeshLevels (call build-bough-organ leaves look 0 arena) (call build-bough-organ leaves look 1 arena) (call build-bough-organ leaves look 2 arena))))
-    (call (. parts add-raw-attachment-layer) (. OrganKind leaf) organ ([] rows look) height 1.0 false false (. leaves blades-per-organ))
+    (let organ
+      (call (. parts add-organ)
+        (block
+          (arg
+            (call OrganMeshLevels
+              (block
+                (arg (call build-bough-organ leaves look 0 arena))
+                (arg (call build-bough-organ leaves look 1 arena))
+                (arg (call build-bough-organ leaves look 2 arena))
+              )
+            )
+          )
+        )
+      )
+    )
+    (call (. parts add-raw-attachment-layer)
+      (block
+        (arg (. OrganKind leaf))
+        (arg organ)
+        (arg ([] rows look))
+        (arg height)
+        (arg 1.0)
+        (arg false)
+        (arg false)
+        (arg (. leaves blades-per-organ))
+      )
+    )
   )
   (= (. parts leaf-normal-bend) 0.28)
   (= (. parts preserve-fronds-lod) true)
@@ -1049,7 +1374,18 @@
     (let axis (call (. made heading) 1.0))
     (let (tuple u v) (call plant-orthonormal-basis axis))
     (let top (call MonocotAxisSample tip u v axis (* (. made radius) 0.62) 1.0))
-    (call (. mount mount) top (call level-of tip (call plant-bearing (* 6.0 (call plant-hash-unit (. made key) 71 73)))) head (* (. made radius) 0.62) stem-color (call wood-sway (. made group) tip height) (call plant-mix-seed seed (. made key) 79) 1)
+    (call (. mount mount)
+      (block
+        (arg top)
+        (arg (call level-of tip (call plant-bearing (* 6.0 (call plant-hash-unit (. made key) 71 73)))))
+        (arg head)
+        (arg (* (. made radius) 0.62))
+        (arg stem-color)
+        (arg (call wood-sway (. made group) tip height))
+        (arg (call plant-mix-seed seed (. made key) 79))
+        (arg 1)
+      )
+    )
     (+= hung 1)
   )
 )
@@ -1068,7 +1404,16 @@
     (let back (* (call plant-meters-f32 (. leaves spacing)) (as (. leaves nodes) F32) 0.8))
     (let from (call (. made at) (call plant-clamp-f32 (- 1.0 (/ back (. made length))) 0.25 0.95)))
     (for (in lod (..< 0 3))
-      (call append-fruit-bunch ([] levels lod) bunches from lod (call wood-sway (. made group) from height) (call plant-mix-seed seed (as i U64) 83))
+      (call append-fruit-bunch
+        (block
+          (arg ([] levels lod))
+          (arg bunches)
+          (arg from)
+          (arg lod)
+          (arg (call wood-sway (. made group) from height))
+          (arg (call plant-mix-seed seed (as i U64) 83))
+        )
+      )
     )
   )
 )
@@ -1088,7 +1433,11 @@
   (finally
     (call (. scratch release))
   )
-  (let organs (* (. species frame shoots) (+ (* (. leaves nodes) (. leaves node-leaves)) (if-expr (. leaves sprig) 1 0))))
+  (let organs
+    (block
+      (* (. species frame shoots) (+ (* (. leaves nodes) (. leaves node-leaves)) (if-expr (. leaves sprig) 1 0)))
+    )
+  )
   (let q supplied)
   (let costs (call (of List Size)))
   (for (in lod (..< 0 3))

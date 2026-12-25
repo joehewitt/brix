@@ -165,7 +165,7 @@
   (prop + cover F64 (= 1.8))
   (prop + limit (? Size) (= null))
   (prop + young-share F64 (= 0.09))
-  (prop + turning F64 (= 0))
+  (prop + turning F64)
   (prop + nodes (? Size) (= null))
   (fn-expr + is-ranked Bool :get
     (== phyllotaxis (. Phyllotaxis distichous))
@@ -1872,7 +1872,17 @@
   (param side HerbBladeSide)
   (param at Vec2)
   (param ruffle F32)
-  (call append-herb-leaf-vertex verts frame (. side sign) at ruffle (+ 0.5 (* 0.48 (. side sign) (/ (. at x) (. frame reach)))) 1.0)
+  (call append-herb-leaf-vertex
+    (block
+      (arg verts)
+      (arg frame)
+      (arg (. side sign))
+      (arg at)
+      (arg ruffle)
+      (arg (+ 0.5 (* 0.48 (. side sign) (/ (. at x) (. frame reach)))))
+      (arg 1.0)
+    )
+  )
 )
 
 (fn-do _ append-herb-leaf-vertex U32
@@ -3825,7 +3835,14 @@
   (fn-expr _ crown-leaves Size :get
     (if-expr (. growth quality is-tuft) (call min most (. sp leaf-limit)) (. sp leaf-limit))
     (where
-      (lazy most (call max 4 (/ (* (call (. growth quality max-triangles) 0) 17) (* 20 (+ (call herb-leaf-triangles sp 0 true) 15)))))
+      (lazy most
+        (call max
+          (block
+            (arg 4)
+            (arg (/ (* (call (. growth quality max-triangles) 0) 17) (* 20 (+ (call herb-leaf-triangles sp 0 true) 15))))
+          )
+        )
+      )
     )
   )
   (fn-do _ stalked-crown _
@@ -3837,18 +3854,49 @@
     (let angle (. sp leaves angle))
     (for (in i (..< 0 stem-count))
       (let out (call ring-out (+ (/ (* plant-two-pi-f32 (as i F32)) (as stem-count F32)) (* 0.5 (call sway i 3)))))
-      (call stem (call SoftStalk (* herb-sky (* 0.5 girth)) (* (+ 0.7 (* 0.4 (call dice i 5))) crown) (* 1.6 girth) out (* (call ring-across out) (* 0.2 crown (call sway i 9)))))
+      (call stem
+        (block
+          (arg
+            (call SoftStalk
+              (block
+                (arg (* herb-sky (* 0.5 girth)))
+                (arg (* (+ 0.7 (* 0.4 (call dice i 5))) crown))
+                (arg (* 1.6 girth))
+                (arg out)
+                (arg (* (call ring-across out) (* 0.2 crown (call sway i 9))))
+              )
+            )
+          )
+        )
+      )
     )
     (for (in i (..< 0 count))
       (let share (call sqrt (/ (+ (as i F32) 0.4) (as count F32))))
       (let turn (+ (* plant-golden-rad-f32 (as i F32)) (* 0.35 (call sway i 201))))
       (let out (call ring-out turn))
       (let far (* room share (+ 0.90 (* 0.16 (call dice i 203)))))
-      (let tall (call max (* height (- 1.0 (* 0.62 share share)) (+ 0.80 (* 0.20 (call dice i 205)))) (* 0.18 length)))
+      (let tall
+        (call max
+          (block
+            (arg (* height (- 1.0 (* 0.62 share share)) (+ 0.80 (* 0.20 (call dice i 205)))))
+            (arg (* 0.18 length))
+          )
+        )
+      )
       (let foot (+ (* out (call min (* crown share) (* 0.6 far))) (* herb-sky girth)))
       (let hub (+ (* out far) (* herb-sky tall)))
       (let knee (+ foot (* (- (* out far) (* out (. (call Vec3 (. foot x) (. foot y) 0.0) length))) 0.28) (* herb-sky (* 0.72 tall))))
-      (call append-herb-petiole-sweep growth foot knee hub stalk (tuple (. look color) (. look tip-color)) (== (% i 2) 0))
+      (call append-herb-petiole-sweep
+        (block
+          (arg growth)
+          (arg foot)
+          (arg knee)
+          (arg hub)
+          (arg stalk)
+          (arg (tuple (. look color) (. look tip-color)))
+          (arg (== (% i 2) 0))
+        )
+      )
       (let hang (+ (call plant-lerp-f32 (call plant-radians-f32 (. angle low)) (call plant-radians-f32 (. angle high)) share) (* 0.16 (call sway i 207))))
       (let facing (call ring-out (+ turn (* 0.55 (call sway i 209)))))
       (let is-young (< (as i F64) (* (. sp leaves young-share) (as count F64))))
@@ -3869,9 +3917,32 @@
     (for (in j (..< 0 head-count))
       (let out (call ring-out (+ 0.9 (* plant-golden-rad-f32 (as j F32)))))
       (let rise (* height (+ 1.10 (* 0.35 (call dice j 45)))))
-      (let path (call SoftStalk (* out (* 0.3 crown)) (* 0.42 room (+ 0.5 (* 0.5 (call dice j 47)))) rise out (call (. Vec3 zero))))
+      (let path
+        (call SoftStalk
+          (block
+            (arg (* out (* 0.3 crown)))
+            (arg (* 0.42 room (+ 0.5 (* 0.5 (call dice j 47)))))
+            (arg rise)
+            (arg out)
+            (arg (call (. Vec3 zero)))
+          )
+        )
+      )
       (call bloom
-        (call HerbBloomSite (call bloom-frame-at (call (. path at) 1.0) (+ (call (. path along) 1.0) (* herb-sky (* 0.2 seeking)))) (+ 0.85 (* 0.25 (call dice j 49))) (* j 8) (call even-rank j) path (* 1.1 stalk))
+        (block
+          (arg
+            (call HerbBloomSite
+              (block
+                (arg (call bloom-frame-at (call (. path at) 1.0) (+ (call (. path along) 1.0) (* herb-sky (* 0.2 seeking)))))
+                (arg (+ 0.85 (* 0.25 (call dice j 49))))
+                (arg (* j 8))
+                (arg (call even-rank j))
+                (arg path)
+                (arg (* 1.1 stalk))
+              )
+            )
+          )
+        )
       )
     )
   )
@@ -3944,9 +4015,25 @@
     (let angle (. sp leaves angle))
     (let hang (+ (call plant-lerp-f32 (call plant-radians-f32 (. angle high)) (call plant-radians-f32 (. angle low)) t) (* 0.14 (call sway key 65))))
     (let across (* (call ring-across (. path away)) (if-expr (== (% index 2) 0) 1.0f32 -1.0f32)))
-    (let side (call plant-safe-norm (+ across (* (. path away) (+ 0.40 (* 0.45 (call sway key 67)) (if-expr is-young 0.6f32 0.0f32)))) across))
+    (let side
+      (call plant-safe-norm
+        (block
+          (arg (+ across (* (. path away) (+ 0.40 (* 0.45 (call sway key 67)) (if-expr is-young 0.6f32 0.0f32)))))
+          (arg across)
+        )
+      )
+    )
     (let level (call plant-safe-norm (- side (* up (call (. side dot) up))) side))
-    (call leaf-row at (+ (* level (call sin hang)) (* up (call cos hang))) (* scale (if-expr is-young 0.72f32 1.0f32)) (+ 0.5 (* 0.5 (call plant-clamp-f32 (/ (. at z) height) 0.0 1.0))) key is-young)
+    (call leaf-row
+      (block
+        (arg at)
+        (arg (+ (* level (call sin hang)) (* up (call cos hang))))
+        (arg (* scale (if-expr is-young 0.72f32 1.0f32)))
+        (arg (+ 0.5 (* 0.5 (call plant-clamp-f32 (/ (. at z) height) 0.0 1.0))))
+        (arg key)
+        (arg is-young)
+      )
+    )
   )
   (fn-do _ hanging-bloom _
     (param path SoftStalk)
@@ -3969,7 +4056,22 @@
         )
       )
     )
-    (call bloom (call HerbBloomSite (call bloom-frame-at (call (. twig at) 1.0) (+ (* away 0.45) (* herb-sky seeking))) (+ 0.85 (* 0.3 (call dice key 75))) (* key 8) (call even-rank key) twig (* 0.45 girth)))
+    (call bloom
+      (block
+        (arg
+          (call HerbBloomSite
+            (block
+              (arg (call bloom-frame-at (call (. twig at) 1.0) (+ (* away 0.45) (* herb-sky seeking))))
+              (arg (+ 0.85 (* 0.3 (call dice key 75))))
+              (arg (* key 8))
+              (arg (call even-rank key))
+              (arg twig)
+              (arg (* 0.45 girth))
+            )
+          )
+        )
+      )
+    )
   )
   (fn-do _ arching-cane _
     (param i Int)
@@ -4068,7 +4170,16 @@
     (for (in k (..< 0 cane-lateral-nodes))
       (let s (+ 0.16 (* 0.74 (/ (+ (as k F32) 0.5) (as cane-lateral-nodes F32)))))
       (if (. sp leaves is-ranked)
-        (call ranked-leaf twig s k (* 0.86 (- 1.0 (* 0.10 (as k F32)))) (+ (* key 16) k 3000) (== k (- cane-lateral-nodes 1)))
+        (call ranked-leaf
+          (block
+            (arg twig)
+            (arg s)
+            (arg k)
+            (arg (* 0.86 (- 1.0 (* 0.10 (as k F32)))))
+            (arg (+ (* key 16) k 3000))
+            (arg (== k (- cane-lateral-nodes 1)))
+          )
+        )
         (continue)
       )
       (for (in side (..< 0 stand-node-leaves))

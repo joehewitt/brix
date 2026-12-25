@@ -906,45 +906,150 @@
   (param pattern-mark Vec4 (= (call (. Vec4 zero))))
   (param pattern-accent Vec4 (= (call (. Vec4 zero))))
   (param pattern-relief F32 (= 0))
-  (let vp (if-expr shading (call Vec4 (as (. shading venation-class) F32) (. shading secondary-veins) (. shading vein-angle-rad) (. shading vein-curvature)) (call (. Vec4 zero))))
-  (let vg (if-expr shading (call Vec4 (. shading blade-length-m) (. shading half-blade-width-m) (. shading widest-point) (. shading vein-contrast)) (call (. Vec4 zero))))
+  (let vp
+    (block
+      (case? shading
+        (call Vec4
+          (block
+            (arg (as (. shading venation-class) F32))
+            (arg (. shading secondary-veins))
+            (arg (. shading vein-angle-rad))
+            (arg (. shading vein-curvature))
+          )
+        )
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
+  (let vg
+    (block
+      (case? shading
+        (call Vec4
+          (block
+            (arg (. shading blade-length-m))
+            (arg (. shading half-blade-width-m))
+            (arg (. shading widest-point))
+            (arg (. shading vein-contrast))
+          )
+        )
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
   (let mr (if-expr shading (call Vec4 (. shading midrib-color) (. shading surface-relief)) (call (. Vec4 zero))))
   (let fl (if-expr shading (call Vec4 (. shading flush-color) (if-expr (. shading has-flush) (if-expr (. shading flush-under-marks) -1.0f32 1.0f32) 0.0f32)) (call (. Vec4 zero))))
   (let tw (if-expr shading (call Vec4 (. shading twig-color) 1.0f32) (call (. Vec4 zero))))
-  (let vx (if-expr shading (call Vec4 (. shading midrib-strength) (if-expr (. shading has-explicit-midrib) 1.0f32 0.0f32) (. shading outline-base-exp) (. shading outline-tip-exp)) (call (. Vec4 zero))))
-  (let rv (if-expr shading (call Vec4 (. shading fine-veins) (. shading fine-vein-contrast) (. shading attachment-spot) (. shading areole-swell)) (call (. Vec4 zero))))
-  (let rs (if-expr shading (call Vec4 (. shading vein-softness) (. shading fine-vein-width) (. shading vein-halo) (. shading vein-halo-strength)) (call (. Vec4 zero))))
-  (let vn (if-expr shading (call Vec4 (. shading vein-net) (. shading vein-net-cell) (. shading vein-net-width) (. shading vein-ragged)) (call (. Vec4 zero))))
+  (let vx
+    (block
+      (case? shading
+        (call Vec4
+          (block
+            (arg (. shading midrib-strength))
+            (arg (if-expr (. shading has-explicit-midrib) 1.0f32 0.0f32))
+            (arg (. shading outline-base-exp))
+            (arg (. shading outline-tip-exp))
+          )
+        )
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
+  (let rv
+    (block
+      (case? shading
+        (call Vec4
+          (block
+            (arg (. shading fine-veins))
+            (arg (. shading fine-vein-contrast))
+            (arg (. shading attachment-spot))
+            (arg (. shading areole-swell))
+          )
+        )
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
+  (let rs
+    (block
+      (case? shading
+        (call Vec4
+          (block
+            (arg (. shading vein-softness))
+            (arg (. shading fine-vein-width))
+            (arg (. shading vein-halo))
+            (arg (. shading vein-halo-strength))
+          )
+        )
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
+  (let vn
+    (block
+      (case? shading
+        (call Vec4 (. shading vein-net) (. shading vein-net-cell) (. shading vein-net-width) (. shading vein-ragged))
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
   (let vk (if-expr shading (call Vec4 (. shading vein-core-color) (. shading vein-core)) (call (. Vec4 zero))))
-  (let bv (if-expr shading (call Vec4 (?? (. shading back-vein-color) (. shading midrib-color)) (?? (. shading back-vein-contrast) (. shading vein-contrast))) (call (. Vec4 zero))))
+  (let bv
+    (block
+      (case? shading
+        (call Vec4
+          (block
+            (arg (?? (. shading back-vein-color) (. shading midrib-color)))
+            (arg (?? (. shading back-vein-contrast) (. shading vein-contrast)))
+          )
+        )
+      )
+      (default
+        (call (. Vec4 zero))
+      )
+    )
+  )
   (return
     (call LeafUniforms
-      (. packed front-diffuse-and-f0)
-      (. packed back-diffuse-and-f0)
-      (. packed body-trans-and-thickness)
-      (. packed face-params)
-      (call Vec4 (. packed front-ebar) (. packed back-ebar) (as leaf-hair-hemispherical-albedo F32) normal-bend)
-      (call Vec4 normal-center pattern-relief)
-      front-color-norm
-      back-color-norm
-      (/or/ 1u32 (/or/ (call leaf-face-mode-bits face-mode) (if-expr apply-ao 4u32 0u32)))
-      split-vertex-id
-      0u32
-      0u32
-      vp
-      vg
-      mr
-      fl
-      tw
-      vx
-      rv
-      rs
-      (. packed velvet-params)
-      vn
-      vk
-      bv
-      pattern-mark
-      pattern-accent
+      (block
+        (arg (. packed front-diffuse-and-f0))
+        (arg (. packed back-diffuse-and-f0))
+        (arg (. packed body-trans-and-thickness))
+        (arg (. packed face-params))
+        (arg (call Vec4 (. packed front-ebar) (. packed back-ebar) (as leaf-hair-hemispherical-albedo F32) normal-bend))
+        (arg (call Vec4 normal-center pattern-relief))
+        (arg front-color-norm)
+        (arg back-color-norm)
+        (arg (/or/ 1 (/or/ (call leaf-face-mode-bits face-mode) (if-expr apply-ao 4u32 0u32))))
+        (arg split-vertex-id)
+        (arg 0)
+        (arg 0)
+        (arg vp)
+        (arg vg)
+        (arg mr)
+        (arg fl)
+        (arg tw)
+        (arg vx)
+        (arg rv)
+        (arg rs)
+        (arg (. packed velvet-params))
+        (arg vn)
+        (arg vk)
+        (arg bv)
+        (arg pattern-mark)
+        (arg pattern-accent)
+      )
     )
   )
 )
@@ -9740,7 +9845,7 @@
     (let base-radius (. mesh-source origin-bounding-radius))
     (let clamped-sway (call clamp-wind-sway wind-sway))
     (let wind-amp (* wind-strength clamped-sway))
-    (let bounding-radius (if-expr (> wind-amp 0.0f32) (* base-radius (+ 1.0f32 (* 0.5f32 (call min wind-amp 1.0f32)))) base-radius))
+    (let bounding-radius (if-expr (> wind-amp 0.0) (* base-radius (+ 1.0 (* 0.5 (call min wind-amp 1.0f32)))) base-radius))
     (let def-t0 lod0-threshold)
     (let def-t1 lod1-threshold)
     (if plant-model
@@ -12188,7 +12293,7 @@
             )
             (else
               (let bend (if-expr leaf-normal-bending (. prec leaf-normal-bend) 0.0f32))
-              (let lu (call build-leaf-uniforms packed 0u8 0u32 generator-ao (. prec leaf-normal-center) bend (. prec leaf-color-norm) (. prec leaf-color-norm) (. prec leaf-shading) (. prec pattern-mark) (. prec pattern-accent) (. prec pattern-relief)))
+              (let lu (call build-leaf-uniforms packed 0 0 generator-ao (. prec leaf-normal-center) bend (. prec leaf-color-norm) (. prec leaf-color-norm) (. prec leaf-shading) (. prec pattern-mark) (. prec pattern-accent) (. prec pattern-relief)))
               (let h (call hash-leaf-uniforms lu))
               (let idx (call push-staged-leaf-uniforms lu h))
               (= (. packed cached-record-id) rec-id)

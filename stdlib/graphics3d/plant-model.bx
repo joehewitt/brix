@@ -517,7 +517,7 @@
   (let is-fan-palm (and (!= frond-opt null) (. (. frond-opt form) is-fan)))
   (let paddle (?. frond-opt paddle))
   (let is-pleated (or is-fan-palm (!= paddle null)))
-  (let is-broad-parallel (and (== ven (. VenationClass parallel)) (>= bw 0.15f32) (not is-pleated)))
+  (let is-broad-parallel (and (== ven (. VenationClass parallel)) (>= bw 0.15) (not is-pleated)))
   (let is-palmate (or (== shape (. LeafShape palmate-lobed)) (. (. lf lobing) is-palmate)))
   (let v-class (if-expr is-pleated 2u32 (if-expr is-broad-parallel 8u32 (as (. ven case) U32))))
   (let sec-v (if-expr is-pleated 12.0f32 (as (?? (. lf secondary-veins) (. ven default-secondary-veins)) F32)))
@@ -528,8 +528,8 @@
   (let eff-hw (if-expr is-fan-palm (call plant-clamp-f32 (* bw 0.022f32) 0.014f32 0.048f32) (if-expr is-palmate (* bw 0.14f32) (* bw 0.50f32))))
   (if (and frond-opt paddle)
     (let whole (call plant-meters-f32 (. frond-opt paddle-length)))
-    (= eff-bl (* 0.62f32 whole (as (. paddle breadth) F32)))
-    (= eff-hw (call plant-clamp-f32 (* 0.45f32 (/ whole (as (. paddle veins) F32))) 0.006f32 0.060f32))
+    (= eff-bl (* 0.62 whole (as (. paddle breadth) F32)))
+    (= eff-hw (call plant-clamp-f32 (* 0.45 (/ whole (as (. paddle veins) F32))) 0.006 0.060))
   )
   (let wp (call plant-clamp-f32 (as (?? (. lf widest-point) (. shape default-widest-point)) F32) 0.12f32 0.88f32))
   (let v-con (call plant-clamp-f32 (as (?? (. app vein-contrast) 0.18) F32) 0.0f32 1.0f32))
@@ -539,27 +539,80 @@
   (let def-mid (call (. tip-lin lerp) (call Vec3 0.36f32 0.44f32 0.18f32) 0.42f32))
   (let mid-col (if-expr has-mid (call plant-rgba-to-linear (!! mid-opt)) def-mid))
   (let mid-str (if-expr has-mid (call max (. ven midrib-strength) 0.84f32) (. ven midrib-strength)))
-  (let base-exp (if-expr (== shape (. LeafShape oblong)) 0.32f32 (call plant-clamp-f32 (. (. lf base) base-exponent) 0.25f32 2.2f32)))
-  (let tip-exp (if-expr (== shape (. LeafShape oblong)) 0.32f32 (call plant-clamp-f32 (. (. lf tip) taper-exponent) 0.25f32 2.2f32)))
+  (let base-exp
+    (match shape
+      (case= (. LeafShape oblong)
+        0.32f32
+      )
+      (default
+        (call plant-clamp-f32 (. (. lf base) base-exponent) 0.25 2.2)
+      )
+    )
+  )
+  (let tip-exp
+    (match shape
+      (case= (. LeafShape oblong)
+        0.32f32
+      )
+      (default
+        (call plant-clamp-f32 (. (. lf tip) taper-exponent) 0.25 2.2)
+      )
+    )
+  )
   (let dries (> (?? (?. paddle dead-leaves) 0) 0))
-  (let fl-opt (if-expr dries (?? (?. paddle dead-color) dry-frond-color) (?? (. app flush-color) (?. (?. (. resolved frond) fan) dead-color))))
+  (let fl-opt
+    (block
+      (case? dries
+        (?? (?. paddle dead-color) dry-frond-color)
+      )
+      (default
+        (?? (. app flush-color) (?. (?. (. resolved frond) fan) dead-color))
+      )
+    )
+  )
   (let has-fl (!= fl-opt null))
   (let fl-col (if-expr has-fl (call plant-rgba-to-linear (!! fl-opt)) (call (. Vec3 zero))))
   (let arch (?? (. resolved architecture) (. ArchitectureModel rauh)))
   (let twig-rgba
-    (if-expr (and (!= frond-opt null) (!= (. frond-opt petiole-color) null))
-      (. frond-opt petiole-color)
-      (if-expr (and (!= frond-opt null) (!= mid-opt null))
+    (block
+      (case? (and (!= frond-opt null) (!= (. frond-opt petiole-color) null))
+        (. frond-opt petiole-color)
+      )
+      (case? (and (!= frond-opt null) (!= mid-opt null))
         mid-opt
-        (if-expr (== arch (. ArchitectureModel leeuwenberg))
-          (?? (. bark primary-color) (call RGBA 0.54 0.51 0.45 1.0))
-          (?? (. bark twig-color) (?? (. bark primary-color) (call RGBA 0.34 0.30 0.22 1.0)))
-        )
+      )
+      (case? (== arch (. ArchitectureModel leeuwenberg))
+        (?? (. bark primary-color) (call RGBA 0.54 0.51 0.45 1.0))
+      )
+      (default
+        (?? (. bark twig-color) (?? (. bark primary-color) (call RGBA 0.34 0.30 0.22 1.0)))
       )
     )
   )
   (let twig-col (call plant-rgba-to-linear twig-rgba))
-  (let shading (call PlantLeafShading v-class sec-v va-rad v-curv eff-bl eff-hw wp v-con mid-str (as (. app surface-relief) F32) has-mid base-exp tip-exp mid-col fl-col has-fl twig-col))
+  (let shading
+    (call PlantLeafShading
+      (block
+        (arg v-class)
+        (arg sec-v)
+        (arg va-rad)
+        (arg v-curv)
+        (arg eff-bl)
+        (arg eff-hw)
+        (arg wp)
+        (arg v-con)
+        (arg mid-str)
+        (arg (as (. app surface-relief) F32))
+        (arg has-mid)
+        (arg base-exp)
+        (arg tip-exp)
+        (arg mid-col)
+        (arg fl-col)
+        (arg has-fl)
+        (arg twig-col)
+      )
+    )
+  )
   (= shading (= (. shading flush-under-marks) (. app flush-under-marks)))
   (return shading)
 )
@@ -695,26 +748,30 @@
 
     (let target0 (call clamp (as (call round (* (as l-total F32) budget-frac)) Size) 1 l-total))
     (let target1 Size
-      (if-expr preserve-fronds-lod
-        target0
-        (if-expr (and is-ac is-blade)
+      (block
+        (case? preserve-fronds-lod
+          target0
+        )
+        (case? (and is-ac is-blade)
           (call clamp (as (call round (* (as target0 F32) 0.45f32)) Size) (call min target0 6) target0)
-          (if-expr is-ac
-            (call clamp (as (call round (* (as target0 F32) 0.65f32)) Size) (call min target0 8) target0)
-            (if-expr is-specimen
-              (call clamp (as (call round (* (as target0 F32) 0.70f32)) Size) (call min target0 6) target0)
-              (if-expr fill-leaf-budgets
-                (call clamp (/ target0 2) (call min target0 least-filled-leaves) target0)
-                (call clamp (as (call round (* (as target0 F32) 0.30f32)) Size) (call min target0 6) (call min target0 4000))
-              )
-            )
-          )
+        )
+        (case? is-ac
+          (call clamp (as (call round (* (as target0 F32) 0.65)) Size) (call min target0 8) target0)
+        )
+        (case? is-specimen
+          (call clamp (as (call round (* (as target0 F32) 0.70)) Size) (call min target0 6) target0)
+        )
+        (case? fill-leaf-budgets
+          (call clamp (/ target0 2) (call min target0 least-filled-leaves) target0)
+        )
+        (default
+          (call clamp (as (call round (* (as target0 F32) 0.30)) Size) (call min target0 6) (call min target0 4000))
         )
       )
     )
     (let target2 Size
       (if-expr preserve-fronds-lod
-        (if-expr fill-leaf-budgets target1 (call clamp (as (call round (* (as target0 F32) 0.85f32)) Size) (call min target1 1) target1))
+        (if-expr fill-leaf-budgets target1 (call clamp (as (call round (* (as target0 F32) 0.85)) Size) (call min target1 1) target1))
         (if-expr (and is-ac is-blade)
           (call clamp (/ target0 6) (call min target1 4) (call min target1 8))
           (if-expr is-ac
@@ -723,7 +780,7 @@
               (call clamp (as (call round (* (as target0 F32) 0.22f32)) Size) (call min target1 4) target1)
               (if-expr fill-leaf-budgets
                 target1
-                (call clamp (as (call round (* (as target0 F32) 0.12f32)) Size) (call min target1 4) (call min target1 320))
+                (call clamp (as (call round (* (as target0 F32) 0.12)) Size) (call min target1 4) (call min target1 320))
               )
             )
           )
@@ -945,9 +1002,36 @@
   (call note-level (. lst sorg1) smin1 (> sm1 0))
   (call note-level (. lst sorg2) smin2 (> sm2 0))
 
-  (let b0 (if-expr used0 (call organ-max-boost total kept0 cap org0-area (. (. organs lod0) area) widens) (call (. Vec3 zero))))
-  (let b1 (if-expr used1 (call organ-max-boost total kept1 cap org0-area (. (. organs lod1) area) widens) (call (. Vec3 zero))))
-  (let b2 (if-expr used2 (call organ-max-boost total kept2 cap org0-area (. (. organs lod2) area) widens) (call (. Vec3 zero))))
+  (let b0
+    (block
+      (case? used0
+        (call organ-max-boost total kept0 cap org0-area (. (. organs lod0) area) widens)
+      )
+      (default
+        (call (. Vec3 zero))
+      )
+    )
+  )
+  (let b1
+    (block
+      (case? used1
+        (call organ-max-boost total kept1 cap org0-area (. (. organs lod1) area) widens)
+      )
+      (default
+        (call (. Vec3 zero))
+      )
+    )
+  )
+  (let b2
+    (block
+      (case? used2
+        (call organ-max-boost total kept2 cap org0-area (. (. organs lod2) area) widens)
+      )
+      (default
+        (call (. Vec3 zero))
+      )
+    )
+  )
 
   (let ob0 (. (. organs lod0) bounds))
   (let ob1 (. (. organs lod1) bounds))
@@ -1028,11 +1112,29 @@
   (param layer-stats (of ImmutableArray PlantLayerLodStats))
   (param cap F32)
   (param widens Bool)
-  (let max-r (call max (call max-wood-origin-radius wood0) (call max (call max-wood-origin-radius wood1) (call max-wood-origin-radius wood2))))
+  (let max-r
+    (call max
+      (block
+        (arg (call max-wood-origin-radius wood0))
+        (arg (call max (call max-wood-origin-radius wood1) (call max-wood-origin-radius wood2)))
+      )
+    )
+  )
   (for (in li (..< 0 (. layers length)))
     (let layer ([] layers li))
     (let lst ([] layer-stats li))
-    (= max-r (call compute-layer-cull-radius max-r ([] organs (. layer organ-index)) (. layer rows) lst cap widens))
+    (= max-r
+      (call compute-layer-cull-radius
+        (block
+          (arg max-r)
+          (arg ([] organs (. layer organ-index)))
+          (arg (. layer rows))
+          (arg lst)
+          (arg cap)
+          (arg widens)
+        )
+      )
+    )
   )
   (return (* max-r 1.001f32))
 )
@@ -1510,7 +1612,7 @@
     (if-expr is-empty 0.0f32 cull-bounding-radius)
   )
   (fn-expr + wind-span F32 :get
-    (call max (* 0.5f32 origin-bounding-radius) (as (. metrics height) F32))
+    (call max (* 0.5 origin-bounding-radius) (as (. metrics height) F32))
   )
   (fn-do + wood-memory-bytes Size :get
     (let w0 (+ (* (. wood-lod0 vertex-count) (. PlantWoodVertex size)) (* (. wood-lod0 index-count) (. U32 size))))
@@ -1578,10 +1680,45 @@
       (let inv-leaf-ratio (/ (* 2.0f32 r) (call max leaf-span 0.002f32)))
       (let inv-plant-ratio (/ (* 2.0f32 r) h))
       (let fine-triangles (as (call max (. (. ([] organs 0) lod0) triangle-count) 1) F32))
-      (let fine-pixels (call plant-clamp-f32 (call sqrt (* fine-triangles 6.0f32)) 2.5f32 (if-expr is-frond-crown 28.0f32 14.0f32)))
+      (let fine-pixels
+        (call plant-clamp-f32
+          (block
+            (arg (call sqrt (* fine-triangles 6.0)))
+            (arg 2.5)
+            (arg (if-expr is-frond-crown 28.0f32 14.0f32))
+          )
+        )
+      )
       (let carried (/ (as (. lod1-stats leaves-kept) F32) (as (call max (. lod0-stats leaves-kept) 1) F32)))
-      (let thinned-pixels (if-expr is-frond-crown 3.5f32 (call plant-lerp-f32 2.5f32 fine-pixels (call plant-clamp-f32 (* (- carried 0.25f32) 4.0f32) 0.0f32 1.0f32))))
-      (let near-pixels (if-expr (!= (. lod0-stats organ-level) 0) 2.5f32 (if-expr (>= carried 1.0f32) fine-pixels thinned-pixels)))
+      (let thinned-pixels
+        (block
+          (case? is-frond-crown
+            3.5f32
+          )
+          (default
+            (call plant-lerp-f32
+              (block
+                (arg 2.5)
+                (arg fine-pixels)
+                (arg (call plant-clamp-f32 (* (- carried 0.25) 4.0) 0.0 1.0))
+              )
+            )
+          )
+        )
+      )
+      (let near-pixels
+        (block
+          (case? (!= (. lod0-stats organ-level) 0)
+            2.5f32
+          )
+          (case? (>= carried 1.0)
+            fine-pixels
+          )
+          (default
+            thinned-pixels
+          )
+        )
+      )
       (let t0-leaf (* inv-leaf-ratio (/ near-pixels ph)))
       (let t1-leaf (* inv-leaf-ratio (/ 0.8f32 ph)))
       (let t0-plant (* inv-plant-ratio (/ 40.0f32 ph)))
@@ -1902,11 +2039,58 @@
     )
 
     (let is-blade (. (. (. resolved leaf) shape) is-blade-like))
-    (let (tuple st0 st1 st2 layer-stats) (call compute-multi-layer-lod-stats resolved wood0 wood1 wood2 organs-arr att-arr leaves-per-arr is-ac is-blade preserve-fronds-lod preserve-shadow-slits (. out fill-leaf-budgets)))
+    (let (tuple st0 st1 st2 layer-stats)
+      (call compute-multi-layer-lod-stats
+        (block
+          (arg resolved)
+          (arg wood0)
+          (arg wood1)
+          (arg wood2)
+          (arg organs-arr)
+          (arg att-arr)
+          (arg leaves-per-arr)
+          (arg is-ac)
+          (arg is-blade)
+          (arg preserve-fronds-lod)
+          (arg preserve-shadow-slits)
+          (arg (. out fill-leaf-budgets))
+        )
+      )
+    )
     (let area-cap (call leaf-growth-limit resolved (. out fill-leaf-budgets)))
-    (let cull-r (call compute-expanded-cull-radius wood0 wood1 wood2 organs-arr att-arr layer-stats area-cap (or (. out fill-leaf-budgets) (and is-ac is-blade))))
+    (let cull-r
+      (call compute-expanded-cull-radius
+        (block
+          (arg wood0)
+          (arg wood1)
+          (arg wood2)
+          (arg organs-arr)
+          (arg att-arr)
+          (arg layer-stats)
+          (arg area-cap)
+          (arg (or (. out fill-leaf-budgets) (and is-ac is-blade)))
+        )
+      )
+    )
 
-    (let cksum (call compute-model-checksum plant-model-format-version p-hash seed clamped-stage sk wood0 wood1 wood2 organs-arr att-arr wg shell-out))
+    (let cksum
+      (call compute-model-checksum
+        (block
+          (arg plant-model-format-version)
+          (arg p-hash)
+          (arg seed)
+          (arg clamped-stage)
+          (arg sk)
+          (arg wood0)
+          (arg wood1)
+          (arg wood2)
+          (arg organs-arr)
+          (arg att-arr)
+          (arg wg)
+          (arg shell-out)
+        )
+      )
+    )
     (let cache-k (call compute-model-cache-key plant-model-format-version req resolution))
     (return
       (call PlantModel

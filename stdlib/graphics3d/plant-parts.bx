@@ -448,7 +448,7 @@
   (prop + vein-core-color Vec3 (= (call (. Vec3 zero))))
   (prop + back-vein-color (? Vec3) (= null))
   (prop + back-vein-contrast (? F32) (= null))
-  (prop + flush-under-marks Bool (= false))
+  (prop + flush-under-marks Bool)
 )
 
 (type + PlantRequest (is Tuple)
@@ -490,10 +490,10 @@
 (type + PlantBuilder
   (prop + arena Arena)
   (prop + leaf-normal-bend F32 (= 0.58f32))
-  (prop + preserve-fronds-lod Bool (= false))
-  (prop + use-exact-bounds Bool (= false))
-  (prop + preserve-shadow-slits Bool (= false))
-  (prop + fill-leaf-budgets Bool (= false))
+  (prop + preserve-fronds-lod Bool)
+  (prop + use-exact-bounds Bool)
+  (prop + preserve-shadow-slits Bool)
+  (prop + fill-leaf-budgets Bool)
   (prop + leaf-shading (? PlantLeafShading) (= null))
   (prop _ skeleton-val (? (of ImmutableTable SkeletonNode)) (= null))
   (prop _ wood0-val (? WoodMeshLevel) (= null))
@@ -574,11 +574,32 @@
     (param leaves-per-organ Size (= 1))
     (param area-per-organ (? F64) (= null))
     (param in-sequence Bool (= false))
-    (let packed (call pack-and-order-attachments raw plant-height crown-density use-canopy-ao arena order-by-exposure in-sequence))
+    (let packed
+      (call pack-and-order-attachments
+        (block
+          (arg raw)
+          (arg plant-height)
+          (arg crown-density)
+          (arg use-canopy-ao)
+          (arg arena)
+          (arg order-by-exposure)
+          (arg in-sequence)
+        )
+      )
+    )
     (call add-attachment-layer kind organ-index packed leaves-per-organ area-per-organ)
   )
   (fn-do + finish PlantBuildOutput
-    (let sk (of ImmutableTable SkeletonNode) (if-expr skeleton-val skeleton-val (call (. (call (of Table SkeletonNode) arena 1) finish))))
+    (let sk (of ImmutableTable SkeletonNode)
+      (block
+        (case? skeleton-val
+          skeleton-val
+        )
+        (default
+          (call (. (call (of Table SkeletonNode) arena 1) finish))
+        )
+      )
+    )
     (let need-empty-wood (or (== wood0-val null) (== wood1-val null) (== wood2-val null)))
     (let empty-wood (? WoodMeshLevel) null)
     (if need-empty-wood
@@ -589,7 +610,16 @@
     (let w0 (if-expr wood0-val wood0-val (!! empty-wood)))
     (let w1 (if-expr wood1-val wood1-val (!! empty-wood)))
     (let w2 (if-expr wood2-val wood2-val (!! empty-wood)))
-    (let wg (of ImmutableTable WindGroup) (if-expr wind-groups-val wind-groups-val (call (. (call (of Table WindGroup) arena 1) finish))))
+    (let wg (of ImmutableTable WindGroup)
+      (block
+        (case? wind-groups-val
+          wind-groups-val
+        )
+        (default
+          (call (. (call (of Table WindGroup) arena 1) finish))
+        )
+      )
+    )
 
     (let ob (call (of ArrayBuilder OrganMeshLevels)))
     (for (in o organs-buf)

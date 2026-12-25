@@ -2093,10 +2093,14 @@
   (let u-s (+ 0.10f32 (* (call plant-hash-unit seed 3u64 4u64) 0.80f32)))
   (let hps-opt (. (. profile size) height-per-spread))
   (let tied-height
-    (if-expr (== hps-opt null)
-      0.0f32
-      (if-expr (== spread-opt null)
+    (block
+      (case? (== hps-opt null)
         0.0f32
+      )
+      (case? (== spread-opt null)
+        0.0f32
+      )
+      (default
         (* (call plant-meters-f32 (call (. spread-opt sample) (as u-s F64))) (as (call (. hps-opt sample) (as u-h F64)) F32))
       )
     )
@@ -2105,28 +2109,54 @@
   (let h-hi (call plant-meters-f32 (. (. (. profile size) height) high)))
   (let full-height (call max (if-expr (> tied-height 0.0f32) (call plant-clamp-f32 tied-height h-lo h-hi) (call plant-meters-f32 h-sample)) 0.12f32))
   (let stop-h
-    (if-expr has-stop-height
-      (call max (call plant-meters-f32 (?? (. growth stop-height) h-sample)) 0.12f32)
-      full-height
+    (block
+      (case? has-stop-height
+        (call max (call plant-meters-f32 (?? (. growth stop-height) h-sample)) 0.12f32)
+      )
+      (default
+        full-height
+      )
     )
   )
   (let full-spread
-    (if-expr (== spread-opt null)
-      (* full-height (as (. (. crown shape) spread-ratio) F32))
-      (call plant-meters-f32 (call (. spread-opt sample) (as u-s F64)))
+    (match spread-opt
+      (case= null
+        (* full-height (as (. (. crown shape) spread-ratio) F32))
+      )
+      (default
+        (call plant-meters-f32 (call (. spread-opt sample) (as u-s F64)))
+      )
     )
   )
   (let target-crown-r (call max (* full-spread 0.5f32) 0.08f32))
   (let dia-range (?? (. trunk diameter) (call DistanceRange 0.08meters 0.10meters)))
-  (let base-radius (call max (* (call plant-meters-f32 (call (. dia-range sample) (as (call plant-hash-unit seed 7u64 8u64) F64))) 0.5f32) 0.004f32))
+  (let base-radius
+    (call max
+      (block
+        (arg (* (call plant-meters-f32 (call (. dia-range sample) (as (call plant-hash-unit seed 7 8) F64))) 0.5))
+        (arg 0.004f32)
+      )
+    )
+  )
   (let basal-flare (as (?? (. trunk basal-flare) 0.28) F32))
   (let lean-range (?? (. trunk lean) (call AngleRange 0° 4°)))
   (let fork-range (?? (. trunk fork-height) (call (. profile size height scaled) 0.26)))
   (let grown-share (/ (as active-cycles F32) (as total-cycles F32)))
-  (let raw-fork-h (* (call plant-meters-f32 (call (. fork-range sample) (as (call plant-hash-unit seed 9u64 10u64) F64))) grown-share))
+  (let raw-fork-h
+    (block
+      (* (call plant-meters-f32 (call (. fork-range sample) (as (call plant-hash-unit seed 9 10) F64))) grown-share)
+    )
+  )
   (let clump-r (call plant-meters-f32 (. crown clump-spread)))
   (let sc-opt (. trunk stem-count))
-  (let stem-count Size (call max (if-expr sc-opt (call (. sc-opt sample) (as (call plant-hash-unit seed 17u64 19u64) F64)) 1) 1))
+  (let stem-count Size
+    (call max
+      (block
+        (arg (if-expr sc-opt (call (. sc-opt sample) (as (call plant-hash-unit seed 17 19) F64)) 1))
+        (arg 1)
+      )
+    )
+  )
 
   (let density (as (. crown density) F32))
   (let twig-mode (. profile grows-fine-twigs))
