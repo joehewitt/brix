@@ -2925,9 +2925,14 @@
   (prop + prefix-scale-cap FieldSource (= (. FieldSource supplied)))
 )
 
-(prop + palm-rise-share F64 (= 0.62))
 (prop + least-sheath-share F64 (= 0.22))
 (prop + most-sheath-share F64 (= 0.28))
+
+(fn-expr + palm-rise-share F64
+  (param is-fan Bool)
+  (param has-crownshaft Bool)
+  (if-expr (and has-crownshaft (not is-fan)) 0.94 0.62)
+)
 
 (fn-do + palm-crown-rise Meters
   (param frond (? FrondProfile))
@@ -2940,8 +2945,9 @@
     (= blade (* 0.62 (?? (?. frond blade-length midpoint) 2.1meters)))
   )
   (let reach (+ petiole blade))
-  (let sheath (if-expr (?? (?. frond crownshaft) false) (?? (?. frond crownshaft-length midpoint) (* reach (/ (+ least-sheath-share most-sheath-share) 2.0))) 0meters))
-  (return (+ sheath (* reach palm-rise-share)))
+  (let has-crownshaft (?? (?. frond crownshaft) false))
+  (let sheath (if-expr has-crownshaft (?? (?. frond crownshaft-length midpoint) (* reach (/ (+ least-sheath-share most-sheath-share) 2.0))) 0meters))
+  (return (+ sheath (* reach (call palm-rise-share is-fan has-crownshaft))))
 )
 
 (type + PlantProfile (is Tuple)
