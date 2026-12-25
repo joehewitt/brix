@@ -1805,7 +1805,7 @@ guiDismissScreen(BxGuiWindowHost* screen) {
     guiApplyKeepsDisplayAwake();
     std::vector<BxGuiWindowHost*> windows = guiWindows;
     for (BxGuiWindowHost* guiWindow : windows) {
-        if (guiWindow->shown) {
+        if (guiWindow->shown || guiWindow->appeared) {
             [guiWindow dispatchWindowEventKind:9];
         }
     }
