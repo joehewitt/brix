@@ -182,7 +182,8 @@ texture's slots. Each tile draws only the items its cull selection touches.
   alone in its packet takes one, and three at one generation mark the key failed.
 - A rejected packet of several tiles makes the next packet render one tile.
 
-**Memory.** Pyramid tiles have a cap of three quarters of the tile budget.
+**Memory.** The tile budget is the pyramid cap and the sprite cap together. The pyramid cap is 192
+MB, or three quarters of a thirty-second of the device's memory when that is less.
 - **Level choice:** a chunk whose visible tiles at its level would exceed the cap renders one
   level coarser. It checks every frame and keeps the coarser level until the level or the
   surface changes.
@@ -219,26 +220,47 @@ version. `DisplaySprite.is-awaited` is true while a visible sprite has nothing a
 lets an owner keep its previous picture up until the new one is ready. To change a picture without a
 gap, record it again into the same sprite.
 
+`end` raises the version, which makes every rendered step stale. Pass it `keeps-rendered` to record
+again and keep the version: the steps already rendered stay as they are and only the steps rendered
+from then on show the new recording. That suits a picture drawn in more detail for larger steps, or
+one whose frame alone moved, where the rendered steps are still right.
+
 **Pacing.** `render-sprites`, at the start of `frame-metal`, renders what the frame wants in this
-order until the budget is spent:
-1. visible sprites with nothing to draw;
-2. visible sprites that a nearby step or older version stands in for;
+order:
+1. visible sprites with nothing to draw, first those that cost under a thirty-second of the room,
+   then the rest. They may take the most the budget can ever be, whatever the pace says, because
+   a blank sprite is worse than a late frame;
+2. visible sprites that a nearby step or older version stands in for, until the budget is spent;
 3. sprites outside the surface that fit in half the budget, while total tiles are under three
-   quarters of the tile budget and sprites are under three eighths of it (matching the trim
-   low-water mark so hidden sprites are not rendered, trimmed, and rendered again).
+   quarters of the tile budget and sprites are under three quarters of the sprite cap (matching the
+   trim low-water mark so hidden sprites are not rendered, trimmed, and rendered again).
 
-The budget is in fill segments (4,000 to 60,000) and follows measured GPU time, aiming at 5 ms a
-frame. After any failed command buffer or rejected tile packet, the budget drops to its least and
-grows back as frames succeed. A visible sprite whose cost exceeds the budget is split into
-16-pixel-aligned horizontal bands across frames into a pending texture, keeping any earlier version
-or nearby step on screen until the final band completes and promotes it to rendered. Sprites with
-shadows, blur or mask layers, backdrops, surface-relative `Paint` shaders, or fewer than 32 pixels
-of height cannot be split safely and render whole as the sole sprite of a frame. What is left over
-adds damage to its own area, so frames keep coming until all of it is drawn. A chunk whose sprites
-are all rendered is not looked at again until its paths or the renderer's `tile-epoch` change.
+Costs are estimates, and many small sprites draw far fewer segments than their paths hold. When
+the first packet drew under half of the most, a second packet in the same frame takes the blank
+sprites that are still waiting. There is no third: each packet is a command buffer, and beginning a
+fourth while three are in flight blocks until the GPU finishes one.
 
-**Trimming.** Once sprites hold more than half the tile budget, those no frame has drawn for 120
-frames are freed, oldest first, down to three eighths of it.
+The budget is in fill segments (4,000 to 60,000) and aims at 5 ms of GPU time a frame. It follows
+the fastest pace measured lately, in nanoseconds a segment, and not the average. The GPU interval of
+a tile command buffer usually comes to about 5 ms whether it drew 2,000 segments or 40,000, so an
+average says the budget just spent is all the GPU can do and walks it down to its least. The held
+pace rises 2% a sample, so a GPU that really slows is followed, and the budget grows by at most
+half a sample. After any failed command buffer or rejected tile packet, the budget drops to its
+least and grows back as frames succeed.
+
+A visible sprite whose cost exceeds the budget is split into 16-pixel-aligned horizontal bands
+across frames into a pending texture, keeping any earlier version or nearby step on screen until the
+final band completes and promotes it to rendered. Sprites with shadows, blur or mask layers,
+backdrops, surface-relative `Paint` shaders, or fewer than 32 pixels of height cannot be split
+safely and render whole as the sole sprite of a packet. What is left over adds damage to its own
+area, so frames keep coming until all of it is drawn. A chunk whose sprites are all rendered is not
+looked at again until its paths or the renderer's `tile-epoch` change.
+
+**Trimming.** The sprite cap is 1 GB, or a sixteenth of the device's memory when that is less. Once
+sprites pass it, those no frame has drawn for 120 frames are freed, oldest first, down to three
+quarters of it. A frame with partial damage draws only the sprites inside the damage, so every
+eighth pass `render-sprites` marks the tiles of the sprites on the surface as used; otherwise a
+still scene beside a blinking caret would lose the sprites it is showing.
 
 ## GPU failures
 

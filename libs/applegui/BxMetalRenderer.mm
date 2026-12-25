@@ -564,13 +564,18 @@ static uint64_t deviceMemoryShare(uint64_t divisor, uint64_t most) {
     return std::min<uint64_t>(most, [NSProcessInfo processInfo].physicalMemory / divisor);
 }
 
-static uint64_t tileBudgetBytes() {
-    static const uint64_t budget = deviceMemoryShare(32, 256ull * 1024 * 1024);
+static uint64_t pyramidBudgetBytes() {
+    static const uint64_t budget = deviceMemoryShare(32, 256ull * 1024 * 1024) / 4 * 3;
     return budget;
 }
 
-static uint64_t pyramidBudgetBytes() {
-    return tileBudgetBytes() / 4 * 3;
+static uint64_t spriteBudgetBytes() {
+    static const uint64_t budget = deviceMemoryShare(16, 1024ull * 1024 * 1024);
+    return budget;
+}
+
+static uint64_t tileBudgetBytes() {
+    return pyramidBudgetBytes() + spriteBudgetBytes();
 }
 
 static uint64_t imageTextureBudgetBytes() {
@@ -17252,7 +17257,7 @@ static void evictTiles(MetalRenderer* renderer, uint64_t budget, int64_t before,
 
 static void trimSpriteTiles(MetalRenderer* renderer) {
     prunePendingSprites(renderer, renderer->frameCount - kSpriteRestFrames);
-    uint64_t share = tileBudgetBytes() / 2;
+    uint64_t share = spriteBudgetBytes();
     uint64_t held = renderer->tileBytes - std::min(renderer->tileBytes, renderer->pyramidBytes);
     if (held <= share || renderer->frameCount - renderer->spriteTrimFrame < kSpriteRestFrames / 4) {
         return;
@@ -17535,6 +17540,17 @@ extern "C" int32_t brixGuiMetalTileBandProgress(
 extern "C" bool brixGuiMetalTileIsNearby(void* pointer, uint64_t retainedKey, uint32_t generation) {
     MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
     return renderer && drawnSpriteTile(renderer, retainedKey, generation) != UINT32_MAX;
+}
+
+extern "C" void brixGuiMetalTileKeep(void* pointer, uint64_t retainedKey, uint32_t generation) {
+    MetalRenderer* renderer = static_cast<MetalRenderer*>(pointer);
+    if (!renderer) {
+        return;
+    }
+    uint32_t held = drawnSpriteTile(renderer, retainedKey, generation);
+    if (held != UINT32_MAX) {
+        renderer->tiles[held].lastUsedFrame = renderer->frameCount;
+    }
 }
 
 extern "C" bool brixGuiMetalRendererPyramidFull(void* pointer) {
@@ -18653,6 +18669,9 @@ extern "C" int64_t brixGuiMetalRendererStatValue(void* pointer, int32_t field) {
     }
     if (field == BxGuiMetalStatTileCapBytes) {
         return static_cast<int64_t>(tileBudgetBytes());
+    }
+    if (field == BxGuiMetalStatSpriteCapBytes) {
+        return static_cast<int64_t>(spriteBudgetBytes());
     }
     if (field == BxGuiMetalStatTileEpoch) {
         settleTileOverflows(renderer);

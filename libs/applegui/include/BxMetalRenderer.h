@@ -139,6 +139,7 @@ enum BxGuiMetalStatField {
     BxGuiMetalStatFailedCommands = 49,
     BxGuiMetalStatMissedPresents = 50,
     BxGuiMetalStatTileSegments = 51,
+    BxGuiMetalStatSpriteCapBytes = 52,
 };
 
 enum BxGuiMetalTilePool {
@@ -409,6 +410,7 @@ extern "C" uint64_t brixGuiMetalTileReserveBand(
 extern "C" bool brixGuiMetalRendererPyramidFull(void* renderer);
 extern "C" int64_t brixGuiMetalRendererFrameCount(void* renderer);
 extern "C" bool brixGuiMetalTileIsNearby(void* renderer, uint64_t retainedKey, uint32_t generation);
+extern "C" void brixGuiMetalTileKeep(void* renderer, uint64_t retainedKey, uint32_t generation);
 extern "C" bool brixGuiMetalRendererTakeTileRejection(void* renderer);
 extern "C" uint64_t brixGuiMetalRendererTileRejectionKey(void* renderer);
 extern "C" uint32_t brixGuiMetalRendererTileRejectionGeneration(void* renderer);
