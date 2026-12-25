@@ -8234,6 +8234,49 @@ dot
 nothing
 ```
 
+### A case named in full matches a row of a table of its union, and never one of another union's.
+
+```brix
+(import /core/table)
+(blank)
+
+(main
+  (let rows (call (of Table Shape) 2))
+  (= ([] rows 0) (call (. Shape circle) 9 1))
+  (= ([] rows 1) (call (. Shape square) 4 2))
+  (for (in row rows)
+    (print (str (is row (. Shape circle)) " " (is-not row (. Shape circle)) " " (is row (. Ring circle))))
+    (match row
+      (case (. Ring circle)
+        (print "ring")
+      )
+      (case (: circle (call (. Shape circle) (tuple radius tag)))
+        (print (str "circle " radius " " tag " " (. circle radius)))
+      )
+      (case (call (. Shape square) side _)
+        (print (str "square " side))
+      )
+    )
+  )
+)
+
+(type _ Shape (is Union)
+  (variant circle (tuple (: radius Int) (: tag Int)))
+  (variant square (tuple (: side Int) (: tag Int)))
+)
+
+(type _ Ring (is Union)
+  (variant circle (tuple (: radius Int) (: tag Int)))
+)
+```
+
+```output
+true false false
+circle 9 1 9
+false true false
+square 4
+```
+
 ### A test for a case named in full matches that case of that union alone, and narrows to what it holds.
 
 ```brix

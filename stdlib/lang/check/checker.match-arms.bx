@@ -1278,7 +1278,7 @@
           (call plan-holder pattern given ([] holders 0))
           (= given ([] holders 0))
         )
-        (if (or is-held (and (!= (. row type) 0) (call names-owner case-type given)))
+        (if (or is-held (and (!= (. row type) 0) (call names-subject case-type given)))
           (= case-type given)
         )
         (if (and (!= given no-type) (!= given invalid-type) (== (call (. types intrinsic-of) given) .union))
@@ -1947,7 +1947,7 @@
         (let owner given)
         (if (!= (. row type) 0)
           (let named (call (. types evaluate-type) module tree (. row type) (. frame env)))
-          (= owner (if-expr (call names-owner named given) given named))
+          (= owner (if-expr (call names-subject named given) given named))
         )
         (let union (call row-union given))
         (let refines (and (== (. row type) 0) (not (call names-case union (. row name)))))
@@ -2340,6 +2340,14 @@
     )
     (default
       (and (. ([] (. types completions) owner) has-variables) (== (call completed-capture owner union) union))
+    )
+  )
+  (fn-expr _ names-subject Bool
+    (param owner TypeId)
+    (param subject TypeId)
+    (or (call names-owner owner subject) (and is-known (call names-owner owner (call row-union subject))))
+    (where
+      (lazy is-known (and (!= subject no-type) (!= subject invalid-type)))
     )
   )
   (fn-expr _ unnamed-union TypeId
