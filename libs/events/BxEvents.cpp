@@ -622,7 +622,11 @@ brixScheduleMainTaskFromNative(BxTaskStartFunc func, void* closure) {
         return false;
     }
     BxNativeTaskStart* start = new BxNativeTaskStart{func, closure, gTaskLocalInit};
-    if (!mainQueue->startTaskIfRunning(startNativeTask, start, gTaskLocalSize)) {
+    if (!mainQueue->startTaskIfRunning(
+            startNativeTask,
+            start,
+            gTaskLocalSize,
+            BxTaskProvenance(0, NULL, 0, 0, BX_TASK_FLAG_NATIVE))) {
         delete start;
         return false;
     }

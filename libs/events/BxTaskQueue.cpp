@@ -657,7 +657,7 @@ BxTaskQueue::runHostedTaskUntilDeadline(
             NULL,
             0,
             0,
-            0,
+            BX_TASK_FLAG_NATIVE,
             BX_TASK_SCHEDULING_PRIORITY));
 
     bool runSynchronously = false;

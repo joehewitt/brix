@@ -82,6 +82,7 @@ extern "C" BRIX_WITHOUT_GC void brixGCLeaveZone(void);
 // handshakes for the whole outermost callback.
 extern "C" BRIX_WITHOUT_GC void brixGCEnterManagedCallback(void);
 extern "C" BRIX_WITHOUT_GC void brixGCLeaveManagedCallback(void);
+extern "C" BRIX_WITHOUT_GC bool brixCallbackIsOutermost(void);
 extern "C" BRIX_WITHOUT_GC void brixGCEnterForeignCallback(void);
 extern "C" BRIX_WITHOUT_GC void brixGCLeaveForeignCallback(void);
 extern "C" BRIX_WITHOUT_GC void brixGCEnterRuntimeCritical(void);

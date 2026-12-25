@@ -167,7 +167,9 @@ local, a parameter, or a struct local. A pointer local declared with no value st
   `/core/intrinsics`. The call keeps the object alive until it returns. Where C keeps the context
   after that, hold the object itself from Brix, not only its address, for as long as C may use it;
   see [What the collector follows](#what-the-collector-follows).
-- **Panics** in a callback end the task as anywhere else.
+- **Panics** in a callback end the task as anywhere else. One that leaves a callback no Brix code
+  waits on, as when a system event or a thread C created calls it, is
+  [unhandled](errors.md#unhandled-panics) and ends the program.
 - **Threads C creates.** C may call a callback on a thread of its own, with no task. The
   collector does not start or finish a step while such a callback runs, so a long one, or one that
   blocks, holds the collector until it returns.

@@ -756,9 +756,20 @@
       )
     )
     (if in-callback
+      (call report-outermost)
       (call call-runtime (call callback-exit) 0 (. pending length))
     )
     (call return-panic)
+  )
+  (fn-do _ report-outermost _
+    (let reporting (call (. ir reserve-block)))
+    (let leaving (call (. ir reserve-block)))
+    (let outermost (call call-runtime .runtime-callback-is-outermost 0 (. pending length) u8-layout))
+    (call branch outermost reporting leaving)
+    (call (. ir start-block) reporting)
+    (call emit-report false 0)
+    (call jump leaving)
+    (call (. ir start-block) leaving)
   )
   (fn-do _ attach-pad-source _
     (param pad LandingPad)

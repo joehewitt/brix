@@ -1223,3 +1223,73 @@ true
 true
 19
 ```
+
+### A panic that leaves a callback on a thread C created is reported
+
+```brix crash
+(import /pthread.h)
+(import /stdlib.h)
+(blank)
+
+(main
+  (let handle (as (call C:calloc 1 8) (of CPointer Pointer)))
+  (call C:pthread_create (as handle Pointer) null (as run Start) null)
+  (call C:pthread_join ([] handle 0) null)
+)
+
+(type _ Start (is (c-fn-type Pointer (param context Pointer))))
+
+(fn-do _ run Pointer
+  (param context Pointer)
+  (throw (call Panic "adrift"))
+  (return null)
+)
+```
+
+```stderr
+Unhandled panic: adrift
+<no file:16>
+
+Stack trace:
+  <no frames>
+```
+
+### A panic that leaves a callback inside a call to C ends the task that made the call
+
+```brix
+(import /stdlib.h)
+(blank)
+
+(main
+  (let task
+    (do-new
+      (call sort)
+      (on-failure failure
+        (print (str "failed: " failure))
+      )
+    )
+  )
+  (call (. task wait))
+  (print "main goes on")
+)
+
+(type _ Compare (is (c-fn-type I32 (param a (of CPointer I32)) (param b (of CPointer I32)))))
+
+(fn-do _ sort _
+  (let values (call (of Array I32) (list 3 1 2)))
+  (call C:qsort values (. values length) (. I32 size) (as failing Compare))
+  (print "sorted")
+)
+
+(fn-do _ failing I32
+  (param a (of CPointer I32))
+  (param b (of CPointer I32))
+  (throw (call Panic "unordered"))
+  (return 0)
+)
+```
+
+```output
+failed: unordered
+main goes on
+```

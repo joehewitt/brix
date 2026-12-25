@@ -1688,6 +1688,15 @@ brixGCLeaveManagedCallback() {
     }
 }
 
+extern "C" bool
+brixCallbackIsOutermost() {
+    BxTask* task = brixGCActiveTask();
+    if (task) {
+        return (task->getFlags() & BX_TASK_FLAG_NATIVE) && task->getGCManagedCallbackDepth() == 1;
+    }
+    return gGCManagedCallbackDepth == 1;
+}
+
 extern "C" BxTaskRuntimeContext*
 brixGCEnterForeignCallbackFrom(uint64_t callerRegister) {
     BxTask* task = brixGCActiveTask();

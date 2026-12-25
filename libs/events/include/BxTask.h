@@ -18,6 +18,7 @@ const uint32_t BX_TASK_FLAG_WORKER = 1 << 1;
 const uint32_t BX_TASK_FLAG_GC_MARK_WORKER = 1 << 2;
 const uint32_t BX_TASK_FLAG_MAIN = 1 << 3;
 const uint32_t BX_TASK_FLAG_LARGE_STACK = 1 << 4;
+const uint32_t BX_TASK_FLAG_NATIVE = 1 << 5;
 
 const uint32_t BX_TASK_SCHEDULING_NORMAL = 0;
 const uint32_t BX_TASK_SCHEDULING_PRIORITY = 1;
@@ -309,6 +310,7 @@ public:
         return kind;
     }
     bool hasGCManagedCallback() const { return !gcManagedCallbackKinds.empty(); }
+    size_t getGCManagedCallbackDepth() const { return gcManagedCallbackKinds.size(); }
     void pushGCManagedCallbackRegister(uint64_t value) {
         gcManagedCallbackRegisters.push_back(value);
     }
