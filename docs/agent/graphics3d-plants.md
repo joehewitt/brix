@@ -290,6 +290,7 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `plume`, `spike`, `raceme`, `panicle`, `cyme` | Plume of petals |
     | `solitary` | One open blossom: a ring of petals around an eye |
     | `glomerule` | Round button of tightly packed florets |
+    | `bract-wand` | Long arching stem with whorls of broad bracts that shrink toward the tip |
 
   - **Shape:** `carriage` holds the head `erect`, `nodding` or `pendant`. `head-length`,
     `stalk-length`, `bract-length`, `bract-count` and `bract-spread` default per kind. On a spadix,
@@ -471,6 +472,32 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   - **Detail levels:** a leaf has 16–130 triangles at LOD0, depending on its size and margin, 4–18
     at LOD1 and 2–6 at LOD2. A smooth clover leaflet has 28 or 36, then 6 and 2. The leafiest plants
     keep about half their leaves at LOD1 and a third at LOD2, drawn larger to hold the same cover.
+- `plant-bough.bx`: shrubs and small trees whose leaves are big enough to tell apart, so each leaf is
+  drawn at its real size instead of as thousands of small ones. `BoughSpecies` holds the size and:
+  - **Frame:** `BoughFrame` spreads `shoots` leafy shoots over the crown and joins them back through
+    ever thicker wood to `stems` stems, or to one trunk that is bare for the `clear` share of the
+    height and forks into `arms`. `fork-reach` sets how far below its shoots a fork sits, `upturn`
+    how much the shoots turn up, and `crook` how much the wood wanders. `girth` is the radius of a
+    stem at its foot and `tip-radius` that of a shoot. `BoughCrown` shapes the crown: its `floor`
+    and `widest` heights, its `skirt` width at the floor, how blunt its `dome` is, and the `fill`
+    share of its depth that carries leaves.
+  - **Leaves:** `BoughLeaves` puts `nodes` nodes on each shoot, `spacing` apart, by `phyllotaxis`.
+    `blade` is a `HerbBladeSpec`; `even-outline` makes its `outline` from half a rim for each detail
+    level. `umbrella` spreads `leaflets` of that blade around the end of a long stalk, and `sprig`
+    puts `pairs` of them on a twig, for small leaves. The `young` nodes nearest the tip open in
+    `flush-color`, on `young-share` of the shoots.
+  - **Flowers and fruit:** `flowers` mount a head from `plant-heads.bx` on the shoot tips, on
+    `flowering-share` of them, and `bunches` (`BoughBunches`) hang clusters of round fruit.
+  - **Detail levels:** 20–45k triangles at LOD0, or twice that for a shrub of small leaves on sprigs,
+    then 5–15k at LOD1 and about 1k at LOD2. Fewer sprig leaves, fruits and bracts are drawn at
+    LOD1 and LOD2, each larger.
+  - **Wind:** each fork carries a wind group of its own, up to 96 on a plant.
+- `plant-tree-fern.bx`: tree ferns. `TreeFernSpecies` sets a woolly trunk with old stalk bases, and
+  `fronds` arching fronds of `pinna-pairs` hanging pinnae, each cut into `pinnules` and drawn as one
+  leaf. `rise` and `fall` are the angles from upright at which a frond leaves the trunk and ends, and
+  `stipe-share` is the bare share of its stalk. The trunk makes up whatever height the fronds do not
+  reach, and is never shorter than `least-trunk`. `croziers` coiled young fronds stand in the middle.
+  Each frond is a wind group. It takes 25k triangles at LOD0, 3k at LOD1 and 800 at LOD2.
 - `plant-skeleton.bx`: skeleton, wood-mesh, and attachment assembler (`build-plant-skeleton-and-attachments`)
   preserving the `SkeletonNode`, `WindGroup`, 3-level `WoodMeshLevel`, and 32-byte `PlantAttachment`
   table formats. Woody trees and shrubs delegate branching, radii, sag, and phyllotactic leaf sites
