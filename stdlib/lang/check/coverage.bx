@@ -354,12 +354,12 @@
     )
     (let cells (call rows-of-case value rows 1 0 index type))
     (if (not (call (. types is-optional) type))
-      (return (or (call covers-rows (list type) cells 0) (call lists-cover cells)))
+      (return (or (call covers-rows (list type) cells 0) (call lists-cover cells type)))
     )
     (let inner (call (. types optional-inner) type))
     (let opened (call spread-rows cells 1 0))
     (let given (call rows-taking (list type) opened 0 .takes-value))
-    (if (not (or (call covers-rows (list inner) given 0) (call lists-cover cells)))
+    (if (not (or (call covers-rows (list inner) given 0) (call lists-cover cells inner)))
       (return false)
     )
     (if (!= (. (call rows-taking (list type) opened 0 .takes-null) length) 0)
@@ -820,7 +820,7 @@
     (param as-case Bool)
     (param as-held Bool)
     ; Whether a pattern takes every value of a type. A list pattern of a rest alone takes every
-    ; value that has items.
+    ; value whose items it reads.
     (if (== pattern 0)
       (return true)
     )
@@ -836,7 +836,7 @@
       (case (call .node-type-list row)
         (if (not (call is-collection-type tree pattern))
           (return
-            (scope (and (== (. row patterns count) 1) remainder (call (. host has-items) subject))
+            (scope (and (== (. row patterns count) 1) remainder (call reads-items pattern subject))
               (lazy remainder (call is-remainder ([] ([] (. tree children) (. row patterns)) 0)))
             )
           )
@@ -920,15 +920,25 @@
     (let kind (. relation kind))
     (return (or (== kind .relation-same) (== kind .relation-equal) (== kind .relation-or-cast)))
   )
+  (fn-expr _ reads-items Bool
+    (param pattern SyntaxId)
+    (param subject TypeId)
+    (and planned (call (. host has-items) subject) (or (== read no-type) (not (call (. relations reaches-in-part) subject read .similar (. frame module)))))
+    (where
+      (lazy planned (== (call (. frame facts plan-of) (. frame instance) pattern) .plan-list-pattern))
+      (lazy read (call (. frame facts pattern-type) (. frame instance) pattern))
+    )
+  )
   (fn-do _ lists-cover Bool
     (param cells (list CoverCell))
+    (param type TypeId)
     ; Whether the arms that match a case by the items of its list take every list together: one
     ; of some count of items and a rest, as `[first, ...rest]`, and one of each smaller count, as
     ; `[]`, where each item they name is taken whatever it is.
     (let exact (list Size))
     (let least (. Size max))
     (for (in cell cells)
-      (if (or (. cell as-case) (== (. cell pattern) 0))
+      (if (or (. cell as-case) (== (. cell pattern) 0) (not (call reads-items (. cell pattern) type)))
         (continue)
       )
       (match? ([] (. tree nodes) (. cell pattern))

@@ -9143,3 +9143,33 @@ true true
 pixel 2 3
 false false
 ```
+
+### A pattern of items takes only the lists it reads, and leaves a list of another type in a nested union to be handled.
+
+```brix compile-error
+(main
+  (let outer Outer (call (. Outer inner) (list "a" "b")))
+  (match outer
+    (case (list ...rest)
+      (print (. rest length))
+    )
+  )
+)
+
+(type _ Outer (is Union)
+  (variant (list Int))
+  (variant inner (tuple Inner))
+)
+
+(type _ Inner (is Union)
+  (variant (list String))
+  (variant (list Int))
+)
+```
+
+```output
+Exception: This match on Outer does not handle .inner; add a case for it, or "(default …)" for the rest
+<no file:5>
+        (case (list ...rest)
+        ^^^^^^^^^^^^^^^^^^^
+```
