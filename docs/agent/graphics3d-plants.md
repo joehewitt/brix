@@ -85,7 +85,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     (`induplicate`, `reduplicate`), `leaflet-arrangement` (`regular`, `grouped`), `frond-count`,
     `leaflet-pairs`, `petiole-length`, `rachis-length`, `blade-length`, `fused-fraction`,
     `declination`, `rachis-arch`, `rachis-twist`, `crownshaft`, `crownshaft-length`,
-    `persistent-leaf-bases`, `has-hastula`, and `blade-tearing`.
+    `persistent-leaf-bases`, `has-hastula`, `blade-tearing`, and `sheath-remains` (`0` to `1`: how
+    much dry leaf sheath a young crownshaft palm keeps around its base; unset leaves the trunk
+    clean but for two dry pieces at most).
   - **Leaf extensions:** `LeafPosture` adds `cupping`, `margin-waviness`, and
     `margin-wave-frequency`; `LeafForm` adds `lobe-count` and `lobe-depth`; `VenationClass` adds
     `intramarginal` (`has-intramarginal-vein`, characteristic of Myrtaceae and Apocynaceae);
@@ -193,7 +195,11 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   `leaf-length`, `leaf-count`, each a share of the mature size) reshapes a profile with
   `PalmMaturity.shape`, so a young palm has a few short leaves on a full-width base and gains its
   trunk last. The generator uses `PalmMaturity.at-stage` for `age-stage` 1 to 3. For finer ages,
-  shape a profile that has a `fork-height` yourself and grow it at `age-stage` 0.
+  shape a profile that has a `fork-height` yourself and grow it at `age-stage` 0. `frond-count`
+  counts open fronds; a crownshaft palm adds its spear to them. Leaflets hang lower on older
+  fronds, by the posture's `droop`. Feather palms set `fill-leaf-budgets` on their parts, which
+  spends the whole `lod2` triangle budget on leaflets and keeps at least half of them at `lod1`
+  where its budget allows, so a crown stays full at a distance.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds

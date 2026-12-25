@@ -572,6 +572,8 @@
   )
 )
 
+(prop _ least-filled-leaves Size (= 360))
+
 (fn-do _ compute-multi-layer-lod-stats (tuple PlantLodStats PlantLodStats PlantLodStats (of ImmutableArray PlantLayerLodStats))
   (param profile PlantProfile)
   (param wood0 WoodMeshLevel)
@@ -584,6 +586,7 @@
   (param is-blade Bool)
   (param preserve-fronds-lod Bool (= false))
   (param preserve-shadow-slits Bool (= false))
+  (param fill-leaf-budgets Bool (= false))
   (let q (. profile quality))
   (let b0 (?? (. q lod0-max-triangles) 4000))
   (let b1 (?? (. q lod1-max-triangles) 700))
@@ -683,7 +686,10 @@
             (call clamp (as (call round (* (as target0 F32) 0.65f32)) Size) (call min target0 8) target0)
             (if-expr is-specimen
               (call clamp (as (call round (* (as target0 F32) 0.70f32)) Size) (call min target0 6) target0)
-              (call clamp (as (call round (* (as target0 F32) 0.30f32)) Size) (call min target0 6) (call min target0 4000))
+              (if-expr fill-leaf-budgets
+                (call clamp (/ target0 2) (call min target0 least-filled-leaves) target0)
+                (call clamp (as (call round (* (as target0 F32) 0.30f32)) Size) (call min target0 6) (call min target0 4000))
+              )
             )
           )
         )
@@ -698,7 +704,10 @@
             (call clamp (/ target0 2) (call min target1 4) (call min target1 16))
             (if-expr is-specimen
               (call clamp (as (call round (* (as target0 F32) 0.22f32)) Size) (call min target1 4) target1)
-              (call clamp (as (call round (* (as target0 F32) 0.12f32)) Size) (call min target1 4) (call min target1 320))
+              (if-expr fill-leaf-budgets
+                target1
+                (call clamp (as (call round (* (as target0 F32) 0.12f32)) Size) (call min target1 4) (call min target1 320))
+              )
             )
           )
         )
@@ -1864,7 +1873,7 @@
     )
 
     (let is-blade (. (. (. resolved leaf) shape) is-blade-like))
-    (let (tuple st0 st1 st2 layer-stats) (call compute-multi-layer-lod-stats resolved wood0 wood1 wood2 organs-arr att-arr leaves-per-arr is-ac is-blade preserve-fronds-lod preserve-shadow-slits))
+    (let (tuple st0 st1 st2 layer-stats) (call compute-multi-layer-lod-stats resolved wood0 wood1 wood2 organs-arr att-arr leaves-per-arr is-ac is-blade preserve-fronds-lod preserve-shadow-slits (. out fill-leaf-budgets)))
     (let area-cap (as (?? (. (. resolved quality) prefix-scale-cap) 2.2) F32))
     (let cull-r (call compute-expanded-cull-radius wood0 wood1 wood2 organs-arr att-arr layer-stats area-cap (and is-ac is-blade)))
 
