@@ -534,7 +534,7 @@
   (let mid-str (if-expr has-mid (call max (. ven midrib-strength) 0.84f32) (. ven midrib-strength)))
   (let base-exp (if-expr (== shape (. LeafShape oblong)) 0.32f32 (call plant-clamp-f32 (. (. lf base) base-exponent) 0.25f32 2.2f32)))
   (let tip-exp (if-expr (== shape (. LeafShape oblong)) 0.32f32 (call plant-clamp-f32 (. (. lf tip) taper-exponent) 0.25f32 2.2f32)))
-  (let fl-opt (. app flush-color))
+  (let fl-opt (?? (. app flush-color) (?. (?. (. resolved frond) fan) dead-color)))
   (let has-fl (!= fl-opt null))
   (let fl-col (if-expr has-fl (call plant-rgba-to-linear (!! fl-opt)) (call (. Vec3 zero))))
   (let arch (?? (. resolved architecture) (. ArchitectureModel rauh)))
@@ -624,7 +624,7 @@
   (let slvl0-arr (call (of Array Index) layer-count))
   (let slvl1-arr (call (of Array Index) layer-count))
   (let slvl2-arr (call (of Array Index) layer-count))
-  (let is-crown (and (not is-ac) (not is-specimen) (not preserve-fronds-lod)))
+  (let is-crown (and (not is-ac) (not is-specimen) (not preserve-fronds-lod) (not fill-leaf-budgets)))
 
   (let used0 Size 0)
   (let used1 Size 0)
@@ -697,7 +697,7 @@
     )
     (let target2 Size
       (if-expr preserve-fronds-lod
-        (call clamp (as (call round (* (as target0 F32) 0.85f32)) Size) (call min target1 1) target1)
+        (if-expr fill-leaf-budgets target1 (call clamp (as (call round (* (as target0 F32) 0.85f32)) Size) (call min target1 1) target1))
         (if-expr (and is-ac is-blade)
           (call clamp (/ target0 6) (call min target1 4) (call min target1 8))
           (if-expr is-ac
@@ -1423,6 +1423,7 @@
   (prop _ owned-arena (? Arena) (= null))
   (prop + resolution PlantResolution (= (call PlantResolution)))
   (prop + cache-key U64 (= 0u64))
+  (prop + is-frond-crown Bool (= false))
   (fn-do + This _
     (param format-version U32)
     (param profile-hash U64)
@@ -1455,6 +1456,7 @@
     (param owned-arena (? Arena) (= null))
     (param resolution PlantResolution (= (call PlantResolution)))
     (param cache-key U64 (= 0u64))
+    (param is-frond-crown Bool (= false))
   )
   (fn-expr + wood-level WoodMeshLevel
     (param lod Index)
@@ -1552,7 +1554,7 @@
       (let fine-triangles (as (call max (. (. ([] organs 0) lod0) triangle-count) 1) F32))
       (let fine-pixels (call plant-clamp-f32 (call sqrt (* fine-triangles 6.0f32)) 2.5f32 14.0f32))
       (let carried (/ (as (. lod1-stats leaves-kept) F32) (as (call max (. lod0-stats leaves-kept) 1) F32)))
-      (let near-pixels (if-expr (== (. lod0-stats organ-level) 0) (call plant-lerp-f32 2.5f32 fine-pixels (call plant-clamp-f32 (* (- carried 0.25f32) 4.0f32) 0.0f32 1.0f32)) 2.5f32))
+      (let near-pixels (if-expr (and (== (. lod0-stats organ-level) 0) (not is-frond-crown)) (call plant-lerp-f32 2.5f32 fine-pixels (call plant-clamp-f32 (* (- carried 0.25f32) 4.0f32) 0.0f32 1.0f32)) 2.5f32))
       (let t0-leaf (* inv-leaf-ratio (/ near-pixels ph)))
       (let t1-leaf (* inv-leaf-ratio (/ 0.8f32 ph)))
       (let t0-plant (* inv-plant-ratio (/ 40.0f32 ph)))
@@ -1913,6 +1915,7 @@
           (arg owned-arena)
           (arg resolution)
           (arg cache-k)
+          (arg (. out fill-leaf-budgets))
         )
       )
     )

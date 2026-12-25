@@ -197,6 +197,17 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   position and mass, with the seat count set by `target-lai · crown.density` over the crown
   footprint. Twigs and seats keep their scaffold branch's wind group, so a branch cluster can be
   gathered by wind group.
+- `plant-monocot.bx` fan palms: `FrondProfile.fan` is a `FanBlade`, and `blade-length` is the
+  measure across the blade, not from the stalk to a tip. `span` is the angle the blade fills around
+  the stalk, `leaflet-pairs` counts its segments, `folds` is the pleats in each, and
+  `fused-fraction` is how far out they stay joined (`0.90` or more draws one undivided blade).
+  Past the join a segment is widest at `widest`, fills `fill` of its share there, and ends
+  `tip-width` wide. `cup` raises the sides of the blade, `tilt` bends it down from the stalk on the
+  youngest to the oldest leaf, and the leaf posture's `droop` bends the segment tips.
+  `dead-leaves` hang against the trunk, over the share of it that `skirt` gives, and `is-fibrous`
+  wraps the trunk in hair. Every leaf stays at every detail level, and the farthest level keeps at
+  least three quarters of each blade's area.
+  Without a `fan`, an undivided blade opens in front of its stalk and other blades go around it.
 - `plant-monocot.bx` palms: a young palm is not a small adult. `PalmMaturity` (`trunk`, `girth`,
   `leaf-length`, `leaf-count`, each a share of the mature size) reshapes a profile with
   `PalmMaturity.shape`, so a young palm has a few short leaves on a full-width base and gains its
