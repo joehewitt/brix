@@ -260,6 +260,50 @@
       )
     )
   )
+  (fn-do + leaf-form LeafForm :get
+    (let widest (as (call herb-blade-widest this) F64))
+    (let form
+      (call LeafForm
+        (block
+          (:blade-length (call (. length scaled) (+ 1.0 (as (call herb-blade-hang this) F64))))
+          (:blade-width (call (. length scaled) width-ratio))
+          (:petiole-length (call (. DistanceRange fixed) petiole))
+          (:widest-point widest)
+          (:venation venation)
+          (:posture posture)
+        )
+      )
+    )
+    (= form
+      (= (. form margin)
+        (match margin
+          (case .smooth (. LeafMargin entire))
+          (case .wavy (. LeafMargin undulate))
+          (case .scalloped (. LeafMargin crenate))
+          (case .serrated (. LeafMargin serrate))
+        )
+      )
+    )
+    (match shape
+      (case .oval
+        (= form (= (. form shape) (if-expr (< widest 0.42) (. LeafShape ovate) (if-expr (> widest 0.56) (. LeafShape obovate) (. LeafShape elliptic)))))
+        (= form (= (. form base) (if-expr (> lobes 0.05) (. LeafBase cordate) (. LeafBase rounded))))
+      )
+      (case .lance
+        (= form (= (. form shape) (. LeafShape lanceolate)))
+        (= form (= (. form tip) (. LeafTip acuminate)))
+      )
+      (case .notched-heart
+        (= form (= (. form shape) (. LeafShape obovate)))
+        (= form (= (. form tip) (. LeafTip emarginate)))
+      )
+      (case .asymmetric-wing
+        (= form (= (. form shape) (. LeafShape ovate)))
+        (= form (= (. form base) (. LeafBase oblique)))
+      )
+    )
+    (return form)
+  )
 )
 
 (type + HerbCloverSpec (is Tuple)
@@ -4535,47 +4579,14 @@
 
 (fn-do + herb-leaf-form LeafForm
   (param sp HerbSpecies)
-  (let bl (. sp blade))
-  (let widest (as (call herb-blade-widest bl) F64))
-  (let tall (+ 1.0 (as (call herb-blade-hang bl) F64)))
-  (let is-clover (== (. sp habit) (. HerbHabit clover-cluster)))
-  (let leaflets (call herb-leaflet-count sp))
-  (let form (call LeafForm (:venation (. bl venation)) (:posture (. bl posture)) (:widest-point widest)))
-  (= form (= (. form blade-length) (call (. bl length scaled) tall)))
-  (= form (= (. form blade-width) (call (. bl length scaled) (. bl width-ratio))))
-  (= form (= (. form petiole-length) (call (. DistanceRange fixed) (. bl petiole))))
-  (if is-clover
+  (let form (. sp blade leaf-form))
+  (if (== (. sp habit) (. HerbHabit clover-cluster))
+    (let leaflets (call herb-leaflet-count sp))
     (= form (= (. form composition) (if-expr (== leaflets 3) (. LeafComposition trifoliate) (call (. LeafComposition palmate) leaflets))))
-  )
-  (= form
-    (= (. form margin)
-      (match (. bl margin)
-        (case .smooth (. LeafMargin entire))
-        (case .wavy (. LeafMargin undulate))
-        (case .scalloped (. LeafMargin crenate))
-        (case .serrated (. LeafMargin serrate))
-      )
-    )
-  )
-  (if (== (. sp habit) (. HerbHabit strap-tussock))
-    (return (= (. form shape) (. LeafShape strap)))
-  )
-  (match (. bl shape)
-    (case .oval
-      (= form (= (. form shape) (if-expr (< widest 0.42) (. LeafShape ovate) (if-expr (> widest 0.56) (. LeafShape obovate) (. LeafShape elliptic)))))
-      (= form (= (. form base) (if-expr (> (. bl lobes) 0.05) (. LeafBase cordate) (. LeafBase rounded))))
-    )
-    (case .lance
-      (= form (= (. form shape) (. LeafShape lanceolate)))
-      (= form (= (. form tip) (. LeafTip acuminate)))
-    )
-    (case .notched-heart
-      (= form (= (. form shape) (. LeafShape obovate)))
-      (= form (= (. form tip) (. LeafTip emarginate)))
-    )
-    (case .asymmetric-wing
-      (= form (= (. form shape) (. LeafShape ovate)))
-      (= form (= (. form base) (. LeafBase oblique)))
+    (else-if (== (. sp habit) (. HerbHabit strap-tussock))
+      (= form (= (. form shape) (. LeafShape strap)))
+      (= form (= (. form tip) (. LeafTip acute)))
+      (= form (= (. form base) (. LeafBase cuneate)))
     )
   )
   (return form)
