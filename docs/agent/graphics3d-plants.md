@@ -485,7 +485,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     how much the shoots turn up, and `crook` how much the wood wanders. `girth` is the radius of a
     stem at its foot and `tip-radius` that of a shoot. `BoughCrown` shapes the crown: its `floor`
     and `widest` heights, its `skirt` width at the floor, how blunt its `dome` is, and the `fill`
-    share of its depth that carries leaves.
+    share of its depth that carries leaves. In a crown wider than it is deep, shoots also spread
+    over the top, so the middle fills. Leaves and flower heads never shrink with the plant: give a
+    small or low plant its own height and spread instead of scaling a finished model.
   - **Leaves:** `BoughLeaves` puts `nodes` nodes on each shoot, `spacing` apart, by `phyllotaxis`.
     `blade` is a `HerbBladeSpec`; `even-outline` makes its `outline` from half a rim for each detail
     level. `umbrella` spreads `leaflets` of that blade around the end of a long stalk, and `sprig`
