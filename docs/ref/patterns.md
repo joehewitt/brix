@@ -375,6 +375,10 @@ written in parentheses, as in `(x, y)`{.rows}. A field pattern can be any patter
 `(case (tuple (: x ({} (> it 5))) _) value)`{.brix}, or a literal, as in
 `(case (tuple 1 name) value)`{.brix}.
 
+Where every field is a type, as in `(case (tuple Int String) value)`{.brix} or
+`(case (: pair (tuple Int String)) value)`{.brix}, the pattern also fits a union value holding a
+case of that tuple type, and names the case's tuple.
+
 ### Lists
 
 ```brix

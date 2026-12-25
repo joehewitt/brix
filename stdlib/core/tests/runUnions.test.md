@@ -2905,6 +2905,104 @@ error
 number 42
 ```
 
+### An arm that names a tuple of types matches the case of a union that holds such a tuple.
+
+```brix
+(main
+  (print (call describe (tuple 3 "three")))
+  (print (call describe (tuple "four" 4)))
+  (print (call describe 5))
+  (print (call describe null))
+  (for (in n (list 1 10))
+    (match (catch (call pair-of n))
+      (case (: pair (tuple Int String))
+        (print (. pair 0))
+      )
+      (case (: error Error)
+        (print (. error message))
+      )
+    )
+    (match (catch (call pair-of n))
+      (case (tuple Int String)
+        (print (. it 1))
+      )
+      (case Error
+        (print (. it message))
+      )
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant Int)
+  (variant (tuple Int String))
+  (variant (tuple String Int))
+)
+
+(fn-expr + describe String
+  (param held (? Held))
+  (match held
+    (case (: pair (tuple Int String))
+      (str "number " (. pair 0) ", text " (. pair 1))
+    )
+    (case (tuple String Int)
+      (str "text " (. it 0) ", number " (. it 1))
+    )
+    (case (: n Int)
+      (str "alone " n)
+    )
+    (case= null
+      "nothing"
+    )
+  )
+)
+
+(fn-do + pair-of (tuple Int String)
+  (param n Int)
+  (throw (call Error "big") (if (> n 9)))
+  (return (tuple n "small"))
+)
+```
+
+```output
+number 3, text three
+text four, number 4
+alone 5
+nothing
+1
+small
+big
+big
+```
+
+### An arm that names a tuple of types does not take a case whose fields would only convert to them.
+
+```brix crash
+(main
+  (let held Held (tuple 3 "three"))
+  (match held
+    (case (: pair (tuple (? Int) String))
+      (print (. pair 1))
+    )
+    (case (: n Int)
+      (print n)
+    )
+  )
+)
+
+(type + Held (is Union)
+  (variant Int)
+  (variant (tuple Int String))
+)
+```
+
+```output
+Exception: This match on Held does not handle Tuple:(I64 and core/string:String); add a case for each, or "(default …)" for the rest
+<no file:5>
+        (case (: pair (tuple (? Int) String))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
 ### A cast under catch gives the error raised by the function that converts its value.
 
 ```brix
