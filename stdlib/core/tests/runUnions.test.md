@@ -8788,6 +8788,82 @@ Exception: Union case 'inner' has no complete dispatch for getter 'length'
                ^^^^^^^^^^^^^^^^
 ```
 
+### A union with an optional case converts unasked to a union that has it as a case, whatever the other cases convert to.
+
+```brix
+(main
+  (let dot Loose (. Loose dot))
+  (let texts Texts dot)
+  (print (str (is texts Loose) " " (as texts Loose)))
+  (print (call held "a"))
+  (print (call held (as null Loose)))
+  (let named Named (call (. Maybe maybe) "b"))
+  (print (str (is named Maybe) " " (as named Maybe)))
+  (let flags Flags (as null Number))
+  (print (str (is flags Number) " " (is flags Bool)))
+  (print (is (as (as null Number) Flags) Number))
+)
+
+(fn-expr _ held String
+  (param loose Loose)
+  (call shown loose)
+)
+
+(fn-expr _ shown String
+  (param texts Texts)
+  (match texts
+    (case (: text String)
+      (str "text " text)
+    )
+    (case null
+      "nothing"
+    )
+    (default
+      "other"
+    )
+  )
+)
+
+(type _ Loose (is Union)
+  (variant (? String))
+  (variant dot)
+)
+
+(type _ Texts (is Union)
+  (variant Loose)
+  (variant circle)
+)
+
+(type _ Maybe (is Union)
+  (variant maybe (tuple (? String)))
+  (variant dot)
+)
+
+(type _ Named (is Union)
+  (variant held (tuple Maybe))
+  (variant circle)
+)
+
+(type _ Number (is Union)
+  (variant (? Int))
+  (variant String)
+)
+
+(type _ Flags (is Union)
+  (variant Number)
+  (variant Bool)
+)
+```
+
+```output
+true dot
+text a
+nothing
+true b
+true false
+true
+```
+
 ### A test for a type that no case of a union holds, though one converts to it, narrows nothing where it fails.
 
 ```brix compile-error
