@@ -2925,6 +2925,25 @@
   (prop + prefix-scale-cap FieldSource (= (. FieldSource supplied)))
 )
 
+(prop + palm-rise-share F64 (= 0.62))
+(prop + least-sheath-share F64 (= 0.22))
+(prop + most-sheath-share F64 (= 0.28))
+
+(fn-do + palm-crown-rise Meters
+  (param frond (? FrondProfile))
+  (param spread DistanceRange)
+  (let is-fan (?? (?. frond form is-fan) false))
+  (let across (. spread midpoint))
+  (let petiole (?? (?. frond petiole-length midpoint) (* across (if-expr is-fan 0.30 0.14))))
+  (let blade (?? (?. frond rachis-length midpoint) (?? (?. frond blade-length midpoint) (* across 0.43))))
+  (if is-fan
+    (= blade (* 0.62 (?? (?. frond blade-length midpoint) 2.1meters)))
+  )
+  (let reach (+ petiole blade))
+  (let sheath (if-expr (?? (?. frond crownshaft) false) (?? (?. frond crownshaft-length midpoint) (* reach (/ (+ least-sheath-share most-sheath-share) 2.0))) 0meters))
+  (return (+ sheath (* reach palm-rise-share)))
+)
+
 (type + PlantProfile (is Tuple)
   (prop + habit GrowthHabit (= (. GrowthHabit shrub)))
   (prop + architecture (? ArchitectureModel) (= null))
@@ -3139,9 +3158,6 @@
         (case? is-ac
           0.0
         )
-        (case? (== habit (. GrowthHabit palm))
-          0.86
-        )
         (case? (== habit (. GrowthHabit shrub))
           0.12
         )
@@ -3150,11 +3166,12 @@
         )
       )
     )
-    (let res-fork-height
-      (block
-        (?? (. trunk fork-height) (call DistanceRange (* (. (. size height) low) fork-frac) (* (. (. size height) high) fork-frac)))
-      )
+    (let own-fork (call DistanceRange (* (. (. size height) low) fork-frac) (* (. (. size height) high) fork-frac)))
+    (if (and (== habit (. GrowthHabit palm)) (not is-ac))
+      (let rise (call palm-crown-rise frond res-spread))
+      (= own-fork (call DistanceRange (call max (- (. (. size height) low) rise) 0meters) (call max (- (. (. size height) high) rise) 0meters)))
     )
+    (let res-fork-height (?? (. trunk fork-height) own-fork))
 
     (let lean-src
       (block
@@ -3684,7 +3701,7 @@
       (let res-cs-len
         (?? (. f-in crownshaft-length)
           (if-expr (. f-in crownshaft)
-            (call DistanceRange (* (. res-diameter low) 2.8) (* (. res-diameter high) 3.8))
+            (call DistanceRange (* (+ (. res-f-pet low) (. res-f-blade low)) least-sheath-share) (* (+ (. res-f-pet high) (. res-f-blade high)) most-sheath-share))
             (call (. DistanceRange fixed) 0meters)
           )
         )
@@ -3830,8 +3847,9 @@
     (let is-fan-frond (and (!= res-frond null) (. (. res-frond form) is-fan)))
     (let is-banana-frond (and (!= res-frond null) (== (. res-frond form) (. FrondForm banana-oblong))))
     (let cane-leaves Size (if-expr is-monocot (* (call max (. res-stem-count midpoint) 1) (if-expr (and (!= res-frond null) (!= (. res-frond frond-count) null)) (. (. res-frond frond-count) high) 14)) 0))
+    (let is-stemless-herb (and is-ac (!= habit (. GrowthHabit palm))))
     (let def-b0 Size
-      (if-expr is-ac
+      (if-expr is-stemless-herb
         (if-expr (== habit (. GrowthHabit graminoid)) 2500 3000)
         (if-expr is-monocot
           (if-expr is-banana-frond
@@ -3849,7 +3867,7 @@
       )
     )
     (let def-b1 Size
-      (if-expr is-ac
+      (if-expr is-stemless-herb
         500
         (if-expr is-monocot
           (if-expr is-banana-frond
@@ -3867,7 +3885,7 @@
       )
     )
     (let def-b2 Size
-      (if-expr is-ac
+      (if-expr is-stemless-herb
         64
         (if-expr is-monocot
           (if-expr is-banana-frond
@@ -5034,7 +5052,6 @@
                 (:diameter (call DistanceRange 0.22meters 0.26meters))
                 (:basal-flare 0.34)
                 (:fluting 0.0)
-                (:fork-height (call DistanceRange (* height 0.86) (* height 0.92)))
                 (:lean (call AngleRange 2° 8°))
               )
             )
@@ -5410,7 +5427,6 @@
                 (:diameter (call DistanceRange 0.28meters 0.42meters))
                 (:basal-flare 0.62)
                 (:fluting 0.0)
-                (:fork-height (call DistanceRange 11.5meters 18.5meters))
                 (:lean (call AngleRange 12° 26°))
               )
             )
@@ -5574,7 +5590,6 @@
                 (:diameter (call DistanceRange 0.35meters 0.48meters))
                 (:basal-flare 0.38)
                 (:fluting 0.0)
-                (:fork-height (call DistanceRange 6.5meters 11.5meters))
                 (:lean (call AngleRange 0° 4°))
               )
             )

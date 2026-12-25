@@ -67,10 +67,13 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   - **Blocks and acaulescent plants:** `TrunkProfile` carries `woody`, `stem-habit` (`solitary`,
     `multi-stemmed`, `clustering`, `acaulescent`), `stem-count` (`CountRange`), `diameter`,
     `basal-flare`, `fluting`, `fork-height`, and `lean`. Setting `stem-habit` to `.acaulescent` or
-    `stem-count` to `CountRange.fixed(0)` requests an acaulescent plant (including acaulescent
-    palms). `BarkProfile` holds `recipe` (`BarkRecipe`, including `exfoliating-mottled`,
-    `furrowed`, `fissured`, `peeling`, `ringed`, `lenticellate`, `sheathed`), `primary-color`,
-    `secondary-color`, `accent-color`, `twig-color`, and `age-blend`. `ShootProfile` holds
+    `stem-count` to `CountRange.fixed(0)` requests an acaulescent plant. On a palm, `fork-height`
+    is the clear trunk below the crownshaft and `0m` is a palm without a trunk; the height of the
+    whole plant follows from the trunk, crownshaft, and leaves. Without a `fork-height`, a palm's
+    trunk is `size.height` less `palm-crown-rise`. An acaulescent palm grows through the palm
+    generator, its fronds rising from the ground. `BarkProfile` holds `recipe` (`BarkRecipe`,
+    including `exfoliating-mottled`, `furrowed`, `fissured`, `peeling`, `ringed`, `lenticellate`,
+    `sheathed`), `primary-color`, `secondary-color`, `accent-color`, `twig-color`, and `age-blend`. `ShootProfile` holds
     `internode-length`, `phyllotaxis`, `twig-radius-threshold`, and `insertion-angle`.
     `GrowthProfile` holds `cycles`, `stop-height`, `apical-dominance`, `shedding-threshold`,
     `tropism`, `wood-density`, `flexibility`, `pipe-exponent`, `petiole-flexibility`,
@@ -186,6 +189,11 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   position and mass, with the seat count set by `target-lai · crown.density` over the crown
   footprint. Twigs and seats keep their scaffold branch's wind group, so a branch cluster can be
   gathered by wind group.
+- `plant-monocot.bx` palms: a young palm is not a small adult. `PalmMaturity` (`trunk`, `girth`,
+  `leaf-length`, `leaf-count`, each a share of the mature size) reshapes a profile with
+  `PalmMaturity.shape`, so a young palm has a few short leaves on a full-width base and gains its
+  trunk last. The generator uses `PalmMaturity.at-stage` for `age-stage` 1 to 3. For finer ages,
+  shape a profile that has a `fork-height` yourself and grow it at `age-stage` 0.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds
