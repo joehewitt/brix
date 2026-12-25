@@ -346,6 +346,15 @@ brixProcessDirectory(int32_t pid, char* buffer, uint32_t size) {
     return (int32_t)length;
 }
 
+extern "C" int64_t
+brixProcessStarted(int32_t pid) {
+    struct proc_bsdinfo info;
+    if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != (int)sizeof(info)) {
+        return -1;
+    }
+    return (int64_t)info.pbi_start_tvsec * 1000000 + (int64_t)info.pbi_start_tvusec;
+}
+
 #elif defined(__APPLE__)
 
 extern "C" int32_t
@@ -362,6 +371,12 @@ brixProcessGroupMembers(int32_t, int32_t*, int32_t) {
 
 extern "C" int32_t
 brixProcessDirectory(int32_t, char*, uint32_t) {
+    errno = ENOTSUP;
+    return -1;
+}
+
+extern "C" int64_t
+brixProcessStarted(int32_t) {
     errno = ENOTSUP;
     return -1;
 }
@@ -433,6 +448,36 @@ brixProcessDirectory(int32_t pid, char* buffer, uint32_t size) {
     }
     buffer[length] = 0;
     return (int32_t)length;
+}
+
+extern "C" int64_t
+brixProcessStarted(int32_t pid) {
+    char path[64];
+    snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+    int file = open(path, O_RDONLY | O_CLOEXEC);
+    if (file < 0) {
+        return -1;
+    }
+    char line[1024];
+    ssize_t length = read(file, line, sizeof(line) - 1);
+    close(file);
+    if (length <= 0) {
+        return -1;
+    }
+    line[length] = 0;
+    const char* name = strrchr(line, ')');
+    char state = 0;
+    long long started = 0;
+    if (!name ||
+        sscanf(
+            name + 1,
+            " %c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %*u %*u %*d %*d %*d %*d %*d %*d %lld",
+            &state,
+            &started) != 2 ||
+        state == 'Z') {
+        return -1;
+    }
+    return started;
 }
 
 #endif

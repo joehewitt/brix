@@ -98,6 +98,7 @@ extern "C" int brixReapProcess(int32_t pid, BxProcessUsage* out);
 extern "C" int32_t brixChildProcesses(int32_t parent, int32_t* pids, int32_t capacity);
 extern "C" int32_t brixProcessGroupMembers(int32_t group, int32_t* pids, int32_t capacity);
 extern "C" int32_t brixProcessDirectory(int32_t pid, char* buffer, uint32_t size);
+extern "C" int64_t brixProcessStarted(int32_t pid);
 
 extern "C" int brixSetSignalIgnored(int number, int ignored);
 

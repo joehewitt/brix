@@ -1,3 +1,4 @@
+(import ./roster)
 (import /ai/mcp)
 (import /ai/model)
 (import /os/env)
@@ -72,9 +73,12 @@
   (param directory (? String))
   (param variables (map String String))
   (throw (call AIError (. AIErrorKind invalid-request) (str name " can't run in " directory " because it no longer exists")) (if (and directory (not (. (call Path directory 0) is-dir)))))
+  (call (. cli-roster admit) name)
   (throw (call AIError (. AIErrorKind unknown) (str name " did not start: " failure)) (on-error (: failure Error)))
   (blank)
-  (return (call Process program (. ProcessStderr capture) arguments directory variables))
+  (let process (call Process program (. ProcessStderr capture) arguments directory variables))
+  (call (. cli-roster add) process)
+  (return process)
 )
 
 (fn-do + cli-ended _

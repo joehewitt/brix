@@ -69,7 +69,7 @@
     (param rows Size)
     (param terminal ([] I32))
     (let ends ([] I32 2))
-    (return-if (- C:EMFILE) (if (== (call C:socketpair C:AF_UNIX C:SOCK_STREAM 0 ends) -1)))
+    (return-if (as (- C:EMFILE) I32) (if (== (call C:socketpair C:AF_UNIX C:SOCK_STREAM 0 ends) -1)))
     (blank)
     (= ([] terminal 0) ([] ends 0))
     (let run
@@ -165,7 +165,12 @@
     (param pid Int)
     (let child (call child-with pid))
     (return-if null (if (not child)))
-    (return (. (!! child) run directory))
+    (return (. child run directory))
+  )
+  (fn-do + process-started (? I64)
+    (param pid Int)
+    (let child (call child-with pid))
+    (return (only-if pid (if (and child (not (. child has-exited))))))
   )
   (fn-do + replace-process I32
     (param path String)
