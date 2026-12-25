@@ -248,6 +248,32 @@ Exception: Property "length" is read from String?, which may be null; unwrap it 
       (let region (? String) null)
 ```
 
+### property of a captured optional, tested only where the closure is called
+
+```brix crash
+(main
+  (call show "abc")
+)
+
+(fn-do _ show _
+  (param region (? String))
+  (let measure (=> () (. region length)))
+  (if region
+    (print (call measure))
+  )
+)
+```
+
+```output
+Exception: Property "length" is read from String?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:8>
+      (let measure (=> () (. region length)))
+                          ^^^^^^^^^^^^^^^^^
+"region" is tested where this function is called, not where it is made, so the test does not hold inside it; test it inside, or make the function where the test holds:
+<no file:7>
+      (param region (? String))
+```
+
 ### property of an optional a closure assigns, read after a call that may run the closure
 
 ```brix crash

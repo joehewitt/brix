@@ -3408,6 +3408,253 @@ true
 3
 ```
 
+### A closure made before a test knows no more of a local where the test guards its call.
+
+```brix
+(main
+  (call show null)
+  (call show 4)
+)
+
+(fn-do _ show _
+  (param count (? Int))
+  (let peek (=> () (== count null)))
+  (let label (=> (text) (str text (== count null))))
+  (if (!= count null)
+    (print (call peek))
+    (print (call label "a"))
+  )
+  (print (call peek))
+  (print (call label 1))
+)
+```
+
+```output
+true
+1true
+false
+afalse
+false
+1false
+```
+
+### A closure made before a test and called inside it cannot use what the test found.
+
+```brix compile-error
+(main
+  (call show null)
+)
+
+(fn-do _ show _
+  (param count (? Int))
+  (let next (=> () (+ count 1)))
+  (if (!= count null)
+    (print (call next))
+  )
+)
+```
+
+```output
+Exception: Operator "+" is not defined for I64? and I64
+<no file:8>
+      (let next (=> () (+ count 1)))
+                       ^^^^^^^^^^^
+"count" is tested where this function is called, not where it is made, so the test does not hold inside it; test it inside, or make the function where the test holds:
+<no file:7>
+      (param count (? Int))
+```
+
+### A closure made past a test keeps what the test found, called first after its function returned.
+
+```brix
+(main
+  (print (call (call make 4)))
+  (print (call (call (call nest 5))))
+  (print (call first (list 3 null)))
+)
+
+(fn-do _ make _
+  (param count (? Int))
+  (throw (call Error "none") (if (== count null)))
+  (return (=> () (+ count 1)))
+)
+
+(fn-do _ nest _
+  (param count (? Int))
+  (throw (call Error "none") (if (== count null)))
+  (return (=> () (=> () (+ count 1))))
+)
+
+(fn-do _ first Int
+  (param counts (of List (? Int)))
+  (let gets (list (fn-type Int)))
+  (for (in count counts)
+    (if (!= count null)
+      (+= gets (=> () (+ count 1)))
+    )
+  )
+  (let total 0)
+  (for (in get gets)
+    (+= total (call get))
+  )
+  (return total)
+)
+```
+
+```output
+5
+6
+4
+```
+
+### A closure made before a union is tested tests the union itself.
+
+```brix
+(main
+  (call show "abc")
+  (call show 4)
+)
+
+(type _ Shape (is Union)
+  (variant whole Int)
+  (variant text String)
+)
+
+(fn-do _ show _
+  (param shape Shape)
+  (let peek (=> () (is shape Int)))
+  (if (is shape Int)
+    (let next (=> () (+ shape 1)))
+    (print (call peek))
+    (print (call next))
+  )
+  (print (call peek))
+)
+```
+
+```output
+false
+true
+5
+true
+```
+
+### A closure in a closure knows what the outer one tested before making it.
+
+```brix
+(main
+  (call show null)
+  (call show 4)
+)
+
+(fn-do _ show _
+  (param count (? Int))
+  (let around
+    (=> () :do
+      (block
+        (let peek (=> () (== count null)))
+        (if (!= count null)
+          (let next (=> () (+ count 1)))
+          (print (call peek))
+          (print (call next))
+        )
+        (print (call peek))
+      )
+    )
+  )
+  (if (!= count null)
+    (call around)
+  )
+  (call around)
+)
+```
+
+```output
+true
+false
+5
+false
+false
+5
+false
+```
+
+### A lazy local a closure reads is worked out from what held where the closure was made.
+
+```brix
+(main
+  (call show null)
+  (call show 4)
+)
+
+(fn-do _ show _
+  (param count (? Int))
+  (lazy missing (== count null))
+  (let peek (=> () missing))
+  (if (!= count null)
+    (print (call peek))
+  )
+  (print (call peek))
+)
+```
+
+```output
+true
+false
+false
+```
+
+### A closure in a lazy local is made where the local is read, and read twice knows no test around a read.
+
+```brix
+(main
+  (call show null)
+  (call show 4)
+)
+
+(fn-do _ show _
+  (param count (? Int))
+  (lazy next (=> () (+ count 1)))
+  (lazy peek (=> () (== count null)))
+  (if (!= count null)
+    (print (call next))
+    (print (call peek))
+  )
+  (print (call peek))
+)
+```
+
+```output
+true
+5
+false
+false
+```
+
+### A closure given to a call after a test in the same expression keeps what the test found.
+
+```brix
+(main
+  (print (call matches null))
+  (print (call matches 4))
+)
+
+(fn-expr _ matches Bool
+  (param count (? Int))
+  (and (!= count null) (call run (=> () (> (+ count 1) 4))))
+)
+
+(fn-expr _ run Bool
+  (param test (fn-type Bool))
+  (call test)
+)
+```
+
+```output
+false
+true
+```
+
 ### `is~` of a list and a list of another item answers whether the value converts.
 
 ```brix

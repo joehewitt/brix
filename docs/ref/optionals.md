@@ -372,10 +372,15 @@ Exception: Operator "+" is not defined for I64? and I64
 - **A function value that assigns the local.** Once it is called or passed on, every call and
   print ends the narrowing, since any of them could run it. So does the start of a loop it is
   written in or before. A function value that only reads the local ends nothing.
-- **Function values.** One may run after the local it reads is assigned again. So where something
-  assigns a local after its declaration, a test outside a function value does not narrow the local
-  inside it. Test the local inside, where every call and print ends the narrowing, or copy it to a
-  new local and test that.
+- **Function values.** A function value knows of the locals around it what was known where it is
+  made, not where it is called. In `(if value (call run (=> () (+ value 1))))`{.brix}, `value` is
+  narrowed inside the function value. In one made before the test, it is not, even when the test
+  guards the call. One in the value of a lazy local is made where the lazy local is first read.
+  Where there are several reads, it may know only what the value itself tests.
+- **Function values that read a local assigned again.** One may run after the local is assigned.
+  So where something assigns a local after its declaration, a test outside a function value does
+  not narrow the local inside it. Test the local inside, where every call and print ends the
+  narrowing, or copy it to a new local and test that.
 - **Cleanups.** A `finally` form runs however its block is left, so in it a local is narrowed only
   when it is narrowed where the form is written and every assignment after that keeps it. An
   `on-failure` arm sees in the same way what was known where its task began.
