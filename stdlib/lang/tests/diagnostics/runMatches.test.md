@@ -204,3 +204,25 @@ Exception: A text pattern holds only texts, names given texts and one rest; to c
         (case (all (| "notes" "todo") ...rest)
                    ^^^^^^^^^^^^^^^^^^
 ```
+
+### a condition that reads the name its pattern declares
+
+```brix crash
+(main
+  (match 42
+    (case (: n ({} (> n 20)))
+      (print n)
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+```
+
+```output
+Exception: "n" names what this pattern matches, so the pattern cannot read it; a condition reads the value it tests as "it"
+<no file:4>
+        (case (: n ({} (> n 20)))
+                          ^
+```

@@ -6901,3 +6901,159 @@ Exception: Point is not a union, so it has no list of cases
       (print (. Point cases))
              ^^^^^^^^^^^^^^^
 ```
+
+### A name declared with a case pattern holds what the pattern passes: what its case holds, or the union where nothing is written for that.
+
+```brix
+(main
+  (print (call describe (call (. Shape circle) 4)))
+  (print (call describe (call (. Shape pair) 2 "two")))
+  (print (call describe (call (. Shape nested) (call (. Inner size) 5))))
+  (print (call describe (call (. Shape sides) (list 7 8))))
+  (print (call describe (. Shape empty)))
+  (print (call describe null))
+  (match (tuple (call (. Shape circle) 6) 1)
+    (case (tuple (: circle (call .circle n)) count)
+      (print (+ circle n count))
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+
+(fn-expr _ describe String
+  (param shape (? Shape))
+  (match shape
+    (case (: circle (call .circle (: n Int)))
+      (str "circle " (+ circle n))
+    )
+    (case (: pair (call .pair n name))
+      (str "pair " (. pair 0) (. pair 1) n name)
+    )
+    (case (: size (call .nested (call .size n)))
+      (str "size " (+ size n))
+    )
+    (case (: sides (call .sides ({} (> (. it length) 1))))
+      (str "sides " (. sides length))
+    )
+    (case (: empty .empty)
+      (str "empty " (call is-empty empty))
+    )
+    (default
+      "other"
+    )
+  )
+)
+
+(fn-expr _ is-empty Bool
+  (param shape Shape)
+  (is shape .empty)
+)
+
+(type _ Shape (is Union)
+  (variant circle Int)
+  (variant pair (tuple Int String))
+  (variant nested Inner)
+  (variant sides (list Int))
+  (variant empty)
+)
+
+(type _ Inner (is Union)
+  (variant size Int)
+  (variant blank)
+)
+```
+
+```output
+circle 8
+pair 2two2two
+size 10
+sides 2
+empty true
+other
+13
+```
+
+```brix compile-error
+(main
+  (match (call (. Shape circle) 4)
+    (case (: circle (call .circle a b))
+      (print (str circle a b))
+    )
+    (default
+      (print "other")
+    )
+  )
+)
+
+(type _ Shape (is Union)
+  (variant circle Int)
+  (variant empty)
+)
+```
+
+```output
+Exception: Pattern has no possible matches
+<no file:4>
+        (case (: circle (call .circle a b))
+                        ^^^^^^^^^^^^^^^^^^
+```
+
+### A name declared with a case pattern over a row of a table of unions is the row where the case's value is only named, and that value where a pattern is written for it.
+
+```brix
+(import /core/table)
+(blank)
+
+(main
+  (let rows (call (of Table Shape) 2))
+  (= ([] rows 0) (call (. Shape circle) 3 7))
+  (= ([] rows 1) (call (. Shape square) 4))
+  (for (in row rows)
+    (match row
+      (case (: shape (call .circle circle))
+        (print (str (is shape .circle) (. circle radius)))
+      )
+      (case (: shape .square)
+        (print (is shape .square))
+      )
+      (default
+        (print "other")
+      )
+    )
+    (match row
+      (case (: circle (call .circle (: held Circle)))
+        (print (+ (call (. circle area)) (call (. held area))))
+      )
+      (default
+        (print "other")
+      )
+    )
+  )
+)
+
+(type _ Shape (is Union)
+  (variant circle Circle)
+  (variant square Square)
+)
+
+(type _ Circle (is Tuple)
+  (prop + radius Int)
+  (prop + tag Int)
+  (fn-expr + area Int
+    (* radius radius)
+  )
+)
+
+(type _ Square (is Tuple)
+  (prop + side Int)
+)
+```
+
+```output
+true3
+18
+true
+other
+```
