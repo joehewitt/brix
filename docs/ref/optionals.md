@@ -292,7 +292,8 @@ false
 
 - **Equality.** Two optionals are equal when both are `null`, or both hold equal values. An
   optional and a value are equal when the optional holds an equal value. `(== value null)`{.brix}
-  and `(!= value null)`{.brix} test for absence.
+  and `(!= value null)`{.brix} test for absence. A number, a text or a tuple is never `null`, so
+  comparing one with it is an error: `Operator "==" is not defined for I64 and Null`.
 - **Ordering.** An optional cannot be compared with `<` and the other ordering operators:
   `Operator "<" is not defined for I64 and I64?`.
 

@@ -8317,3 +8317,300 @@ false true true
 9
 false
 ```
+
+### A union compared with `null` equals it where it holds `null`, also in an optional case or in a union it holds, and an error or another case never does.
+
+```brix
+(main
+  (for (in size (.. 0 2))
+    (let found (catch (call find size)))
+    (print (str (== found null) " " (!= found null) " " (== null found)))
+    (match found
+      (case= null
+        (print "nothing")
+      )
+      (default
+        (print "other")
+      )
+    )
+  )
+  (let helds (list Held) (list null 4 "four"))
+  (for (in held helds)
+    (print (str (== held null) " " (!= held null) " " (call describe held)))
+  )
+  (let values (list Value) (list null 5))
+  (for (in value values)
+    (print (str (== value null) " " (!= value null)))
+  )
+  (let outers (list Outer) (list (call (. Outer inner) null) (call (. Outer inner) 6) (call (. Outer flag) true)))
+  (for (in outer outers)
+    (print (== outer null))
+  )
+  (let missing (? Held) null)
+  (let present (? Held) (as null Held))
+  (print (str (== missing null) " " (== present null)))
+)
+
+(type _ Missing (is Error))
+
+(type _ Held (is Union)
+  (variant (? Int))
+  (variant String)
+)
+
+(type _ Value (is Union)
+  (variant Null)
+  (variant Int)
+)
+
+(type _ Outer (is Union)
+  (variant inner Held)
+  (variant flag Bool)
+)
+
+(fn-do _ find (? Int) (?! Missing)
+  (param size Int)
+  (throw (call Missing) (if (== size 0)))
+  (return (only-if size (if (> size 1))))
+)
+
+(fn-expr _ describe String
+  (param held Held)
+  (match held
+    (case (: text String)
+      (str "text " text)
+    )
+    (case= null
+      "nothing"
+    )
+    (default
+      "other"
+    )
+  )
+)
+```
+
+```output
+false true false
+other
+true false true
+nothing
+false true false
+other
+true false nothing
+false true other
+false true text four
+true false
+false true
+true
+false
+false
+true false
+```
+
+### In a union with a `Null` case, `null` is that case alone, for `==`, `case=` and `is` alike, also where another value holds the union.
+
+```brix
+(main
+  (let empty Cell null)
+  (let unnamed (call (. Cell maybe) null))
+  (for (in cell (list empty 4 unnamed (call (. Cell maybe) "a")))
+    (print (str (== cell null) " " (!= cell null) " " (call matches cell) " " (is cell Null)))
+  )
+  (print "held")
+  (for (in box (list (call (. Box cell) null) (call (. Box cell) empty) (call (. Box cell) unnamed) (. Box none)))
+    (print (str (== box null) " " (!= box null) " " (call matches-box box) " " (is box Null)))
+  )
+  (print "caught")
+  (for (in step (.. 0 3))
+    (let found (catch (call find step)))
+    (let matched
+      (match found
+        (case= null
+          true
+        )
+        (default
+          false
+        )
+      )
+    )
+    (print (str (== found null) " " (!= found null) " " matched " " (is found Null)))
+  )
+)
+
+(type _ Missing (is Error))
+
+(type _ Cell (is Union)
+  (variant Null)
+  (variant Int)
+  (variant maybe (tuple (? String)))
+)
+
+(type _ Box (is Union)
+  (variant cell (tuple (? Cell)))
+  (variant none)
+)
+
+(fn-do _ find (? Cell) (?! Missing)
+  (param step Int)
+  (throw (call Missing) (if (== step 0)))
+  (if (== step 1)
+    (return null)
+  )
+  (if (== step 2)
+    (return (as null Cell))
+  )
+  (return (call (. Cell maybe) null))
+)
+
+(fn-expr _ matches Bool
+  (param cell Cell)
+  (match cell
+    (case= null
+      true
+    )
+    (default
+      false
+    )
+  )
+)
+
+(fn-expr _ matches-box Bool
+  (param box Box)
+  (match box
+    (case= null
+      true
+    )
+    (default
+      false
+    )
+  )
+)
+```
+
+```output
+true false true true
+false true false false
+false true false false
+false true false false
+held
+true false true true
+true false true true
+false true false false
+false true false false
+caught
+false true false false
+true false true true
+true false true true
+false true false false
+```
+
+### An arm for `null` and arms for the value it holds cover an optional case of a union together, and an arm for `null` covers a `Null` case.
+
+```brix
+(main
+  (for (in size (.. 0 2))
+    (match (catch (call find size))
+      (case= null
+        (print "nothing")
+      )
+      (case (: found Int)
+        (print (str "size " found))
+      )
+      (case Missing
+        (print "missing")
+      )
+    )
+  )
+  (let values (list Value) (list null 5))
+  (for (in value values)
+    (print (call describe value))
+  )
+)
+
+(type _ Missing (is Error))
+
+(type _ Value (is Union)
+  (variant Null)
+  (variant Int)
+)
+
+(fn-do _ find (? Int) (?! Missing)
+  (param size Int)
+  (throw (call Missing) (if (== size 0)))
+  (return (only-if size (if (> size 1))))
+)
+
+(fn-expr _ describe String
+  (param value Value)
+  (match value
+    (case= null
+      "nothing"
+    )
+    (case (: size Int)
+      (str "size " size)
+    )
+  )
+)
+```
+
+```output
+missing
+nothing
+size 2
+nothing
+size 5
+```
+
+### A pattern of the type an optional case holds leaves its `null` to another arm.
+
+```brix crash
+(main
+  (print (call describe null))
+)
+
+(type _ Held (is Union)
+  (variant (? Int))
+  (variant String)
+)
+
+(fn-expr _ describe String
+  (param held Held)
+  (match held
+    (case (: size Int)
+      (str "size " size)
+    )
+    (case (: text String)
+      (str "text " text)
+    )
+  )
+)
+```
+
+```output
+Exception: This match on Held does not handle null; add "(case= null …)", or "(default …)" for the rest
+<no file:14>
+        (case (: size Int)
+        ^^^^^^^^^^^^^^^^^
+```
+
+### A union none of whose cases can be `null` is not compared with it.
+
+```brix crash
+(main
+  (let held Held 4)
+  (print (== held null))
+)
+
+(type _ Held (is Union)
+  (variant Int)
+  (variant String)
+)
+```
+
+```output
+Exception: Operator "==" is not defined for Held and Null
+<no file:4>
+      (print (== held null))
+             ^^^^^^^^^^^^^^
+```

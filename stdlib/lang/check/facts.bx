@@ -638,6 +638,9 @@
   ; - `plan-absent`: the node compares an optional with `null`, for equal or for not equal: the
   ;   two are equal when the optional holds nothing. An operand whose type is not an optional
   ;   reads a local the flow knows to hold a value, and the two are not equal.
+  ; - `plan-null-case`: the node compares a union with `null`, for equal or for not equal: the
+  ;   two are equal where the union holds its `Null` case, or where it has none, a case that is an
+  ;   optional which holds nothing, or a union, alone or in an optional, for which the same is so.
   ; - `plan-address`: the node reads the address a pointer holds, as a number.
   ; - `plan-address-compare`: the node compares two C pointers by the addresses they hold, as
   ;   unsigned numbers, whatever they point to.
@@ -997,6 +1000,7 @@
   (variant plan-lane-compare (= 131))
   (variant plan-caught-conversion (= 132))
   (variant plan-held-case (= 133))
+  (variant plan-null-case (= 134))
 )
 
 (type + TableOp (is U32)
@@ -11248,10 +11252,10 @@
 (fn-expr + compares-in-place Bool
   (param plan OperatorPlan)
   ; Whether a comparison is one made with no call of its own: of tuples, structs or unions field by
-  ; field, of objects or atoms by identity, of an optional with `null`, of values never equal, or a
-  ; test of an object's class. The calls a field-by-field comparison makes are recorded, and the
-  ; frame sees them.
-  (or structural (== plan .plan-absent) (== plan .plan-unlike) (== plan .plan-class-test))
+  ; field, of objects or atoms by identity, of an optional or a union with `null`, of values never
+  ; equal, or a test of an object's class. The calls a field-by-field comparison makes are recorded,
+  ; and the frame sees them.
+  (or structural (== plan .plan-absent) (== plan .plan-null-case) (== plan .plan-unlike) (== plan .plan-class-test))
   (where
     (lazy structural (or (== plan .plan-fields) (== plan .plan-not-fields) (== plan .plan-identity)))
   )

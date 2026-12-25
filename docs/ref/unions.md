@@ -274,6 +274,15 @@ Class:core/number:I64
   may hold a square, as failing `(is value Int)`{.brix} leaves a `(? Int)` case, which may hold
   `null`. Passing it narrows the value to the circle, where no other case of `Shape` is a
   `Circle` too.
+- **Comparing with `null`.** `(== value null)`{.brix} is true where the union holds `null`. In a
+  union with a `Null` case, only that case counts, not a `null` that another case holds. In any
+  other, an optional case that holds nothing counts, and so does a case holding a union that is
+  `null` by the same rule. An error `catch` gives never counts. `(case= null result)`{.brix} is the
+  arm for it, and `(is value Null)`{.brix} tests the same. A union none of whose cases can be `null`
+  cannot be compared with it: `Operator "==" is not defined for Shape and Null`.
+- **Optionals of a union.** `(== value null)`{.brix} on an optional of a union is true only where
+  the optional holds nothing. `(is value Null)`{.brix} is true also where the union it holds is
+  `null`.
 
 Named cases and type cases can be mixed. Named cases tell apart payloads of one type, such as two
 cases that each hold a `String`; type cases need no names when the types differ:
