@@ -232,8 +232,10 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   spends the whole `lod2` triangle budget on leaflets and keeps at least half of them at `lod1`
   where its budget allows, so a crown stays full at a distance.
   On a feather palm without a crownshaft (`plant-feather.bx`), fronds attach along a stretch of
-  upper trunk set by `feather-crown-zone`, and leaflets widen where the detail level or the
-  leaflet limit draws fewer than the palm has. A `bipinnate` frond gets fishtail pinnae.
+  upper trunk set by `feather-crown-zone`, and leaflets widen where the leaflet limit draws fewer
+  than the palm has. A `bipinnate` frond gets fishtail pinnae. Leaflets go to
+  `add-raw-attachment-layer` with `in-sequence`, which keeps their order along each frond, so the
+  prefix kept at a distance samples every frond evenly.
 - `plant-organs.bx`: unified leaf/blade outline evaluator (`evaluate-leaf-outline`) and
   `OrganMeshLevels` builder emitting single-sheet organ meshes at 3 detail levels (`lod0`, `lod1`,
   `lod2`) with cupping, margin waviness, `+Z` outward winding, and `for-all` normal/bounds
@@ -579,7 +581,9 @@ rows unchanged:
   coarser organ cards). Inside LOD0 (`[t0, 1.45 * t0]`) and LOD1 (`[t1, t0]`), each leaf evaluates
   its smooth prefix fade and area-preserving scale boost (`sqrt(total / keptF)` clamped to
   `PlantQuality.prefix-scale-cap`, with organ-area matching across organ swaps), eliminating pops
-  across LOD transitions. GPU LOD selection uses the same uninflated projected radius as prefix
+  across LOD transitions. Leaves of a frond crown (parts with `fill-leaf-budgets`) and of trunkless
+  whole-blade plants grow only wider (`PlantModel.widens-thinned-leaves`, up to
+  `PlantModel.most-leaf-growth`), so a thinned frond keeps its outline. GPU LOD selection uses the same uninflated projected radius as prefix
   evaluation (keeping wind radius inflation strictly for visibility/frustum/Hi-Z/shadow bounds).
   TAA velocity shaders derive the previous frame's prefix and LOD from `prevProjScale` and
   `prevCamPos`, evaluate wind at the previous expanded position, and reject history when organs do

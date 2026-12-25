@@ -1351,7 +1351,7 @@
   (prop + color-var F32)
   (prop + area-boost-cap F32)
   (prop + bounding-radius F32)
-  (prop + is-blade-acaulescent Bool)
+  (prop + widens-thinned-leaves Bool)
   (prop + is-acaulescent Bool)
   (prop + leaf-pattern G3DHandle)
   (prop + pattern-mark Vec4)
@@ -1375,7 +1375,7 @@
     (param color-var F32)
     (param area-boost-cap F32)
     (param bounding-radius F32)
-    (param is-blade-acaulescent Bool)
+    (param widens-thinned-leaves Bool)
     (param is-acaulescent Bool)
     (param leaf-pattern G3DHandle)
     (param pattern-mark Vec4)
@@ -4559,9 +4559,8 @@
     )
     (let (tuple base-lin tip-lin) (. app top-colors))
     (let col-var (as (. app color-variation) F32))
-    (let area-cap (as (?? (. (. (. model profile) quality) prefix-scale-cap) 2.2) F32))
+    (let area-cap (. model most-leaf-growth))
     (let is-ac (. model is-acaulescent))
-    (let is-blade-ac (and is-ac (. model is-blade-foliage)))
     (let record
       (call PlantModelGPURecord
         (block
@@ -4580,7 +4579,7 @@
           (arg col-var)
           (arg area-cap)
           (arg (. model origin-bounding-radius))
-          (arg is-blade-ac)
+          (arg (. model widens-thinned-leaves))
           (arg is-ac)
           (arg leaf-pattern)
           (arg (call Vec4 (call plant-rgba-to-linear (. app mark-color)) (if-expr pattern (as (. app variegation) F32) 0.0f32)))
@@ -8654,7 +8653,7 @@
     (let draw-idx-cnt (* (as leaves-in-draw U64) (as (. org index-count) U64)))
     (let flags
       (/or/
-        (if-expr (. prec is-blade-acaulescent) 1u32 0u32)
+        (if-expr (. prec widens-thinned-leaves) 1u32 0u32)
         (/or/
           (if-expr no-thin 2u32 0u32)
           (if-expr is-ortho 4u32 0u32)

@@ -581,6 +581,13 @@
 )
 
 (prop _ least-filled-leaves Size (= 360))
+(prop _ widest-frond-leaflet F32 (= 16.0f32))
+
+(fn-expr _ leaf-growth-limit F32
+  (param profile PlantProfile)
+  (param is-frond-crown Bool)
+  (if-expr is-frond-crown widest-frond-leaflet (as (?? (. profile quality prefix-scale-cap) 2.2) F32))
+)
 
 (fn-do _ compute-multi-layer-lod-stats (tuple PlantLodStats PlantLodStats PlantLodStats (of ImmutableArray PlantLayerLodStats))
   (param profile PlantProfile)
@@ -863,11 +870,11 @@
   (param cap F32)
   (param org0-area F32)
   (param org-area F32)
-  (param is-blade-ac Bool)
+  (param widens Bool)
   (let raw-boost (call sqrt (call max (/ (as total-leaves F32) (as (call max min-kept 1) F32)) 1.0f32)))
   (let area-boost (call plant-clamp-f32 raw-boost 1.0f32 cap))
   (let org-match (call plant-clamp-f32 (call sqrt (/ org0-area (call max org-area 1.0e-6f32))) 0.85f32 1.35f32))
-  (if is-blade-ac
+  (if widens
     (let sx-b (* (call plant-clamp-f32 (* area-boost area-boost) 1.0f32 (call max cap 2.95f32)) org-match))
     (return (call Vec3 sx-b 1.0f32 1.0f32))
   )
@@ -881,7 +888,7 @@
   (param att-rows (of ImmutableTable PlantAttachment))
   (param lst PlantLayerLodStats)
   (param cap F32)
-  (param is-blade-ac Bool)
+  (param widens Bool)
   (let max-r start-r)
   (let total (. att-rows length))
   (let drawn-max (call max (. lst m0) (. lst sm0)))
@@ -936,9 +943,9 @@
   (call note-level (. lst sorg1) smin1 (> sm1 0))
   (call note-level (. lst sorg2) smin2 (> sm2 0))
 
-  (let b0 (if-expr used0 (call organ-max-boost total kept0 cap org0-area (. (. organs lod0) area) is-blade-ac) (call (. Vec3 zero))))
-  (let b1 (if-expr used1 (call organ-max-boost total kept1 cap org0-area (. (. organs lod1) area) is-blade-ac) (call (. Vec3 zero))))
-  (let b2 (if-expr used2 (call organ-max-boost total kept2 cap org0-area (. (. organs lod2) area) is-blade-ac) (call (. Vec3 zero))))
+  (let b0 (if-expr used0 (call organ-max-boost total kept0 cap org0-area (. (. organs lod0) area) widens) (call (. Vec3 zero))))
+  (let b1 (if-expr used1 (call organ-max-boost total kept1 cap org0-area (. (. organs lod1) area) widens) (call (. Vec3 zero))))
+  (let b2 (if-expr used2 (call organ-max-boost total kept2 cap org0-area (. (. organs lod2) area) widens) (call (. Vec3 zero))))
 
   (let ob0 (. (. organs lod0) bounds))
   (let ob1 (. (. organs lod1) bounds))
@@ -1018,12 +1025,12 @@
   (param layers (of ImmutableArray AttachmentLayer))
   (param layer-stats (of ImmutableArray PlantLayerLodStats))
   (param cap F32)
-  (param is-blade-ac Bool)
+  (param widens Bool)
   (let max-r (call max (call max-wood-origin-radius wood0) (call max (call max-wood-origin-radius wood1) (call max-wood-origin-radius wood2))))
   (for (in li (..< 0 (. layers length)))
     (let layer ([] layers li))
     (let lst ([] layer-stats li))
-    (= max-r (call compute-layer-cull-radius max-r ([] organs (. layer organ-index)) (. layer rows) lst cap is-blade-ac))
+    (= max-r (call compute-layer-cull-radius max-r ([] organs (. layer organ-index)) (. layer rows) lst cap widens))
   )
   (return (* max-r 1.001f32))
 )
@@ -1491,6 +1498,12 @@
   (fn-expr + is-blade-foliage Bool :get @inline
     (. (. (. profile leaf) shape) is-blade-like)
   )
+  (fn-expr + widens-thinned-leaves Bool :get
+    (or is-frond-crown (and is-acaulescent is-blade-foliage))
+  )
+  (fn-expr + most-leaf-growth F32 :get
+    (call leaf-growth-limit profile is-frond-crown)
+  )
   (fn-expr + origin-bounding-radius F32 :get @inline
     (if-expr is-empty 0.0f32 cull-bounding-radius)
   )
@@ -1560,9 +1573,10 @@
       (let inv-leaf-ratio (/ (* 2.0f32 r) (call max leaf-span 0.002f32)))
       (let inv-plant-ratio (/ (* 2.0f32 r) h))
       (let fine-triangles (as (call max (. (. ([] organs 0) lod0) triangle-count) 1) F32))
-      (let fine-pixels (call plant-clamp-f32 (call sqrt (* fine-triangles 6.0f32)) 2.5f32 14.0f32))
+      (let fine-pixels (call plant-clamp-f32 (call sqrt (* fine-triangles 6.0f32)) 2.5f32 (if-expr is-frond-crown 28.0f32 14.0f32)))
       (let carried (/ (as (. lod1-stats leaves-kept) F32) (as (call max (. lod0-stats leaves-kept) 1) F32)))
-      (let near-pixels (if-expr (and (== (. lod0-stats organ-level) 0) (not is-frond-crown)) (call plant-lerp-f32 2.5f32 fine-pixels (call plant-clamp-f32 (* (- carried 0.25f32) 4.0f32) 0.0f32 1.0f32)) 2.5f32))
+      (let thinned-pixels (if-expr is-frond-crown 3.5f32 (call plant-lerp-f32 2.5f32 fine-pixels (call plant-clamp-f32 (* (- carried 0.25f32) 4.0f32) 0.0f32 1.0f32))))
+      (let near-pixels (if-expr (!= (. lod0-stats organ-level) 0) 2.5f32 (if-expr (>= carried 1.0f32) fine-pixels thinned-pixels)))
       (let t0-leaf (* inv-leaf-ratio (/ near-pixels ph)))
       (let t1-leaf (* inv-leaf-ratio (/ 0.8f32 ph)))
       (let t0-plant (* inv-plant-ratio (/ 40.0f32 ph)))
@@ -1884,8 +1898,8 @@
 
     (let is-blade (. (. (. resolved leaf) shape) is-blade-like))
     (let (tuple st0 st1 st2 layer-stats) (call compute-multi-layer-lod-stats resolved wood0 wood1 wood2 organs-arr att-arr leaves-per-arr is-ac is-blade preserve-fronds-lod preserve-shadow-slits (. out fill-leaf-budgets)))
-    (let area-cap (as (?? (. (. resolved quality) prefix-scale-cap) 2.2) F32))
-    (let cull-r (call compute-expanded-cull-radius wood0 wood1 wood2 organs-arr att-arr layer-stats area-cap (and is-ac is-blade)))
+    (let area-cap (call leaf-growth-limit resolved (. out fill-leaf-budgets)))
+    (let cull-r (call compute-expanded-cull-radius wood0 wood1 wood2 organs-arr att-arr layer-stats area-cap (or (. out fill-leaf-budgets) (and is-ac is-blade))))
 
     (let cksum (call compute-model-checksum plant-model-format-version p-hash seed clamped-stage sk wood0 wood1 wood2 organs-arr att-arr wg shell-out))
     (let cache-k (call compute-model-cache-key plant-model-format-version req resolution))
