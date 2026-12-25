@@ -3210,6 +3210,937 @@ Exception: This match on Held does not handle Tuple:(Optional:(I64) and core/str
         ^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+### A case that holds an optional is not handled where its arms take the value and none takes null.
+
+```brix compile-error
+(main
+  (print (call describe (call (. Held some) null)))
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-expr _ describe String
+  (param held Held)
+  (match held
+    (case (call .some (: a Int))
+      (str "some " a)
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+```
+
+```output
+Exception: This match on Held does not handle .some holding null; add a case for it, or "(default …)" for the rest
+<no file:14>
+        (case (call .some (: a Int))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### A case that holds an optional is not handled where its one arm takes null.
+
+```brix compile-error
+(main
+  (print (call describe (call (. Held some) 3)))
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-expr _ describe String
+  (param held Held)
+  (match held
+    (case (call .some null)
+      "null"
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+```
+
+```output
+Exception: This match on Held does not handle .some; add a case for it, or "(default …)" for the rest
+<no file:14>
+        (case (call .some null)
+        ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### An arm for the value of a case that holds an optional and one for null take the case together.
+
+```brix
+(main
+  (for (in held (list (call (. Held some) 1) (call (. Held some) null) (. Held none)))
+    (print
+      (call (. ", " join)
+        (list (call by-literal held) (call by-type held) (call by-exact held) (call by-name held) (call by-rest held) (call by-optional held) (call by-either held))
+      )
+    )
+    (print (str (call unnamed held) ", " (call unnamed-equal held)))
+  )
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-expr _ by-literal String
+  (param held Held)
+  (match held
+    (case (call .some null)
+      "null"
+    )
+    (case (call .some (: a Int))
+      (str a)
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-type String
+  (param held Held)
+  (match held
+    (case (call .some Null)
+      "null"
+    )
+    (case (call .some (: a Int))
+      (str a)
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-exact String
+  (param held Held)
+  (match held
+    (case (call .some (exact Null))
+      "null"
+    )
+    (case (call .some (: a Int))
+      (str a)
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-name String
+  (param held Held)
+  (match held
+    (case (call .some (: a Int))
+      (str a)
+    )
+    (case (call .some a)
+      (str "name " (== a null))
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-rest String
+  (param held Held)
+  (match held
+    (case (call .some (: a Int))
+      (str a)
+    )
+    (case (call .some _)
+      "rest"
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-optional String
+  (param held Held)
+  (match held
+    (case (call .some (? Int))
+      "optional"
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-either String
+  (param held Held)
+  (match held
+    (case (call .some (| Int Null))
+      "either"
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ unnamed String
+  (param held Held)
+  (match held
+    (case (: a Int)
+      (str a)
+    )
+    (case Null
+      "null"
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ unnamed-equal String
+  (param held Held)
+  (match held
+    (case= null
+      "null"
+    )
+    (case (: a Int)
+      (str a)
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+```
+
+```output
+1, 1, 1, 1, 1, optional, either
+1, 1
+null, null, null, name true, rest, optional, either
+null, null
+none, none, none, none, none, none, none
+none, none
+```
+
+### Arms take a case of several fields together where they take null in each field that is an optional.
+
+```brix
+(main
+  (for (in pair (list (call (. Pair pair) 1 "a") (call (. Pair pair) null "b") (call (. Pair pair) 2 null) (call (. Pair pair) null null)))
+    (print (call describe pair))
+  )
+)
+
+(type _ Pair (is Union)
+  (variant none)
+  (variant pair (tuple (? Int) (? String)))
+)
+
+(fn-expr _ describe String
+  (param pair Pair)
+  (match pair
+    (case (call .pair (: a Int) (: b String))
+      (str a " " b)
+    )
+    (case (call .pair null (: b String))
+      (str "null " b)
+    )
+    (case (call .pair a null)
+      (str (?? a 0) " null")
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+```
+
+```output
+1 a
+null b
+2 null
+0 null
+```
+
+### A case of several fields is not handled where the arms leave out null in one of them.
+
+```brix compile-error
+(main
+  (print (call describe (call (. Pair pair) 1 null)))
+)
+
+(type _ Pair (is Union)
+  (variant none)
+  (variant pair (tuple (? Int) (? String)))
+)
+
+(fn-expr _ describe String
+  (param pair Pair)
+  (match pair
+    (case (call .pair (: a Int) (: b String))
+      (str a " " b)
+    )
+    (case (call .pair null b)
+      "null"
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+```
+
+```output
+Exception: This match on Pair does not handle .pair; add a case for it, or "(default …)" for the rest
+<no file:14>
+        (case (call .pair (: a Int) (: b String))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### Arms for the cases of a union an optional holds, and one for null, take the case together.
+
+```brix
+(main
+  (print (call describe (call (. Drawn shape) (call Circle 3))))
+  (print (call describe (call (. Drawn shape) (call Square 4))))
+  (print (call describe (call (. Drawn shape) null)))
+)
+
+(type _ Circle (is Tuple)
+  (prop + radius Int)
+)
+
+(type _ Square (is Tuple)
+  (prop + side Int)
+)
+
+(type _ Shape (is Union)
+  (variant Circle)
+  (variant Square)
+)
+
+(type _ Drawn (is Union)
+  (variant none)
+  (variant shape (tuple (? Shape)))
+)
+
+(fn-expr _ describe String
+  (param drawn Drawn)
+  (match drawn
+    (case (call .shape (: circle Circle))
+      (str "circle " (. circle radius))
+    )
+    (case (call .shape (: square Square))
+      (str "square " (. square side))
+    )
+    (case (call .shape Null)
+      "null"
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+```
+
+```output
+circle 3
+square 4
+null
+```
+
+### A match on a result whose value is an optional does not handle null where its arms take the value and the errors.
+
+```brix compile-error
+(main
+  (match (catch (call look 2))
+    (case (: value Int)
+      (print value)
+    )
+    (case (: error Error)
+      (print (. error message))
+    )
+  )
+)
+
+(fn-do _ look (? Int) (?! IOError)
+  (param kind Int)
+  (throw (call IOError "io") (if (== kind 0)))
+  (return (only-if kind (if (== kind 1))))
+)
+```
+
+```output
+Exception: This match on Result does not handle null; add "(case= null …)", or "(default …)" for the rest
+<no file:4>
+        (case (: value Int)
+        ^^^^^^^^^^^^^^^^^^
+```
+
+### An arm for null matches a result whose value is an optional that holds nothing.
+
+```brix
+(main
+  (for (in kind (list 0 1 2))
+    (print (str (call by-type kind) ", " (call by-literal kind) ", " (call by-optional kind)))
+    (print (is (catch (call look kind)) Null))
+  )
+)
+
+(fn-do _ look (? Int) (?! IOError)
+  (param kind Int)
+  (throw (call IOError "io") (if (== kind 0)))
+  (return (only-if kind (if (== kind 1))))
+)
+
+(fn-expr _ by-type String
+  (param kind Int)
+  (match (catch (call look kind))
+    (case (: value Int)
+      (str value)
+    )
+    (case (exact Null)
+      "null"
+    )
+    (case (: error Error)
+      (. error message)
+    )
+  )
+)
+
+(fn-expr _ by-literal String
+  (param kind Int)
+  (match (catch (call look kind))
+    (case= null
+      "null"
+    )
+    (case (: value Int)
+      (str value)
+    )
+    (case (: error Error)
+      (. error message)
+    )
+  )
+)
+
+(fn-expr _ by-optional String
+  (param kind Int)
+  (match (catch (call look kind))
+    (case (? Int)
+      "optional"
+    )
+    (case (: error Error)
+      (. error message)
+    )
+  )
+)
+```
+
+```output
+io, io, io
+false
+1, 1, optional
+false
+null, null, optional
+true
+```
+
+### `Null` matches an optional that holds nothing, and one that holds the null case of a union.
+
+```brix
+(main
+  (let absent (? Cell) null)
+  (let empty (? Cell) (as null Cell))
+  (let given (? Cell) 4)
+  (for (in cell (list absent empty given))
+    (print (str (call describe cell) ", " (is cell Null) ", " (is-not cell Null)))
+  )
+)
+
+(type _ Cell (is Union)
+  (variant Null)
+  (variant Int)
+)
+
+(fn-expr _ describe String
+  (param cell (? Cell))
+  (match cell
+    (case Null
+      "null"
+    )
+    (case (: n Int)
+      (str n)
+    )
+  )
+)
+```
+
+```output
+null, true, false
+null, true, false
+4, false, true
+```
+
+### `Null` matches the null case of a union, and not null another of its cases holds.
+
+```brix compile-error
+(main
+  (print (call describe null))
+)
+
+(type _ Cell (is Union)
+  (variant Null)
+  (variant count (tuple (? Int)))
+)
+
+(fn-expr _ describe String
+  (param cell Cell)
+  (match cell
+    (case Null
+      "null"
+    )
+    (case (call .count (: n Int))
+      (str n)
+    )
+  )
+)
+```
+
+```output
+Exception: This match on Cell does not handle .count holding null; add a case for it, or "(default …)" for the rest
+<no file:14>
+        (case Null
+        ^^^^^^^^^
+```
+
+### A name given to a pattern that matches null holds what the pattern passes.
+
+```brix
+(main
+  (for (in held (list (call (. Held some) 1) (call (. Held some) null) (. Held none)))
+    (print (str (call by-case held) ", " (call by-type held) ", " (call by-optional held) ", " (call by-value held)))
+  )
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-expr _ by-case String
+  (param held Held)
+  (match held
+    (case (: x (call .some null))
+      (str "null " (== x null))
+    )
+    (case (: x (call .some (: n Int)))
+      (str (?? x 0) " " n)
+    )
+    (case (: x .none)
+      (str "none " (is x Held))
+    )
+  )
+)
+
+(fn-expr _ by-type String
+  (param held Held)
+  (match held
+    (case (: x (call .some Null))
+      (str "null " (== x null))
+    )
+    (case (: x (call .some (: n (? Int))))
+      (str (?? x 0) " " (?? n 0))
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-optional String
+  (param held Held)
+  (match held
+    (case (: x (? Int))
+      (str "optional " (?? x 0))
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ by-value String
+  (param held Held)
+  (match held
+    (case (: x Null)
+      (str "null " (== x null))
+    )
+    (case (: x Int)
+      (str x)
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+```
+
+```output
+1 1, 1 1, optional 1, 1
+null true, null true, optional 0, null true
+none true, none, none, none
+```
+
+### Arms for the cases of a union and one for null take an optional of the union together.
+
+```brix
+(main
+  (let absent (? Held) null)
+  (let none (? Held) (. Held none))
+  (let empty (? Held) (call (. Held some) null))
+  (let given (? Held) (call (. Held some) 1))
+  (for (in held (list given empty none absent))
+    (print (str (call by-case held) ", " (call by-type held) ", " (call whole held)))
+  )
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-expr _ by-case String
+  (param held (? Held))
+  (match held
+    (case= null
+      "null"
+    )
+    (case .none
+      "none"
+    )
+    (case (call .some null)
+      "some null"
+    )
+    (case (call .some (: n Int))
+      (str "some " n)
+    )
+  )
+)
+
+(fn-expr _ by-type String
+  (param held (? Held))
+  (match held
+    (case (: x (? Int))
+      (str "optional " (?? x 0))
+    )
+    (case .none
+      "none"
+    )
+  )
+)
+
+(fn-expr _ whole String
+  (param held (? Held))
+  (match held
+    (case (: x (? Held))
+      (str (== x null))
+    )
+  )
+)
+```
+
+```output
+some 1, optional 1, false
+some null, optional 0, false
+none, none, false
+null, optional 0, true
+```
+
+### Arms for the cases of a union a caught value holds take null in one of them.
+
+```brix
+(main
+  (for (in kind (list 0 1 2 3))
+    (print (str (call by-case kind) ", " (call by-value kind)))
+  )
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-do _ look Held (?! IOError)
+  (param kind Int)
+  (throw (call IOError "io") (if (== kind 0)))
+  (return-if (. Held none) (if (== kind 1)))
+  (return (call (. Held some) (only-if kind (if (== kind 2)))))
+)
+
+(fn-expr _ by-case String
+  (param kind Int)
+  (match (catch (call look kind))
+    (case (: x (call .some null))
+      (str "null " (== x null))
+    )
+    (case (call .some (: n Int))
+      (str "some " n)
+    )
+    (case .none
+      "none"
+    )
+    (case (: error Error)
+      (. error message)
+    )
+  )
+)
+
+(fn-expr _ by-value String
+  (param kind Int)
+  (match (catch (call look kind))
+    (case (: x Null)
+      "null"
+    )
+    (case (: n Int)
+      (str n)
+    )
+    (case .none
+      "none"
+    )
+    (case (: error Error)
+      (. error message)
+    )
+  )
+)
+```
+
+```output
+io, io
+none, none
+some 2, 2
+null true, null
+```
+
+### A caught value is not handled where the arms for a union it holds leave out null in one of its cases.
+
+```brix compile-error
+(main
+  (match (catch (call look))
+    (case (call .some (: n Int))
+      (print n)
+    )
+    (case .none
+      (print "none")
+    )
+    (case (: error Error)
+      (print (. error message))
+    )
+  )
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-do _ look Held (?! IOError)
+  (return (call (. Held some) null))
+)
+```
+
+```output
+Exception: This match on Result does not handle Held; add a case for it, or "(default …)" for the rest
+<no file:4>
+        (case (call .some (: n Int))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### A match on an optional of a union names the case its arms leave out.
+
+```brix compile-error
+(main
+  (print (call describe (call (. Held some) null)))
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-expr _ describe String
+  (param held (? Held))
+  (match held
+    (case= null
+      "null"
+    )
+    (case .none
+      "none"
+    )
+    (case (call .some (: n Int))
+      (str n)
+    )
+  )
+)
+```
+
+```output
+Exception: This match on Held? does not handle .some holding null; add a case for it, or "(default …)" for the rest
+<no file:14>
+        (case= null
+        ^^^^^^^^^^
+```
+
+### `null` does not match an optional that holds the null case of a union, as `Null` does.
+
+```brix compile-error
+(main
+  (print (call describe (as null Cell)))
+)
+
+(type _ Cell (is Union)
+  (variant Null)
+  (variant Int)
+)
+
+(fn-expr _ describe String
+  (param cell (? Cell))
+  (match cell
+    (case= null
+      "null"
+    )
+    (case (: n Int)
+      (str n)
+    )
+  )
+)
+```
+
+```output
+Exception: This match on Cell? does not handle Null; add a case for it, or "(default …)" for the rest
+<no file:14>
+        (case= null
+        ^^^^^^^^^^
+```
+
+### An optional type matches a union by the cases of its type, and by each that holds null.
+
+```brix
+(main
+  (let absent (? Cell) null)
+  (let empty (? Cell) (as null Cell))
+  (let count (? Cell) 4)
+  (let name (? Cell) (call (. Cell name) "a"))
+  (let unnamed (? Cell) (call (. Cell name) null))
+  (for (in cell (list absent empty count name unnamed))
+    (print (str (call text cell) ", " (call number cell)))
+  )
+  (for (in box (list (. Box empty) (call (. Box cell) absent) (call (. Box cell) empty) (call (. Box cell) count) (call (. Box cell) name)))
+    (print (call inside box))
+  )
+)
+
+(type _ Cell (is Union)
+  (variant Null)
+  (variant Int)
+  (variant name (tuple (? String)))
+)
+
+(type _ Box (is Union)
+  (variant empty)
+  (variant cell (tuple (? Cell)))
+)
+
+(fn-expr _ text String
+  (param cell (? Cell))
+  (match cell
+    (case (: s (? String))
+      (str "text " (?? s "null"))
+    )
+    (case (: n Int)
+      (str n)
+    )
+  )
+)
+
+(fn-expr _ number String
+  (param cell (? Cell))
+  (match cell
+    (case (: n (? Int))
+      (str "number " (?? n 0))
+    )
+    (case (call .name name)
+      (str "name " (?? name "null"))
+    )
+  )
+)
+
+(fn-expr _ inside String
+  (param box Box)
+  (match box
+    (case (: n (? Int))
+      (str "number " (?? n 0))
+    )
+    (case .empty
+      "empty"
+    )
+    (default
+      "other"
+    )
+  )
+)
+```
+
+```output
+text null, number 0
+text null, number 0
+4, number 4
+text a, name a
+text null, name null
+empty
+number 0
+number 0
+number 4
+other
+```
+
+### An arm for a union's own type handles each of its cases.
+
+```brix
+(main
+  (print (call describe (. Held none)))
+  (print (call describe (call (. Held some) null)))
+)
+
+(type _ Held (is Union)
+  (variant none)
+  (variant some (tuple (? Int)))
+)
+
+(fn-expr _ describe String
+  (param held Held)
+  (match held
+    (case (: x Held)
+      (str (is x .none))
+    )
+  )
+)
+```
+
+```output
+true
+false
+```
+
 ### A name declared with a tuple of types holds that tuple, though the fields it matched are unions or optionals.
 
 ```brix

@@ -346,8 +346,11 @@ converts to 4
 - **Classes.** A class fits an object of the class or of a class derived from it. In the arm, the
   name, or `it`, has the class, so its members can be read.
 - **Optionals.** A type fits an optional only where it holds a value of the type, so
-  `(: n Int)`{.brix} does not fit `null`. Match `null` with `(case= null value)`{.brix}.
+  `(: n Int)`{.brix} does not fit `null`. Match `null` with `(case= null value)`{.brix}, or with the
+  type `Null`. `(? Int)` fits both.
 - **Unions.** A type fits a union value holding a case of that type, and names the case's value.
+  `(? Int)` also fits the union's `Null` case, and `null` in a case whose optional could hold an
+  `Int`.
 - **Generic classes.** A generic class written bare, such as `List`, fits a value of the class
   with any type arguments.
 - **Exact and converted types.** `(exact Type)`{.brix} fits a value of exactly the type, without
@@ -693,6 +696,7 @@ a `(default value)`{.brix} arm, unless it is a `match?`. The fixed sets are:
 | `Bool` | `(case= true value)`{.brix} and `(case= false value)`{.brix}. |
 | An optional | An arm for `null`, such as `(case= null value)`{.brix}, and arms that cover the value. |
 | A union | An arm for each case: `.case`, a pattern of the case's type, or `_`. A case that is a union itself is also covered by an arm for each of its cases. |
+| A result | Arms for its value and for each of its errors. |
 | An enum | `(case= (. Type value) result)`{.brix} for each value. |
 
 ```brix compile-error
@@ -720,6 +724,10 @@ Exception: This match on I64? does not handle null; add "(case= null …)", or "
 - **Arms that do not count.** An arm with a condition, such as
   `(case (all (: n Int) ({} (> it 0))) value)`{.brix} or `(case? ready value)`{.brix}, does not
   cover what it tests.
+- **Optionals in cases.** Where a union case or a result's value is an optional, it needs an arm for
+  `null` too: `(case (call .some null) value)`{.brix} beside
+  `(case (call .some (: n Int)) value)`{.brix}, and `(case= null value)`{.brix} beside
+  `(case (: n Int) value)`{.brix}. A name or `_` takes both.
 - **Lists in cases.** Arms over a union case that holds a list cover it together when one takes
   some count of items and a rest, and the others take each smaller count:
   `(case (call .many (list)) value)`{.brix} and

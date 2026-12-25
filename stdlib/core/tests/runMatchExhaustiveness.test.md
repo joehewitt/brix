@@ -1049,6 +1049,58 @@ Exception: This match on Bag does not handle .many; add a case for it, or "(defa
         ^^^^^^^^^^
 ```
 
+### `null` in a pattern is a literal, so it matches null alone and names nothing.
+
+```brix
+(main
+  (print (call describe (tuple null 2)))
+  (print (call describe (tuple 1 null)))
+  (print (call describe (tuple null null)))
+  (print (call describe (tuple 1 2)))
+  (print (call presence null))
+  (print (call presence 3))
+)
+
+(fn-expr _ describe String
+  (param pair (tuple (? Int) (? Int)))
+  (match pair
+    (case (tuple null null)
+      "both"
+    )
+    (case (tuple null _)
+      "first"
+    )
+    (case (tuple _ null)
+      "second"
+    )
+    (default
+      "neither"
+    )
+  )
+)
+
+(fn-expr _ presence String
+  (param value (? Int))
+  (match value
+    (case null
+      "absent"
+    )
+    (case (: n Int)
+      (str n)
+    )
+  )
+)
+```
+
+```output
+first
+second
+both
+neither
+absent
+3
+```
+
 ### `true` and `false` in a pattern are literals, so they match an equal value, as `|= true` does.
 
 ```brix

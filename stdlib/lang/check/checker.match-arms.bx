@@ -1547,7 +1547,8 @@
     ; Plans an equality pattern as `==` of its subject and its value, at the pattern's node,
     ; which stands for the subject as the left operand and has the type of the answer. A subject
     ; compared with `null` is asked whether it holds nothing. Values listed for a subject that is
-    ; no tuple are an error that names how an arm takes any of several.
+    ; no tuple are an error that names how an arm takes any of several. A union with a case that is
+    ; an optional is matched with `null` as with the type `Null`.
     (if (or (== subject no-type) (== subject invalid-type) (== value no-type) (== value invalid-type))
       (return)
     )
@@ -1576,7 +1577,10 @@
       )
       (return)
     )
-    (if (and (call (. narrowing is-null-syntax) expr) (call (. types is-optional) subject))
+    (if (and (call (. narrowing is-null-syntax) expr) (or (call (. types is-optional) subject) (call holds-absent subject)))
+      (if (not (call (. types is-optional) subject))
+        (call plan-leaves pattern subject (. types null-type) .similar (. U32 max))
+      )
       (call (. facts set-plan) instance pattern .plan-absent)
       (call (. facts set-node-type) instance pattern (. types bool-type))
       (return)
@@ -1586,21 +1590,20 @@
       (call (. facts set-node-type) instance pattern answer)
     )
   )
+  (fn-expr _ holds-absent Bool
+    (param subject TypeId)
+    (and (== (call (. types intrinsic-of) subject) .union) (== (call (. types null-case) subject) (. U32 max)) reached)
+    (where
+      (lazy reached (call (. relations reaches-case) subject (. types null-type) .similar 0 module))
+    )
+  )
   (fn-do _ plan-capture _
     (param pattern SyntaxId)
     (param subject TypeId)
     (param captured TypeId)
-    ; A name declared with a type in a pattern holds what the type passes. An optional given to
-    ; one declared an optional is captured whole where it converts, with no test.
+    ; A name declared with a type in a pattern holds what the type passes.
     (if (or (== subject no-type) (== subject invalid-type) (== captured no-type) (== captured invalid-type))
       (return)
-    )
-    (if (and (call (. types is-optional) subject) (call (. types is-optional) captured))
-      (let whole (call (. relations compare) subject captured false false null module))
-      (if (call (. relations holds-as) whole .similar)
-        (call (. conversions record-pattern) pattern whole (. U32 max))
-        (return)
-      )
     )
     (call plan-type-pattern pattern subject captured .similar)
   )
@@ -1611,7 +1614,8 @@
     (param kind Specificity)
     ; Records at a type named as a pattern what it does to the subject it is given: an optional as
     ; what it holds, and a union whole where it converts whole, else by each of its cases that
-    ; converts. `named` is the type where the pattern's own syntax leaves some of it to the subject.
+    ; converts. `Null` and an optional type take an optional that holds nothing too. `named` is the
+    ; type where the pattern's own syntax leaves some of it to the subject.
     (if (or (== subject no-type) (== subject invalid-type))
       (return)
     )
@@ -1651,12 +1655,24 @@
     (param within TypeId (= no-type))
     (param depth U32 (= 0))
     (let intrinsic (call (. types intrinsic-of) held))
+    (let whole (call (. relations compare-pattern) held target module))
     (if (== intrinsic .optional)
-      (call plan-leaves pattern (call (. types optional-inner) held) target kind guard within depth)
+      (if (and (== (. whole kind) .relation-same) (call (. relations holds-as) whole kind))
+        (call (. conversions record-pattern) pattern whole guard within)
+        (return)
+      )
+      (let inner (call (. types optional-inner) held))
+      (let reaches (call (. relations reaches-case) inner target kind depth module))
+      (if (or (== target (. types null-type)) (and reaches (call (. types is-optional) target)))
+        (call (. conversions record-pattern) pattern (call (. relations absent-relation) held target) guard within)
+        (if (not reaches)
+          (return)
+        )
+      )
+      (call plan-leaves pattern inner target kind guard within depth)
       (return)
     )
-    (let whole (call (. relations compare-pattern) held target module))
-    (let single (and (== (call wrapped-case whole held target) (. U32 max)) (not (call repeats-case held target))))
+    (let single (and (== (call wrapped-case whole held target) (. U32 max)) (not (call repeats-case held target)) (not (call takes-null-case held target))))
     (if (and single (call (. relations holds-as) whole kind))
       (call (. conversions record-pattern) pattern whole guard within)
       (return)
@@ -1700,10 +1716,19 @@
     )
     (return false)
   )
+  (fn-expr _ takes-null-case Bool
+    (param held TypeId)
+    (param target TypeId)
+    (and (== (call (. types intrinsic-of) held) .union) (call (. types is-optional) target) (!= (call (. types optional-inner) target) held) (!= (call (. types null-case) held) (. U32 max)))
+  )
   (fn-do _ wrapped-case U32
     (param whole Relation)
     (param held TypeId)
     (param target TypeId)
+    (if (and (== (. whole kind) .relation-side-cast) (== (call (. types intrinsic-of) held) .union) (call (. types is-optional) target))
+      (let inner (call (. types optional-inner) target))
+      (return (call wrapped-case (call (. relations compare-pattern) held inner module) held inner))
+    )
     (if (or (!= (. whole kind) .relation-unwrap-cast) (!= (call (. types intrinsic-of) held) .union) (== (. whole case-index) (. U32 max)))
       (return (. U32 max))
     )

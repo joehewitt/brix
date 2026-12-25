@@ -908,13 +908,23 @@
   (fn-do + release _
     (call (. arena release))
   )
+  (fn-expr + is-absent-of Bool
+    (param held TypeId)
+    (param target TypeId)
+    (and (== target (. types null-type)) (call (. types is-optional) held))
+  )
+  (fn-expr + absent-relation Relation
+    (param held TypeId)
+    (param target TypeId)
+    (call make-relation .relation-unwrap-cast held target target)
+  )
   (fn-do + reaches-case Bool
     (param held TypeId)
     (param target TypeId)
     (param kind Specificity)
     (param depth U32)
     (param caller (? ModuleId) (= null))
-    (if (call holds-as (call compare-pattern held target caller) kind)
+    (if (or (call holds-as (call compare-pattern held target caller) kind) (call is-absent-of held target))
       (return true)
     )
     (let inner (if-expr (call (. types is-optional) held) (call (. types optional-inner) held) held))
