@@ -386,7 +386,12 @@ Exception: Operator "+" is not defined for I64? and I64
   `on-failure` arm sees in the same way what was known where its task began.
 - **Properties.** A property read by name, or through `this`, is narrowed by the same tests, but
   any call, print or loop ends it, since it could change the property. So do assigning it and
-  reading a lazy property. A getter is never narrowed.
+  reading a lazy property. A getter is never narrowed. Reading a getter, such as the `length` of a
+  text or a list, and comparing two texts are calls too.
+- **Properties in joined conditions.** A call on the right side of `and` or `or` ends what the left
+  side found of a property, for the rest of the condition and for the body. In
+  `(if (and label (call is-ready)) body)`{.brix}, `label` is not narrowed in `body`. In
+  `(if (and (call is-ready) label) body)`{.brix}, where it is tested last, it is.
 
 ```brix compile-error
 (main
@@ -413,7 +418,37 @@ Exception: Property "length" is read from String?, which may be null; unwrap it 
                  ^^^^^^^^^^^^^^^^
 ```
 
-Test again after the call, or copy the property to a local before testing it.
+Test the property after the call, or copy it to a local and test the local, which a call does not
+change:
+
+```brix
+(main
+  (let box (call Box))
+  (= (. box label) "abc")
+  (call (. box show))
+)
+
+(type + Box
+  (prop + label (? String))
+  (fn-do + show _
+    (let current label)
+    (if (and current (> (. current length) 2))
+      (print current)
+    )
+    (if (and (call is-ready) label)
+      (print label)
+    )
+  )
+  (fn-expr + is-ready Bool
+    true
+  )
+)
+```
+
+```output
+abc
+abc
+```
 
 Narrowing also applies to unions and to the classes a value may hold; see Unions and enums, and
 Types. An `if` that tests `(is value Dog)`{.brix} on a value of a base class does not yet narrow

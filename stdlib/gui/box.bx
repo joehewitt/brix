@@ -1282,11 +1282,14 @@
   )
   (fn-expr + retained-paint-dirty-child _
     (param index Index)
-    (case? (or (not retained-dirty-children) (>= index (. retained-dirty-children length)))
+    (case? (or (not dirty) (>= index (. dirty length)))
       null
     )
     (default
-      ([] retained-dirty-children index)
+      ([] dirty index)
+    )
+    (where
+      (lazy dirty retained-dirty-children)
     )
   )
   (fn-do + set-retained-scene-node _
@@ -2536,11 +2539,12 @@
     (param query MeasureQuery)
     (param orient Orientation)
     (before
-      (throw (call Panic "Flow child has no compatible measurement history") (if (or (not measure-cache) (not (call packed-measure-entry-matches measure-cache query)))))
+      (throw (call Panic "Flow child has no compatible measurement history") (if (or (not entry) (not (call packed-measure-entry-matches entry query)))))
     )
     (if-expr (== orient (. Orientation horizontal)) (as (. outer height) Length) (as (. outer width) Length))
     (where
-      (lazy outer (. measure-cache result outer))
+      (lazy entry measure-cache)
+      (lazy outer (. entry result outer))
     )
   )
   (fn-expr + child-layout-query _
@@ -4244,8 +4248,9 @@
   )
   (fn-do _ last-measure-result (? MeasureResult)
     (param query MeasureQuery)
-    (if (and measure-cache (call packed-measure-entry-matches measure-cache query))
-      (return (call packed-measure-result measure-cache))
+    (let entry measure-cache)
+    (if (and entry (call packed-measure-entry-matches entry query))
+      (return (call packed-measure-result entry))
     )
   )
   (fn-do _ exact-content-axis-size _
@@ -5147,8 +5152,9 @@
     (let backdrop-shader $backdrop)
     (let material $window-material)
     (if (!= material null)
-      (if (and native-material (not (call (. effective-shape exact-outline) this bounds)))
-        (= (. native-material mask-dirty) true)
+      (let native native-material)
+      (if (and native (not (call (. effective-shape exact-outline) this bounds)))
+        (= (. native mask-dirty) true)
         (call (?. window-host invalidate-native-artifacts))
       )
       (do-use (. canvas saved-state)

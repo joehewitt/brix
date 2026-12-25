@@ -461,10 +461,11 @@ Exception: Union case #1 (String) has no complete dispatch for getter 'radius'
 
 (type + InferredHolder
   (prop + value _ (= (call found true)))
+  (prop + count _ (= 1))
   (fn-do + check _
     (return-if (if (not value)))
     (print (type-of value))
-    (if (and value (> (. value length) 0))
+    (if (and value (> count 0))
       (print (type-of value))
     )
   )
@@ -3786,6 +3787,99 @@ false
 ```output
 [TypeInfo I64]
 [TypeInfo Optional'I64]
+```
+
+### A call on the right side of && or || ends what the left side found of a property, but not of a local.
+
+```brix
+(main
+  (let box (call Box))
+  (= (. box label) "abc")
+  (call (. box show))
+)
+
+(type + Box
+  (prop + label (? String))
+  (prop + size _ (= 3))
+  (fn-do + show _
+    (if (and label (== size 3))
+      (print (type-of label))
+    )
+    (if (and label (call grow))
+      (print (type-of label))
+    )
+    (if (and label (== size 4) (call grow) (> size 4))
+      (print (type-of label))
+    )
+    (if (and (call grow) label)
+      (print (type-of label))
+    )
+    (if (or (not label) (not (call grow)))
+      (print "none")
+      (else
+        (print (type-of label))
+      )
+    )
+    (let picked (if-expr (and label (call grow)) label "none"))
+    (print (type-of picked))
+    (let kept label)
+    (if (and kept (call clear))
+      (print (. kept length))
+      (print label)
+    )
+    (return-if (if (or (not (call grow)) (not label))))
+    (print "unreachable")
+  )
+  (fn-do + grow Bool
+    (+= size 1)
+    (return true)
+  )
+  (fn-do + clear Bool
+    (= label null)
+    (return true)
+  )
+)
+```
+
+```output
+[TypeInfo String]
+[TypeInfo Optional'String]
+[TypeInfo Optional'String]
+[TypeInfo String]
+[TypeInfo Optional'String]
+[TypeInfo Optional'String]
+3
+unknown
+```
+
+### A property tested on the left of && cannot be used as what it holds past a call, in the rest of the condition too.
+
+```brix compile-error
+(main
+  (let box (call Box))
+  (= (. box label) "abc")
+  (call (. box show))
+)
+
+(type + Box
+  (prop + label (? String))
+  (fn-do + show _
+    (if (and label (call clear) (== (. label length) 3))
+      (print "three")
+    )
+  )
+  (fn-do + clear Bool
+    (= label null)
+    (return true)
+  )
+)
+```
+
+```output
+Exception: Property "length" is read from String?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:11>
+        (if (and label (call clear) (== (. label length) 3))
+                                        ^^^^^^^^^^^^^^^^
 ```
 
 ### A property tested before a method call on it stays narrowed for the receiver when an argument calls a function

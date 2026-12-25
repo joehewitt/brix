@@ -2152,7 +2152,7 @@ Owner and action dying in the same cycle removes the entry without a surviving s
   )
   (fn-do + attach-late _
     (+= order "f")
-    (if (and later-tracker later-action (== order "f"))
+    (if (and (== order "f") later-tracker later-action)
       (call (. later-tracker attach) later-action)
     )
   )

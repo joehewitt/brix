@@ -225,6 +225,36 @@ Exception: Property "alert" was tested earlier, but code ran since that may chan
                                                                  ^^^^^
 ```
 
+### property of an optional a condition tested, read after a call on the condition's right side
+
+```brix crash
+(main
+  (let box (call Box))
+  (= (. box label) "abc")
+  (call (. box show))
+)
+
+(type + Box
+  (prop + label (? String))
+  (fn-do + show _
+    (if (and label (call touch))
+      (print (. label length))
+    )
+  )
+  (fn-do + touch Bool
+    (= label null)
+    (return true)
+  )
+)
+```
+
+```output
+Exception: Property "length" is read from String?, which may be null; unwrap it first with "(!! …)" or "(?. …)"
+<no file:12>
+          (print (. label length))
+                 ^^^^^^^^^^^^^^^^
+```
+
 ### property of a captured optional that is assigned again, tested only outside the closure
 
 ```brix crash

@@ -2759,9 +2759,11 @@
     (if (!= slot no-slot)
       (+= bound (call BoundValue slot type (. value operand)))
     )
-    (let tested (call test expr (call emit-expression expr)))
+    (let passed (call (. ir reserve-block)))
+    (call branch-on expr passed failed)
+    (+= fail-jumps 1)
+    (call (. ir start-block) passed)
     (call drop-bound named)
-    (call pass-or-fail (. tested operand) failed)
     (return (call Typed (. value operand) type))
   )
   (fn-do _ it-read SlotId
@@ -3906,9 +3908,9 @@
     ; its value and the block it ends in for the match to join, or where it `places`, in an inlined
     ; body, the place its answer gives (`place-arm`). An arm that is a test and no more gives what
     ; it tested where that tests as true: of an optional, what it holds. The body of an arm that
-    ; tests a condition reads what the condition gave as its `it`. An arm that raises for whatever
-    ; is left ends them as an else does. Where the arms place, an arm that is a test and no more and
-    ; an arm that raises have no shape.
+    ; tests a condition reads what the condition gave as its `it`, which of `&&` and `||` is that
+    ; it tested as true. An arm that raises for whatever is left ends them as an else does. Where
+    ; the arms place, an arm that is a test and no more and an arm that raises have no shape.
     (match? ([] (. tree nodes) pattern)
       (case (call .node-type-or row)
         (if (call emit-arms site (. row left) type joined slot places)
@@ -3941,12 +3943,18 @@
           (call refuse .refused-expression pattern)
           (return false)
         )
-        (let given (call emit-expression condition))
-        (let given-type (. given type))
-        (let tested (call test condition given))
         (let taken (call (. ir reserve-block)))
         (let passed (call (. ir reserve-block)))
-        (call branch (. tested operand) taken passed)
+        (let given (call Typed (call integer .machine-u8 1) (. types bool-type)))
+        (if (call (. tree is-logic) condition)
+          (call branch-on condition taken passed)
+          (else
+            (= given (call emit-expression condition))
+            (let tested (call test condition given))
+            (call branch (. tested operand) taken passed)
+          )
+        )
+        (let given-type (. given type))
         (call (. ir start-block) taken)
         (let named (. bound length))
         (let it-slot (call arm-slot-of pattern .slot-it))
@@ -3998,11 +4006,9 @@
             (if (!= (. arm expr) 0)
               (match? ([] (. tree nodes) (. arm pattern))
                 (case (call .node-type-predicate predicate)
-                  (let given (call emit-expression (. predicate expr)))
-                  (let tested (call test (. predicate expr) given))
                   (let taken (call (. ir reserve-block)))
                   (let passed (call (. ir reserve-block)))
-                  (call branch (. tested operand) taken passed)
+                  (call branch-on (. predicate expr) taken passed)
                   (call (. ir start-block) taken)
                   (call raise-given pattern (. arm expr) (. row pattern))
                   (call (. ir start-block) passed)

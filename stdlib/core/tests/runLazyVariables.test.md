@@ -2887,7 +2887,7 @@ Exception: "keyed" is Address, which is never null here, so it needs no "!!"
   )
   (fn-expr + serves Bool
     (param text String)
-    (case? (or (not layout) (not (call matches)))
+    (case? (or (not (call matches)) (not layout))
       false
     )
     (default
@@ -2939,7 +2939,7 @@ false
   )
   (fn-expr + serves Bool
     (param text String)
-    (case? (or (not layout) (not (call matches)))
+    (case? (or (not (call matches)) (not layout))
       false
     )
     (default
@@ -3214,4 +3214,146 @@ v5:once
 v6:twice
 v6:twice
 count2=6
+```
+
+### A lazy local the right side of && or || evaluates has its value wherever the condition decides, so a call in its value, which ends what the left side found of a property the value reads, does not type it again there.
+
+```brix
+(main
+  (let box (call Box))
+  (call (. box show) 1)
+  (= (. box time) 5)
+  (call (. box show) 1)
+  (call (. box show) 9)
+)
+
+(type + Box
+  (prop + time (? Int))
+  (prop + calls _ (= 0))
+  (fn-do + show _
+    (param left Int)
+    (call branch left)
+    (print (call chosen left))
+    (print (call present left))
+    (print (call sized left))
+    (call counted left)
+    (call guard left)
+  )
+  (fn-do + scaled Int
+    (param at Int)
+    (+= calls 1)
+    (return (+ at 1))
+  )
+  (fn-do + branch _
+    (param left Int)
+    (if (not (or (not time) (< x left)))
+      (print (str "branch " x))
+      (else-if (and time (> x 3))
+        (print (str "later " x))
+      )
+    )
+    (lazy x (call scaled time))
+  )
+  (fn-expr + chosen Int
+    (param left Int)
+    (if-expr (and time (> x left)) x 0)
+    (where
+      (lazy x (call scaled time))
+    )
+  )
+  (fn-expr + present (? Int)
+    (param left Int)
+    (only-if x (if (and time (> x left))))
+    (where
+      (lazy x (call scaled time))
+    )
+  )
+  (fn-expr + sized Int
+    (param left Int)
+    (case? (or (not time) (< x left))
+      0
+    )
+    (case? (> left 100)
+      1
+    )
+    (default
+      x
+    )
+    (where
+      (lazy x (call scaled time))
+    )
+  )
+  (fn-do + counted _
+    (param left Int)
+    (for (in index (.. 1 2) (when (and time (> x left))))
+      (print (str "pass " index " " x))
+    )
+    (lazy x (call scaled time))
+  )
+  (fn-do + guard _
+    (param left Int)
+    (return-if (if (or (not time) (< x left))))
+    (print (str "guard " x " " calls))
+    (lazy x (call scaled time))
+  )
+)
+```
+
+```output
+0
+unknown
+0
+branch 6
+6
+6
+6
+pass 1 6
+pass 2 6
+guard 6 6
+later 6
+0
+unknown
+0
+```
+
+### A lazy local read in a loop over a range has its value at a later read in the same pass, so a call between the reads does not type it again.
+
+```brix
+(main
+  (let box (call Box))
+  (call (. box show) 2)
+  (= (. box time) 5)
+  (call (. box show) 2)
+)
+
+(type + Box
+  (prop + time (? Int))
+  (prop + touches _ (= 0))
+  (fn-do + show _
+    (param count Int)
+    (for (in index (..< 0 count))
+      (if time
+        (print x)
+        (call touch)
+        (print (str index " " x " " touches))
+      )
+    )
+    (lazy x (call scaled time))
+  )
+  (fn-do + touch _
+    (+= touches 1)
+  )
+)
+
+(fn-expr + scaled Int
+  (param at Int)
+  (+ at 1)
+)
+```
+
+```output
+6
+0 6 1
+6
+1 6 2
 ```

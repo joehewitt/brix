@@ -3542,6 +3542,7 @@
     )
     (let hoist (call (. ir reserve-block)))
     (let hoist-next (call (. ir reserve-block)))
+    (call (. ir defer-block) hoist hoist-next)
     (let fast-enter (call (. ir reserve-block)))
     (let slow-enter (if-expr versioned (call (. ir reserve-block)) no-block))
     (if uses-count
@@ -4356,8 +4357,7 @@
         (call refuse .refused-statement current)
         (return)
       )
-      (let tested (call test expr (call emit-expression expr)))
-      (call branch (. tested operand) passes fails)
+      (call branch-on expr passes fails)
       (call (. ir start-block) resumed)
       (= current (call first-tested next))
     )
@@ -4948,6 +4948,7 @@
     (let hoist-next (if-expr has-proven-table (call (. ir reserve-block)) no-block))
     (if has-proven-table
       (call jump hoist)
+      (call (. ir defer-block) hoist hoist-next)
       (call (. ir start-block) hoist-next)
     )
     (let fast-enter (if-expr versioned (call (. ir reserve-block)) no-block))

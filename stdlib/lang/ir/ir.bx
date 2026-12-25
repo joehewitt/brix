@@ -362,6 +362,7 @@
   (prop + for-all-reductions (of Table IRForAllReduction))
   (prop + notes (of Table IRNote))
   (prop + inline-sites (of Table IRInlineSite))
+  (prop _ deferred IdList)
   (prop _ depended IdMap)
   (prop _ borrowed-dependencies Bool)
   (prop _ arena Arena)
@@ -387,6 +388,7 @@
     (= instructions (call (of Table IRInstruction) arena 16))
     (= blocks (call (of Table IRBlock) arena 4))
     (= order (call IdList))
+    (= deferred (call IdList))
     (= current 0)
     (= arguments (call IdList))
     (= locals (call (of Table IRLocal) arena 4))
@@ -426,6 +428,12 @@
     (= order (call (. order appended) arena block))
     (= current block)
   )
+  (fn-do + defer-block _
+    (param block IRBlockId)
+    (param next IRBlockId)
+    (= deferred (call (. deferred appended) arena block))
+    (= deferred (call (. deferred appended) arena next))
+  )
   (fn-expr + dominates Bool
     (param dominator IRBlockId)
     (param target IRBlockId)
@@ -437,7 +445,8 @@
     (param target IRBlockId)
     (param excluded IRBlockId)
     ; Whether a block is reached from the function's first block by the jumps, the branches and
-    ; the landing pads of the blocks started so far, passing through no excluded block.
+    ; the landing pads of the blocks started so far, and by what `defer-block` told of the others,
+    ; passing through no excluded block.
     (if (== (. order length) 0)
       (return false)
     )
@@ -457,6 +466,11 @@
         (return true)
       )
       (= ([] seen block) true)
+      (for (in position (..< 0 (/ (. deferred length) 2)))
+        (if (== ([] deferred (* position 2)) block)
+          (+= pending ([] deferred (+ (* position 2) 1)))
+        )
+      )
       (let rows (. ([] blocks block) instructions))
       (for (in id (..< (. rows start) (. rows end)))
         (if (!= (. ([] instructions id) op) .op-phi)

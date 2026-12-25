@@ -5868,7 +5868,7 @@
   )
   (fn-expr _ slot-known TypeId
     (param slot SlotId)
-    (case? (and outer (call (. frame is-captured) slot))
+    (case? (and (call (. frame is-captured) slot) outer)
       (call (. outer slot-known) slot)
     )
     (default
@@ -5907,7 +5907,7 @@
     ; and for any other, whose reads run in a straight line, always. Such a read neither types the
     ; value again nor makes it waver (`note-dominated-read`). The value of a local kept behind a
     ; flag is typed between `mask-tested` and `close-flagged-value`.
-    (if (and outer (call (. frame is-captured) slot))
+    (if (and (call (. frame is-captured) slot) outer)
       (let found (call read-around slot))
       (if (and (== (. ([] (. bindings slots) slot) kind) .slot-lazy) (. ([] (. instances rows) (. (!! outer) instance)) may-panic))
         (call (. instances mark-may-panic) instance)
@@ -5926,7 +5926,9 @@
     (let flagged (and (== (. row kind) .slot-lazy) (!= site 0) (call (. bindings lazy-flagged) slot)))
     (if (!= current no-type)
       (if (and (== (. row kind) .slot-lazy) (!= site 0) evaluated-here)
-        (call (. facts note-dominated-read) instance site)
+        (if (or (== (. row group) 0) (not (call settles slot (. row group))))
+          (call (. facts note-dominated-read) instance site)
+        )
         (return current)
       )
       (lazy evaluated-here (or (not (call (. bindings lazy-flagged) slot)) (call (. frame is-evaluated) slot)))
@@ -6256,7 +6258,7 @@
         (return true)
       )
     )
-    (if (and outer (call (. frame is-captured) slot))
+    (if (and (call (. frame is-captured) slot) outer)
       (return (call (. outer lazy-leaving) slot into))
     )
     (return true)
@@ -6474,7 +6476,7 @@
     (param slot SlotId)
     ; A closure body is checked where the closure is first called, and a local that an enclosing
     ; function declares after that call does not exist yet.
-    (case? (or (not outer) (not (call (. frame is-captured) slot)))
+    (case? (or (not (call (. frame is-captured) slot)) (not outer))
       false
     )
     (default
@@ -6483,7 +6485,7 @@
   )
   (fn-expr _ awaits-declaration Bool
     (param slot SlotId)
-    (case? (and outer (call (. frame is-captured) slot))
+    (case? (and (call (. frame is-captured) slot) outer)
       (call (. outer awaits-declaration) slot)
     )
     (default
@@ -7580,7 +7582,7 @@
     ; Notes a read of a local that relies on what was known of it before a loop around the read
     ; began: nothing in the loop has told more of it since. The body of a `do without gc` block notes
     ; a read of a local it captures for the function around it, where it runs.
-    (if (and outer (. frame is-zone-body) (call (. frame is-captured) slot))
+    (if (and (. frame is-zone-body) (call (. frame is-captured) slot) outer)
       (call (. outer note-carried) id slot)
       (return)
     )
@@ -10973,7 +10975,7 @@
   )
   (fn-expr _ slot-frame Frame
     (param slot SlotId)
-    (if-expr (and outer (call (. frame is-captured) slot)) (call (. outer slot-frame) slot) frame)
+    (if-expr (and (call (. frame is-captured) slot) outer) (call (. outer slot-frame) slot) frame)
   )
   (fn-do _ pointer-to TypeId
     (param target TypeId)
@@ -14697,7 +14699,9 @@
       )
       (let mark (. scratch narrowings mark))
       (call (. narrowing narrow-condition) left (== op .and-op))
+      (let knew (. frame members-narrowed))
       (call note-truthiness id right (call infer-tested right) true)
+      (call (. frame note-right-side) id knew mark)
       (call pop-conditional mark)
       (return (. types bool-type))
     )

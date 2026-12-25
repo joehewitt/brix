@@ -1701,7 +1701,7 @@
   )
   (fn-expr + awaits-element Bool
     (param slot SlotId)
-    (case? (and outer (call (. frame is-captured) slot))
+    (case? (and (call (. frame is-captured) slot) outer)
       (call (. outer awaits-element) slot)
     )
     (case? (and (!= waited null) (!= ([] awaited waited) 0))
@@ -1725,7 +1725,7 @@
   )
   (fn-do _ foresee-element TypeId
     (param slot SlotId)
-    (if (and outer (call (. frame is-captured) slot))
+    (if (and (call (. frame is-captured) slot) outer)
       (return (call (. outer foresee-element) slot))
     )
     (let known (call (. foreseen find) slot))
@@ -5035,7 +5035,7 @@
     ; Whether a local a function this one is written in declares for a markup element's name is
     ; reached through functions that build slots alone, from this one out to the one that
     ; declares it.
-    (case? (or (not outer) (not (call (. frame is-captured) slot)))
+    (case? (or (not (call (. frame is-captured) slot)) (not outer))
       true
     )
     (case? (!= (. frame declaration kind) .slot-decl)
@@ -7258,7 +7258,7 @@
     (let host (call (. instances argument-type) instance 0))
     (let slot (call declaring-slot name))
     (let reached
-      (scope (if-expr slot (and outer (call (. frame is-captured) slot) (call (. outer places-across) slot)) member)
+      (scope (if-expr slot (and (call (. frame is-captured) slot) outer (call (. outer places-across) slot)) member)
         (lazy member (call names-property name))
       )
     )
@@ -9350,7 +9350,7 @@
   )
   (fn-expr _ is-content-slot Bool
     (param slot SlotId)
-    (case? (and outer (call (. frame is-captured) slot))
+    (case? (and (call (. frame is-captured) slot) outer)
       (call (. outer is-content-slot) slot)
     )
     (default

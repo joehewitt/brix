@@ -7046,10 +7046,9 @@
     ; the panic, once, and everything up to the landing pad is outside it.
     (let resumed no-block)
     (if (!= condition 0)
-      (let tested (call test condition (call emit-expression condition)))
       (let raising (call (. ir reserve-block)))
       (= resumed (call (. ir reserve-block)))
-      (call branch (. tested operand) raising resumed)
+      (call branch-on condition raising resumed)
       (call (. ir start-block) raising)
     )
     (call raise-given id exception)
@@ -9437,10 +9436,9 @@
       (call refuse .refused-statement id)
       (return)
     )
-    (let tested (call test condition (call emit-expression condition)))
     (let leaving (call (. ir reserve-block)))
     (let staying (call (. ir reserve-block)))
-    (call branch (. tested operand) leaving staying)
+    (call branch-on condition leaving staying)
     (call (. ir start-block) leaving)
     (call return-from id expr)
     (call (. ir start-block) staying)
@@ -16838,13 +16836,12 @@
     (if (or (not (call (. types is-optional) type)) (not joinable))
       (call refuse .refused-type id)
     )
-    (let tested (call test id (call emit-expression condition) true true))
     (let taken (call (. ir reserve-block)))
     (let passed (call (. ir reserve-block)))
     (let joined (call (. ir reserve-block)))
     (let slot (call join-slot layout))
     (let mark (. joins length))
-    (call branch (. tested operand) taken passed)
+    (call branch-on condition taken passed id true)
     (call (. ir start-block) taken)
     (call emit-arm id chosen type joined slot)
     (call (. ir start-block) passed)
@@ -18663,9 +18660,10 @@
     (param is-right Bool (= false))
     ; Goes on to one block where a condition tests as true and to the other where it does not. Each
     ; side of `&&` and `||` branches in turn, as `emit-logic` evaluates them, so the answer is not
-    ; made as a value. The condition is tested as itself, or with `site` as that `&&` or `||`
-    ; tests its left side, or with `is-right` its right one. The predicate an `if` tests is seen
-    ; through where it holds `&&` or `||` and tests it as itself.
+    ; made as a value, and `!` of either goes on to the other block. The condition is tested as
+    ; itself, or with `site` as that node tests its left side, or with `is-right` its right one.
+    ; The predicate an `if` tests is seen through where it holds `&&` or `||` and tests it as
+    ; itself.
     (match? ([] (. tree nodes) condition)
       (case (call .node-type-predicate row)
         (let logic (or (call (. tree is-logic) (. row expr)) (!= (call logic-lazy (. row expr) 0 false) no-slot)))
@@ -18680,6 +18678,12 @@
           (+= lazy-open slot)
           (call branch-on (call (. tree lazy-value) (. ([] (. bindings slots) slot) group)) when-true when-false)
           (call (. lazy-open pop))
+          (return)
+        )
+      )
+      (case (call .node-unary-expression row)
+        (if (and (call (. tree is-logic) condition) (== (call (. facts plan-of) (. unit reading) condition) .plan-builtin) (call branches-apart condition site is-right))
+          (call branch-on (. row operand) when-false when-true)
           (return)
         )
       )
@@ -18738,8 +18742,8 @@
     (param id SyntaxId)
     (param site SyntaxId)
     (param is-right Bool)
-    ; Whether an `&&` or `||` can branch on each side: the type pass left its answer to be found
-    ; as it runs, nothing pinned it, and its answer is tested as the Bool it is.
+    ; Whether an `&&` or `||`, or `!` of one, can branch on each side: the type pass left its
+    ; answer to be found as it runs, nothing pinned it, and its answer is tested as the Bool it is.
     (case? (or (== (call (. facts plan-of) (. unit reading) id) .plan-never) (not (call (. facts node-slot) (. unit reading) id)) (not (call is-consumable id)))
       false
     )
@@ -19683,13 +19687,12 @@
     (let nothing (call make-operand .operand-void 0))
     (let type (call (. facts node-type) (. unit reading) id))
     (let layout (call layout-of type id))
-    (let tested (call test id (call emit-expression condition) true false))
     (let taken (call (. ir reserve-block)))
     (let passed (call (. ir reserve-block)))
     (let joined (call (. ir reserve-block)))
     (let slot (call join-slot layout))
     (let mark (. joins length))
-    (call branch (. tested operand) taken passed)
+    (call branch-on condition taken passed id)
     (call (. ir start-block) taken)
     (call emit-arm id chosen type joined slot)
     (call (. ir start-block) passed)
