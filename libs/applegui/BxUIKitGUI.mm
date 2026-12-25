@@ -2222,6 +2222,28 @@ guiTopPresenter(void) {
     return presenter;
 }
 
+static void
+guiDismissSheetController(UIViewController* sheetController) {
+    UIViewController* presenter = sheetController.presentingViewController;
+    if (!presenter || sheetController.isBeingDismissed) {
+        return;
+    }
+    NSMutableArray<BxGuiWindowHost*>* sheets = [NSMutableArray array];
+    for (UIViewController* shown = sheetController; shown; shown = shown.presentedViewController) {
+        if ([shown isKindOfClass:[BxGuiScreenViewController class]]) {
+            BxGuiWindowHost* sheet = static_cast<BxGuiScreenViewController*>(shown).screen;
+            if (sheet) {
+                [sheets addObject:sheet];
+            }
+        }
+    }
+    [presenter dismissViewControllerAnimated:YES completion:^{
+        for (BxGuiWindowHost* sheet in sheets.reverseObjectEnumerator) {
+            [sheet finishSheetWithReason:0];
+        }
+    }];
+}
+
 @implementation BxGuiWindowHost (BxGuiScreenNavigation)
 
 - (CGRect)canvasBounds {
@@ -2440,15 +2462,9 @@ guiTopPresenter(void) {
 }
 
 - (void)dismissSheet {
-    BxGuiScreenViewController* sheetController = controller;
-    UIViewController* presenter = sheetController.presentingViewController;
-    if (!sheetPresented || !presenter || sheetController.isBeingDismissed) {
-        return;
+    if (sheetPresented) {
+        guiDismissSheetController(controller);
     }
-    __weak BxGuiWindowHost* weakSelf = self;
-    [presenter dismissViewControllerAnimated:YES completion:^{
-        [weakSelf finishSheetWithReason:0];
-    }];
 }
 
 - (void)finishSheetWithReason:(uint32_t)reason {
@@ -2472,10 +2488,7 @@ guiTopPresenter(void) {
     sheetPresented = false;
     UIViewController* sheetController = controller;
     guiPerformUIKit(^{
-        UIViewController* presenter = sheetController.presentingViewController;
-        if (presenter && !sheetController.isBeingDismissed) {
-            [presenter dismissViewControllerAnimated:YES completion:nil];
-        }
+        guiDismissSheetController(sheetController);
     });
 }
 
