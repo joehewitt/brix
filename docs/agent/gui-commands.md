@@ -93,11 +93,14 @@ and `(before, after)` on redo).
 ## Undo routing
 
 `UndoTarget` (`stdlib/ui/undo-target.bx`) is anything Undo and Redo can act on: `can-undo`,
-`can-redo`, `undo-title`, `redo-title`, `undo` and `redo`. `CommandHistory` is one. A GUI box
-offers one through `undo-target`. Cmd+Z and Cmd+Shift+Z go to the first target, from the focused box
-outward (from the window itself when nothing has focus), that can undo or redo, before key bindings see them, and the Edit menu's Undo and Redo
-items take their titles and enabled state from the same walk (`Window.undo-target-for`,
-`Window.perform-undo`). A focused `TextInput` is the innermost target while its native field has
+`can-redo`, `undo-title`, `redo-title`, `undo`, `redo` and `repeats-while-held`, which defaults to
+`true`; a target that returns `false` takes one step per press, however long the key is held.
+`CommandHistory` is one. A GUI box offers one through `undo-target`. Cmd+Z and Cmd+Shift+Z go to the
+first target, from the focused box outward (from the window itself when nothing has focus), that can
+undo or redo, before key bindings see them, and the Edit menu's Undo and Redo items take their titles
+and enabled state from the same walk (`Window.undo-target-for`, `Window.perform-undo`). The keys
+reach `Window.perform-undo` even while the menu items are off, so a window that overrides it can say
+there is nothing to undo. A focused `TextInput` is the innermost target while its native field has
 typing to undo; once it has none, Undo reaches the document. `CodeEditor` and `MarkdownEditor`
 offer their session's history.
 
