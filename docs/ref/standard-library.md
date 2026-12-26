@@ -95,7 +95,14 @@ Durations, dates, clocks and timers. `/time` gathers every module except `/time/
   and every timed wait go through; see Functions.
 - `/time/datetime`: `DateTime`, `Date`, `Time`, `Month`, `now` and `today`, and the positions
   `Hour`, `Minute` and `Second`. A `Date` or `DateTime` plus `months` is the same day months later.
-- `/time/zone`: `TimeZone`, `utc` and `local`.
+  A `DateTime`'s `since-epoch` is shifted by its zone's offset. Its `utc-seconds` is the true Unix
+  time, for native code and for comparing times in different zones. `from-utc-seconds` makes a
+  `DateTime` from a true Unix time. Adding or subtracting seconds moves the instant, and the
+  difference of two is the time elapsed between them.
+- `/time/zone`: `TimeZone`, `utc` and `local`, and `local-offset-at`, the local offset at a given
+  time, which follows past daylight saving rules. A `DateTime` in `local` takes the offset in force
+  at its own time. A wall time that happens twice reads as the earlier one, and one that the clocks
+  skip reads with the offset from before the change.
 - `/time/timestamp`: reading and writing ISO 8601, RFC 2822 and RFC 3339 timestamps.
 - `/time/deadline`: `Deadline`.
 - `/time/debounced`: `debounced` and `throttled` streams.
@@ -172,6 +179,7 @@ format is its own module.
 | `/data/plist` | Binary property lists. |
 | `/data/protobuf` | Reading and writing protocol buffers. |
 | `/data/binary` | `ByteReader` and `ByteWriter`. |
+| `/data/deflate` | `deflate` and `inflate`, zlib compression of bytes. |
 | `/data/stream` | `DataStream`. |
 | `/data/sqlite` | `SQLite` databases, statements and rows. |
 | `/data/diff` | Line diffs. |
@@ -272,7 +280,9 @@ Files, processes and the environment. There is no `/os` module; import each one.
 - **Files and paths:** `/os/path` (`Path`, with joining by `/`, file information, directory
   listings and change notifications, `remove-tree`, and the doors of `files`), `/os/file` (`File`,
   standard input and output and the doors of `console` they go through, and reading and writing
-  whole files), `/os/fake-console` (`FakeConsole`, a fake for `console` whose streams are pipes and whose `print` writes to its output), `/os/files` (the `files`
+  whole files; `sync` waits until a file is on the disk, `drop-cache` makes the next read come from
+  it, and `try-lock` locks a file against other processes), `/os/volume` (`volume-info`: the name,
+  identifier, mount, format, capacity and free space of the volume that holds a path), `/os/fake-console` (`FakeConsole`, a fake for `console` whose streams are pipes and whose `print` writes to its output), `/os/files` (the `files`
   effect, which every call that names a path on the disk goes through), `/os/fake-files`
   (`FakeFiles`, a fake for `files` that maps every path into a real folder), `/os/file-tree` and
   `/os/file-session` (watched trees of files).
@@ -290,7 +300,10 @@ Files, processes and the environment. There is no `/os` module; import each one.
   `/os/signal`, `/os/memory-pressure` (`memory-pressure`, which sends a warning or critical level
   when macOS or iOS runs short of memory), `/os/power` (`is-on-battery`, true while a Mac runs on
   a battery or another limited power source), `/os/tty`, `/os/shared-memory`, `/os/message-channel`,
-  `/os/outbox` and `/os/mach-port`.
+  `/os/outbox` and `/os/mach-port`. `/os/companion-app` (`CompanionApp`, an app that ships with this
+  one: finds the bundle built in the same checkout or installed beside this app, compiles it in a
+  checkout and opens it) and `/os/running-process` (`RunningProcess`: the processes that listen on a
+  port or have a file open, and stopping one).
 - **Terminals:** `/os/terminal` gathers a terminal emulator, a shell session in a pseudo-terminal,
   and terminal paths.
 
@@ -302,13 +315,15 @@ Networking. There is no `/net` module; import each one.
 | --- | --- |
 | `/net/url` | `URL` and query strings. |
 | `/net/dns` | Addresses, ports and name resolution. |
+| `/net/interfaces` | `network-interfaces`: the IPv4 addresses this machine has, and the interface each belongs to. |
 | `/net/socket` | TCP and TLS connections and listeners. |
 | `/net/http` | `http-get`, `http-post`, `http-fetch`, requests and responses. |
 | `/net/http-server` | `HTTPServer` and its routes, which may answer WebSocket upgrades. |
+| `/net/local-server` | `LocalServer`, a companion app that serves this Mac on a port: `bring-up` reuses the one that matches this app, or replaces it and waits for the new one. `running-program` identifies the server in its replies. |
 | `/net/sse` | Server-sent events. |
 | `/net/websocket` | `WebSocket`, either end of a WebSocket connection. |
 | `/net/dns-sd` | Finding services on the local network. |
-| `/net/network` | The `network` effect, whose doors are connecting, listening, accepting, resolving and finding services. |
+| `/net/network` | The `network` effect, whose doors are connecting, listening, accepting, resolving, finding services and listing interfaces. |
 | `/net/fake-network` | `FakeNetwork`, a switchboard that is a fake for `network`: a listener and a client in one program meet through it with no port, and a secure connection is a plain one. |
 
 ### git
@@ -344,6 +359,8 @@ modules and `/ui`:
 - **The system:** the clipboard, file dialogs and status items.
 
 Other modules are imported by path: `/gui/desktop` (the trash and opening URLs),
+`/gui/server-host` (`ServerHost`, a server that runs in a status item app, on a worker of its own),
+`/gui/login-item` (opening the app at login),
 `/gui/web-view`, `/gui/terminal-view`, `/gui/workbench`, `/gui/preview` (rendering components to
 images with their layout), `/gui/preview-view` (running those previews live in another app), and
 views of UIs that another process renders. `/gui/markdown`, `/gui/code-editor`, `/gui/file-browsing`
@@ -548,6 +565,29 @@ may, unless `resumes-after-interruption` is off. On iOS an app records in the ba
 `IOSApp` lists `audio` in `background-modes`; without it, leaving the app interrupts the recording.
 An app bundle needs a `microphone-usage` text on either platform. `(call AudioRecorder true)`
 records a synthetic tone, with no microphone.
+
+`/media/media-metadata` reads what a photo or movie file says about itself, through ImageIO and
+AVFoundation. `(call read-media-metadata path)` gives a `MediaMetadata` without decoding pixels or
+reading the whole file, and a fact the file doesn't hold is null. It raises a `MediaMetadataError`
+whose `kind` is `unreadable` when the file could not be read, so trying again may help, and
+`unrecognized` when neither framework knows the format. Tasks may read many files at once.
+
+- A `MediaTime` holds `wall-seconds`, the time on the camera's clock counted as if that clock showed
+  UTC, and the `utc-offset` in seconds when the file records one. `epoch-seconds` is null without an
+  offset, and `date-time` takes the zone to assume then. As text it is ISO 8601.
+- `captured-at` is when the photo or movie was taken, and `digitized-at` is when the image became
+  digital, which for a scanned print is the day of the scan. `modified-at` is when an image was last
+  changed, `located-at` is the time of the GPS fix, and `header-time` is the creation time in a
+  movie's header, given when the movie records no other date. Headers should be in UTC, but some
+  cameras write local time.
+- `coordinate`, `altitude-m`, which is negative below sea level, and `heading-deg` say where the
+  camera was and where it pointed. `is-heading-magnetic` is true when the heading is from magnetic
+  north.
+- `make`, `model`, `body-serial` and `lens` describe the camera.
+- `pixel-width` and `pixel-height` are the stored size, `orientation` is the EXIF orientation from 1
+  to 8, for movies too, and `display-width` and `display-height` are the size once it is applied.
+- `duration` is the length of a movie or sound. `content-identifier` is the same in a Live Photo's
+  still and its movie.
 
 `/media/content-type` gives the content type of an image, video or sound from its file extension
 with `media-content-type`, and `media-bare-extension` lowercases an extension and drops its dot.
