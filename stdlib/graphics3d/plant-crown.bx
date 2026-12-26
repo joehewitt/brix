@@ -122,6 +122,7 @@
   (prop + back-vein-color (? RGBA) (= null))
   (prop + back-vein-contrast (? F64) (= null))
   (prop + senescent-color RGBA (= (call RGBA 0.78 0.70 0.22 1.0)))
+  (prop + young-color (? RGBA) (= null))
   (prop + optics LeafTraits (= (call LeafTraits)))
   (prop + fine-veins F64 (= 0.0))
   (prop + fine-vein-contrast F64 (= 0.3))
@@ -682,6 +683,10 @@
   )
   (+= out (?? (. bl back-vein-contrast) -1.0))
   (call crown-push-rgba out (. bl senescent-color))
+  (let young (. bl young-color))
+  (if young
+    (call crown-push-rgba out young)
+  )
   (call crown-push-traits out (. bl optics))
   (+= out (as (. bl lod0-triangles) F64))
   (+= out (as (. bl lod1-triangles) F64))
@@ -701,6 +706,13 @@
   (prop + wave-scale F64 (= 1.0))
   (prop + wave-length-scale F64 (= 1.0))
   (prop + senescence F64 (= 0.0))
+  (prop + is-opening Bool (= false))
+)
+
+(fn-expr _ flush-crown-organ OrganMesh
+  (param organ OrganMesh)
+  (param arena Arena)
+  (call set-blade-senescence organ (call (of Array F32) (in 1.0f32 (..< 0 (. organ vertices length)))) arena)
 )
 
 (fn-do _ age-crown-organ OrganMesh
@@ -754,7 +766,9 @@
   (let budget (call BladeMeshBudget (. spec lod0-triangles) (. spec lod1-triangles) (. spec lod2-triangles)))
   (let sen (. variant senescence))
   (if (<= sen 0.0)
-    (return (call mesh-leaf-blade outline arena shape budget veins drawn-before))
+    (let open (call mesh-leaf-blade outline arena shape budget veins drawn-before))
+    (return-if open (if (not (. variant is-opening))))
+    (return (call OrganMeshLevels (call flush-crown-organ (. open lod0) arena) (call flush-crown-organ (. open lod1) arena) (call flush-crown-organ (. open lod2) arena) (. open pixel-veins)))
   )
   (let lv (call mesh-leaf-blade outline arena shape budget))
   (return
@@ -1161,10 +1175,11 @@
   (let sv (as (call clamp (. bl size-variation) 0.0 0.5) F32))
   (let quality (. (. request profile) quality))
   (let is-tuft (. quality is-tuft))
+  (let has-young-color (!= (. bl young-color) null))
   (let variants
     (call List
       (block
-        (item (call CrownBladeVariant (:fold-add 26°) (:cup-add 8°) (:droop-scale 0.35) (:wave-scale 0.4)))
+        (item (call CrownBladeVariant (:fold-add 26°) (:cup-add 8°) (:droop-scale 0.35) (:wave-scale 0.4) (:is-opening has-young-color)))
         (item (call CrownBladeVariant))
         (item
           (call CrownBladeVariant
@@ -1186,7 +1201,7 @@
               (:droop-add 16°)
               (:wave-scale 1.5)
               (:wave-length-scale 1.16)
-              (:senescence 0.62)
+              (:senescence (if-expr has-young-color 0.0 0.62))
             )
           )
         )
@@ -1211,6 +1226,9 @@
           )
         )
       )
+    )
+    (if has-young-color
+      (+= variants (call CrownBladeVariant (:fold-add 18°) (:droop-scale 0.5) (:wave-scale 0.4) (:is-opening true)))
     )
   )
   (let n-suck (call (. (. shoot suckers) sample) (as (call plant-hash-unit seed 17u64 19u64) F64)))
@@ -1538,7 +1556,9 @@
       (let hq (as (/and/ (call plant-mix-seed st-seed liu 347u64) 0x7fu64) U32))
       (let exp-v (call plant-clamp-f32 (call plant-lerp-f32 0.80f32 0.98f32 u) 0.55f32 1.0f32))
       (let row (call RawAttachment b-pos b-q blade-scale f-wg birth hq exp-v))
-      (let layer-i Index (if-expr is-tuft (% li 2) (if-expr is-young 0 (if-expr is-old 3 (if-expr (== (% li 2) 0) 2 1)))))
+      (let opens-colored (and is-young has-young-color (== st 0)))
+      (let opens-green (and is-young has-young-color (> st 0)))
+      (let layer-i Index (if-expr is-tuft (if-expr opens-colored 2 (% li 2)) (if-expr (and is-young (not opens-green)) 0 (if-expr is-old 3 (if-expr (== (% li 2) 0) 2 1)))))
       (let leaf-stage (call (. bl stage-at) (* form-k (as (* ramet-scale play-f (if-expr is-young 1.0f32 size-f)) F64))))
       (if (< leaf-stage own-stage)
         (= layer-i (?? ([] stage-layers leaf-stage) 0))
@@ -1638,12 +1658,13 @@
         (arg 0.55f32)
         (arg 0.85f32)
         (arg (call plant-rgba-to-linear (. bl vein-color)))
-        (arg (call plant-rgba-to-linear (. bl senescent-color)))
+        (arg (call plant-rgba-to-linear (?? (. bl young-color) (. bl senescent-color))))
         (arg true)
         (arg (call plant-rgba-to-linear (. (. sp petiole) top-color)))
       )
     )
   )
+  (= sh (= (. sh flush-under-marks) (!= (. bl young-color) null)))
   (= sh (= (. sh fine-veins) (as (. bl fine-veins) F32)))
   (= sh (= (. sh fine-vein-contrast) (as (. bl fine-vein-contrast) F32)))
   (let bvc (. bl back-vein-color))

@@ -392,6 +392,10 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     show the young shape. `blade.other-outline` gives every other mature leaf a second shape, and
     `blade.first-size` sets the size of the oldest open leaves, below 0.9 for a plant whose leaves
     get larger as it grows.
+  - **Colored new leaves:** set `blade.young-color` to draw the youngest leaf of the main crown in that
+    color, for plants whose leaves open red or bronze. Suckers open green. Veins and pattern stay
+    visible over the color. The leaf shader has one such color, so old leaves then keep the leaf
+    color instead of yellowing toward `senescent-color`.
   - **Creeping stems:** the `creeping` `CrownStemForm` lays the stem along the ground, `stem-height`
     long, and lifts its tip by `stem-lean`. Leaves stand along the last `crown-depth` of it, on
     alternate sides, and suckers creep away in evenly spread directions.
