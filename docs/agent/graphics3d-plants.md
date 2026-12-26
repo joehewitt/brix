@@ -396,6 +396,11 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     color, for plants whose leaves open red or bronze. Suckers open green. Veins and pattern stay
     visible over the color. The leaf shader has one such color, so old leaves then keep the leaf
     color instead of yellowing toward `senescent-color`.
+  - **Leaf shapes and draw calls:** every leaf shape in a model costs a draw at each detail level and
+    shadow cascade, drawn or not. A crown makes a folded new leaf, two mature shapes and a yellowing
+    old leaf by default. In a scene of many species, set `blade.mixes-shapes` to false for one mature
+    shape and `shoot.old-leaves` to 0 for no yellowing leaf. `blade.other-outline` and
+    `blade.young-color` still add their own shapes.
   - **Creeping stems:** the `creeping` `CrownStemForm` lays the stem along the ground, `stem-height`
     long, and lifts its tip by `stem-lean`. Leaves stand along the last `crown-depth` of it, on
     alternate sides, and suckers creep away in evenly spread directions.
