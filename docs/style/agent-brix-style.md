@@ -50,7 +50,8 @@ unused, non-property lazy is eliminated. One shape still costs more: a lazy read
 comprehension body checks its memo flag on every element.
 
 So cost is rarely a reason to keep `fn-do`. What a rewrite changes is when each initializer runs: at
-the lazy's first read, and not at all on a path that never reads it.
+the lazy's first read, and not at all on a path that never reads it. In a method of a class, or in a
+function that makes markup, it also changes who closes a Closable value.
 
 - Keep `fn-do` when the function's value is the result of an effect; see YS-10.
 - Check that each lazy's first read is where its value should be taken. A first read after a call
@@ -62,6 +63,10 @@ the lazy's first read, and not at all on a path that never reads it.
 - Keep `fn-do` when a lazy would be read inside the body of a hot loop or comprehension.
 - Keep `fn-do` when the expression form would nest a table inside an arm of another table instead of
   becoming one ordered table; see YS-02.
+- Keep `fn-do` when a local holds a Closable value that something else owns, in a method of a class
+  or in a function that makes markup. There a `lazy` owns a Closable value and closes it when `self`
+  or the enclosing element closes, while a `let` owns nothing. Use `let` for a value another object
+  keeps, such as one a call returns from a cache, or one the function gives its caller.
 - `use`, `catch`, and tracked reads work in lazies and are no reason to keep `fn-do`.
 
 ## YS-02: Keep One Decision In One Table

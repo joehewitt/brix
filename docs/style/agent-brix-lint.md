@@ -401,6 +401,12 @@ unless one of these holds:
 - A lazy would be read inside the body of a hot loop or comprehension.
 - The expression form would nest a table inside an arm of another table instead of becoming one
   ordered table.
+- A local holds a Closable value that something else owns, in a method of a class or in a function
+  that makes markup. There a `lazy` owns a Closable value: it closes the value when `self` or the
+  enclosing element closes. A `let` owns nothing, so keep `fn-do` and `let` for a value another
+  object keeps, such as one a call returns from a cache, or one the function gives its caller. The
+  linter sees no types, so the finding names each local that could hold one: check what its
+  initializer gives.
 
 YS-01 in `agent-brix-style.md` gives the cost model behind these exceptions. Treat the diagnostic's
 `review` status as a prompt to check them, not as permission to ignore the finding without

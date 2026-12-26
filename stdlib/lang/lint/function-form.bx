@@ -9,6 +9,36 @@
 (import /lang/ast/row-range)
 (import /stream/aggregate)
 (import /stream/sort)
+(blank)
+(prop _ constant-names (list String) (= (list "true" "false" "null")))
+(blank)
+(prop _ value-type-names (list String)
+  (block
+    (item "Tuple")
+    (item "Union")
+    (item "Interface")
+    (item "Struct")
+    (item "Atom")
+    (item "String")
+    (item "Bool")
+    (item "Char")
+    (item "Char8")
+    (item "Int")
+    (item "Size")
+    (item "Index")
+    (item "Float")
+    (item "I8")
+    (item "U8")
+    (item "I16")
+    (item "U16")
+    (item "I32")
+    (item "U32")
+    (item "I64")
+    (item "U64")
+    (item "F32")
+    (item "F64")
+  )
+)
 
 (type + PlanKind (is U32)
   (variant plan-open (= 0))
@@ -941,14 +971,184 @@
   (param tree AST)
   (param context RuleContext)
   (let attached (call attached-nodes tree))
+  (let methods (call method-nodes tree))
   (for (in id (..< 1u32 (. tree nodes length)))
     (if (not ([] attached id))
       (continue)
     )
     (match? ([] (. tree nodes) id)
       (case (call .node-function-syntax row)
-        (call lint-expression-function source tree (as id SyntaxId) row context)
+        (call lint-expression-function source tree (as id SyntaxId) row ([] methods id) context)
       )
+    )
+  )
+)
+
+(fn-do _ method-nodes (list Bool)
+  (param tree AST)
+  (let methods (list Bool))
+  (for (in _ (..< 0 (. tree nodes length)))
+    (+= methods false)
+  )
+  (call mark-methods tree (. tree root) false methods)
+  (return methods)
+)
+
+(fn-do _ mark-methods _
+  (param tree AST)
+  (param id SyntaxId)
+  (param has-self Bool)
+  (param methods (list Bool))
+  (let inner has-self)
+  (match? ([] (. tree nodes) id)
+    (case (call .node-class-block row)
+      (= inner (call may-be-class tree (. row base)))
+    )
+    (case (call .node-extension row)
+      (= inner (call may-be-class tree (. row receiver)))
+    )
+    (case (call .node-function-syntax row)
+      (= inner (and has-self (not (. row is-static))))
+      (= ([] methods id) inner)
+    )
+  )
+  (for (in child (call (. tree children-of) id))
+    (call mark-methods tree child inner methods)
+  )
+)
+
+(fn-expr _ may-be-class Bool
+  (param tree AST)
+  (param type SyntaxId)
+  (match ([] (. tree nodes) type)
+    (case (call .node-type-identifier row)
+      (not-in (. row name text) value-type-names)
+    )
+    (case .node-type-numeric
+      false
+    )
+    (case .node-type-tuple
+      false
+    )
+    (case .node-type-list
+      false
+    )
+    (case .node-type-map
+      false
+    )
+    (case .node-type-function
+      false
+    )
+    (default
+      true
+    )
+  )
+)
+
+(fn-do _ makes-markup Bool
+  (param tree AST)
+  (param body SyntaxId)
+  (for (in node (.. (call (. tree subtree-start) body) body))
+    (if (is ([] (. tree nodes) node) .node-markup)
+      (return true)
+    )
+  )
+  (return false)
+)
+
+(fn-expr _ may-be-closable Bool
+  (param tree AST)
+  (param id SyntaxId)
+  (match ([] (. tree nodes) id)
+    (case (call .node-declare row)
+      (and (call may-be-class tree (call declared-type tree (. row left))) (call may-give-object tree (. row right)))
+    )
+    (default
+      false
+    )
+  )
+)
+
+(fn-expr _ declared-type SyntaxId
+  (param tree AST)
+  (param id SyntaxId)
+  (match ([] (. tree nodes) id)
+    (case (call .node-type-capture row)
+      (. row type)
+    )
+    (default
+      0
+    )
+  )
+)
+
+(fn-expr _ may-give-object Bool
+  (param tree AST)
+  (param id SyntaxId)
+  (match ([] (. tree nodes) id)
+    (case (call .node-identifier row)
+      (not-in (. row name text) constant-names)
+    )
+    (case (call .node-cast-expression row)
+      (call may-be-class tree (. row rhs))
+    )
+    (case (call .node-binary-expression row)
+      (match (. row op)
+        (case= .if-op
+          (call may-give-object tree (. row lhs))
+        )
+        (case= .else-op
+          (or (call may-give-object tree (. row lhs)) (call may-give-object tree (. row rhs)))
+        )
+        (case= .coalesce-op
+          (or (call may-give-object tree (. row lhs)) (call may-give-object tree (. row rhs)))
+        )
+        (case= .pipe-forward-op
+          true
+        )
+        (default
+          false
+        )
+      )
+    )
+    (case (call .node-unary-expression row)
+      (and (!= (. row op) .not-op) (!= (. row op) .negative-op))
+    )
+    (case .node-integer-syntax
+      false
+    )
+    (case .node-float-syntax
+      false
+    )
+    (case .node-string-syntax
+      false
+    )
+    (case .node-symbol
+      false
+    )
+    (case .node-function-syntax
+      false
+    )
+    (case .node-tuple-syntax
+      false
+    )
+    (case .node-list-syntax
+      false
+    )
+    (case .node-iterable-expression
+      false
+    )
+    (case .node-range-expression
+      false
+    )
+    (case .node-type-predicate
+      false
+    )
+    (case .node-type-equality
+      false
+    )
+    (default
+      true
     )
   )
 )
@@ -958,6 +1158,7 @@
   (param tree AST)
   (param id SyntaxId)
   (param function ASTFunction)
+  (param is-method Bool)
   (param context RuleContext)
   (if (or (not (call is-expression-function-kind tree function)) (not (is ([] (. tree nodes) (. function body)) .node-block)))
     (return)
@@ -966,17 +1167,20 @@
     (return)
   )
   (let place (call imperative-token-place tree id))
+  (let owns (or is-method (call makes-markup tree (. function body))))
   (blank)
   (let dependencies (list SyntaxId))
   (let result (call single-result tree function dependencies))
   (if (!= result 0)
     (let late (call eager-read-crosses-assertion tree function dependencies null))
+    (let claimed (call claimed-locals source tree dependencies owns))
     (let status
-      (scope (if-expr has-late "review" (call single-result-status tree dependencies result))
-        (lazy has-late (!= (. late length) 0))
+      (scope (if-expr needs-review "review" (call single-result-status tree dependencies result))
+        (lazy needs-review (or (!= (. late length) 0) (!= (. claimed length) 0)))
       )
     )
-    (call (. context report) (call single-result-message tree late status) (. place line) (. place column) status)
+    (let message (str (call single-result-message tree late status) (call claim-advice claimed is-method)))
+    (call (. context report) message (. place line) (. place column) status)
     (return)
   )
   (blank)
@@ -990,9 +1194,49 @@
     (+= locals (. dependency node))
   )
   (let late (call eager-read-crosses-assertion tree function locals found))
-  (let status (if-expr (!= (. late length) 0) "review" (call multi-result-status tree found)))
-  (let message (call multi-result-message source tree found status late))
+  (let claimed (call claimed-locals source tree locals owns))
+  (let status
+    (scope (if-expr needs-review "review" (call multi-result-status tree found))
+      (lazy needs-review (or (!= (. late length) 0) (!= (. claimed length) 0)))
+    )
+  )
+  (let message (str (call multi-result-message source tree found status late) (call claim-advice claimed is-method)))
   (call (. context report) message (. place line) (. place column) status)
+)
+
+(fn-do _ claimed-locals (list String)
+  (param source LintSource)
+  (param tree AST)
+  (param locals (list SyntaxId))
+  (param owns Bool)
+  (let names (list String))
+  (if (not owns)
+    (return names)
+  )
+  (for (in local locals)
+    (if (and (not (call is-lazy-local tree local)) (call may-be-closable tree local))
+      (+= names (str "`" (call local-display-name source tree local (call local-name tree local)) "`"))
+    )
+  )
+  (return names)
+)
+
+(fn-expr _ claim-advice String
+  (param names (list String))
+  (param is-method Bool)
+  (case? (== (. names length) 0)
+    ""
+  )
+  (default
+    (str " Also keep `fn-do` if " subject " holds a Closable value that something else owns: a lazy in " closing check)
+  )
+  (where
+    (lazy subject (if-expr (== (. names length) 1) ([] names 0) (str "any of " (call listed names))))
+    (lazy closing (if-expr is-method in-method in-markup))
+    (lazy in-method "a method closes its value when `self` closes.")
+    (lazy in-markup "a function that makes markup closes its value when the element closes.")
+    (lazy check " This rule sees no types, so check.")
+  )
 )
 
 (fn-do + has-expression-form Bool
