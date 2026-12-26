@@ -144,9 +144,8 @@
   (prop + brush _ (= drawing-default-brush))
   (prop + eraser _ (= drawing-default-eraser))
   (prop _ active-tool (? DrawingToolHandler))
-  (prop + style-edit-active _ (= false))
-  (prop _ style-edit-key _ (= ""))
-  (prop _ style-edit-label _ (= ""))
+  (prop _ style-edit _ (:= (call ValueChangeStep (=> ((: title String)) :do (call commit)))))
+  (prop + style-edit-active _ (= (. #style-edit #is-open)))
   (fn-expr + begin-using _
     this
   )
@@ -358,12 +357,9 @@
     (call commit)
   )
   (fn-do + finish-style-edit _
-    (return-if (if (or (not style-edit-active) (not (. edit-transaction running)))))
+    (return-if (if (not (. edit-transaction running))))
     (blank)
-    (= style-edit-active false)
-    (= style-edit-key "")
-    (= style-edit-label "")
-    (call commit)
+    (call (. style-edit close))
   )
   (fn-do + add-fill-layer _
     (let state (call appearance-state))
@@ -481,7 +477,7 @@
     (call commit)
   )
   (fn-expr + has-pending-style-edit Bool :get
-    (and style-edit-active (. edit-transaction running))
+    (and (. style-edit is-open) (. edit-transaction running))
   )
   (fn-expr + can-undo Bool :get
     (or has-pending-style-edit (and (. history can-undo) (not (. edit-transaction running))))
@@ -490,7 +486,10 @@
     (and (. history can-redo) (not (. edit-transaction running)))
   )
   (fn-expr + undo-title String :get
-    (if-expr has-pending-style-edit (if-expr (. style-edit-label length) (str "Undo " style-edit-label) "Undo") (. history undo-title))
+    (if-expr has-pending-style-edit pending-title (. history undo-title))
+    (where
+      (lazy pending-title (if-expr (. style-edit title length) (str "Undo " (. style-edit title)) "Undo"))
+    )
   )
   (fn-expr + redo-title String :get
     (. history redo-title)
@@ -503,7 +502,7 @@
   (fn-expr _ continues-style-edit _
     (param phase ValueChangePhase)
     (param key String)
-    (and style-edit-active (. edit-transaction running) (!= phase .discrete) (!= phase .began) (== style-edit-key key))
+    (and (. edit-transaction running) (call (. style-edit continues) phase key))
   )
   (fn-do _ (of edit-style Record) _
     (param label String)
@@ -511,24 +510,16 @@
     (param command (of ParameterizedCommand Record))
     (param data Record)
     (param phase ValueChangePhase)
-    (let continuing (call continues-style-edit phase key))
-    (if (and style-edit-active (. edit-transaction running) (not continuing))
-      (call finish-style-edit)
+    (if (not (. edit-transaction running))
+      (call (. style-edit cancel))
     )
-    (if (not continuing)
+    (if (call (. style-edit begin) phase label key)
       (call checkpoint label)
-      (= style-edit-key key)
-      (= style-edit-label label)
     )
     (call (. edit-transaction apply) command data)
-    (= style-edit-active (or (== phase .began) (== phase .changed)))
-    (if style-edit-active
+    (call (. style-edit end) phase)
+    (if (. style-edit is-open)
       (call changed)
-      (else
-        (= style-edit-key "")
-        (= style-edit-label "")
-        (call commit)
-      )
     )
   )
   (fn-do + place-images _
@@ -1502,9 +1493,7 @@
   )
   (fn-do + cancel _
     (if (. edit-transaction running)
-      (= style-edit-active false)
-      (= style-edit-key "")
-      (= style-edit-label "")
+      (call (. style-edit cancel))
       (call (. edit-transaction cancel))
       (else
         (= drafting false)

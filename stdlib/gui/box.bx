@@ -329,6 +329,7 @@
   )
   (fn-do + active-undo-target (? UndoTarget)
     (param redoes _ (= false))
+    (let boundary (?. window-host undo-boundary))
     (let cursor (? Box) this)
     (while cursor
       (let box cursor)
@@ -336,6 +337,7 @@
       (if (and target (if-expr redoes (. target can-redo) (. target can-undo)))
         (return target)
       )
+      (return-if null (if (== (as box (? Pointer)) (as boundary (? Pointer)))))
       (= cursor (. box material-parent))
     )
     (return null)
@@ -1867,10 +1869,18 @@
     (return-if (if (== next is-effectively-enabled)))
     (blank)
     (= is-effectively-enabled next)
-    (let cursor %first-child)
+    (call pass-enabled this next)
+  )
+  (fn-do _ pass-enabled _
+    (param node GuiNode)
+    (param enabled Bool)
+    (let cursor (. node %first-child))
     (while cursor
       (if (is cursor Box)
-        (call (. (as cursor Box) inherit-enabled) next)
+        (call (. (as cursor Box) inherit-enabled) enabled)
+        (else
+          (call pass-enabled cursor enabled)
+        )
       )
       (= cursor (. cursor %next-sibling))
     )
@@ -5611,6 +5621,7 @@
 
 (type + WindowHost (is Interface)
   (fn-expr + window-clock FrameClock :get)
+  (fn-expr + undo-boundary (? Box) :get)
   (fn-expr + admits-entering Bool :get)
   (fn-expr + admits-leaving Bool :get)
   (fn-expr + backing-scale F64 :get)

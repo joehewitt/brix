@@ -90,6 +90,19 @@ takes an `apply(snapshot)` callback (called with `before` on undo and `after` on
 `TransitionHistoryEntry` takes an `apply(from, to)` callback (called with `(after, before)` on undo
 and `(before, after)` on redo).
 
+`ValueChangeHistory'State` (`stdlib/ui/value-change-history.bx`) turns phased value changes into
+titled undo steps for an editor whose state is one value. Give it a `restore(snapshot)` callback
+and call `change(before, after, phase, title, key)` for every change: `.began` opens a step,
+`.changed` and `.ended` with the same `key` join it, `.ended` and `.discrete` close it, and a step
+that changed nothing records nothing. A `key` also merges repeated `.discrete` changes of one
+control, such as arrow-key nudges, through the history's coalescing. It is an `UndoTarget`, so offer
+it as a box's `undo-target`: while a step is open, `can-undo` is true and `undo-title` names it, and
+`undo` and `redo` close it first. `commands` is the `CommandHistory` underneath, `finish` closes an
+open step and `clear` forgets everything. `ValueChangeStep` is the phase rule alone, for editors
+that store steps another way: `begin(phase, title, key)` returns true when the caller should open a
+step, `end(phase)` closes it on `.ended` or `.discrete`, and closing calls its `close(title)`
+callback. The drawing editor uses it to bracket an `EditTransaction`.
+
 ## Undo routing
 
 `UndoTarget` (`stdlib/ui/undo-target.bx`) is anything Undo and Redo can act on: `can-undo`,

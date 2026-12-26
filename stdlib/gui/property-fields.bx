@@ -909,7 +909,20 @@
   (prop + is-mixed _ (= false))
   (prop + can-reset _ (= false))
   (prop + reset-tip _ (= "Reset"))
+  (prop + origin (? F64) (= null))
   (prop + ratio F64 (= (call property-slider-ratio #value #minimum #maximum)))
+  (prop + origin-ratio F64
+    (=
+      (match #origin
+        (case= null
+          0.0
+        )
+        (default
+          (call property-slider-ratio (?? #origin 0.0) #minimum #maximum)
+        )
+      )
+    )
+  )
   (event + value-changed (of ValueChange F64))
   (event + reset-requested Bool)
   (blank)
@@ -933,16 +946,28 @@
       )
       (<> Box (• absolute) (• cover .parent) (• flex-row) (• property-slider-ink)
         (= hit-self false)
-        (<> PropertySliderFill
-          (= flex #ratio)
+        (<> Box
+          (= flex (call min #ratio #origin-ratio))
           (= hit-self false)
         )
-        (<> PropertySliderHandle
-          (= is-crossing #is-crossing)
+        (if (< #ratio #origin-ratio)
+          (<> PropertySliderHandle
+            (= is-crossing #is-crossing)
+            (= hit-self false)
+          )
+        )
+        (<> PropertySliderFill
+          (= flex (call abs (- #ratio #origin-ratio)))
           (= hit-self false)
+        )
+        (if (>= #ratio #origin-ratio)
+          (<> PropertySliderHandle
+            (= is-crossing #is-crossing)
+            (= hit-self false)
+          )
         )
         (<> Box
-          (= flex (- 1 #ratio))
+          (= flex (- 1 (call max #ratio #origin-ratio)))
           (= hit-self false)
         )
       )
