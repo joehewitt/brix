@@ -377,14 +377,24 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   (`PetiolateCrownGenerator`), one or more crowns of stalked leaves with ribs, veins and back-face
   color, for aroids (*Anthurium*, *Alocasia*, *Philodendron*) and prayer plants (*Calathea*,
   *Goeppertia*, *Maranta*, *Stromanthe*) alike. A `CrownSpecies` holds `shoot` (`CrownShootSpec`:
-  crown or ring-scarred stem, leaf count, suckers, aerial roots), `petiole` (`CrownPetioleSpec`:
-  length, sheath, groove, pulvinus as `geniculum`, lean by age, bands), `blade` (`CrownBladeSpec`:
-  `CrownBladeForm` outline, `BladeVeins`, pitch by age, colors, `optics`), `height`, `spread` and
-  `flowers`. Three generic species ship as statics: `flat-spathe-crown`, `hooded-spathe-crown` and
-  `prayer-leaf-crown`. `petiolate-crown-module(rank, name, species)` plans a taxon with one.
+  crown, ring-scarred or creeping stem, leaf count, suckers, aerial roots), `petiole`
+  (`CrownPetioleSpec`: length, sheath, groove, pulvinus as `geniculum`, lean by age, bands), `blade`
+  (`CrownBladeSpec`: `CrownBladeForm` outline, `BladeVeins`, pitch by age, colors, `optics`),
+  `height`, `spread` and `flowers`. Three generic species ship as statics: `flat-spathe-crown`,
+  `hooded-spathe-crown` and `prayer-leaf-crown`. `petiolate-crown-module(rank, name, species)` plans
+  a taxon with one.
   - **Drawn blades:** set `blade.outline` to a `BladeOutline`, with the stalk joint at the origin and
     the tip toward positive y, to mesh that contour and those ribs instead of the outline that
     `blade.form` makes. Keep `form` at the same size, because the crown still scales by it.
+  - **Leaves that change with age:** `blade.young-outlines` lists smaller leaf shapes as
+    `YoungBladeOutline`s, smallest first, for plants whose young leaves are whole and old ones split
+    or holed. A leaf below `until` of full size takes that outline, so a young plant and a sucker
+    show the young shape. `blade.other-outline` gives every other mature leaf a second shape, and
+    `blade.first-size` sets the size of the oldest open leaves, below 0.9 for a plant whose leaves
+    get larger as it grows.
+  - **Creeping stems:** the `creeping` `CrownStemForm` lays the stem along the ground, `stem-height`
+    long, and lifts its tip by `stem-lean`. Leaves stand along the last `crown-depth` of it, on
+    alternate sides, and suckers creep away in evenly spread directions.
   - **Flower heads:** `flowers` is null by default, which draws none. Heads rise from the leaf axils
     at `age-stage` 0 and 1, never on the younger stages 2 and 3; `head-count` sets how many each
     crown carries, and `flowering-share` how many suckers flower.
