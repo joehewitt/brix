@@ -1,0 +1,36 @@
+(import /BxAppleGUI/BxAppleGUI.h)
+
+(type + LoginItemState (is Union)
+  (variant off)
+  (variant on)
+  (variant needs-approval)
+  (variant unavailable)
+)
+
+(fn-expr + login-item-state LoginItemState
+  (case? (== code 0)
+    .off
+  )
+  (case? (== code 1)
+    .on
+  )
+  (case? (== code 2)
+    .needs-approval
+  )
+  (default
+    .unavailable
+  )
+  (where
+    (lazy code (call C:brixGuiLoginItemState))
+  )
+)
+
+(fn-do + set-login-item _ (?! Error)
+  (param is-on Bool)
+  (let problem (as (call C:brixGuiSetLoginItem is-on) String))
+  (throw (call Error problem) (if (!= problem "")))
+)
+
+(fn-do + open-login-item-settings _
+  (call C:brixGuiOpenLoginItemSettings)
+)

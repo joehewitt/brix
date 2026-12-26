@@ -173,6 +173,9 @@ fileDialogAbandon(const std::shared_ptr<BxFileDialogState>& state) {
     if (self.anchor) {
         [panel beginSheetModalForWindow:self.anchor completionHandler:finished];
     } else {
+        if (![NSApp isActive]) {
+            [NSApp activateIgnoringOtherApps:YES];
+        }
         [panel beginWithCompletionHandler:finished];
     }
 }

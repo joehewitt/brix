@@ -15,6 +15,7 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #import <QuickLookUI/QuickLookUI.h>
+#import <ServiceManagement/ServiceManagement.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <mach/mach_time.h>
 #import <objc/runtime.h>
@@ -11520,6 +11521,46 @@ guiStringifyPlistValue(id value) {
         }
     }
     return nil;
+}
+
+extern "C" int32_t
+brixGuiLoginItemState(void) {
+    @autoreleasepool {
+        if (![[NSBundle mainBundle] bundleIdentifier]) {
+            return 3;
+        }
+        switch ([[SMAppService mainAppService] status]) {
+            case SMAppServiceStatusEnabled:
+                return 1;
+            case SMAppServiceStatusRequiresApproval:
+                return 2;
+            default:
+                return 0;
+        }
+    }
+}
+
+extern "C" const char*
+brixGuiSetLoginItem(bool isOn) {
+    thread_local std::string problem;
+    problem.clear();
+    @autoreleasepool {
+        SMAppService* service = [SMAppService mainAppService];
+        NSError* error = nil;
+        bool done = isOn ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+        if (!done) {
+            const char* text = [[error localizedDescription] UTF8String];
+            problem.assign(text && text[0] ? text : "macOS refused the change");
+        }
+    }
+    return problem.c_str();
+}
+
+extern "C" void
+brixGuiOpenLoginItemSettings(void) {
+    @autoreleasepool {
+        [SMAppService openSystemSettingsLoginItems];
+    }
 }
 
 extern "C" const char*

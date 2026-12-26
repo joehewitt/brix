@@ -7394,6 +7394,9 @@ extern "C" const char* brixGuiTypeOfPath(const char* path) {
 extern "C" bool brixGuiTrashPath(const char* path) { return false; }
 extern "C" bool brixGuiRevealPath(const char* path) { return false; }
 extern "C" bool brixGuiShowPathInfo(const char* path) { return false; }
+extern "C" int32_t brixGuiLoginItemState(void) { return 3; }
+extern "C" const char* brixGuiSetLoginItem(bool isOn) { return "Login items are only available on a Mac"; }
+extern "C" void brixGuiOpenLoginItemSettings(void) {}
 
 static void
 guiFinishOpeningURL(int writeEnd, bool opened) {
