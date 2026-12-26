@@ -24,6 +24,23 @@ extern "C" int brixGetAddressInfo(
     int protocol,
     BxAddressInfo* out);
 
+struct BxNetworkInterface {
+    const char* name;
+    uint32_t address;
+    int32_t isUp;
+    int32_t isLoopback;
+    int32_t isPointToPoint;
+};
+
+struct BxNetworkInterfaces {
+    size_t count;
+    BxNetworkInterface* interfaces;
+    void* handle;
+};
+
+extern "C" int brixGetNetworkInterfaces(BxNetworkInterfaces* out);
+extern "C" void brixNetworkInterfacesFree(BxNetworkInterfaces* list);
+
 // *************************************************************************************************
 
 #ifdef __APPLE__
@@ -55,6 +72,7 @@ struct BxFileStat {
 
 extern "C" int brixStat(const char* path, BxFileStat* out);
 extern "C" int brixLinkStat(const char* path, BxFileStat* out);
+extern "C" int brixStatFile(int fd, BxFileStat* out);
 
 struct BxGlob {
     size_t count;
@@ -68,6 +86,26 @@ extern "C" void brixGlobFree(BxGlob* glob);
 extern "C" int brixRenameExclusive(const char* from, const char* to);
 extern "C" int brixCloneFile(const char* from, const char* to);
 extern "C" int brixExecutablePath(char* buffer, uint32_t size);
+extern "C" int brixSetFileModified(const char* path, int64_t seconds, int64_t nanoseconds);
+extern "C" int brixSyncFile(int fd);
+extern "C" int brixDropFileCache(int fd);
+extern "C" int brixTryLockFile(int fd);
+
+struct BxVolumeInfo {
+    int64_t capacity;
+    int64_t available;
+    int32_t isReadOnly;
+    int32_t isLocal;
+    const char* mount;
+    const char* device;
+    const char* format;
+    const char* name;
+    const char* identifier;
+    void* handle;
+};
+
+extern "C" int brixGetVolumeInfo(const char* path, BxVolumeInfo* out);
+extern "C" void brixVolumeInfoFree(BxVolumeInfo* info);
 
 // *************************************************************************************************
 

@@ -1,0 +1,50 @@
+(import ./file)
+(import ./path)
+(import /data)
+(import /math)
+
+(type + FileSlice
+  (implements (of ReadableData Byte))
+  (implements Closable)
+  (prop + path Path)
+  (prop + offset FileOffset)
+  (prop + remaining FileSize)
+  (prop _ file File)
+  (fn-do + This _ (?! IOError)
+    (param path _)
+    (param offset _)
+    (param remaining _)
+    (lazy file (call File path))
+  )
+  (fn-do + This _
+    (param file _)
+    (param path _)
+    (param offset _)
+    (param remaining _)
+  )
+  (fn-expr + begin-using _
+    this
+  )
+  (fn-do + end-using _
+    (call close)
+  )
+  (fn-do + close _
+    (call (. file close))
+  )
+  (fn-expr + is-encoded _ :get
+    false
+  )
+  (fn-do + read Size
+    (param size Size)
+    (param buffer ([] Byte))
+    (let wanted (call min size remaining))
+    (return-if 0 (if (<= wanted 0)))
+    (blank)
+    (let count (call (. file read) wanted buffer offset))
+    (throw (call IOError (str "The file ended early: " path)) (if (== count 0)))
+    (blank)
+    (+= offset count)
+    (-= remaining count)
+    (return count)
+  )
+)

@@ -6,7 +6,6 @@
 (prop + media-id-min-digits Size (= 10))
 (prop _ media-id-step-digits Size (= 2))
 (prop _ media-hash-hex-length Size (= 64))
-(prop _ media-hash-chunk-size Size (= 65536))
 
 (type + MediaIdKind (is Union)
   (variant image)
@@ -63,14 +62,7 @@
   (param source Path)
   (let file (use (call (of File Byte) source (. FileFlags read-mode))))
   (let hasher (use (call SHA256Hasher)))
-  (let buffer ([] Byte media-hash-chunk-size))
-  (while true
-    (let count (call (. file read) (. buffer size) buffer))
-    (if (== count 0)
-      (break)
-    )
-    (call (. hasher update) buffer count)
-  )
+  (call (. hasher update) file)
   (return (str (as (call (. hasher finish)) Hex)))
 )
 

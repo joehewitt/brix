@@ -1,3 +1,4 @@
+(import ./cfile)
 (import ./files)
 (import ./path)
 (import /BxCore/BxCore.h)
@@ -347,6 +348,22 @@
   )
   (fn-expr + flush _
     (call C:fsync fd)
+  )
+  (fn-do + stat FileStat :get
+    (let found ([] FileStat 1))
+    (call handle-file-error (call C:brixStatFile fd found))
+    (return ([] found 0))
+  )
+  (fn-do + sync _ (?! Error)
+    (call handle-file-error (call C:brixSyncFile fd))
+  )
+  (fn-do + drop-cache _ (?! Error)
+    (call handle-file-error (call C:brixDropFileCache fd))
+  )
+  (fn-do + try-lock Bool (?! Error)
+    (return-if true (if (== (call C:brixTryLockFile fd) 0)))
+    (throw (call current-file-error) (if (!= (call C:brixGetErrNo) C:EWOULDBLOCK)))
+    (return false)
   )
 )
 

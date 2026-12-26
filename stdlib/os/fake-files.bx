@@ -4,7 +4,9 @@
 (import ./files)
 (import ./path)
 (import ./shared-memory)
+(import ./volume)
 (import /sys/stat.h)
+(import /time/clock)
 
 (type + FakeFiles
   (prop + root String)
@@ -109,6 +111,15 @@
     (param path String)
     (param mode FilePermissions)
     (return (call real-change-path-mode (call inside path) mode))
+  )
+  (fn-do + change-path-modified I32
+    (param path String)
+    (param time ClockTime)
+    (return (call real-change-path-modified (call inside path) time))
+  )
+  (fn-do + read-volume-info VolumeInfo (?! Error)
+    (param path String)
+    (return (call real-read-volume-info (call inside path)))
   )
   (fn-do + make-directory-at I32
     (param path String)
@@ -242,6 +253,17 @@
   (param path String)
   (param mode FilePermissions)
   (return (call change-path-mode path mode))
+)
+
+(fn-do _ real-change-path-modified I32
+  (param path String)
+  (param time ClockTime)
+  (return (call change-path-modified path time))
+)
+
+(fn-do _ real-read-volume-info VolumeInfo (?! Error)
+  (param path String)
+  (return (call read-volume-info path))
 )
 
 (fn-do _ real-make-directory-at I32

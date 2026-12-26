@@ -54,9 +54,9 @@
       )
     )
   )
-  (prop + created _ (=> (call DateTime (+ (. stat btime s) (. local offset)))))
-  (prop + modified _ (=> (call DateTime (+ (. stat mtime s) (. local offset)))))
-  (prop + accessed _ (=> (call DateTime (+ (. stat atime s) (. local offset)))))
+  (prop + created _ (=> (call from-utc-seconds (. stat btime s))))
+  (prop + modified _ (=> (call from-utc-seconds (. stat mtime s))))
+  (prop + accessed _ (=> (call from-utc-seconds (. stat atime s))))
   (prop + size FileSize (=> (. stat size)))
   (prop + changed _ (=> (call change-stream event-write)))
   (prop + extended _ (=> (call change-stream event-delete)))
@@ -374,6 +374,11 @@
   (fn-do + change-mode _
     (param mode FilePermissions)
     (let status (call change-path-mode path mode))
+    (call handle-file-error status)
+  )
+  (fn-do + change-modified _
+    (param time ClockTime)
+    (let status (call change-path-modified path time))
     (call handle-file-error status)
   )
   (fn-expr + readable _
@@ -749,6 +754,12 @@
   (param path String)
   (param mode FilePermissions)
   (return (call C:chmod path mode))
+)
+
+(fn-do + change-path-modified I32 (door files)
+  (param path String)
+  (param time ClockTime)
+  (return (call C:brixSetFileModified path (. time s) (. time ns)))
 )
 
 (fn-do + make-directory-at I32 (door files)

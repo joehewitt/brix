@@ -10,9 +10,14 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <glob.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 #include <netdb.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -24,13 +29,17 @@
 #include <crt_externs.h>
 #include <dispatch/dispatch.h>
 #include <mach-o/dyld.h>
+#include <sys/attr.h>
 #include <sys/clonefile.h>
+#include <sys/mount.h>
 #if TARGET_OS_OSX
 #include <libproc.h>
 #endif
 #else
 #include <linux/fs.h>
+#include <mntent.h>
 #include <sys/ioctl.h>
+#include <sys/statvfs.h>
 #include <sys/sysmacros.h>
 #endif
 
@@ -68,6 +77,49 @@ brixGetAddressInfo(
     return 0;
 }
 
+extern "C" int
+brixGetNetworkInterfaces(BxNetworkInterfaces* out) {
+    *out = {};
+    struct ifaddrs* found = NULL;
+    if (getifaddrs(&found) != 0) {
+        return -1;
+    }
+    size_t count = 0;
+    for (struct ifaddrs* each = found; each; each = each->ifa_next) {
+        count += each->ifa_addr && each->ifa_addr->sa_family == AF_INET;
+    }
+    BxNetworkInterface* interfaces
+        = (BxNetworkInterface*)calloc(count + 1, sizeof(BxNetworkInterface));
+    if (!interfaces) {
+        freeifaddrs(found);
+        errno = ENOMEM;
+        return -1;
+    }
+    for (struct ifaddrs* each = found; each; each = each->ifa_next) {
+        if (!each->ifa_addr || each->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        struct sockaddr_in address;
+        memcpy(&address, each->ifa_addr, sizeof(address));
+        BxNetworkInterface* interface = &interfaces[out->count++];
+        interface->name = each->ifa_name;
+        interface->address = address.sin_addr.s_addr;
+        interface->isUp = (each->ifa_flags & IFF_UP) != 0;
+        interface->isLoopback = (each->ifa_flags & IFF_LOOPBACK) != 0;
+        interface->isPointToPoint = (each->ifa_flags & IFF_POINTOPOINT) != 0;
+    }
+    out->interfaces = interfaces;
+    out->handle = found;
+    return 0;
+}
+
+extern "C" void
+brixNetworkInterfacesFree(BxNetworkInterfaces* list) {
+    freeifaddrs((struct ifaddrs*)list->handle);
+    free(list->interfaces);
+    *list = {};
+}
+
 // *************************************************************************************************
 
 #if defined(__APPLE__)
@@ -78,11 +130,7 @@ fileTime(struct timespec time) {
 }
 
 static int
-fileStat(const char* path, bool followsLinks, BxFileStat* out) {
-    struct stat info;
-    if ((followsLinks ? stat(path, &info) : lstat(path, &info)) != 0) {
-        return -1;
-    }
+copyFileStat(const struct stat& info, BxFileStat* out) {
     out->device = (uint64_t)(uint32_t)info.st_dev;
     out->inode = info.st_ino;
     out->mode = info.st_mode;
@@ -99,6 +147,24 @@ fileStat(const char* path, bool followsLinks, BxFileStat* out) {
     return 0;
 }
 
+static int
+fileStat(const char* path, bool followsLinks, BxFileStat* out) {
+    struct stat info;
+    if ((followsLinks ? stat(path, &info) : lstat(path, &info)) != 0) {
+        return -1;
+    }
+    return copyFileStat(info, out);
+}
+
+static int
+openFileStat(int fd, BxFileStat* out) {
+    struct stat info;
+    if (fstat(fd, &info) != 0) {
+        return -1;
+    }
+    return copyFileStat(info, out);
+}
+
 #else
 
 static BxFileTime
@@ -107,10 +173,9 @@ fileTime(struct statx_timestamp time) {
 }
 
 static int
-fileStat(const char* path, bool followsLinks, BxFileStat* out) {
+fileStatAt(int fd, const char* path, int flags, BxFileStat* out) {
     struct statx info;
-    int flags = followsLinks ? 0 : AT_SYMLINK_NOFOLLOW;
-    if (statx(AT_FDCWD, path, flags, STATX_BASIC_STATS | STATX_BTIME, &info) != 0) {
+    if (statx(fd, path, flags, STATX_BASIC_STATS | STATX_BTIME, &info) != 0) {
         return -1;
     }
     out->device = makedev(info.stx_dev_major, info.stx_dev_minor);
@@ -129,6 +194,16 @@ fileStat(const char* path, bool followsLinks, BxFileStat* out) {
     return 0;
 }
 
+static int
+fileStat(const char* path, bool followsLinks, BxFileStat* out) {
+    return fileStatAt(AT_FDCWD, path, followsLinks ? 0 : AT_SYMLINK_NOFOLLOW, out);
+}
+
+static int
+openFileStat(int fd, BxFileStat* out) {
+    return fileStatAt(fd, "", AT_EMPTY_PATH, out);
+}
+
 #endif
 
 extern "C" int
@@ -139,6 +214,11 @@ brixStat(const char* path, BxFileStat* out) {
 extern "C" int
 brixLinkStat(const char* path, BxFileStat* out) {
     return fileStat(path, false, out);
+}
+
+extern "C" int
+brixStatFile(int fd, BxFileStat* out) {
+    return openFileStat(fd, out);
 }
 
 extern "C" int
@@ -224,6 +304,206 @@ brixExecutablePath(char* buffer, uint32_t size) {
     return 0;
 #endif
 }
+
+extern "C" int
+brixSetFileModified(const char* path, int64_t seconds, int64_t nanoseconds) {
+    struct timespec times[2] = {};
+    times[0].tv_nsec = UTIME_OMIT;
+    times[1].tv_sec = (time_t)seconds;
+    times[1].tv_nsec = (long)nanoseconds;
+    return utimensat(AT_FDCWD, path, times, 0);
+}
+
+extern "C" int
+brixSyncFile(int fd) {
+#if defined(__APPLE__)
+    if (fcntl(fd, F_FULLFSYNC) == 0) {
+        return 0;
+    }
+    if (errno != ENOTSUP && errno != ENOTTY && errno != EINVAL) {
+        return -1;
+    }
+#endif
+    return fsync(fd);
+}
+
+extern "C" int
+brixDropFileCache(int fd) {
+#if defined(__APPLE__)
+    struct stat info;
+    if (fstat(fd, &info) != 0) {
+        return -1;
+    }
+    if (info.st_size == 0) {
+        return 0;
+    }
+    void* mapped = mmap(NULL, (size_t)info.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    if (mapped == MAP_FAILED) {
+        return -1;
+    }
+    int status = msync(mapped, (size_t)info.st_size, MS_INVALIDATE);
+    int error = errno;
+    munmap(mapped, (size_t)info.st_size);
+    errno = error;
+    return status;
+#else
+    int error = posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    if (error != 0) {
+        errno = error;
+        return -1;
+    }
+    return 0;
+#endif
+}
+
+extern "C" int
+brixTryLockFile(int fd) {
+    return flock(fd, LOCK_EX | LOCK_NB);
+}
+
+struct VolumeText {
+    char mount[1024];
+    char device[1024];
+    char format[64];
+    char name[1024];
+    char identifier[64];
+};
+
+static void
+copyText(char* out, size_t size, const char* text) {
+    snprintf(out, size, "%s", text);
+}
+
+static VolumeText*
+prepareVolumeInfo(BxVolumeInfo* out) {
+    VolumeText* text = (VolumeText*)calloc(1, sizeof(VolumeText));
+    *out = {};
+    if (!text) {
+        errno = ENOMEM;
+        return NULL;
+    }
+    out->mount = text->mount;
+    out->device = text->device;
+    out->format = text->format;
+    out->name = text->name;
+    out->identifier = text->identifier;
+    out->handle = text;
+    return text;
+}
+
+extern "C" void
+brixVolumeInfoFree(BxVolumeInfo* info) {
+    free(info->handle);
+    *info = {};
+}
+
+#if defined(__APPLE__)
+
+static void
+copyVolumeAttributes(const char* mount, VolumeText* out) {
+    struct attrlist wanted = {};
+    wanted.bitmapcount = ATTR_BIT_MAP_COUNT;
+    wanted.volattr = ATTR_VOL_INFO | ATTR_VOL_NAME;
+    struct __attribute__((packed, aligned(4))) {
+        uint32_t length;
+        attrreference_t name;
+        char text[1024];
+    } named = {};
+    if (getattrlist(mount, &wanted, &named, sizeof(named), 0) == 0 && named.name.attr_length > 0) {
+        copyText(out->name, sizeof(out->name), (const char*)&named.name + named.name.attr_dataoffset);
+    }
+    wanted.volattr = ATTR_VOL_INFO | ATTR_VOL_UUID;
+    struct __attribute__((packed, aligned(4))) {
+        uint32_t length;
+        uint8_t uuid[16];
+    } identified = {};
+    if (getattrlist(mount, &wanted, &identified, sizeof(identified), 0) != 0) {
+        return;
+    }
+    if (identified.length < sizeof(identified)) {
+        return;
+    }
+    char* cursor = out->identifier;
+    for (int index = 0; index < 16; ++index) {
+        if (index == 4 || index == 6 || index == 8 || index == 10) {
+            *cursor++ = '-';
+        }
+        cursor += snprintf(cursor, 3, "%02X", identified.uuid[index]);
+    }
+}
+
+extern "C" int
+brixGetVolumeInfo(const char* path, BxVolumeInfo* out) {
+    struct statfs info;
+    if (statfs(path, &info) != 0) {
+        return -1;
+    }
+    VolumeText* text = prepareVolumeInfo(out);
+    if (!text) {
+        return -1;
+    }
+    out->capacity = (int64_t)info.f_blocks * (int64_t)info.f_bsize;
+    out->available = (int64_t)info.f_bavail * (int64_t)info.f_bsize;
+    out->isReadOnly = (info.f_flags & MNT_RDONLY) != 0;
+    out->isLocal = (info.f_flags & MNT_LOCAL) != 0;
+    copyText(text->mount, sizeof(text->mount), info.f_mntonname);
+    copyText(text->device, sizeof(text->device), info.f_mntfromname);
+    copyText(text->format, sizeof(text->format), info.f_fstypename);
+    copyVolumeAttributes(info.f_mntonname, text);
+    return 0;
+}
+
+#else
+
+static bool
+isUnder(const char* path, const char* mount) {
+    size_t length = strlen(mount);
+    if (length == 1) {
+        return true;
+    }
+    return strncmp(path, mount, length) == 0 && (path[length] == '/' || path[length] == 0);
+}
+
+extern "C" int
+brixGetVolumeInfo(const char* path, BxVolumeInfo* out) {
+    struct statvfs info;
+    if (statvfs(path, &info) != 0) {
+        return -1;
+    }
+    char* full = realpath(path, NULL);
+    if (!full) {
+        return -1;
+    }
+    VolumeText* text = prepareVolumeInfo(out);
+    if (!text) {
+        free(full);
+        return -1;
+    }
+    FILE* mounts = setmntent("/proc/self/mounts", "r");
+    if (mounts) {
+        struct mntent entry;
+        char scratch[4096];
+        while (getmntent_r(mounts, &entry, scratch, sizeof(scratch))) {
+            if (isUnder(full, entry.mnt_dir) && strlen(entry.mnt_dir) >= strlen(text->mount)) {
+                copyText(text->mount, sizeof(text->mount), entry.mnt_dir);
+                copyText(text->device, sizeof(text->device), entry.mnt_fsname);
+                copyText(text->format, sizeof(text->format), entry.mnt_type);
+            }
+        }
+        endmntent(mounts);
+    }
+    free(full);
+    const char* slash = strrchr(text->mount, '/');
+    copyText(text->name, sizeof(text->name), slash && slash[1] ? slash + 1 : text->mount);
+    out->capacity = (int64_t)info.f_blocks * (int64_t)info.f_frsize;
+    out->available = (int64_t)info.f_bavail * (int64_t)info.f_frsize;
+    out->isReadOnly = (info.f_flag & ST_RDONLY) != 0;
+    out->isLocal = strncmp(text->format, "nfs", 3) != 0 && strcmp(text->format, "cifs") != 0
+        && strcmp(text->format, "smb3") != 0;
+    return 0;
+}
+
+#endif
 
 // *************************************************************************************************
 

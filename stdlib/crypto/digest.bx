@@ -2,9 +2,22 @@
 (import /openssl/evp.h)
 (import /openssl/hmac.h)
 (blank)
+(prop + md5-size Size (= 16))
 (prop + sha1-size Size (= 20))
 (prop + sha256-size Size (= 32))
 (prop + sha512-size Size (= 64))
+(prop _ read-block-size Size (= 262144))
+
+(fn-do + md5 ([] Byte)
+  (param data (of ImmutableArray Byte))
+  (let digest ([] Byte md5-size))
+  (call C:EVP_Digest data (. data size) digest null (call C:EVP_md5) null
+    (block
+      (throw (call Panic "MD5 failed") (if (!= it 1)))
+    )
+  )
+  (return digest)
+)
 
 (fn-do + sha1 ([] Byte)
   (param data (of ImmutableArray Byte))
@@ -62,17 +75,20 @@
   (return mac)
 )
 
-(type + SHA256Hasher
+(type + Hasher
   (implements Closable)
+  (prop + digest-size Size)
   (prop _ ctx (of CPointer I8))
   (fn-do + This _
+    (param algorithm (of CPointer I8))
+    (param digest-size Size)
     (= ctx (call C:EVP_MD_CTX_new))
-    (throw (call Panic "SHA-256 context creation failed") (if (not ctx)))
-    (let ok (call C:EVP_DigestInit_ex ctx (call C:EVP_sha256) null))
+    (throw (call Panic "Digest context creation failed") (if (not ctx)))
+    (let ok (call C:EVP_DigestInit_ex ctx algorithm null))
     (if (!= ok 1)
       (call C:EVP_MD_CTX_free ctx)
       (= ctx null)
-      (throw (call Panic "SHA-256 init failed"))
+      (throw (call Panic "Digest init failed"))
     )
   )
   (fn-expr + begin-using _
@@ -89,27 +105,48 @@
   (fn-do + update _
     (param data (of ImmutableArray Byte))
     (param count Size (= -1))
-    (throw (call Panic "SHA-256 hasher is closed") (if (not ctx)))
+    (throw (call Panic "Hasher is closed") (if (not ctx)))
     (let length (if-expr (< count 0) (. data size) count))
     (return-if (if (<= length 0)))
     (call C:EVP_DigestUpdate ctx data length
       (block
-        (throw (call Panic "SHA-256 update failed") (if (!= it 1)))
+        (throw (call Panic "Digest update failed") (if (!= it 1)))
       )
     )
   )
+  (fn-do + update _ (?! Error)
+    (param source ByteReadable)
+    (let block ([] Byte read-block-size))
+    (while true
+      (let count (call (. source read) (. block size) block))
+      (return-if (if (== count 0)))
+      (call update block count)
+    )
+  )
   (fn-do + finish ([] Byte)
-    (throw (call Panic "SHA-256 hasher is closed") (if (not ctx)))
-    (let digest ([] Byte sha256-size))
+    (throw (call Panic "Hasher is closed") (if (not ctx)))
+    (let digest ([] Byte digest-size))
     (let size U32)
     (call C:EVP_DigestFinal_ex ctx digest &size
       (block
-        (throw (call Panic "SHA-256 final failed") (if (!= it 1)))
+        (throw (call Panic "Digest final failed") (if (!= it 1)))
       )
     )
     (call close)
-    (throw (call Panic "SHA-256 final size mismatch") (if (!= size sha256-size)))
+    (throw (call Panic "Digest final size mismatch") (if (!= size digest-size)))
     (return digest)
+  )
+)
+
+(type + SHA256Hasher (is Hasher)
+  (fn-do + This _
+    (call super (call C:EVP_sha256) sha256-size)
+  )
+)
+
+(type + MD5Hasher (is Hasher)
+  (fn-do + This _
+    (call super (call C:EVP_md5) md5-size)
   )
 )
 

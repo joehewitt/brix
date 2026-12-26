@@ -31,7 +31,14 @@
     (param host String)
     (param port Port)
     (param is-secure Bool)
-    (return (call connect-to host port is-secure))
+    (param idle-limit (? Nanoseconds) (= null))
+    (let deadline (only-if (call Deadline idle-limit) (if idle-limit)))
+    (let socket (call connect-to host port is-secure deadline))
+    (call (. socket limit-idle) idle-limit)
+    (return socket)
+  )
+  (fn-do + limit-idle _
+    (param limit (? Nanoseconds))
   )
   (fn-expr + begin-using _
     this
@@ -49,6 +56,8 @@
   (prop + fd I32)
   (prop + read-deadline (? Deadline))
   (prop + write-deadline (? Deadline))
+  (blank)
+  (prop _ idle-limit (? Nanoseconds))
   (fn-do + This _
     (param fd I32)
   )
@@ -90,6 +99,18 @@
       (call C:shutdown fd C:SHUT_WR)
     )
   )
+  (fn-do + limit-idle _
+    (param limit (? Nanoseconds))
+    (= idle-limit limit)
+  )
+  (fn-do _ wait-deadline (? Deadline)
+    (param deadline (? Deadline))
+    (let limit idle-limit)
+    (return-if deadline (if (not limit)))
+    (blank)
+    (let idle (call Deadline limit))
+    (return (if-expr (and deadline (< (. deadline nanoseconds) (. idle nanoseconds))) deadline idle))
+  )
   (fn-do + read Size
     (param size Size)
     (param buffer ([] Byte))
@@ -105,7 +126,7 @@
       )
       (throw (call IOError (str "Unable to read socket (" err ")")) (if (!= err .would-block)))
       (blank)
-      (call wait-until-readable fd read-deadline)
+      (call wait-until-readable fd (call wait-deadline read-deadline))
     )
     (blank)
     (return 0)
@@ -123,11 +144,11 @@
       )
       (blank)
       (if (and (>= wrote-size 0) (< wrote-size size))
-        (call wait-until-writable fd write-deadline)
+        (call wait-until-writable fd (call wait-deadline write-deadline))
         (= buffer (+ buffer wrote-size))
         (= size (- size wrote-size))
         (else-if (== (call C:brixGetErrNo) (. SocketErrorCode would-block))
-          (call wait-until-writable fd write-deadline)
+          (call wait-until-writable fd (call wait-deadline write-deadline))
         )
         (else
           (throw (call IOError (str "Unable to write socket (" (call C:brixGetErrNo) ")")))
@@ -153,7 +174,10 @@
   (fn-do + This _ (?! Error)
     (param host String)
     (param port Port)
-    (= socket (call (of TCP Token) host port))
+    (param deadline (? Deadline) (= null))
+    (lazy socket (call (of TCP Token) host port deadline))
+    (= (. socket read-deadline) deadline)
+    (= (. socket write-deadline) deadline)
     (let is-connected false)
     (finally
       (if (not is-connected)
@@ -188,7 +212,13 @@
     (while (not (call C:xSSL_is_init_finished ssl))
       (call handshake)
     )
+    (= (. socket read-deadline) null)
+    (= (. socket write-deadline) null)
     (= is-connected true)
+  )
+  (fn-do + limit-idle _
+    (param limit (? Nanoseconds))
+    (call (. socket limit-idle) limit)
   )
   (fn-do + write Size
     (param buffer (of ImmutableArray Byte))
@@ -429,12 +459,12 @@
   (let socket (call (of File Byte) fd true false))
   (call (. socket set-flag) (. FileFlags non-block-mode) true)
   (blank)
-  (let error
-    (call C:connect fd (. info addr) (. info addrlen)
-      (block
-        (throw (call current-file-error) (if (and (== it -1) (!= (call C:brixGetErrNo) (. SocketErrorCode in-progress)))))
-      )
-    )
+  (let error (call C:connect fd (. info addr) (. info addrlen)))
+  (let refusal (call C:brixGetErrNo))
+  (if (and (== error -1) (!= refusal (. SocketErrorCode in-progress)))
+    (call C:brixReleaseEventDescriptor fd)
+    (call C:close fd)
+    (throw (call IOError (str "Unable to connect socket (" refusal ")")))
   )
   (if (== error -1)
     (call wait-until-writable fd deadline
@@ -467,7 +497,7 @@
   (return
     (block
       (case? is-secure
-        (call (of SSL Byte) host port)
+        (call (of SSL Byte) host port deadline)
       )
       (default
         (call (of TCP Byte) host port deadline)
