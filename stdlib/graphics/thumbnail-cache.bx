@@ -16,6 +16,8 @@
   )
 )
 
+(type + ThumbnailReader (is (fn-type (? ([] Byte)) (param path Path))))
+
 (type + ThumbnailState (is U8)
   (variant idle (= 0))
   (variant queued (= 1))
@@ -59,6 +61,7 @@
   (prop + concurrency Size (= 8))
   (prop + buckets (list I32) (= (call (of List I32) 128 256 512 1024)))
   (prop + disk-cache-dir (? Path) (= null))
+  (prop + reader (? ThumbnailReader) (= null))
   (blank)
   (prop _ entries (of Map String ThumbnailEntry))
   (prop _ queue (list ThumbnailEntry))
@@ -288,15 +291,22 @@
     (param entry ThumbnailEntry)
     (+= load-attempts 1)
     (let cache-dir disk-cache-dir)
+    (let read reader)
     (let image (? Image) null)
-    (if cache-dir
-      (let loaded (call load-thumbnail-with-disk-cache (. entry path) (. entry bucket) cache-dir))
-      (= image (. loaded image))
-      (if image
-        (if (. loaded is-hit)
-          (+= disk-hits 1)
-          (else
-            (+= disk-misses 1)
+    (if read
+      (let bytes (call read (. entry path)))
+      (if bytes
+        (= image (catch? (call decode-image bytes 1 (. entry bucket))))
+      )
+      (else-if cache-dir
+        (let loaded (call load-thumbnail-with-disk-cache (. entry path) (. entry bucket) cache-dir))
+        (= image (. loaded image))
+        (if image
+          (if (. loaded is-hit)
+            (+= disk-hits 1)
+            (else
+              (+= disk-misses 1)
+            )
           )
         )
       )
