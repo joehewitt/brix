@@ -44,6 +44,7 @@ struct BxMediaAudioEnvelope {
 struct BxMediaAsset {
     std::atomic<int32_t> references{1};
     AVAsset* asset = nil;
+    id loader = nil;
     std::vector<BxMediaAsset*> sources;
     CMTime duration = kCMTimeInvalid;
     int64_t durationFlicks = 0;
@@ -53,8 +54,15 @@ struct BxMediaAsset {
     std::string error;
 };
 
+bool bxMediaCanReadFile(const char* path, std::string& message);
+bool bxMediaIsNamedAsMovie(NSURL* url);
+AVURLAsset* bxMediaMovieAsset(NSURL* url);
+AVURLAsset* bxMediaFeedAsset(void* feed, const char* name, id* loaderOut);
+CGSize bxMediaShownSize(AVAssetTrack* track);
 int64_t bxFlicksFromTime(CMTime time);
 CMTime bxTimeFromFlicks(int64_t flicks);
+bool bxMediaWaitForKeys(id<AVAsynchronousKeyValueLoading> object, NSArray<NSString*>* keys, std::string& error);
+int32_t bxMediaQuarterTurns(CGAffineTransform transform, bool& isMirrored);
 int64_t bxMediaFrameIndexAt(const BxMediaVideoTrack& track, int64_t flicks);
 AVAudioMix* bxMediaAssetCreateAudioMix(
     AVAsset* asset,

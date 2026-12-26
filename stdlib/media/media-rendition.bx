@@ -1,0 +1,317 @@
+(import /BxEvents/BxEvents.h)
+(import /BxMovie/BxMediaRendition.h)
+(import /math)
+(import /os/file)
+(import /os/path)
+(import /time/duration)
+(import /time/flicks)
+(import /unistd.h)
+
+(type + ImageRenditionFormat (is I32)
+  (variant jpeg (= 1))
+  (variant heic (= 2))
+)
+
+(type + VideoRenditionCodec (is I32)
+  (variant hevc (= 1))
+  (variant h264 (= 2))
+)
+
+(type + MediaRenditionErrorKind (is I32)
+  (variant unreadable (= 1))
+  (variant unsupported (= 2))
+  (variant damaged (= 3))
+  (variant unwritable (= 4))
+  (variant failed (= 5))
+  (variant invalid (= 6))
+)
+
+(type + MediaRenditionError (is Error)
+  (prop + kind MediaRenditionErrorKind)
+  (fn-do + This _
+    (param kind _)
+    (param message String)
+    (call super message)
+  )
+)
+
+(type + ImageRendition (is Tuple)
+  (prop + pixel-width I32)
+  (prop + pixel-height I32)
+  (prop + byte-count I64)
+)
+
+(type + VideoRendition (is Tuple)
+  (prop + pixel-width I32)
+  (prop + pixel-height I32)
+  (prop + byte-count I64)
+  (prop + duration Flicks)
+  (prop + has-audio Bool)
+)
+
+(fn-do + write-image-rendition ImageRendition (?! MediaRenditionError)
+  (param source Path)
+  (param destination Path)
+  (param max-edge I32)
+  (param format _ (= (. ImageRenditionFormat jpeg)))
+  (param quality F64 (= 0.8))
+  (call check-image-options max-edge quality)
+  (return
+    (call write-image source destination
+      (=> (temporary)
+        (block
+          (call C:brixImageRenditionWrite
+            (block
+              (arg (call native-path (str source)))
+              (arg (call native-path (str temporary)))
+              (arg max-edge)
+              (arg format)
+              (arg quality)
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-do + write-video-poster ImageRendition (?! MediaRenditionError)
+  (param source Path)
+  (param destination Path)
+  (param max-edge I32 (= 1920))
+  (param format _ (= (. ImageRenditionFormat jpeg)))
+  (param quality F64 (= 0.8))
+  (param time (? Flicks) (= null))
+  (call check-image-options max-edge quality)
+  (let moment I64 (if-expr (!= time null) (call max 0 (as time I64)) -1))
+  (return
+    (call write-image source destination
+      (=> (temporary)
+        (block
+          (call C:brixVideoPosterWrite
+            (block
+              (arg (call native-path (str source)))
+              (arg (call native-path (str temporary)))
+              (arg moment)
+              (arg max-edge)
+              (arg format)
+              (arg quality)
+            )
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-do + write-video-rendition VideoRendition (?! MediaRenditionError)
+  (param source Path)
+  (param destination Path)
+  (param short-edge I32 (= 1080))
+  (param codec _ (= (. VideoRenditionCodec hevc)))
+  (param bit-rate (? I64) (= null))
+  (param keyframe-interval Duration (= 1s))
+  (param max-frame-rate F64 (= 60))
+  (param keeps-hdr Bool (= false))
+  (param progress (? (fn-type Void (param progress F64))) (= null))
+  (if (< short-edge 2)
+    (throw
+      (call MediaRenditionError
+        (block
+          (arg (. MediaRenditionErrorKind invalid))
+          (arg "A video rendition needs an edge of at least 2 pixels")
+        )
+      )
+    )
+  )
+  (if (or (<= (?? bit-rate 1) 0) (<= keyframe-interval 0s))
+    (throw
+      (call MediaRenditionError
+        (block
+          (arg (. MediaRenditionErrorKind invalid))
+          (arg "A video rendition needs a positive bit rate and keyframe interval")
+        )
+      )
+    )
+  )
+  (throw (call MediaRenditionError (. MediaRenditionErrorKind invalid) "H.264 renditions cannot keep HDR") (if (and keeps-hdr (== codec (. VideoRenditionCodec h264)))))
+  (blank)
+  (let rendition (? VideoRendition) null)
+  (call place-rendition source destination
+    (=> (temporary) :do
+      (block
+        (let native
+          (call C:brixVideoRenditionCreate
+            (block
+              (arg (call native-path (str source)))
+              (arg (call native-path (str temporary)))
+              (arg short-edge)
+              (arg codec)
+              (arg (?? bit-rate 0))
+              (arg keyframe-interval)
+              (arg max-frame-rate)
+              (arg keeps-hdr)
+            )
+          )
+        )
+        (finally
+          (inline (call C:brixRenditionRelease native))
+        )
+        (call run-video native progress)
+        (call check-rendition native source destination)
+        (= rendition
+          (call VideoRendition
+            (block
+              (arg (call C:brixRenditionGetPixelWidth native))
+              (arg (call C:brixRenditionGetPixelHeight native))
+              (arg (call C:brixRenditionGetByteCount native))
+              (arg (call C:brixRenditionGetDuration native))
+              (arg (call C:brixRenditionHasAudio native))
+            )
+          )
+        )
+      )
+    )
+  )
+  (return (!! rendition))
+)
+
+(fn-do _ check-image-options _ (?! MediaRenditionError)
+  (param max-edge I32)
+  (param quality F64)
+  (if (< max-edge 1)
+    (throw
+      (call MediaRenditionError
+        (block
+          (arg (. MediaRenditionErrorKind invalid))
+          (arg "An image rendition needs an edge of at least 1 pixel")
+        )
+      )
+    )
+  )
+  (if (not (and (>= quality 0) (<= quality 1)))
+    (throw
+      (call MediaRenditionError
+        (block
+          (arg (. MediaRenditionErrorKind invalid))
+          (arg "An image rendition needs a quality from 0 to 1")
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ write-image ImageRendition (?! MediaRenditionError)
+  (param source Path)
+  (param destination Path)
+  (param write (fn-type Pointer (param temporary Path)))
+  (let rendition (? ImageRendition) null)
+  (call place-rendition source destination
+    (=> (temporary) :do
+      (block
+        (let done (call (of Semaphore Pointer)))
+        (do-new-thread
+          (call (. done post) (call write temporary))
+        )
+        (let native Pointer)
+        (do (without cancel)
+          (= native (?? (call (. done await)) (call Pointer)))
+        )
+        (finally
+          (inline (call C:brixRenditionRelease native))
+        )
+        (call check-rendition native source destination)
+        (= rendition
+          (call ImageRendition
+            (block
+              (arg (call C:brixRenditionGetPixelWidth native))
+              (arg (call C:brixRenditionGetPixelHeight native))
+              (arg (call C:brixRenditionGetByteCount native))
+            )
+          )
+        )
+      )
+    )
+  )
+  (return (!! rendition))
+)
+
+(fn-do _ place-rendition _ (?! MediaRenditionError)
+  (param source Path)
+  (param destination Path)
+  (param write (fn-type Void (?! Error) (param temporary Path)))
+  (let placed (catch (call write-atomically destination write)))
+  (if (is placed MediaRenditionError)
+    (throw (as placed MediaRenditionError))
+    (else-if (is placed Error)
+      (throw
+        (call MediaRenditionError
+          (block
+            (arg (. MediaRenditionErrorKind unwritable))
+            (arg (str "Unable to write " destination ": " placed))
+          )
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ run-video _
+  (param native Pointer)
+  (param progress (? (fn-type Void (param progress F64))))
+  (let fd (call C:brixVideoRenditionStart native))
+  (return-if (if (< fd 0)))
+  (blank)
+  (finally
+    (call C:brixVideoRenditionCancel native)
+    (do (without cancel)
+      (while (== (call C:brixVideoRenditionContinue native fd) C:kBxRenditionPending)
+        (catch (call wait-until-readable fd))
+      )
+    )
+    (call C:brixReleaseEventDescriptor fd)
+    (call C:close fd)
+  )
+  (while (== (call C:brixVideoRenditionContinue native fd) C:kBxRenditionPending)
+    (if progress
+      (call progress (call C:brixVideoRenditionGetProgress native))
+    )
+    (catch (call wait-until-readable fd))
+  )
+  (if progress
+    (call progress (call C:brixVideoRenditionGetProgress native))
+  )
+)
+
+(fn-do _ check-rendition _ (?! MediaRenditionError)
+  (param native Pointer)
+  (param source Path)
+  (param destination Path)
+  (let status (call C:brixRenditionGetStatus native))
+  (return-if (if (== status C:kBxRenditionSucceeded)))
+  (blank)
+  (let reason String (call C:brixRenditionGetMessage native))
+  (let is-unwritable (== status C:kBxRenditionUnwritable))
+  (let kind
+    (match status
+      (case= C:kBxRenditionCancelled
+        (. MediaRenditionErrorKind failed)
+      )
+      (default
+        (as status MediaRenditionErrorKind)
+      )
+    )
+  )
+  (throw
+    (call MediaRenditionError
+      (block
+        (arg kind)
+        (arg
+          (paragraph
+            (str (if-expr is-unwritable "Unable to write " "Unable to convert ") (if-expr is-unwritable destination source) ": " reason)
+          )
+        )
+      )
+    )
+  )
+)

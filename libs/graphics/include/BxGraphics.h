@@ -69,6 +69,25 @@ extern "C" void* brixGraphicsImageDecodeData(
     int32_t format,
     bool prefersEmbedded
 );
+extern "C" void* brixGraphicsDevelopOpen(const char* path, double* facts);
+extern "C" const char* brixGraphicsDevelopDecoder(void* develop);
+extern "C" const char* brixGraphicsDevelopDecoders(void* develop);
+extern "C" void* brixGraphicsDevelopRender(
+    void* develop,
+    const double* settings,
+    int32_t count,
+    const char* decoder,
+    int32_t maxPixelSize
+);
+extern "C" void* brixGraphicsDevelopEncodeJPEG(
+    void* develop,
+    const double* settings,
+    int32_t count,
+    const char* decoder,
+    int32_t maxPixelSize,
+    double quality
+);
+extern "C" void brixGraphicsDevelopRelease(void* develop);
 extern "C" bool brixGraphicsImageMeasureData(const uint8_t* bytes, uint64_t length, double* measures);
 extern "C" bool brixGraphicsImageMeasureFile(const char* path, double* measures);
 extern "C" void* brixGraphicsImageDecodeFile(

@@ -1,12 +1,12 @@
 #include "include/BxVideoPlayer.h"
 #include "BxMediaAssetState.h"
+#include "BxEvents/BxEventPipe.h"
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <mach/mach_time.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -155,6 +155,7 @@ struct BxVideoPlayer {
     std::atomic<int64_t> syncOffset{0};
     std::atomic<int64_t> lastTake{0};
     std::atomic<bool> loops{false};
+    std::atomic<bool> isWaiting{false};
     std::string error;
     int eventRead = -1;
     int eventWrite = -1;
@@ -533,7 +534,7 @@ engineOpen(BxVideoPlayer* player) {
         return;
     }
     AVAsset* sourceAsset = asset->asset;
-    if (engine.loops || asset->sources.empty()) {
+    if (!asset->loader && (engine.loops || asset->sources.empty())) {
         engine.repeats = std::max<int64_t>(2, std::min<int64_t>(kBxRepeatLimit, static_cast<int64_t>(std::ceil(kBxLoopSpanSeconds / length))));
         AVMutableComposition* composition = [AVMutableComposition composition];
         CMTimeRange range = CMTimeRangeMake(kCMTimeZero, player->duration);
@@ -751,6 +752,15 @@ wrapLoop(BxVideoPlayer* player) {
 }
 
 static void
+noteWaiting(BxVideoPlayer* player) {
+    BxVideoEngine& engine = player->engine;
+    bool waiting = engine.wantsPlay && engine.player.timeControlStatus == AVPlayerTimeControlStatusWaitingToPlayAtSpecifiedRate;
+    if (player->isWaiting.exchange(waiting, std::memory_order_acq_rel) != waiting) {
+        post(player, kBxVideoPlayerEventStatus);
+    }
+}
+
+static void
 engineStep(BxVideoPlayer* player, std::deque<BxVideoCommand>& commands, uint64_t seekDone, bool ended, bool failed) {
     BxVideoEngine& engine = player->engine;
     if (player->status.load() == kBxVideoPlayerFailed) {
@@ -794,6 +804,7 @@ engineStep(BxVideoPlayer* player, std::deque<BxVideoCommand>& commands, uint64_t
     wrapLoop(player);
     pullFrames(player);
     chase(player);
+    noteWaiting(player);
 }
 
 static int64_t
@@ -914,12 +925,7 @@ brixVideoPlayerCreate(void* assetPtr, int64_t start, bool loops, double rate, do
     player->engine.volume = std::min(1.0, std::max(0.0, volume));
     player->engine.muted = muted;
     int ends[2];
-    if (pipe(ends) == 0) {
-        for (int end : ends) {
-            fcntl(end, F_SETFD, FD_CLOEXEC);
-            fcntl(end, F_SETFL, fcntl(end, F_GETFL) | O_NONBLOCK);
-        }
-        fcntl(ends[1], F_SETNOSIGPIPE, 1);
+    if (bxOpenEventPipe(ends)) {
         player->eventRead = ends[0];
         player->eventWrite = ends[1];
     }
@@ -1056,6 +1062,12 @@ extern "C" bool
 brixVideoPlayerIsSeeking(void* ptr) {
     BxVideoPlayer* player = getPlayer(ptr);
     return player && player->seekTarget.load() >= 0;
+}
+
+extern "C" bool
+brixVideoPlayerIsWaiting(void* ptr) {
+    BxVideoPlayer* player = getPlayer(ptr);
+    return player && player->isWaiting.load(std::memory_order_acquire);
 }
 
 extern "C" bool

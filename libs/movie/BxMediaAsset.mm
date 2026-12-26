@@ -6,10 +6,15 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <CoreMedia/CoreMedia.h>
 #import <MediaToolbox/MediaToolbox.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -19,7 +24,72 @@
 static const int64_t kBxLoadTimeoutSeconds = 30;
 static const double kBxRateTolerance = 0.005;
 static const double kBxVariableRateFactor = 1.5;
+static NSString* const kBxFallbackMovieType = @"video/mp4";
+static NSString* const kBxRawDVType = @"video/x-dv";
+static const uint8_t kBxDVHeader[] = {0x1f, 0x07, 0x00, 0x3f};
+static const uint8_t kBxDVHeaderMask[] = {0xff, 0xff, 0xff, 0x7f};
 static const int64_t kBxNominalRates[] = {24, 25, 30, 48, 50, 60, 90, 100, 120, 240};
+
+bool
+bxMediaCanReadFile(const char* path, std::string& message) {
+    int file = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (file < 0) {
+        message = strerror(errno);
+        return false;
+    }
+    struct stat info;
+    char first = 0;
+    if (fstat(file, &info) != 0) {
+        message = strerror(errno);
+    } else if (!S_ISREG(info.st_mode)) {
+        message = "Not a file";
+    } else if (read(file, &first, 1) < 0) {
+        message = strerror(errno);
+    }
+    close(file);
+    return message.empty();
+}
+
+bool
+bxMediaIsNamedAsMovie(NSURL* url) {
+    return [[UTType typeWithFilenameExtension:url.pathExtension] conformsToType:UTTypeAudiovisualContent];
+}
+
+static bool
+holdsRawDV(NSURL* url) {
+    uint8_t header[sizeof(kBxDVHeader)] = {};
+    int file = open(url.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (file < 0) {
+        return false;
+    }
+    ssize_t count = read(file, header, sizeof(header));
+    close(file);
+    for (size_t index = 0; index < sizeof(header); ++index) {
+        if ((header[index] & kBxDVHeaderMask[index]) != kBxDVHeader[index]) {
+            return false;
+        }
+    }
+    return count == static_cast<ssize_t>(sizeof(header));
+}
+
+AVURLAsset*
+bxMediaMovieAsset(NSURL* url) {
+    NSString* type = bxMediaIsNamedAsMovie(url) ? nil : kBxFallbackMovieType;
+    type = holdsRawDV(url) ? kBxRawDVType : type;
+    return [AVURLAsset URLAssetWithURL:url options:type ? @{AVURLAssetOverrideMIMETypeKey: type} : nil];
+}
+
+CGSize
+bxMediaShownSize(AVAssetTrack* track) {
+    CGSize natural = track.naturalSize;
+    CMFormatDescriptionRef format = static_cast<CMFormatDescriptionRef>(track.formatDescriptions.firstObject);
+    if (!format) {
+        return natural;
+    }
+    CMVideoDimensions stored = CMVideoFormatDescriptionGetDimensions(format);
+    bool isStoredSize = std::lround(natural.width) == stored.width && std::lround(natural.height) == stored.height;
+    return isStoredSize ? CMVideoFormatDescriptionGetPresentationDimensions(format, true, true) : natural;
+}
 
 int64_t
 bxFlicksFromTime(CMTime time) {
@@ -66,6 +136,7 @@ bxMediaAssetRelease(BxMediaAsset* asset) {
     }
     @autoreleasepool {
         [asset->asset release];
+        [asset->loader release];
     }
     for (BxMediaAsset* source : asset->sources) {
         bxMediaAssetRelease(source);
@@ -134,8 +205,8 @@ greatestDivisor(int64_t a, int64_t b) {
     return a ? a : 1;
 }
 
-static bool
-waitForKeys(id<AVAsynchronousKeyValueLoading> object, NSArray<NSString*>* keys, std::string& error) {
+bool
+bxMediaWaitForKeys(id<AVAsynchronousKeyValueLoading> object, NSArray<NSString*>* keys, std::string& error) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [object loadValuesAsynchronouslyForKeys:keys completionHandler:^{
         dispatch_semaphore_signal(done);
@@ -155,6 +226,14 @@ waitForKeys(id<AVAsynchronousKeyValueLoading> object, NSArray<NSString*>* keys, 
         }
     }
     return true;
+}
+
+int32_t
+bxMediaQuarterTurns(CGAffineTransform transform, bool& isMirrored) {
+    isMirrored = transform.a * transform.d - transform.b * transform.c < 0;
+    double angle = isMirrored ? atan2(-transform.b, -transform.a) : atan2(transform.b, transform.a);
+    int32_t turns = static_cast<int32_t>(lround(angle / M_PI_2));
+    return ((turns % 4) + 4) % 4;
 }
 
 static void
@@ -290,7 +369,7 @@ inspectFrameTimes(AVAssetTrack* track, BxMediaAsset* asset, BxMediaVideoTrack& o
             } while ([cursor stepInDecodeOrderByCount:1] == 1);
         }
     }
-    if (times.empty()) {
+    if (times.empty() && !asset->loader) {
         readSampleTimes(track, asset, times);
     }
     std::sort(times.begin(), times.end(), [](const CMTime& a, const CMTime& b) {
@@ -321,7 +400,7 @@ inspectVideo(AVAssetTrack* track, BxMediaAsset* asset) {
         @"segments",
         @"mediaCharacteristics",
     ];
-    if (!waitForKeys(track, keys, asset->error)) {
+    if (!bxMediaWaitForKeys(track, keys, asset->error)) {
         return false;
     }
     BxMediaVideoTrack out;
@@ -339,10 +418,7 @@ inspectVideo(AVAssetTrack* track, BxMediaAsset* asset) {
     CGSize shown = CGSizeApplyAffineTransform(natural, transform);
     out.displayWidth = std::fabs(shown.width);
     out.displayHeight = std::fabs(shown.height);
-    out.isMirrored = transform.a * transform.d - transform.b * transform.c < 0;
-    double angle = out.isMirrored ? atan2(-transform.b, -transform.a) : atan2(transform.b, transform.a);
-    int32_t turns = static_cast<int32_t>(lround(angle / M_PI_2));
-    out.quarterTurns = ((turns % 4) + 4) % 4;
+    out.quarterTurns = bxMediaQuarterTurns(transform, out.isMirrored);
     out.hasAlpha = [track hasMediaCharacteristic:AVMediaCharacteristicContainsAlphaChannel];
     inspectRate(track, out);
     inspectFrameTimes(track, asset, out);
@@ -352,7 +428,7 @@ inspectVideo(AVAssetTrack* track, BxMediaAsset* asset) {
 
 static bool
 inspectAudio(AVAssetTrack* track, BxMediaAsset* asset) {
-    if (!waitForKeys(track, @[@"formatDescriptions"], asset->error)) {
+    if (!bxMediaWaitForKeys(track, @[@"formatDescriptions"], asset->error)) {
         return false;
     }
     BxMediaAudioTrack out;
@@ -369,6 +445,8 @@ inspectAudio(AVAssetTrack* track, BxMediaAsset* asset) {
     return true;
 }
 
+static void inspectTracks(BxMediaAsset* asset);
+
 static void
 inspectAsset(BxMediaAsset* asset, const char* path) {
     if (!path || !path[0]) {
@@ -382,7 +460,24 @@ inspectAsset(BxMediaAsset* asset, const char* path) {
     }
     NSDictionary* options = @{AVURLAssetPreferPreciseDurationAndTimingKey: @YES};
     asset->asset = [[AVURLAsset alloc] initWithURL:[NSURL fileURLWithPath:location] options:options];
-    if (!waitForKeys(asset->asset, @[@"tracks", @"duration", @"playable"], asset->error)) {
+    inspectTracks(asset);
+}
+
+static void
+inspectFeed(BxMediaAsset* asset, void* feed, const char* name) {
+    id loader = nil;
+    asset->asset = bxMediaFeedAsset(feed, name, &loader);
+    asset->loader = loader;
+    if (!asset->asset) {
+        asset->error = "The media feed has no usable name";
+        return;
+    }
+    inspectTracks(asset);
+}
+
+static void
+inspectTracks(BxMediaAsset* asset) {
+    if (!bxMediaWaitForKeys(asset->asset, @[@"tracks", @"duration", @"playable"], asset->error)) {
         return;
     }
     asset->duration = asset->asset.duration;
@@ -440,6 +535,15 @@ brixMediaAssetLoad(const char* path) {
     BxMediaAsset* asset = new BxMediaAsset();
     @autoreleasepool {
         inspectAsset(asset, path);
+    }
+    return asset;
+}
+
+extern "C" void*
+brixMediaAssetLoadFeed(void* feed, const char* name) {
+    BxMediaAsset* asset = new BxMediaAsset();
+    @autoreleasepool {
+        inspectFeed(asset, feed, name);
     }
     return asset;
 }

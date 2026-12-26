@@ -7,6 +7,7 @@
 #include <BxGC/BxGCAnnotations.h>
 
 extern "C" void* brixMediaAssetLoad(const char* path);
+extern "C" void* brixMediaAssetLoadFeed(void* feed, const char* name);
 extern "C" void* brixMediaAssetCreateSequence(
     void* const* assets,
     const int64_t* starts,
