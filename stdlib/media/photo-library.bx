@@ -5,6 +5,8 @@
 (import /os/file)
 (import /os/path)
 (import /time/datetime)
+(import /time/duration)
+(import /time/zone)
 (import /unistd.h)
 (blank)
 
@@ -26,6 +28,10 @@
   (variant invalid (= 2))
   (variant failed (= 3))
   (variant cancelled (= 4))
+  (variant expired (= 5))
+  (variant missing (= 6))
+  (variant offline (= 7))
+  (variant unavailable (= 8))
 )
 
 (type + PhotoLibraryError (is Error)
@@ -35,6 +41,18 @@
     (param message String)
     (call super message)
   )
+)
+
+(type + PhotoReadProgress (is Tuple)
+  (prop + downloaded Float)
+  (prop + written Int)
+)
+
+(type + PhotoLibraryChanges (is Tuple)
+  (prop + token String)
+  (prop + added (list String))
+  (prop + changed (list String))
+  (prop + deleted (list String))
 )
 
 (type + PhotoLibrary
@@ -73,12 +91,12 @@
           (arg (!= heading null))
           (arg (?? heading 0.0))
           (arg (!= stamp null))
-          (arg (if-expr stamp (as (. stamp since-epoch) I64) 0i64))
+          (arg (if-expr stamp (as (. stamp utc-seconds) I64) 0i64))
         )
       )
     )
     (if created
-      (call C:brixPhotosSaveSetCreationTime native (. created since-epoch))
+      (call C:brixPhotosSaveSetCreationTime native (. created utc-seconds))
     )
     (if album
       (call C:brixPhotosSaveSetAlbum native album)
@@ -117,6 +135,82 @@
     (param moves Bool (= true))
     (return (call (. PhotoLibrary save) (list (call PhotoResource (. PhotoResourceKind video) path)) location album null moves))
   )
+  (fn-do + assets (stream PhotoAsset) :static (?! PhotoLibraryError)
+    (param kind (? PhotoAssetKind) (= null))
+    (param since (? DateTime) (= null))
+    (param includes-resources Bool (= true))
+    (let wanted I32 (if-expr (!= kind null) (as kind I32) 0))
+    (let start I64 (if-expr since (. since utc-seconds) 0))
+    (yield-all (call read-listing (call C:brixPhotosListingCreate includes-resources wanted (!= since null) start)))
+  )
+  (fn-do + assets-by-id (stream PhotoAsset) :static (?! PhotoLibraryError)
+    (param ids (list String))
+    (param includes-resources Bool (= true))
+    (let listing (call C:brixPhotosListingCreateNamed includes-resources))
+    (for (in id ids)
+      (call C:brixPhotosListingAddName listing id)
+    )
+    (yield-all (call read-listing listing))
+  )
+  (fn-do + write-resource _ :static (?! PhotoLibraryError)
+    (param asset-id String)
+    (param resource PhotoAssetResource)
+    (param path Path)
+    (param allows-download Bool (= true))
+    (param progress (? (fn-type Void (param progress PhotoReadProgress))) (= null))
+    (let written
+      (catch
+        (call write-atomically path
+          (=> (temporary) :do
+            (block
+              (call read-resource asset-id resource temporary allows-download progress)
+            )
+          )
+        )
+      )
+    )
+    (if (is written PhotoLibraryError)
+      (throw (as written PhotoLibraryError))
+      (else-if (is written Error)
+        (throw (call PhotoLibraryError (. PhotoLibraryErrorKind failed) (str "Unable to write " path ": " written)))
+      )
+    )
+  )
+  (fn-do + change-token String :static (?! PhotoLibraryError)
+    (return (. (call read-history null) token))
+  )
+  (fn-do + changes-since PhotoLibraryChanges :static (?! PhotoLibraryError)
+    (param token String)
+    (return (call read-history token))
+  )
+)
+
+(type _ NativeAsset (is Struct)
+  (prop + id (of CPointer Char8))
+  (prop + burst (of CPointer Char8))
+  (prop + created I64)
+  (prop + modified I64)
+  (prop + location-time I64)
+  (prop + width I64)
+  (prop + height I64)
+  (prop + resource-count I64)
+  (prop + duration F64)
+  (prop + latitude F64)
+  (prop + longitude F64)
+  (prop + altitude F64)
+  (prop + heading F64)
+  (prop + kind I32)
+  (prop + flags I32)
+  (fn-expr + has Bool
+    (param flag I32)
+    (!= (/and/ flags flag) 0)
+  )
+)
+
+(type _ NativeResource (is Struct)
+  (prop + filename (of CPointer Char8))
+  (prop + content-type (of CPointer Char8))
+  (prop + kind I32)
 )
 
 (fn-expr + photo-library-access PhotoLibraryAccess
@@ -143,4 +237,181 @@
 (fn-expr + grants-photo-library Bool
   (param access PhotoLibraryAccess)
   (or (== access (. PhotoLibraryAccess authorized)) (== access (. PhotoLibraryAccess limited)))
+)
+
+(fn-do _ read-listing (stream PhotoAsset) (?! PhotoLibraryError)
+  (param listing Pointer)
+  (finally
+    (inline (call C:brixPhotosListingRelease listing))
+  )
+  (while (call C:brixPhotosListingHasMore listing)
+    (let result
+      (call finish-reading
+        (block
+          (arg (call C:brixPhotosListingStartPage listing))
+          (arg (=> (fd) (call C:brixPhotosListingFinishPage listing fd)))
+        )
+      )
+    )
+    (call check-reading result (call C:brixPhotosListingGetMessage listing))
+    (for (in index (..< 0 (call C:brixPhotosListingGetCount listing)))
+      (yield (call read-asset listing index))
+    )
+  )
+)
+
+(fn-do _ read-asset PhotoAsset
+  (param listing Pointer)
+  (param index Int)
+  (let native ([] (as (call C:brixPhotosListingGetAsset listing index) (of CPointer NativeAsset)) 0))
+  (let resources (list PhotoAssetResource))
+  (for (in position (..< 0 (. native resource-count)))
+    (let resource
+      (block
+        ([] (as (call C:brixPhotosListingGetResource listing index position) (of CPointer NativeResource)) 0)
+      )
+    )
+    (+= resources
+      (call PhotoAssetResource
+        (block
+          (arg (as (. resource kind) PhotoResourceKind))
+          (arg (. resource filename))
+          (arg (. resource content-type))
+          (arg position)
+        )
+      )
+    )
+  )
+  (return
+    (call PhotoAsset
+      (block
+        (arg (. native id))
+        (arg (as (. native kind) PhotoAssetKind))
+        (arg (only-if (call DateTime (. native created) utc) (if (call (. native has) C:kBxPhotosAssetHasCreated))))
+        (arg (only-if (call DateTime (. native modified) utc) (if (call (. native has) C:kBxPhotosAssetHasModified))))
+        (arg (only-if (call read-location native) (if (call (. native has) C:kBxPhotosAssetHasLocation))))
+        (arg (. native width))
+        (arg (. native height))
+        (arg (as (. native duration) Seconds))
+        (arg (only-if (as (. native burst) String) (if (!= (. native burst) null))))
+        (arg (call (. native has) C:kBxPhotosAssetIsFavorite))
+        (arg (call (. native has) C:kBxPhotosAssetIsHidden))
+        (arg (call (. native has) C:kBxPhotosAssetIsLivePhoto))
+        (arg (call (. native has) C:kBxPhotosAssetIsEdited))
+        (arg resources)
+      )
+    )
+  )
+)
+
+(fn-expr _ read-location PhotoLocation
+  (param native NativeAsset)
+  (call PhotoLocation
+    (block
+      (arg (. native latitude))
+      (arg (. native longitude))
+      (arg (only-if (. native altitude) (if (call (. native has) C:kBxPhotosAssetHasAltitude))))
+      (arg (only-if (. native heading) (if (call (. native has) C:kBxPhotosAssetHasHeading))))
+      (arg (only-if (call DateTime (. native location-time) utc) (if (call (. native has) C:kBxPhotosAssetHasLocationTime))))
+    )
+  )
+)
+
+(fn-do _ read-resource _ (?! PhotoLibraryError)
+  (param asset-id String)
+  (param resource PhotoAssetResource)
+  (param path Path)
+  (param allows-download Bool)
+  (param progress (? (fn-type Void (param progress PhotoReadProgress))))
+  (let work
+    (call C:brixPhotosExportCreate
+      (block
+        (arg asset-id)
+        (arg (. resource kind))
+        (arg (. resource filename))
+        (arg (as (. resource position) I32))
+        (arg (call native-path (str path)))
+        (arg allows-download)
+      )
+    )
+  )
+  (finally
+    (inline (call C:brixPhotosExportRelease work))
+  )
+  (let result
+    (call finish-reading (call C:brixPhotosExportStart work)
+      (=> (fd) :do
+        (block
+          (let state (call C:brixPhotosExportContinue work fd))
+          (if (and progress (<= state C:kBxPhotosReadSucceeded))
+            (let downloaded (call C:brixPhotosExportGetDownloaded work))
+            (let written (call C:brixPhotosExportGetWritten work))
+            (call progress (call PhotoReadProgress downloaded written))
+          )
+          (return state)
+        )
+      )
+    )
+  )
+  (call check-reading result (call C:brixPhotosExportGetMessage work))
+)
+
+(fn-do _ read-history PhotoLibraryChanges (?! PhotoLibraryError)
+  (param token (? String))
+  (let history (call C:brixPhotosHistoryCreate token))
+  (finally
+    (inline (call C:brixPhotosHistoryRelease history))
+  )
+  (let result
+    (call finish-reading
+      (block
+        (arg (call C:brixPhotosHistoryStart history))
+        (arg (=> (fd) (call C:brixPhotosHistoryFinish history fd)))
+      )
+    )
+  )
+  (call check-reading result (call C:brixPhotosHistoryGetMessage history))
+  (return
+    (call PhotoLibraryChanges
+      (block
+        (arg (call C:brixPhotosHistoryGetToken history))
+        (arg (call read-changes history C:kBxPhotosChangeAdded))
+        (arg (call read-changes history C:kBxPhotosChangeChanged))
+        (arg (call read-changes history C:kBxPhotosChangeDeleted))
+      )
+    )
+  )
+)
+
+(fn-expr _ read-changes (list String)
+  (param history Pointer)
+  (param change I32)
+  (in (as (call C:brixPhotosHistoryGetIdentifier history change each) String) (..< 0 count))
+  (where
+    (lazy count (call C:brixPhotosHistoryGetCount history change))
+  )
+)
+
+(fn-do _ finish-reading I32
+  (param fd I32)
+  (param advance (fn-type I32 (param fd I32)))
+  (return-if C:kBxPhotosReadFailed (if (< fd 0)))
+  (blank)
+  (finally
+    (call C:brixReleaseEventDescriptor fd)
+    (call C:close fd)
+  )
+  (let result I32 C:kBxPhotosReadPending)
+  (while (== result C:kBxPhotosReadPending)
+    (catch (call wait-until-readable fd))
+    (= result (call advance fd))
+  )
+  (return result)
+)
+
+(fn-do _ check-reading _ (?! PhotoLibraryError)
+  (param result I32)
+  (param message String)
+  (let problem (if-expr (== message "") "Reading the photo library could not start" message))
+  (throw (call PhotoLibraryError (as result PhotoLibraryErrorKind) problem) (if (!= result C:kBxPhotosReadSucceeded)))
 )

@@ -104,7 +104,7 @@
     "    <true/>"
     "    <key>NSPrincipalClass</key>"
     "    <string>NSApplication</string>"
-    (str microphone-usage exported-types imported-types "</dict>")
+    (str microphone-usage photo-library-add-usage photo-library-usage exported-types imported-types "</dict>")
     "</plist>"
   )
   (where
@@ -130,28 +130,26 @@
         )
       )
     )
-    (lazy microphone-usage
-      (block
-        (case? (. product microphone-usage)
-          (str (call microphone-usage-plist (. product microphone-usage)) "\n")
-        )
-        (default
-          ""
+    (lazy microphone-usage (call usage-plist "NSMicrophoneUsageDescription" (. product microphone-usage)))
+    (lazy photo-library-add-usage
+      (call usage-plist
+        (block
+          (arg "NSPhotoLibraryAddUsageDescription")
+          (arg (. product photo-library-add-usage))
         )
       )
     )
+    (lazy photo-library-usage (call usage-plist "NSPhotoLibraryUsageDescription" (. product photo-library-usage)))
     (lazy icon (if-expr (. product icon) (str (call icon-plist) "\n") ""))
     (lazy version (if-expr (. product version) (str (call version-plist (. product version)) "\n") ""))
     (lazy agent (if-expr (. product shows-in-dock) "" (str (call agent-plist) "\n")))
   )
 )
 
-(fn-expr _ microphone-usage-plist _
-  (param usage String)
-  (paragraph
-    "    <key>NSMicrophoneUsageDescription</key>"
-    (str "    " (call plist-string usage))
-  )
+(fn-expr _ usage-plist String
+  (param key String)
+  (param usage (? String))
+  (if-expr usage (str "    <key>" key "</key>\n    " (call plist-string usage) "\n") "")
 )
 
 (fn-expr _ extension-info-plist _

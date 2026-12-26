@@ -1,10 +1,7 @@
-#include "include/BxPhotos.h"
+#include "BxPhotosInternal.h"
 
 #import <CoreLocation/CoreLocation.h>
-#import <Foundation/Foundation.h>
-#import <Photos/Photos.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <unistd.h>
 
 #include <memory>
@@ -73,27 +70,14 @@ levelOf(int32_t level) {
     return level == kBxPhotosLevelReadWrite ? PHAccessLevelReadWrite : PHAccessLevelAddOnly;
 }
 
-static bool
-lacksUsageDescription(int32_t level) {
+bool
+bxPhotosLacksUsageDescription(int32_t level) {
     NSBundle* bundle = NSBundle.mainBundle;
     if (![bundle.bundlePath.pathExtension isEqualToString:@"app"]) {
         return false;
     }
     NSString* key = level == kBxPhotosLevelReadWrite ? @"NSPhotoLibraryUsageDescription" : @"NSPhotoLibraryAddUsageDescription";
     return [bundle objectForInfoDictionaryKey:key] == nil;
-}
-
-static bool
-openPipe(int ends[2]) {
-    if (pipe(ends) != 0) {
-        return false;
-    }
-    for (int index = 0; index < 2; ++index) {
-        fcntl(ends[index], F_SETFD, FD_CLOEXEC);
-        fcntl(ends[index], F_SETFL, fcntl(ends[index], F_GETFL) | O_NONBLOCK);
-    }
-    fcntl(ends[1], F_SETNOSIGPIPE, 1);
-    return true;
 }
 
 static void
@@ -208,11 +192,11 @@ brixPhotosGetAccess(int32_t level) {
 extern "C" int32_t
 brixPhotosRequestAccess(int32_t level) {
     int ends[2];
-    if (!openPipe(ends)) {
+    if (!bxOpenEventPipe(ends)) {
         return -1;
     }
     int writeEnd = ends[1];
-    if (lacksUsageDescription(level)) {
+    if (bxPhotosLacksUsageDescription(level)) {
         signalEnd(writeEnd, static_cast<uint8_t>(kBxPhotosAccessRestricted));
         return ends[0];
     }
@@ -317,7 +301,7 @@ extern "C" int32_t
 brixPhotosSaveStart(void* pointer) {
     BxPhotosSave* save = getSave(pointer);
     int ends[2];
-    if (!save || !openPipe(ends)) {
+    if (!save || !bxOpenEventPipe(ends)) {
         return -1;
     }
     int writeEnd = ends[1];
@@ -329,7 +313,7 @@ brixPhotosSaveStart(void* pointer) {
         return ends[0];
     }
     int32_t level = job->album.empty() ? kBxPhotosLevelAddOnly : kBxPhotosLevelReadWrite;
-    if (lacksUsageDescription(level)) {
+    if (bxPhotosLacksUsageDescription(level)) {
         finishJob(job, kBxPhotosSaveDenied, nil, @"The app has no photo library usage description");
         signalEnd(writeEnd, 1);
         return ends[0];
