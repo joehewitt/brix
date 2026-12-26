@@ -17,9 +17,13 @@ brixGetTimeZone() {
 
 extern "C" int
 brixGetTimeZoneOffset() {
-    time_t now = time(NULL);
+    return brixGetTimeZoneOffsetAt(time(NULL));
+}
+
+extern "C" int
+brixGetTimeZoneOffsetAt(time_t time) {
     struct tm local;
-    localtime_r(&now, &local);
+    localtime_r(&time, &local);
     return (int)local.tm_gmtoff;
 }
 

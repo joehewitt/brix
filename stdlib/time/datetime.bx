@@ -40,7 +40,7 @@
   (prop + is-daylight-savings Bool)
   (fn-do + This _
     (param zone _ (= local))
-    (return (call This (. zone now) zone))
+    (return (call from-utc-seconds (call get-utc-time) zone))
   )
   (fn-do + This _
     (param time Time)
@@ -69,7 +69,8 @@
   )
   (fn-do + This _
     (param since-epoch CSeconds)
-    (param zone _ (= local))
+    (param in-zone TimeZone (= local))
+    (lazy zone (call (. in-zone at-wall) since-epoch))
     (lazy tm (call break-down-utc-time since-epoch))
     (lazy second (as (. tm sec) Second))
     (lazy minute (as (. tm min) Minute))
@@ -135,35 +136,39 @@
     (call Time hour minute second zone)
   )
   (fn-expr + time _ :set (param time Time)
-    (call This second (. time minute) (. time hour) day month year (. time zone))
+    (call This (. time second) (. time minute) (. time hour) day month year (. time zone))
   )
-  (fn-expr + since-epoch _ :set (param other _)
-    (call This (+ (as other Seconds) (. zone offset)) zone)
+  (fn-expr + utc-seconds CSeconds :get
+    (- since-epoch (. zone offset))
   )
-  (fn-expr + second _ :set (param other _)
-    (call This other minute hour day month year)
+  (fn-expr + since-epoch _ :set (param other CSeconds)
+    (call This other zone)
   )
-  (fn-expr + minute _ :set (param other _)
-    (call This second other hour day month year)
+  (fn-expr + second _ :set (param other Second)
+    (call This other minute hour day month year zone)
   )
-  (fn-expr + hour _ :set (param other _)
-    (call This second minute other day month year)
+  (fn-expr + minute _ :set (param other Minute)
+    (call This second other hour day month year zone)
+  )
+  (fn-expr + hour _ :set (param other Hour)
+    (call This second minute other day month year zone)
   )
   (fn-expr + date _ :set (param date Date)
     (call This second minute hour (. date day) (. date month) (. date year) zone)
   )
-  (fn-expr + day _ :set (param other _)
-    (call This second minute hour other month year)
+  (fn-expr + day _ :set (param other DayOfMonth)
+    (call This second minute hour other month year zone)
   )
-  (fn-expr + month _ :set (param other _)
-    (call This second minute hour day other year)
+  (fn-expr + month _ :set (param other Month)
+    (call This second minute hour (call day-within target day) target year zone)
+    (lazy target (call (. year month) (. other number)))
   )
-  (fn-expr + year _ :set (param other _)
-    (call This second minute hour day month other)
+  (fn-expr + year _ :set (param other Year)
+    (call This second minute hour (call day-within target day) target other zone)
+    (lazy target (call (. other month) (. month number)))
   )
-  (fn-expr + zone _ :set (param other _)
-    (call This csecs other)
-    (lazy csecs (call (. zone convert) seconds other))
+  (fn-expr + zone _ :set (param other TimeZone)
+    (call from-utc-seconds utc-seconds other)
   )
   (fn-expr + (infix this == (param other CSeconds)) _
     (== since-epoch other)
@@ -190,13 +195,13 @@
     (call TimeDelta this other)
   )
   (fn-expr + (infix this - (param other CSeconds)) _
-    (call DateTime (- since-epoch other) zone)
+    (call from-utc-seconds (- utc-seconds other) zone)
   )
   (fn-expr + (infix this + (param other CSeconds)) _
-    (call DateTime (+ since-epoch other) zone)
+    (call from-utc-seconds (+ utc-seconds other) zone)
   )
   (fn-expr + elapsed _
-    (- (. zone now) since-epoch)
+    (- (call get-utc-time) utc-seconds)
   )
   (fn-expr + date _
     (call Date day year)
@@ -209,6 +214,15 @@
   )
   (fn-expr + millenium _
     (as (/ year 1000.0) AbsoluteTime)
+  )
+)
+
+(fn-expr + from-utc-seconds DateTime
+  (param seconds CSeconds)
+  (param zone TimeZone (= local))
+  (call DateTime (+ seconds (. in-force offset)) in-force)
+  (where
+    (lazy in-force (call (. zone at) seconds))
   )
 )
 
@@ -457,7 +471,8 @@
     )
   )
   (fn-expr + month _ :set (param other Month)
-    (call This (call (. other day) day) year)
+    (call This (call day-within target day) year)
+    (lazy target (call (. year month) (. other number)))
   )
   (fn-expr + (infix this + (param time Time)) _
     (call DateTime this time)
@@ -565,7 +580,7 @@
 )
 
 (type + TimeDelta (is (tuple (: later DateTime) (: earlier DateTime)))
-  (prop + delta _ (= (- (. later since-epoch) (. earlier since-epoch))))
+  (prop + delta _ (= (- (. later utc-seconds) (. earlier utc-seconds))))
   (fn-to-expr + String
     delta
   )
@@ -597,8 +612,13 @@
   (let total (+ (* (as (. date year) Int) 12) (. date month number) count))
   (let target-year (as (/ total 12) Year))
   (let target-month (call (. target-year month) (% total 12)))
-  (let target-day (call min (+ (as (. date day number) Int) 1) (as (. target-month days) Int)))
-  (return (call (. (call (. target-month day) target-day) year) target-year))
+  (return (call (. (call day-within target-month (. date day)) year) target-year))
+)
+
+(fn-expr _ day-within DayOfMonth
+  (param month Month)
+  (param day DayOfMonth)
+  (call (. month day) (call min (+ (as (. day number) Int) 1) (as (. month days) Int)))
 )
 
 (fn-expr _ wrap-clock F64

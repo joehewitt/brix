@@ -7,6 +7,9 @@
 (type-line + RFC2822 (is Timestamp))
 (type-line + ISO8601 (is Timestamp))
 (type-line + RFC3339 (is ISO8601))
+(type-line + HTTPDate (is Timestamp))
+(blank)
+(prop _ http-month-names _ (= "JanFebMarAprMayJunJulAugSepOctNovDec"))
 
 (extend + DateTime
   (fn-to-expr + RFC2822
@@ -37,6 +40,65 @@
   (fn-to-expr + RFC3339
     (as this ISO8601)
   )
+  (fn-to-expr + HTTPDate
+    (str weekday ", " day-text " " month-text " " year-text " " clock " GMT")
+    (where
+      (lazy at (call DateTime utc-seconds utc))
+      (lazy weekday (call rfc2822-weekday (. at day-of-week)))
+      (lazy day-number (+ (. at day number) 1))
+      (lazy day-text (call (. day-number pad) 2))
+      (lazy month-at (* (. at month number) 3))
+      (lazy month-text ([] http-month-names (..< month-at (+ month-at 3))))
+      (lazy year-text (call (. (. at year) pad) 4))
+      (lazy clock (call timestamp-clock at))
+    )
+  )
+)
+
+(fn-expr + parse-http-date (? DateTime)
+  (param text String)
+  (match text
+    (~ (seq \name ", " (: day \pair) " " (: month \name) " " (: year (seq \pair \pair)) " " (: seconds \clock) " GMT" (! .))
+      (call http-date-of
+        (block
+          (arg (as year I64))
+          (arg month)
+          (arg (as day I64))
+          (arg seconds)
+        )
+      )
+    )
+    (default
+      null
+    )
+    (lazy name
+      (pattern
+        (~ ({} (chars "A-Za-z") 3))
+      )
+    )
+    (lazy pair
+      (pattern
+        (~ ({} (chars "0-9") 2))
+      )
+    )
+    (lazy clock I64
+      (pattern
+        (~ (seq (: hour \pair) ":" (: minute \pair) ":" (: second \pair))
+          (+ (* (as hour I64) 3600) (* (as minute I64) 60) (as second I64))
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ http-date-of (? DateTime)
+  (param year I64)
+  (param month String)
+  (param day I64)
+  (param seconds I64)
+  (let month-at (call (. http-month-names find) month))
+  (return-if null (if (or (== month-at null) (!= (% month-at 3) 0) (< day 1) (> day 31) (> seconds 86400))))
+  (return (call DateTime (+ (* (call civil-days year (+ (/ month-at 3) 1) day) 86400) seconds) utc))
 )
 
 (fn-expr + parse-iso8601 (? DateTime)
@@ -61,7 +123,7 @@
     null
   )
   (default
-    (call DateTime (+ utc (as (. zone offset) I64)) zone)
+    (call from-utc-seconds utc zone)
   )
   (where
     (lazy year (as ([] text (..< 0 4)) I64))
@@ -70,14 +132,16 @@
     (lazy hour (as ([] text (..< 11 13)) I64))
     (lazy minute (as ([] text (..< 14 16)) I64))
     (lazy second (as ([] text (..< 17 19)) I64))
-    (lazy offset (call iso8601-offset ([] text (... 19)) zone))
-    (lazy utc (- (+ (* (call civil-days year month day) 86400) (* hour 3600) (* minute 60) second) offset))
+    (lazy wall (+ (* (call civil-days year month day) 86400) (* hour 3600) (* minute 60) second))
+    (lazy offset (call iso8601-offset ([] text (... 19)) zone wall))
+    (lazy utc (- wall offset))
   )
 )
 
 (fn-do _ iso8601-offset (? I64)
   (param rest String)
   (param zone TimeZone)
+  (param wall I64)
   (let index Index 0)
   (if (call (. rest starts-with) ".")
     (= index 1)
@@ -86,7 +150,7 @@
     )
   )
   (let designator ([] rest (... index)))
-  (return-if (as (. zone offset) I64) (if (== (. designator length) 0)))
+  (return-if (as (. (call (. zone at-wall) wall) offset) I64) (if (== (. designator length) 0)))
   (return-if 0 (if (== designator "Z")))
   (blank)
   (let sign I64 (if-expr (== ([] designator (..< 0 1)) "-") -1 1))
