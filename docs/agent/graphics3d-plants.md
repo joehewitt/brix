@@ -401,6 +401,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     old leaf by default. In a scene of many species, set `blade.mixes-shapes` to false for one mature
     shape and `shoot.old-leaves` to 0 for no yellowing leaf. `blade.other-outline` and
     `blade.young-color` still add their own shapes.
+  - **Half-marked leaves:** a model has one leaf picture. For a plant whose leaves are marked on one
+    half here and plain there, paint the odd half on the right and set `blade.plain-share` to the share
+    of leaves that show the left half on both sides. It adds one leaf shape and no picture.
   - **Creeping stems:** the `creeping` `CrownStemForm` lays the stem along the ground, `stem-height`
     long, and lifts its tip by `stem-lean`. Leaves stand along the last `crown-depth` of it, on
     alternate sides, and suckers creep away in evenly spread directions.

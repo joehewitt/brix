@@ -208,6 +208,30 @@
   (/ (call floor (/ (as v F64) 4096.0)) 4095.0)
 )
 
+(fn-do + mirror-blade-picture OrganMesh
+  (param organ OrganMesh)
+  (param arena Arena)
+  (let steps (as blade-coord-steps U32))
+  (let verts (call (of Table MeshVertex) arena (call max (. (. organ vertices) length) 4)))
+  (for (in v (. organ vertices))
+    (let uv (. v uv))
+    (let col (. v color))
+    (let is-packed (< (. uv x) -0.5f32))
+    (let tag (if-expr is-packed 0x40800000u32 0x00800000u32))
+    (let code (- (call (of bits U32) (if-expr is-packed (. col z) (. uv x))) tag))
+    (let column (/ code (+ steps 1)))
+    (let held (call (of bits F32) (+ tag (* (call min column (- steps column)) (+ steps 1)) (% code (+ steps 1)))))
+    (if is-packed
+      (= col (call Vec4 (. col x) (. col y) held (. col w)))
+      (else
+        (= uv (call Vec2 held (. uv y)))
+      )
+    )
+    (call (. verts append) (call MeshVertex (. v position) (. v normal) uv col))
+  )
+  (return (call OrganMesh (call (. verts finish)) (. organ indices) (. organ bounds) (. organ area)))
+)
+
 (fn-do + set-blade-senescence OrganMesh
   (param organ OrganMesh)
   (param weights (of Array F32))
