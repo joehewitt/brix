@@ -839,8 +839,13 @@
           (call (. conversions convert) id id (. frame self-type) receiver .reason-receiver)
         )
         (let source (call projected-from (. get object) receiver))
-        (if (and (!= source no-type) (not (call (. calls has-method) receiver (. get name) arguments)))
+        (lazy answering (if-expr (. get is-optional) (call held-type receiver) receiver))
+        (if (and (!= source no-type) (not takes-call))
+          (call read-whole (. get object) source)
           (= receiver source)
+        )
+        (lazy takes-call
+          (or (call (. calls has-method) answering (. get name) arguments) (call calls-property (. get object) answering (. get name) arguments))
         )
         (let form
           (scope (if-expr (. get is-optional) (call note-chain id callable receiver) plain-form)

@@ -466,6 +466,41 @@ Interface:
       (fn-expr + revision U64 :get)
 ```
 
+### a called interface method without a body or a result that a class does not implement
+
+```brix compile-error
+(main
+  (let source Source (call Lines))
+  (call (. source reset))
+  (call (. source pour) 4)
+)
+
+(type + Pouring (is Interface)
+  (fn-expr + pour _ (?! Error)
+    (param count I64)
+  )
+)
+
+(type + Source (is Interface)
+  (implements Pouring)
+  (fn-do + reset _)
+)
+
+(type + Lines
+  (implements Source)
+)
+```
+
+```output
+Exception: Lines does not implement "pour", which Pouring declares without a body; declare "pour" in Lines
+<no file:19>
+    (type + Lines
+    ^^^^^^^^^^^^
+Interface:
+<no file:9>
+      (fn-expr + pour _ (?! Error)
+```
+
 ### a constructor's "lazy" initializer that calls a method of the object
 
 ```brix crash

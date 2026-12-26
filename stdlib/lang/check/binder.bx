@@ -3064,7 +3064,7 @@
       (case (call .node-do-task-block row)
         (call walk (. row worker))
         (if (not (. row detached))
-          (call own-task id)
+          (call own-or-capture id)
         )
         (call walk-nested id (call (of RowRange SyntaxId)) (. row body) (. row catchers))
       )
@@ -3876,12 +3876,12 @@
       )
     )
   )
-  (fn-do _ own-task _
+  (fn-do _ own-or-capture _
     (param id SyntaxId)
-    ; A task spawned where a case's activation owns it is given the slot the machine keeps the
-    ; activation's record of its tasks in, which the functions around it capture, as the task
-    ; block's resolution (`own-loop`); any other is given the receiver, where there is one, for its
-    ; object to own.
+    ; A task spawned, or a loop on a stream subscribed, where a case's activation owns it is given
+    ; the slot the machine keeps the activation's record of its tasks in, which the functions around
+    ; it capture, as the block's resolution (`own-loop`); any other is given the receiver, where
+    ; there is one, for its object to own.
     (if (not (call own-loop id))
       (call capture-self true)
     )
@@ -3954,9 +3954,7 @@
     )
     (call walk-whenever loop)
     (if (call is-broadcaster id)
-      (do
-        (inline (call own-loop id))
-      )
+      (call own-or-capture id)
     )
     (call push-scope .scope-nested id)
     (+= function-depth 1)

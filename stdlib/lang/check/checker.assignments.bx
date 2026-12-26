@@ -953,8 +953,9 @@
     ; What an assignment to a property gives as a value. A property named alone is the receiver's,
     ; or the `owner`'s where one is given, and gives the value assigned, as it was before the store
     ; converted it. A field of a tuple gives the new tuple, also by an assigning operator that
-    ; assigns it (`updates-in-place`), which is not stored, and any other place, of an object, a
-    ; struct, a row or a builder, gives what it then holds. A property written after `?` is that of
+    ; assigns it (`updates-in-place`), which is not stored, or what a setter the tuple declares
+    ; for the field answers (`answers-field`), and any other place, of an object, a struct, a row
+    ; or a builder, gives what it then holds. A property written after `?` is that of
     ; what the optional before it holds, and the object of a property written after a link of an
     ; optional chain is what that link gives by itself. A store to a property some read tracks runs
     ; the actions that read it, which ends what is known of every property. One no read typed so far
@@ -1034,11 +1035,12 @@
       (return invalid-type)
     )
     (let added (call sets-added receiver name value rhs))
-    (if (and (or doubted stored) (or (call is-accessor receiver name) added (call forwards-setter receiver name)))
+    (let answered (or (call is-accessor receiver name) (call answers-field object-syntax receiver name)))
+    (if (and (or doubted stored) (or answered added (call forwards-setter receiver name)))
       (call decline rhs)
       (return invalid-type)
     )
-    (if (and (== op .eq-op) (or (call is-accessor receiver name) added))
+    (if (and (== op .eq-op) (or answered added))
       (return (call store-through-setter lhs object-syntax receiver name rhs value .call-setter))
     )
     (if (and (== op .eq-op) (call forwards-setter receiver name))
@@ -1147,10 +1149,30 @@
     )
     (let result (call assign-into id lhs op target rhs value))
     (if (and compound-result sets (not (call updates-in-place target op value rhs)))
-      (return-if invalid-type (if (== (call store-through-setter lhs object-syntax receiver name lhs target .call-store-setter) invalid-type)))
+      (let sent
+        (call store-through-setter
+          (block
+            (arg lhs)
+            (arg object-syntax)
+            (arg receiver)
+            (arg name)
+            (arg lhs)
+            (arg target)
+            (arg .call-store-setter)
+          )
+        )
+      )
+      (return-if invalid-type (if (== sent invalid-type)))
+      (blank)
+      (if (and (!= object-syntax 0) (== (call (. types intrinsic-of) receiver) .tuple))
+        (return-if invalid-type (if (call refuses-layout id lhs object-syntax receiver name rhs want)))
+        (blank)
+        (call (. facts replace-node-type) instance id sent)
+        (return sent)
+      )
     )
     (lazy compound-result (and (!= op .eq-op) (!= result invalid-type)))
-    (lazy sets (or (call is-accessor receiver name) (call sets-added receiver name target lhs)))
+    (lazy sets (or answered (call sets-added receiver name target lhs)))
     (call note-replacement id target (if-expr (== op .eq-op) value result))
     (if (and (!= object-syntax 0) (not (call (. facts is-replacing) instance id)) (call forget-store-root object-syntax))
       (= settled-store id)
@@ -1223,6 +1245,36 @@
       )
     )
     (return set)
+  )
+  (fn-do _ answers-field Bool
+    (param object-syntax SyntaxId)
+    (param receiver TypeId)
+    (param name Atom)
+    (if (or (== object-syntax 0) other-kind (call is-row-cursor object-syntax))
+      (return false)
+    )
+    (lazy other-kind (or (!= (call (. types intrinsic-of) receiver) .tuple) (!= (call view-kind receiver) 0)))
+    (let current (? TypeId) receiver)
+    (while (and current (!= current no-type) (!= current invalid-type))
+      (match? ([] (. types rows) current)
+        (case (call .type-class row)
+          (let target ([] (. program modules) (. row module)))
+          (match? ([] (. target decls) (. row decl))
+            (case (call .decl-class cls)
+              (for (in member (call (. target members-named) (. cls members) name))
+                (match? ([] (. target decls) member)
+                  (case (call .decl-function fn)
+                    (return-if true (if (== (. fn kind) .setter-decl)))
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+      (= current (call (. types base-of) current))
+    )
+    (return false)
   )
   (fn-do _ updates-in-place Bool
     (param target TypeId)
@@ -1555,9 +1607,9 @@
       (call (. frame diagnose) id .illegal-operation null target value)
       (return invalid-type)
     )
-    (let given (call (. conversions adapted-literal) rhs value target))
-    (let numeric (and (call is-numeric types target) (call is-numeric types given)))
     (let declared (and stepped (call answers-arithmetic stepped) (call declares-operator target (call (. program store-atom) (str stepped)))))
+    (let given (if-expr declared value (call (. conversions adapted-literal) rhs value target)))
+    (let numeric (and (call is-numeric types target) (call is-numeric types given)))
     (if (and numeric (not declared) (not (call (. calls has-operator) target token given)))
       (let promoted (call promote types target given))
       (let base (call increment-base op))

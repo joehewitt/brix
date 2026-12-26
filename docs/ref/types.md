@@ -444,7 +444,8 @@ property is assigned.
   would expect of one.
 - **Setters.** `(fn-do + fahrenheit _ :set (param value Float) body)`{.brix} declares a setter.
   The assigned value is its one parameter, `value` here. A setter has a step body, and gives
-  nothing, so its result type is `_`.
+  nothing, so its result type is `_`. A tuple's setter gives the new tuple instead; see
+  [Named tuple types](#named-tuple-types).
 - **Together.** A getter and a setter of one name make one property. An assigning operator, such
   as `+=`, reads with the getter and stores with the setter.
 - **A setter alone.** A property with a setter and no getter can be assigned but not read. A read
@@ -786,8 +787,12 @@ a named tuple type.
   properties are not fields. Lazy properties are not allowed.
 - **Making one.** Without a constructor of its own, a named tuple takes its fields as arguments,
   in order or by name, and a field left out takes its value, or the empty value of its type.
-- **Methods.** A named tuple type may declare constructors, methods, getters, conversions and
-  operators, as a class does.
+- **Methods.** A named tuple type may declare constructors, methods, getters, setters, conversions
+  and operators, as a class does.
+- **Setters.** A tuple's setter is written with `fn-expr` and gives the new tuple, which is the
+  value of the assignment. A setter named as a stored field answers an assignment of that field, so
+  that fields which depend on it can change with it. A field a constructor names alone is stored
+  without the setter.
 - **Deriving.** A tuple type built on another, as `HeadingStyle` is on `TextStyle`, has the
   other's fields first, then its own.
 - **Equality.** Two tuples of one named type are equal when each of their fields is, using each
@@ -1017,8 +1022,10 @@ An interface is a type built on `Interface`. Its members are functions, getters,
 static functions and [associated types](#associated-types):
 
 - **Required members.** A member with no body that gives a value, such as `area`, must be declared
-  by every type that implements the interface.
-- **Hooks.** A member with no body and no result may be left out; see [Hooks](#hooks).
+  by every type that implements the interface. An `fn-expr` with no body and no result, such as
+  `(fn-expr + close _)`{.brix}, must be declared by each type it is called for through the
+  interface.
+- **Hooks.** An `fn-do` with no steps and no result may be left out; see [Hooks](#hooks).
 - **Members with bodies.** A member with a body, such as `describe`, is given to every type that
   implements the interface, which may declare its own instead. Its body may use the interface's
   other members, and calls them on the value it was called for.
@@ -1037,7 +1044,7 @@ static functions and [associated types](#associated-types):
 
 ### Hooks
 
-A member with no body and no result, such as `reset` here, is a hook. A type that implements the
+An `fn-do` with no steps and no result, such as `reset` here, is a hook. A type that implements the
 interface may declare it or leave it out, and calling it on a value whose type leaves it out does
 nothing:
 
@@ -1083,7 +1090,9 @@ resetting the square
 0
 ```
 
-A member that gives a value has no such default, so leaving one out is an error.
+A member that gives a value has no such default, so leaving one out is an error. Neither has an
+`fn-expr` with no body and no result, so calling one on a value whose type leaves it out is an
+error.
 
 ### Implementing an interface
 

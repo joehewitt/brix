@@ -3762,6 +3762,96 @@ Exception: Assigning x creates a new Pt tuple that is discarded; write a = a.x =
 4 0
 ```
 
+### A setter a tuple declares answers an assignment to its property, also one the tuple stores as a field, and gives the new tuple. A field its constructor names alone is stored.
+
+```brix
+(main
+  (let span (call Span 2))
+  (print span)
+  (print (= (. span low) 5))
+  (print (+= (. span low) 5))
+  (print (= (. span width) 1))
+  (print (+= (. span width) 1))
+  (print span)
+  (= span (= (. span low) 7))
+  (print span)
+)
+
+(type + Span (is Tuple)
+  (prop + low Int)
+  (prop + high Int)
+  (fn-do + This _
+    (param start Int)
+    (= low start)
+    (= high (+ start 3))
+  )
+  (fn-expr + width Int :get
+    (- high low)
+  )
+  (fn-expr + low _ :set (param value Int)
+    (call This value (+ value width))
+  )
+  (fn-expr + width _ :set (param value Int)
+    (call This low (+ low value))
+  )
+)
+```
+
+```output
+(2, 5)
+(5, 8)
+(7, 10)
+(2, 3)
+(2, 6)
+(2, 5)
+(7, 10)
+```
+
+### An error a tuple's setter raises leaves the function that assigns the property.
+
+```brix
+(main
+  (let small (call Small 1))
+  (print (catch? (call put small 5)))
+  (print (== (catch? (call put small 50)) null))
+  (print (== (catch? (call add small 50)) null))
+)
+
+(type + Small (is Tuple)
+  (prop + size Int)
+  (fn-expr + size _ :set (param value Int)
+    (call This (call checked value))
+  )
+)
+
+(fn-do _ put Small
+  (param small Small)
+  (param value Int)
+  (return (= (. small size) value))
+)
+
+(fn-do _ add Small
+  (param small Small)
+  (param value Int)
+  (let more (+= (. small size) value))
+  (return more)
+)
+
+(fn-expr _ checked Int
+  (param value Int)
+  (before
+    (throw (call Error "too large") (if (> value 9)))
+  )
+  value
+)
+```
+
+```output
+(5)
+true
+true
+```
+
 ### A tuple written in parentheses after a local's name is the local's type: the value is converted to it field by field, as an argument is.
 
 ```brix

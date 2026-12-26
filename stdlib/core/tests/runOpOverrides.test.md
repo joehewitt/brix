@@ -1046,6 +1046,36 @@ Called 42
 15
 ```
 
+### A number written with no suffix is given to the `+` a number type declares as its parameter's type, also by `+=`.
+
+```brix
+(main
+  (let step 1step)
+  (print (+ step 5))
+  (+= step 5)
+  (print step)
+  (let walk (call Walk))
+  (+= (. walk step) 5)
+  (print (. walk step))
+)
+
+(type + Step (alias step) (is UInt)
+  (fn-expr + (infix this + (param amount Int)) Step
+    (as (+ (as this Int) amount 100) Step)
+  )
+)
+
+(type + Walk
+  (prop + step Step (= 2step))
+)
+```
+
+```output
+106
+106
+107
+```
+
 ### The right operand is never asked for an operator the left one lacks: a number on the left needs its own.
 
 ```brix compile-error

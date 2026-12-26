@@ -1086,14 +1086,12 @@
     (let kind (. DeclKind function-decl))
     (let name (? Atom) null)
     (let body SyntaxId 0)
-    (let answers false)
     (let declarer DeclId 0)
     (match? ([] (. owner-module decls) (. fn decl))
       (case (call .decl-function row)
         (= kind (. row kind))
         (= name (. row name))
         (= body (. row body))
-        (= answers (!= (. row return-type) 0))
         (= declarer (. row owner))
       )
     )
@@ -1177,7 +1175,7 @@
     (let own (and declared (not passed)))
     (let unanswered
       (scope (and answerable (not passed) self-hit (!= (call (. types intrinsic-of) receiver) .interface))
-        (lazy answerable (and (!= proto no-instance) (not defaulted) answers))
+        (lazy answerable (and (!= proto no-instance) (not defaulted)))
         (lazy self-hit (or (not hit) (and (== (. hit module) (. fn module)) (== (. hit decl) (. fn decl)))))
       )
     )
@@ -1333,8 +1331,8 @@
     (param fn WitnessFunc)
     (param proto InstanceId)
     (param name Atom)
-    ; Reports a type that answers no function of an interface the interface declares without a body
-    ; and with a result, which the type must answer: there is nothing of the interface's to run.
+    ; Reports a type that does not answer a function a call names, which the interface declares
+    ; without a body, with a result or not: there is nothing of the interface's to run.
     (let ref (call class-ref types receiver))
     (let site
       (match ([] (. ([] (. program modules) (. ref module)) decls) (. ref decl))
@@ -1346,7 +1344,8 @@
         )
       )
     )
-    (let message (call unanswered-text types receiver (. fn interface) name))
+    (let declaring (call declaring-interface (. fn interface) (. fn module) (. fn decl)))
+    (let message (call unanswered-text types receiver declaring name))
     (call (. facts record-diagnostic) proto (. ref module) site .stated (call (. program store-atom) message))
     (call (. facts relate-diagnostic) (call (. program store-atom) "Interface") (. fn module) (call decl-syntax (. fn module) (. fn decl)))
   )

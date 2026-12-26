@@ -1002,6 +1002,46 @@ none
 3
 ```
 
+### A method of what a caught optional holds is called with `?.` once a test rules out the error.
+
+```brix
+(main
+  (for (in mode (list 0 1 2))
+    (print (call describe mode))
+  )
+)
+
+(fn-do + describe String
+  (param mode Int)
+  (let found (catch (call lookup mode)))
+  (if (is found Error)
+    (return (. found message))
+  )
+  (return (?? (call (?. found label) "node") "none"))
+)
+
+(fn-do + lookup (? Node) (?! Error)
+  (param mode Int)
+  (throw (call Error "failed") (if (== mode 0)))
+  (return-if null (if (== mode 1)))
+  (return (call Node mode))
+)
+
+(type + Node (is Tuple)
+  (prop + id Int)
+  (fn-expr + label String
+    (param prefix String)
+    (str prefix " " id)
+  )
+)
+```
+
+```output
+failed
+none
+node 2
+```
+
 ### A test for the type a caught optional holds reads it as that type, and leaves null and the error after it.
 
 ```brix
@@ -1645,6 +1685,82 @@ Class:core/string:String
 1
 10
 Class:core/number:I64
+```
+
+### A union's own members are read through a local narrowed to a case that lacks them.
+
+```brix
+(main
+  (print (call own (call Node)))
+  (print (call own "s"))
+  (print (call held (call Node)))
+  (print (call held null))
+)
+
+(fn-do + own String
+  (param pick Item)
+  (return-if "string" (if (is pick String)))
+  (return (str (call (. pick kind)) " " (. pick label) " " (. pick case) " " (. pick name)))
+)
+
+(fn-do + held String
+  (param pick (? Item))
+  (return-if "none" (if (== pick null)))
+  (return-if "string" (if (is pick String)))
+  (return (str (call (. pick kind)) " " (. pick label)))
+)
+
+(type + Node
+  (prop + name String (= "n"))
+)
+
+(type + Item (is Union)
+  (variant String)
+  (variant Node)
+  (fn-expr + kind String "item")
+  (fn-expr + label String :get
+    (match this
+      (case String "text")
+      (case Node "node")
+    )
+  )
+)
+```
+
+```output
+item node 1 n
+string
+item node
+none
+```
+
+### A function a property of the case holds is called through a local narrowed to that case.
+
+```brix
+(main
+  (print (call narrowed (call Node)))
+  (print (call narrowed "s"))
+)
+
+(fn-do + narrowed String
+  (param pick Item)
+  (return-if "string" (if (is pick String)))
+  (return (call (. pick on-done)))
+)
+
+(type + Node
+  (prop + on-done (fn-type String) (= (=> () "done")))
+)
+
+(type + Item (is Union)
+  (variant Node)
+  (variant String)
+)
+```
+
+```output
+done
+string
 ```
 
 ### Narrowing carries into a loop when every back edge keeps it, and re-checks see the current value.

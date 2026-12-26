@@ -872,7 +872,7 @@
     (case? (or (== kind .relation-unwrap-cast) (== kind .relation-down-cast) interface-down)
       false
     )
-    (case? (or (== source .cpointer) (== source .union) (== (. ([] (. types completions) (. relation to)) intrinsic) .union))
+    (case? (or (and (== source .cpointer) (not repoints)) (== source .union) (== target .union))
       false
     )
     (case? (and (or (== kind .relation-string-cast) (== kind .relation-final-cast)) (call holds-fields (. relation from)))
@@ -890,7 +890,10 @@
     (where
       (lazy kind (. relation kind))
       (lazy source (. ([] (. types completions) (. relation from)) intrinsic))
+      (lazy target (. ([] (. types completions) (. relation to)) intrinsic))
       (lazy casts (or (== kind .relation-final-cast) (== kind .relation-side-cast)))
+      (lazy from-optional (call (. types is-optional) (. relation from)))
+      (lazy repoints (and casts (== target .cpointer) (not to-optional) (not from-optional)))
       (lazy interface-down (== kind .relation-interface-down-cast))
       (lazy to-bool (== (. ([] (. types completions) (. relation to)) intrinsic) .bool))
       (lazy to-optional (call (. types is-optional) (. relation to)))

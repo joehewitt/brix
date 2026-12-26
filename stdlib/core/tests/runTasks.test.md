@@ -4712,3 +4712,42 @@ cancelled: true
 5
 6
 ```
+
+### A loop on a stream in a task or a closure of a method runs where the task or closure names nothing of the object.
+
+```brix
+(prop _ ticks _ (= (call (of AsyncChannel Int))))
+
+(main
+  (let watcher (call Watcher))
+  (let done (call Semaphore))
+  (call (. watcher watch) done)
+  (call (. done wait))
+  (<- ticks 1)
+)
+
+(type _ Watcher
+  (fn-do + watch _
+    (param done Semaphore)
+    (do-new
+      (for (on n ticks)
+        (print (str "task heard " n))
+      )
+      (call (. done post))
+    )
+    (let listen
+      (=> () :do
+        (for (on n ticks)
+          (print (str "closure heard " n))
+        )
+      )
+    )
+    (call listen)
+  )
+)
+```
+
+```output
+closure heard 1
+task heard 1
+```
