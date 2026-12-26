@@ -17,6 +17,10 @@ it to `null` when canceling a gesture. A null value uses ordinary hover resoluti
 deactivation, and removal of the capture owner retire the override automatically. Hover cursor
 resolution resumes afterward.
 
+A press keeps its capture when a handler cancels the `pointer-down` to keep ancestors from acting on
+it. The drags, the release, and `drag-cursor` still follow the pressed path, but the press sets no
+pressed state, moves no focus, offers no drag, and produces no click.
+
 The style can change during capture, for example from `open-hand` during hover to `closed-hand`
 during a drag. Directional transform roles include `resize-horizontal`, `resize-vertical`,
 `resize-nwse`, `resize-nesw`, and `rotate`. `move` is a four-way arrow distinct from the hand cursors.
