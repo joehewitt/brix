@@ -29,33 +29,18 @@
 (import /stream/aggregate)
 (import /time/debounced)
 (import /time/duration)
+(export ./window-chrome)
 (export /ui/command)
 (export /ui/panes)
 (import /units)
 (blank)
-(prop + workbench-title-height Length (= (+ workbench-header-height (* workbench-title-margin 2))))
-(prop + workbench-stoplight-offset _
-  (=
-    (call Point
-      (block
-        (arg (. window-stoplight-offset x))
-        (arg (- (+ (/ workbench-title-height 2) workbench-chrome-drop) window-stoplight-center))
-      )
-    )
-  )
-)
 (prop + workbench-header-height Length (= 34))
-(prop + workbench-title-margin Length (= 5))
 (prop + workbench-strip-width Length (= 36))
-(prop + workbench-chrome-button Length (= 28))
-(prop + workbench-chrome-icon Length (= 16))
-(prop + workbench-chrome-drop Length (= 1))
 (prop + workbench-action-button Length (= 26))
-(prop + workbench-chrome-spacing Length (= 2))
 (prop + workbench-chrome-trail Length
   (=
     (block
-      (- (+ workbench-gap (/ (- workbench-strip-width workbench-chrome-button) 2)) workbench-chrome-spacing)
+      (- (+ workbench-gap (/ (- workbench-strip-width window-chrome-button) 2)) window-chrome-spacing)
     )
   )
 )
@@ -146,14 +131,6 @@
   (blank)
   (rule PanePanelWindow (• bg gui-window-color) (• text gui-text-color))
   (blank)
-  (rule workbench-chrome (• h workbench-title-height) (• items-center)
-    (= window-draggable true)
-    (blank)
-    (rule IconButton (• text gui-glass-icon-color) (• w workbench-chrome-button) (• h workbench-chrome-button) (• mr workbench-chrome-spacing)
-      (rule Icon (• w workbench-chrome-icon) (• h workbench-chrome-icon))
-    )
-  )
-  (blank)
   (rule PaneDockToggle
     (when-style #is-lifted
       (rule IconButton (• bg gui-popup-color) (• text gui-strong-text-color)
@@ -181,7 +158,7 @@
     )
   )
   (blank)
-  (rule workbench-title-spacer (• h workbench-title-height)
+  (rule workbench-title-spacer (• h window-chrome-height)
     (= window-draggable true)
   )
   (blank)
@@ -216,7 +193,7 @@
     (= border-color gui-divider-color)
     (blank)
     (when-style #is-titled
-      (• h workbench-title-height)
+      (• h window-chrome-height)
     )
   )
   (blank)
@@ -295,7 +272,7 @@
     (= corner-radius gui-control-radius)
     (= window-draggable false)
     (blank)
-    (rule Icon (• w workbench-chrome-icon) (• h workbench-chrome-icon))
+    (rule Icon (• w window-chrome-icon) (• h window-chrome-icon))
     (blank)
     (rule PaneTabMark (• absolute)
       (= right (call (. PositionOffset coord) workbench-strip-mark-inset))
@@ -325,7 +302,7 @@
   (blank)
   (rule PaneChromeBottomToggle
     (rule PaneTabMark (• absolute)
-      (= right (call (. PositionOffset coord) (+ workbench-strip-mark-inset workbench-chrome-spacing)))
+      (= right (call (. PositionOffset coord) (+ workbench-strip-mark-inset window-chrome-spacing)))
       (= top (call (. PositionOffset coord) workbench-strip-mark-inset))
     )
   )
@@ -354,7 +331,7 @@
   (blank)
   (rule pane-float-left (• absolute) (• w workbench-strip-width)
     (= left (call (. PositionOffset coord) workbench-gap))
-    (= top (call (. PositionOffset coord) workbench-title-height))
+    (= top (call (. PositionOffset coord) window-chrome-height))
     (= bottom (call (. PositionOffset coord) workbench-gap))
     (blank)
     (when-style #is-entering
@@ -368,7 +345,7 @@
   (blank)
   (rule pane-float-right (• absolute) (• w workbench-strip-width)
     (= right (call (. PositionOffset coord) workbench-gap))
-    (= top (call (. PositionOffset coord) workbench-title-height))
+    (= top (call (. PositionOffset coord) window-chrome-height))
     (= bottom (call (. PositionOffset coord) workbench-gap))
     (blank)
     (when-style #is-entering
@@ -830,10 +807,10 @@
     (if-expr is-nudged workbench-gap 0)
   )
   (fn-expr _ bar-top Length :get
-    (if-expr is-cramped workbench-title-height 0)
+    (if-expr is-cramped window-chrome-height 0)
   )
   (fn-expr _ bar-height Length :get
-    (- (if-expr is-lifted workbench-title-height workbench-header-height) nudge)
+    (- (if-expr is-lifted window-chrome-height workbench-header-height) nudge)
   )
   (fn-expr _ bar-left Length :get
     (if-expr is-lifted leading 0)
@@ -844,7 +821,7 @@
   (fn-expr _ height Length :get
     (+ bar-top header-band)
     (where
-      (lazy header-band (if-expr is-lifted workbench-title-height workbench-header-height))
+      (lazy header-band (if-expr is-lifted window-chrome-height workbench-header-height))
     )
   )
 )
@@ -926,7 +903,7 @@
   (prop _ spring-view (? String))
   (prop _ spring-side _ (= (. PaneSide left)))
   (prop _ springs _ (:= (call debounced workbench-spring-delay (. this spring-now))))
-  (prop _ stoplight-inset _ (= (call workbench-inset (?. owner-window #is-full-screen) (?. owner-window #stoplight-inset))))
+  (prop _ stoplight-inset _ (= (call window-chrome-inset (?. owner-window #is-full-screen) (?. owner-window #stoplight-inset))))
   (blank)
   (prop _ owner-window (of Ancestor Window))
   (prop _ headers (of Descendants PaneHeader))
@@ -1182,20 +1159,20 @@
       (<> PaneSwitcher (id: switcher)
         (= bench this)
       )
-      (<> Box (id: leading-chrome) (• workbench-chrome) (• flex-row) (• absolute)
+      (<> Box (id: leading-chrome) (• window-chrome) (• flex-row) (• absolute)
         (= left (call (. PositionOffset coord) 0))
-        (= top (call (. PositionOffset coord) workbench-chrome-drop))
+        (= top (call (. PositionOffset coord) window-chrome-drop))
         (= padding-left #stoplight-inset)
-        (= min-width (call (. SizeSpec coord) (call max 0.0 (- #left-dock-edge #stoplight-inset (/ workbench-gap 2) (- workbench-dock-row-inset workbench-chrome-spacing)))))
+        (= min-width (call (. SizeSpec coord) (call max 0.0 (- #left-dock-edge #stoplight-inset (/ workbench-gap 2) (- workbench-dock-row-inset window-chrome-spacing)))))
         (<> PaneDockToggle
           (= bench this)
           (= side (. PaneSide left))
         )
         (+<> Box (id: leading) (• flex-row) (• flex 1) (• items-center))
       )
-      (<> Box (id: trailing-chrome) (• workbench-chrome) (• flex-row) (• absolute) (• pr workbench-chrome-trail)
+      (<> Box (id: trailing-chrome) (• window-chrome) (• flex-row) (• absolute) (• pr workbench-chrome-trail)
         (= right (call (. PositionOffset coord) 0))
-        (= top (call (. PositionOffset coord) workbench-chrome-drop))
+        (= top (call (. PositionOffset coord) window-chrome-drop))
         (+<> Box (id: trailing) (• flex-row) (• items-center))
         (if #has-chrome-bottom-toggle
           (<> PaneChromeBottomToggle (• workbench-chrome-toggle)
@@ -1443,7 +1420,7 @@
   )
   (fn-do _ reach-area (? Rect)
     (param strip PaneToolstrip)
-    (let top (+ (. bounds y) workbench-title-height))
+    (let top (+ (. bounds y) window-chrome-height))
     (let full (call Rect (. bounds x) top (. bounds width) (call max 0.0 (- (. bounds bottom) top))))
     (match strip
       (case= (. PaneToolstrip left)
@@ -2038,7 +2015,7 @@
     (param rect Rect)
     (call Rect x y width height)
     (where
-      (lazy full (call Rect 0 workbench-title-height (. bounds width) (call max 0.0 (- (. bounds height) workbench-title-height))))
+      (lazy full (call Rect 0 window-chrome-height (. bounds width) (call max 0.0 (- (. bounds height) window-chrome-height))))
       (lazy margin workbench-window-hint-margin)
       (lazy area (call (. full inset) (call Insets margin margin margin margin)))
       (lazy width (call min (. rect width) (. area width)))
@@ -4582,7 +4559,7 @@
     (param request PlacementRequest)
     (let area (. request anchor))
     (if (. strip is-foot)
-      (let top (+ (. request boundary y) workbench-title-height))
+      (let top (+ (. request boundary y) window-chrome-height))
       (let ceiling (if-expr (> (. area y) top) top (. request boundary y)))
       (let room (call max 0.0 (- (. area y) ceiling)))
       (let height (call min room (call max size 320.0)))
@@ -4767,12 +4744,6 @@
   (param model PaneModel)
   (param views (list String))
   (call (of List String) (in each views (when (!= (call (. model locate) each) null))))
-)
-
-(fn-expr _ workbench-inset Length
-  (param is-full-screen (? Bool))
-  (param inset (? Length))
-  (if-expr (?? is-full-screen false) window-full-screen-inset (?? inset window-stoplight-inset))
 )
 
 (fn-expr _ workbench-workspace-root PaneNode
@@ -4975,7 +4946,7 @@
     (lazy trailing (if-expr is-hoisted (call max 0.0 (- (. frame right) (. bench trailing-edge))) 0))
     (lazy cramped (and is-hoisted (< (- (. frame width) leading trailing) workbench-min-hoisted-width)))
     (lazy nudged (and (not (and is-hoisted (not cramped))) below-title))
-    (lazy below-title (> (. frame y) (+ workbench-title-height 0.5)))
+    (lazy below-title (> (. frame y) (+ window-chrome-height 0.5)))
   )
 )
 

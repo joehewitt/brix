@@ -1,0 +1,55 @@
+(import /graphics/point)
+(import /graphics/primitives)
+(import /gui)
+(import /units)
+(blank)
+(prop + window-chrome-height Length (= 44))
+(prop + window-chrome-button Length (= 28))
+(prop + window-chrome-icon Length (= 16))
+(prop + window-chrome-drop Length (= 1))
+(prop + window-chrome-spacing Length (= 2))
+(prop + window-chrome-stoplight-offset _
+  (=
+    (call Point
+      (block
+        (arg (. window-stoplight-offset x))
+        (arg (- (+ (/ window-chrome-height 2) window-chrome-drop) window-stoplight-center))
+      )
+    )
+  )
+)
+
+(style-extend GUIDefaultTheme
+  (using GUIBoxLayout)
+  (using GUIBoxPaint)
+  (using GUIBoxSize)
+  (using GUIBoxSpacing)
+  (using GUIBoxWindowDrag)
+  (rule window-chrome (• h window-chrome-height) (• items-center)
+    (= window-draggable true)
+    (blank)
+    (rule IconButton (• text gui-glass-icon-color) (• w window-chrome-button) (• h window-chrome-button) (• mr window-chrome-spacing)
+      (rule Icon (• w window-chrome-icon) (• h window-chrome-icon))
+    )
+  )
+)
+
+(type + WindowChrome (is Box)
+  (prop + is-beside-stoplights _ (= true))
+  (prop + stoplight-inset _ (= (call window-chrome-inset (?. owner-window #is-full-screen) (?. owner-window #stoplight-inset))))
+  (blank)
+  (prop _ owner-window (of Ancestor Window))
+  (rule This (• window-chrome) (• flex-row))
+  (content
+    (<> This
+      (= padding-left (if-expr #is-beside-stoplights #stoplight-inset 0))
+      (+<> Box (• flex-row) (• flex 1) (• items-center))
+    )
+  )
+)
+
+(fn-expr + window-chrome-inset Length
+  (param is-full-screen (? Bool))
+  (param inset (? Length))
+  (if-expr (?? is-full-screen false) window-full-screen-inset (?? inset window-stoplight-inset))
+)
