@@ -1,0 +1,133 @@
+(import /stream/aggregate)
+
+(type + S3Node
+  (prop + name String)
+  (prop + text String)
+  (prop + children (list S3Node))
+  (fn-do + This _
+    (param name _)
+    (param text _)
+  )
+  (fn-expr + child (? S3Node)
+    (param name String)
+    (call first (call all name))
+  )
+  (fn-expr + all (stream S3Node)
+    (param name String)
+    (in each children (when (== (. each name) name)))
+  )
+  (fn-expr + value (? String)
+    (param name String)
+    (?. (call child name) text)
+  )
+)
+
+(fn-do + parse-s3-xml (? S3Node)
+  (param xml String)
+  (let root (? S3Node) null)
+  (let open (call (of List S3Node)))
+  (for (in piece (call (. xml split) "<"))
+    (let end (call (. piece find) ">"))
+    (if (or (== end null) (call (. piece starts-with) "?") (call (. piece starts-with) "!"))
+      (continue)
+    )
+    (if (call (. piece starts-with) "/")
+      (return-if null (if (== (. open length) 0)))
+      (let ignored (call (. open pop)))
+      (continue)
+    )
+    (let tag ([] piece (..< 0 end)))
+    (let is-empty (call (. tag ends-with) "/"))
+    (let name (call tag-name tag))
+    (let node (call S3Node name (call decode-xml-text ([] piece (... (+ end 1))))))
+    (if (> (. open length) 0)
+      (+= (. ([] open (- (. open length) 1)) children) node)
+      (else
+        (return-if null (if root))
+        (= root node)
+      )
+    )
+    (if (not is-empty)
+      (+= open node)
+    )
+  )
+  (return (only-if root (if (== (. open length) 0))))
+)
+
+(fn-expr + encode-xml-text String
+  (param text String)
+  (call (. "&gt;" join) (call (. below split) ">"))
+  (where
+    (lazy plain (call (. "&amp;" join) (call (. text split) "&")))
+    (lazy below (call (. "&lt;" join) (call (. plain split) "<")))
+  )
+)
+
+(fn-expr _ tag-name String
+  (param tag String)
+  (match tag
+    (~ (seq (: name (+ (seq (! (chars " \t\r\n/")) .))) (* .))
+      name
+    )
+    (default
+      tag
+    )
+  )
+)
+
+(fn-do _ decode-xml-text String
+  (param text String)
+  (return-if text (if (== (call (. text find) "&") null)))
+  (blank)
+  (let parts (call (of List String)))
+  (for (in piece (call (. text split) "&"))
+    (let end (call (. piece find) ";"))
+    (if (or (== (. parts length) 0) (== end null))
+      (+= parts (if-expr (== (. parts length) 0) piece (str "&" piece)))
+      (else
+        (let decoded (call decode-entity ([] piece (..< 0 end))))
+        (+= parts (if-expr decoded (str decoded ([] piece (... (+ end 1)))) (str "&" piece)))
+      )
+    )
+  )
+  (return (call (. "" join) parts))
+)
+
+(fn-expr _ decode-entity (? String)
+  (param name String)
+  (match name
+    (case "amp"
+      "&"
+    )
+    (case "lt"
+      "<"
+    )
+    (case "gt"
+      ">"
+    )
+    (case "quot"
+      "\""
+    )
+    (case "apos"
+      "'"
+    )
+    (default
+      (call decode-numbered-entity name)
+    )
+  )
+)
+
+(fn-expr _ decode-numbered-entity (? String)
+  (param name String)
+  (match name
+    (~ (seq "#" (chars "xX") (: digits ({} (chars "0-9A-Fa-f") 1 6)))
+      (as (as (as (as digits Hex) U32) Char) String)
+    )
+    (~ (seq "#" (: digits ({} (chars "0-9") 1 7)))
+      (as (as (as digits U32) Char) String)
+    )
+    (default
+      null
+    )
+  )
+)

@@ -1353,7 +1353,17 @@
   (fn-do _ upload-once _ (?! Error)
     (param item UploadTaskItem)
     (let client (call require-remote-client))
-    (let ignored (call (. client put) (call object-remote-key (. item filename)) (. item outbox-path) (call media-content-type (. item ext)) (. item bare-hash)))
+    (= (. client retry) (call RetryPolicy 1))
+    (let ignored
+      (call (. client put)
+        (block
+          (arg (call object-remote-key (. item filename)))
+          (arg (. item outbox-path))
+          (arg (call media-content-type (. item ext)))
+          (arg (. item bare-hash))
+        )
+      )
+    )
   )
   (fn-do _ is-store-closed Bool
     (use lock)

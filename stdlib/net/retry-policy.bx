@@ -1,0 +1,25 @@
+(import /math)
+(import /time/duration)
+
+(prop _ longest-asked-delay Nanoseconds (= 120s))
+
+(type + RetryPolicy (is Tuple)
+  (prop + attempts Size (= 5))
+  (prop + first-delay Nanoseconds (= 500ms))
+  (prop + longest-delay Nanoseconds (= 30s))
+  (fn-do + wait _
+    (param failures Size)
+    (param asked (? Nanoseconds) (= null))
+    (call (. (call delay-after failures asked) wait))
+  )
+  (fn-do + delay-after Nanoseconds
+    (param failures Size)
+    (param asked (? Nanoseconds) (= null))
+    (let delay first-delay)
+    (for (in _ (..< 1 failures))
+      (= delay (call min (* delay 2) longest-delay))
+    )
+    (let spread (* delay (+ 0.5 (* (call random) 0.5))))
+    (return (call max spread (call min (?? asked 0ns) longest-asked-delay)))
+  )
+)

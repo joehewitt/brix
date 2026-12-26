@@ -1,0 +1,109 @@
+(import ./http)
+(import /math)
+
+(type + ByteRange (is Tuple)
+  (prop + start Size)
+  (prop + length Size)
+  (fn-expr + last Size :get
+    (- (+ start length) 1)
+  )
+  (fn-expr + header HTTPHeader :get
+    (tuple "Range" (str "bytes=" this))
+  )
+  (fn-to-expr + String
+    (str start "-" last)
+  )
+)
+
+(type + RequestedRange (is Union)
+  (variant whole)
+  (variant span ByteRange)
+  (variant unsatisfiable)
+)
+
+(type + ContentRange (is Tuple)
+  (prop + range (? ByteRange))
+  (prop + total (? Size))
+  (fn-to-expr + String
+    (str "bytes " (if-expr range (str range) "*") "/" (if-expr (!= total null) (str total) "*"))
+  )
+)
+
+(fn-expr + open-range-header HTTPHeader
+  (param start Size)
+  (tuple "Range" (str "bytes=" start "-"))
+)
+
+(fn-expr + requested-range RequestedRange
+  (param header (? String))
+  (param size Size)
+  (match (?? header "")
+    (~ (seq / (chars "Bb") (chars "Yy") (chars "Tt") (chars "Ee") (chars "Ss") / "=" / (: first (+ (chars "0-9"))) / "-" / (: last (* (chars "0-9"))) / (! .))
+      (call range-between
+        (block
+          (arg (call range-number first))
+          (arg (if-expr (== (. last length) 0) (. Size max) (call range-number last)))
+          (arg size)
+        )
+      )
+    )
+    (~ (seq / (chars "Bb") (chars "Yy") (chars "Tt") (chars "Ee") (chars "Ss") / "=" / "-" / (: suffix (+ (chars "0-9"))) / (! .))
+      (call range-from-end (call range-number suffix) size)
+    )
+    (default
+      (. RequestedRange whole)
+    )
+  )
+)
+
+(fn-expr + parse-content-range (? ContentRange)
+  (param header (? String))
+  (match (?? header "")
+    (~ (seq / "bytes" // (: first ({} (chars "0-9") 1 18)) "-" (: last ({} (chars "0-9") 1 18)) "/" (: total ({} (chars "0-9") 1 18)) / (! .))
+      (call ContentRange (call ByteRange (as first Size) (+ (- (as last Size) (as first Size)) 1)) (as total Size))
+    )
+    (~ (seq / "bytes" // (: first ({} (chars "0-9") 1 18)) "-" (: last ({} (chars "0-9") 1 18)) "/*" / (! .))
+      (call ContentRange (call ByteRange (as first Size) (+ (- (as last Size) (as first Size)) 1)) null)
+    )
+    (~ (seq / "bytes" // "*/" (: total ({} (chars "0-9") 1 18)) / (! .))
+      (call ContentRange null (as total Size))
+    )
+    (default
+      null
+    )
+  )
+)
+
+(fn-expr _ range-between RequestedRange
+  (param first Size)
+  (param last Size)
+  (param size Size)
+  (case? (> first last)
+    (. RequestedRange whole)
+  )
+  (case? (>= first size)
+    (. RequestedRange unsatisfiable)
+  )
+  (default
+    (call (. RequestedRange span) (call ByteRange first (- (if-expr (< last size) (+ last 1) size) first)))
+  )
+)
+
+(fn-expr _ range-from-end RequestedRange
+  (param suffix Size)
+  (param size Size)
+  (case? (or (== suffix 0) (== size 0))
+    (. RequestedRange unsatisfiable)
+  )
+  (default
+    (call (. RequestedRange span) (call ByteRange (- size length) length))
+  )
+  (where
+    (lazy length (call min suffix size))
+  )
+)
+
+(fn-expr _ range-number Size
+  (param digits String)
+  (if-expr (> (. digits length) 18) (. Size max) (as digits Size))
+)
