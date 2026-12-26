@@ -4499,7 +4499,7 @@ brixGuiWindowSetTransparent(void* ptr, bool windowTransparent, bool contentTrans
 }
 
 extern "C" void brixGuiWindowSetAppearance(void* window, uint32_t appearance) {}
-extern "C" void brixGuiWindowSetChrome(void* window, bool titlebarVisible, bool hasStoplightOffset, double x, double y, double zoom) {}
+extern "C" void brixGuiWindowSetChrome(void* window, bool titlebarVisible, bool hasStoplightOffset, double x, double y, double anchor, double zoom) {}
 extern "C" double brixGuiWindowGetStoplightEdge(void* window) { return 0; }
 extern "C" void brixGuiWindowSetKind(void* window, uint32_t kind) {}
 extern "C" void brixGuiWindowSetLevel(void* window, uint32_t level) {}

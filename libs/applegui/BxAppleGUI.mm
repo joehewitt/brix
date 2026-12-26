@@ -881,6 +881,7 @@ struct BxGuiCommandShortcut {
 @property(nonatomic, assign) BOOL hasExplicitLevel;
 @property(nonatomic, assign) BOOL hasStoplightOffset;
 @property(nonatomic, assign) NSPoint stoplightOffset;
+@property(nonatomic, assign) CGFloat stoplightAnchor;
 @property(nonatomic, assign) CGFloat stoplightZoom;
 @property(nonatomic, assign) CGFloat stoplightEdge;
 @property(nonatomic, assign) BOOL allowsZoom;
@@ -1812,6 +1813,7 @@ guiSubviewCoversPoint(NSView* container, NSView* subview, NSPoint containerPoint
 }
 
 @property(nonatomic, assign) NSPoint offset;
+@property(nonatomic, assign) CGFloat anchor;
 @property(nonatomic, assign) CGFloat zoom;
 - (void)adoptButtonsFromWindow:(NSWindow*)window;
 - (void)restoreButtons;
@@ -1856,8 +1858,9 @@ guiSubviewCoversPoint(NSView* container, NSView* subview, NSPoint containerPoint
     }
     CGFloat zoom = self.zoom > 0 ? self.zoom : 1;
     CGFloat center = (top + bottom) / 2;
+    CGFloat anchor = self.anchor > 0 ? self.anchor : center;
     CGFloat scale = [[self window] backingScaleFactor] > 0 ? [[self window] backingScaleFactor] : 1;
-    CGFloat dy = round((zoom * (center + self.offset.y) - center) * scale) / scale;
+    CGFloat dy = round((zoom * (anchor + self.offset.y) - center) * scale) / scale;
     if (zoom != 1) {
         dy = MAX(dy, -top);
     }
@@ -3899,6 +3902,7 @@ guiPendingTextInputKeyResponderIsValid(BxGuiPendingTextInputKey* pending) {
     [self.stoplightView reclaimButtons];
     self.stoplightEdge = [self.stoplightView nativeTrailingEdge];
     self.stoplightView.offset = self.hasStoplightOffset ? self.stoplightOffset : NSZeroPoint;
+    self.stoplightView.anchor = self.hasStoplightOffset ? self.stoplightAnchor : 0;
     self.stoplightView.zoom = zoom;
     [self.stoplightView setFrame:[[self.stoplightView superview] bounds]];
     [self.stoplightView setNeedsLayout:YES];
@@ -8178,11 +8182,12 @@ brixGuiWindowRejectDeferredClose(void* ptr) {
 
 extern "C" void
 brixGuiWindowSetChrome(
-    void* ptr, bool titlebarVisible, bool hasStoplightOffset, double x, double y, double zoom) {
+    void* ptr, bool titlebarVisible, bool hasStoplightOffset, double x, double y, double anchor, double zoom) {
     BxGuiWindowHost* host = getWindow(ptr);
     if (!host || host.closed || host.panel || host.embedded || !host.window) return;
     host.hasStoplightOffset = hasStoplightOffset;
     host.stoplightOffset = NSMakePoint(std::isfinite(x) ? x : 0, std::isfinite(y) ? y : 0);
+    host.stoplightAnchor = std::isfinite(anchor) && anchor > 0 ? anchor : 0;
     host.stoplightZoom = std::isfinite(zoom) && zoom > 0 ? zoom : 1;
     if (host.titlebarVisible != titlebarVisible) {
         BOOL wasSuspended = host.stoplightsSuspended;

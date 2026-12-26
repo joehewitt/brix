@@ -156,7 +156,7 @@ extern "C" void brixGuiWindowRejectDeferredClose(void* window);
 extern "C" void brixGuiWindowSetTitle(void* window, const char* title);
 extern "C" void brixGuiWindowSetTransparent(void* window, bool windowTransparent, bool contentTransparent);
 extern "C" void brixGuiWindowSetAppearance(void* window, uint32_t appearance);
-extern "C" void brixGuiWindowSetChrome(void* window, bool titlebarVisible, bool hasStoplightOffset, double x, double y, double zoom);
+extern "C" void brixGuiWindowSetChrome(void* window, bool titlebarVisible, bool hasStoplightOffset, double x, double y, double anchor, double zoom);
 extern "C" double brixGuiWindowGetStoplightEdge(void* window);
 extern "C" void brixGuiWindowSetAllowsZoom(void* window, bool allowsZoom);
 extern "C" void brixGuiWindowSetKind(void* window, uint32_t kind);

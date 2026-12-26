@@ -22,11 +22,12 @@ short debounce, and flushes when the app closes. Apps store their own sections w
 size the user drags to in the section `resizer:<state-key>` when the drag ends, and restores it
 when the resizer is mounted.
 
-`Window.stoplight-offset` is an optional `Point`, defaulting to `null`. It translates all three
-native window buttons from their native positions without changing their spacing. Coordinates are
-logical points: positive X moves right and positive Y moves down. Set it back to `null` to restore
-native placement. The offset works with either titlebar setting, and both properties can change
-while a window is open.
+`Window.stoplight-offset` is an optional `Point`, defaulting to `null`. It moves all three native
+window buttons without changing their spacing. X moves them from their native place. Y puts their
+vertical center at `window-stoplight-center` plus Y, wherever the running macOS draws them natively.
+Coordinates are logical points: positive X moves right and positive Y moves down. Set it back to
+`null` to restore native placement. The offset works with either titlebar setting, and both
+properties can change while a window is open.
 
 Illustrative window properties:
 
@@ -35,8 +36,8 @@ Illustrative window properties:
 (= stoplight-offset (call Point 12 10))
 ```
 
-`window-stoplight-center` is the buttons' native vertical center, so an offset of
-`row-height / 2 - window-stoplight-center` centers them on a title row of that height.
+An offset of `row-height / 2 - window-stoplight-center` therefore centers the buttons on a title
+row of that height at the top of the window.
 `window-stoplight-offset` suits a row of about 42 points.
 
 Reserve space for the buttons in application content. The offset does not add layout padding.
