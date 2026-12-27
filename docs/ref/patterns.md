@@ -612,10 +612,12 @@ got 3
 
 - **Fit, not truth.** `(if (= (| (: n Int)) count) body)`{.brix} runs its body whenever `count`
   holds an `Int`, even `0`. The test is whether the value fits.
-- **`is`.** The right side of `is` is a type, a tuple type, as in
-  `(is pair (tuple Int String))`{.brix}, a union's case, as in `(is light .green)`{.brix} or
-  `(is light (. Light green))`{.brix}, or a list, map or text pattern, or `_`.
-  `(is-not value pattern)`{.brix} is its opposite. See Types for `is` with types.
+- **`is`.** The right side of `is` is one type, tuple type, as in
+  `(is pair (tuple Int String))`{.brix}, union case, as in `(is light .green)`{.brix} or
+  `(is light (. Light green))`{.brix}, list, map or text pattern, or `_`. It does not compare bare
+  values: write `(== a b)`{.brix}, `(!= a b)`{.brix}, `(has (list a b) value)`{.brix}, or
+  `(has-not (list a b) value)`{.brix} instead. `(is-not value pattern)`{.brix} is its opposite. See
+  Types for `is` with types.
 - **Never fits.** A `match` none of whose arms can ever fit its subject, and an `if`, `while` or
   declaration whose pattern can never fit its value, is an error: `Pattern has no possible
   matches`.

@@ -305,12 +305,12 @@ kept for a meaning to come.
 | `>` | `(> left:Expr right:Expr+)` | Greater than. | [Operators: Comparison](operators.md#comparison) |
 | `<=` | `(<= left:Expr right:Expr+)` | At most. | [Operators: Comparison](operators.md#comparison) |
 | `>=` | `(>= left:Expr right:Expr+)` | At least. | [Operators: Comparison](operators.md#comparison) |
-| `is` | `(is value:Expr shape:Pattern+)` | True when the value is this type, never by conversion: its own type, a class it derives from, an interface it implements, or the case its union holds. Or when it fits this shape. | [Types: Values of a base class](types.md#values-of-a-base-class) |
-| `is-not` | `(is-not value:Expr shape:Pattern+)` | True when the value is not this type and does not fit this shape. | [Types: Values of a base class](types.md#values-of-a-base-class) |
-| `is!` | `(is! value:Expr shape:Pattern+)` | True when the value's type is exactly this one, not a class derived from it. | [Types: Values of a base class](types.md#values-of-a-base-class) |
-| `is!-not` | `(is!-not value:Expr shape:Pattern+)` | True when the value's type is not exactly this one. | [Types: Values of a base class](types.md#values-of-a-base-class) |
-| `is~` | `(is~ value:Expr shape:Pattern+)` | True when the value can be converted to this type. | [Conversions: Parameters that take what converts](conversions.md#parameters-that-take-what-converts) |
-| `is~-not` | `(is~-not value:Expr shape:Pattern+)` | True when the value cannot be converted to this type. | [Conversions: Parameters that take what converts](conversions.md#parameters-that-take-what-converts) |
+| `is` | `(is value:Expr shape:Pattern)` | True when the value is this type, never by conversion: its own type, a class it derives from, an interface it implements, or the case its union holds, or when it fits a list, map, or text pattern (not a bare value; compare values with `==` or `has`). | [Types: Values of a base class](types.md#values-of-a-base-class) |
+| `is-not` | `(is-not value:Expr shape:Pattern)` | True when the value is not this type and does not fit this shape (not a bare value; compare values with `!=` or `has-not`). | [Types: Values of a base class](types.md#values-of-a-base-class) |
+| `is!` | `(is! value:Expr shape:Pattern)` | True when the value's type is exactly this one, not a class derived from it. | [Types: Values of a base class](types.md#values-of-a-base-class) |
+| `is!-not` | `(is!-not value:Expr shape:Pattern)` | True when the value's type is not exactly this one. | [Types: Values of a base class](types.md#values-of-a-base-class) |
+| `is~` | `(is~ value:Expr shape:Pattern)` | True when the value can be converted to this type. | [Conversions: Parameters that take what converts](conversions.md#parameters-that-take-what-converts) |
+| `is~-not` | `(is~-not value:Expr shape:Pattern)` | True when the value cannot be converted to this type. | [Conversions: Parameters that take what converts](conversions.md#parameters-that-take-what-converts) |
 | `is-in` | `(is-in value:Expr collection:Expr)` | True when the collection holds the value. | [Operators: Joining and membership](operators.md#joining-and-membership) |
 | `not-in` | `(not-in value:Expr collection:Expr)` | True when the collection does not hold the value. | [Operators: Joining and membership](operators.md#joining-and-membership) |
 | `has` | `(has collection:Expr value:Expr)` | True when the collection holds the value. | [Operators: Joining and membership](operators.md#joining-and-membership) |

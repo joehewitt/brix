@@ -327,3 +327,68 @@ Exception: Lane type F32x4 is immutable; construct a new value instead
       (= ([] a 0) 9.0f32)
          ^^^^^^^^
 ```
+
+### bare value after is and is-not
+
+```brix compile-error
+(main
+  (print (call same-text "a"))
+  (print (call other-text "a"))
+  (print (call same-number 42))
+  (print (call same-local "a" "b"))
+  (print (call is-nothing null))
+)
+
+(fn-expr _ same-text Bool
+  (param word String)
+  (is word "a")
+)
+
+(fn-expr _ other-text Bool
+  (param word String)
+  (is-not word "a")
+)
+
+(fn-expr _ same-number Bool
+  (param count Int)
+  (is count 42)
+)
+
+(fn-expr _ same-local Bool
+  (param word String)
+  (param other String)
+  (is word other)
+)
+
+(fn-expr _ is-nothing Bool
+  (param maybe (? Int))
+  (is maybe null)
+)
+```
+
+```output
+Exception: "is" tests a type, union case, or pattern, not a value; compare values with "(== a b)", or check several with "(has (list a b) value)"
+<no file:12>
+      (is word "a")
+               ^^^
+
+Exception: "is-not" tests a type, union case, or pattern, not a value; compare values with "(!= a b)", or check several with "(has-not (list a b) value)"
+<no file:17>
+      (is-not word "a")
+                   ^^^
+
+Exception: "is" tests a type, union case, or pattern, not a value; compare values with "(== a b)", or check several with "(has (list a b) value)"
+<no file:22>
+      (is count 42)
+                ^^
+
+Exception: "is" tests a type, union case, or pattern, not a value; compare values with "(== a b)", or check several with "(has (list a b) value)"
+<no file:28>
+      (is word other)
+               ^^^^^
+
+Exception: "is" tests a type, union case, or pattern, not a value; compare values with "(== a b)", or check several with "(has (list a b) value)"
+<no file:33>
+      (is maybe null)
+                ^^^^
+```

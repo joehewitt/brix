@@ -425,12 +425,12 @@ The checker knows the shape of every form. It does not know these things.
 - `(> left:Expr right:Expr+)` is Expr. Greater than.
 - `(<= left:Expr right:Expr+)` is Expr. At most.
 - `(>= left:Expr right:Expr+)` is Expr. At least.
-- `(is value:Expr shape:Pattern+)` is Expr. True when the value is this type, never by conversion: its own type, a class it derives from, an interface it implements, or the case its union holds. Or when it fits this shape.
-- `(is-not value:Expr shape:Pattern+)` is Expr. True when the value is not this type and does not fit this shape.
-- `(is! value:Expr shape:Pattern+)` is Expr. True when the value's type is exactly this one, not a class derived from it.
-- `(is!-not value:Expr shape:Pattern+)` is Expr. True when the value's type is not exactly this one.
-- `(is~ value:Expr shape:Pattern+)` is Expr. True when the value can be converted to this type.
-- `(is~-not value:Expr shape:Pattern+)` is Expr. True when the value cannot be converted to this type.
+- `(is value:Expr shape:Pattern)` is Expr. True when the value is this type, never by conversion: its own type, a class it derives from, an interface it implements, or the case its union holds, or when it fits a list, map, or text pattern (not a bare value; compare values with `==` or `has`).
+- `(is-not value:Expr shape:Pattern)` is Expr. True when the value is not this type and does not fit this shape (not a bare value; compare values with `!=` or `has-not`).
+- `(is! value:Expr shape:Pattern)` is Expr. True when the value's type is exactly this one, not a class derived from it.
+- `(is!-not value:Expr shape:Pattern)` is Expr. True when the value's type is not exactly this one.
+- `(is~ value:Expr shape:Pattern)` is Expr. True when the value can be converted to this type.
+- `(is~-not value:Expr shape:Pattern)` is Expr. True when the value cannot be converted to this type.
 - `(is-in value:Expr collection:Expr)` is Expr. True when the collection holds the value.
 - `(not-in value:Expr collection:Expr)` is Expr. True when the collection does not hold the value.
 - `(has collection:Expr value:Expr)` is Expr. True when the collection holds the value.

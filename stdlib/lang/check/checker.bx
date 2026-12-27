@@ -14631,6 +14631,10 @@
         (call plan-is-items id subject right)
         (return)
       )
+      (case .node-type-wildcard
+        (call (. facts set-plan) instance id .plan-is)
+        (return)
+      )
       (case .node-type-list
         (if (or (== subject (. types string-type)) (not (call is-collection-type tree right)))
           (call plan-is-items id subject right)
@@ -14645,9 +14649,29 @@
         )
         (= target (call (. types evaluate-type) module tree right (. frame env)))
       )
-      (case (all .node-type-and ({} (and (== subject (. types string-type)) (call check-text-pattern right))))
-        (call (. facts set-plan) instance id .plan-is)
-        (return)
+      (case .node-type-and
+        (if (and (== subject (. types string-type)) (call check-text-pattern right))
+          (call (. facts set-plan) instance id .plan-is)
+          (return)
+        )
+        (let parts (list SyntaxId))
+        (call (. tree text-parts) right parts)
+        (if (!= (. parts length) 0)
+          (let rests 0)
+          (for (in part parts)
+            (if (is ([] (. tree nodes) part) .node-type-remainder)
+              (+= rests 1)
+            )
+          )
+          (if (and (== rests 1) (not (call could-match subject (. types string-type) .similar)))
+            (call (. facts set-plan) instance right .plan-never)
+            (call (. facts set-plan) instance id .plan-is)
+            (return)
+          )
+          (call decline right)
+          (return)
+        )
+        (= target (call (. types evaluate-type) module tree right (. frame env)))
       )
       (case (call .node-identifier row)
         (= target (call (. types type-named) module (. row name) (. frame env)))
@@ -14675,7 +14699,13 @@
       )
     )
     (if (or (== target invalid-type) (== target no-type))
-      (call report-missing-type right (. frame env))
+      (if (call report-fault right true)
+        (return)
+      )
+      (if (call report-missing-type right (. frame env))
+        (return)
+      )
+      (call report-is-value op right)
       (return)
     )
     (if (call refuses-facet-test right target)
@@ -14692,6 +14722,59 @@
       )
     )
     (call (. facts set-plan) instance id .plan-is)
+  )
+  (fn-expr _ is-operator-name String
+    (param op Operator)
+    (match op
+      (case= .is-op
+        "is"
+      )
+      (case= .is-not-op
+        "is-not"
+      )
+      (case= .is-exactly-op
+        "is!"
+      )
+      (case= .is-not-exactly-op
+        "is!-not"
+      )
+      (case= .is-similar-op
+        "is~"
+      )
+      (default
+        "is~-not"
+      )
+    )
+  )
+  (fn-do _ has-binding-diagnostic Bool
+    (param site SyntaxId)
+    (if (== (. frame binding) no-binding)
+      (return false)
+    )
+    (let range (. ([] (. bindings bindings) (. frame binding)) diagnostics))
+    (for (in diagnostic ([] (. bindings diagnostics) (..< (. range start) (. range end))))
+      (if (and (== (. diagnostic syntax) site) (!= (. diagnostic kind) .redeclared))
+        (return true)
+      )
+    )
+    (return false)
+  )
+  (fn-do _ report-is-value _
+    (param op Operator)
+    (param right SyntaxId)
+    (if (call has-binding-diagnostic right)
+      (return)
+    )
+    (let name (call is-operator-name op))
+    (let negated (call is-negated-test op))
+    (let compare (if-expr negated "!=" "=="))
+    (let member (if-expr negated "has-not" "has"))
+    (let text
+      (paragraph
+        (str "\"" name "\" tests a type, union case, or pattern, not a value; compare values with \"(" compare " a b)\", or check several with \"(" member " (list a b) value)\"")
+      )
+    )
+    (call (. frame diagnose) right .stated (call (. program store-atom) text))
   )
   (fn-do _ plan-held-symbol _
     (param symbol SyntaxId)

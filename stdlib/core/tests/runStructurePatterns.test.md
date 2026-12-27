@@ -2516,3 +2516,26 @@ url https://example.com
 list a
 other
 ```
+
+### Wildcard and non-string text patterns with is and is-not
+
+```brix
+(main
+  (let word "a")
+  (print (is word _))
+  (print (is-not word _))
+  (print (is 42 _))
+  (print (is-not 42 _))
+  (print (is 42 (all "a" ...)))
+  (print (is-not 42 (all "a" ...)))
+)
+```
+
+```output
+true
+false
+true
+false
+false
+true
+```

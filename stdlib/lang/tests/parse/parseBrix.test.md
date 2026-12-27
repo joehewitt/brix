@@ -535,3 +535,31 @@ Exception: (• …) is out of order. An element's attributes follow its type in
       (<> Box (for: night) (• page))
                            ^
 ```
+
+```brix
+(main
+  (let word "a")
+  (print (is-not word "a" "b"))
+)
+```
+
+```output
+Exception: `(is-not …)` tests one type, union case, or pattern. To compare values, write `(!= a b)` or `(has-not (list a b) value)`; to test several types or patterns, join them with `(and …)`.
+<no file:4>
+      (print (is-not word "a" "b"))
+             ^
+```
+
+```brix
+(main
+  (let word "a")
+  (print (is word "a" "b"))
+)
+```
+
+```output
+Exception: `(is …)` tests one type, union case, or pattern. To compare values, write `(== a b)` or `(has (list a b) value)`; to test several types or patterns, join them with `(or …)`.
+<no file:4>
+      (print (is word "a" "b"))
+             ^
+```
