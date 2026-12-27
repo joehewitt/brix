@@ -80,6 +80,7 @@ int32_t bxCameraFrameWidth(BxCameraState& state);
 int32_t bxCameraFrameHeight(BxCameraState& state);
 double bxCameraCapability(BxCameraState& state, int32_t key);
 bool bxCameraReselectFormat(const std::shared_ptr<BxCameraState>& owner);
+void bxCameraRefreshZoom(BxCameraState& state);
 
 std::shared_ptr<BxCameraPhoto> bxCameraPhotoCreate();
 bool bxCameraPhotoWantsDepth(BxCameraState& state);

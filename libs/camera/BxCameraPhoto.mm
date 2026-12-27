@@ -481,6 +481,7 @@ updateConfig(const std::shared_ptr<BxCameraState>& owner, const BxPhotoConfig& c
         [session beginConfiguration];
         applyConfig(owner, session, bxCameraCaptureDevice(state));
         [session commitConfiguration];
+        bxCameraRefreshZoom(state);
     }
     noteReadiness(state);
 }

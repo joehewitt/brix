@@ -597,6 +597,7 @@ brixCameraSessionConfigureDepth(void* session, bool enabled, bool filtering, boo
         [capture beginConfiguration];
         bxCameraDepthConfigure(owner, capture, bxCameraCaptureDevice(*owner));
         [capture commitConfiguration];
+        bxCameraRefreshZoom(*owner);
     });
 }
 

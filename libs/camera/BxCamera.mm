@@ -2650,6 +2650,24 @@ snapshotDevice(BxCameraState& state, AVCaptureDevice* device, int32_t index, AVC
     publishConfig(state, config);
 }
 
+static void
+reapplyZoom(BxCameraState& state) {
+    BxCameraControls controls = currentControls(state);
+    controls.zoomRate = 0;
+    lockAndApply(state.device, controls, kBxControlZoom);
+}
+
+void
+bxCameraRefreshZoom(BxCameraState& state) {
+    if (!state.device || !state.output || bxCameraIsSynthetic(state)) {
+        return;
+    }
+    int32_t index = -1;
+    chooseDeviceFormat(state, state.device, index);
+    snapshotDevice(state, state.device, index, [state.output connectionWithMediaType:AVMediaTypeVideo]);
+    reapplyZoom(state);
+}
+
 static int32_t
 interruptionCode(NSNotification* note) {
 #if TARGET_OS_IPHONE
@@ -2868,6 +2886,7 @@ configureCapture(const std::shared_ptr<BxCameraState>& owner) {
     bxCameraMetadataConfigure(owner, session);
     [session commitConfiguration];
     keepFormat(state);
+    reapplyZoom(state);
     state.delegate.device = device;
     bool mirrored = mirrorsPreview(device);
     state.mirrored.store(mirrored, std::memory_order_release);
