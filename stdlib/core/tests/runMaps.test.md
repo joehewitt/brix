@@ -1728,3 +1728,27 @@ true
 ```output
 one
 ```
+
+### An item is assigned in a type built on a map or a list.
+
+```brix
+(main
+  (let counts (call Counts))
+  (= ([] counts "a") 1)
+  (= ([] counts "a") 4)
+  (print (str ([] counts "a") " of " (. counts length)))
+  (let scores (call Scores (list 5 6)))
+  (= ([] scores 0) 7)
+  (+= ([] scores 1) 10)
+  (print scores)
+)
+
+(type _ Counts (is (map String Int)))
+
+(type _ Scores (is (list Int)))
+```
+
+```output
+4 of 1
+7, 16
+```

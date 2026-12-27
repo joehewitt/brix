@@ -3723,6 +3723,7 @@
     (param value TypeId)
     (param value-at-site Bool (= false))
     (param literal-value Bool (= false))
+    (param object-syntax SyntaxId (= 0))
     (let name (!! (. types index-assign-atom)))
     (let site (call open-site))
     (call push-argument key key-syntax)
@@ -3736,6 +3737,9 @@
       (call (. ranking release))
       (call (. frame diagnose) id ambiguous name)
       (else-if hit
+        (if (and (!= object-syntax 0) (!= (. hit receiver) object) (call inherits-from object (. hit receiver)))
+          (call (. conversions convert) object-syntax object-syntax object (. hit receiver) .reason-receiver)
+        )
         (let callee (call commit-hit id hit .call-operator (. site syntax) (:role (. CallRole role-store))))
         (let answered
           (scope (and stored-back (== (call demand-return callee id) (. hit receiver)))
