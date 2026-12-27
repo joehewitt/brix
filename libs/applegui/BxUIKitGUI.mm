@@ -7394,6 +7394,59 @@ extern "C" const char* brixGuiTypeOfPath(const char* path) {
 extern "C" bool brixGuiTrashPath(const char* path) { return false; }
 extern "C" bool brixGuiRevealPath(const char* path) { return false; }
 extern "C" bool brixGuiShowPathInfo(const char* path) { return false; }
+
+static UIViewController*
+guiSharePresenter(void) {
+    UIViewController* presenter = guiTopPresenter();
+    return [presenter isKindOfClass:[UIActivityViewController class]] ? nil : presenter;
+}
+
+extern "C" bool
+brixGuiSharePaths(
+    void* window,
+    const char* const* paths,
+    int32_t count,
+    double x,
+    double y,
+    double width,
+    double height
+) {
+    BxGuiWindowHost* guiWindow = getWindow(window);
+    UIView* root = guiWindow && !guiWindow->closed ? guiWindow->rootView : nil;
+    if (!root.window || !guiSharePresenter()) {
+        return false;
+    }
+    NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+    for (int32_t index = 0; index < count; ++index) {
+        NSString* path = guiString(paths[index]);
+        NSURL* url = path.length ? [NSURL fileURLWithPath:path] : nil;
+        if (![url checkResourceIsReachableAndReturnError:nil]) {
+            return false;
+        }
+        [urls addObject:url];
+    }
+    if (!urls.count) {
+        return false;
+    }
+    CGRect anchor = CGRectMake(x, y, std::max(1.0, width), std::max(1.0, height));
+    guiPerformUIKit(^{
+        UIViewController* presenter = guiSharePresenter();
+        if (!root.window || !presenter) {
+            return;
+        }
+        UIActivityViewController* sheet =
+            [[UIActivityViewController alloc] initWithActivityItems:urls applicationActivities:nil];
+        if (![[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSPhotoLibraryAddUsageDescription"]) {
+            sheet.excludedActivityTypes = @[UIActivityTypeSaveToCameraRoll];
+        }
+        UIPopoverPresentationController* popover = sheet.popoverPresentationController;
+        popover.sourceView = root;
+        popover.sourceRect = anchor;
+        [presenter presentViewController:sheet animated:YES completion:nil];
+    });
+    return true;
+}
+
 extern "C" int32_t brixGuiLoginItemState(void) { return 3; }
 extern "C" const char* brixGuiSetLoginItem(bool isOn) { return "Login items are only available on a Mac"; }
 extern "C" void brixGuiOpenLoginItemSettings(void) {}

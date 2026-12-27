@@ -11326,6 +11326,48 @@ brixGuiRevealPath(const char* path) {
     }
 }
 
+static NSSharingServicePicker* guiSharingPicker = nil;
+
+extern "C" bool
+brixGuiSharePaths(
+    void* window,
+    const char* const* paths,
+    int32_t count,
+    double x,
+    double y,
+    double width,
+    double height
+) {
+    @autoreleasepool {
+        BxGuiWindowHost* guiWindow = getWindow(window);
+        NSView* canvas = guiWindow && !guiWindow.closed ? guiWindow.canvasView : nil;
+        if (![[canvas window] isVisible]) {
+            return false;
+        }
+        NSMutableArray<NSURL*>* urls = [NSMutableArray array];
+        for (int32_t index = 0; index < count; ++index) {
+            NSString* path = stringFromUTF8(paths[index]);
+            NSURL* url = [path length] ? [NSURL fileURLWithPath:path] : nil;
+            if (![url checkResourceIsReachableAndReturnError:nil]) {
+                return false;
+            }
+            [urls addObject:url];
+        }
+        if (![urls count]) {
+            return false;
+        }
+        NSRect anchor = NSMakeRect(x, y, MAX(1.0, width), MAX(1.0, height));
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![[canvas window] isVisible]) {
+                return;
+            }
+            guiSharingPicker = [[NSSharingServicePicker alloc] initWithItems:urls];
+            [guiSharingPicker showRelativeToRect:anchor ofView:canvas preferredEdge:NSRectEdgeMinY];
+        });
+        return true;
+    }
+}
+
 extern "C" bool
 brixGuiShowPathInfo(const char* path) {
     if (!path || !path[0]) {

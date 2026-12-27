@@ -562,6 +562,15 @@ extern "C" const char* brixGuiTypeOfPath(const char* path);
 extern "C" bool brixGuiTrashPath(const char* path);
 extern "C" bool brixGuiRevealPath(const char* path);
 extern "C" bool brixGuiShowPathInfo(const char* path);
+extern "C" bool brixGuiSharePaths(
+    void* window,
+    const char* const* paths,
+    int32_t count,
+    double x,
+    double y,
+    double width,
+    double height
+);
 extern "C" int32_t brixGuiLoginItemState(void);
 extern "C" const char* brixGuiSetLoginItem(bool isOn);
 extern "C" void brixGuiOpenLoginItemSettings(void);
