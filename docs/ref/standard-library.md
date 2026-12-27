@@ -343,7 +343,7 @@ lists that create only the rows in view, and `/ui/app-state` for state saved bet
 
 ### gui
 
-Native desktop and mobile apps, written as markup and styled with style sheets. `/gui` gathers 92
+Native desktop and mobile apps, written as markup and styled with style sheets. `/gui` gathers 93
 modules and `/ui`:
 
 - **Apps and layout:** `App`, `Window`, `Box`, flex, flow and grid layouts, positions, themes and
@@ -356,7 +356,7 @@ modules and `/ui`:
 - **Overlays:** popups, popovers, menus, dialogs, tooltips, toasts, command palettes and a
   full-screen photo viewer.
 - **Motion and gestures:** animation, keyframes, swiping, pinching, dragging, zooming and resizing.
-- **The system:** the clipboard, file dialogs and status items.
+- **The system:** the clipboard, file dialogs, the share menu and status items.
 
 Other modules are imported by path: `/gui/desktop` (the trash and opening URLs),
 `/gui/server-host` (`ServerHost`, a server that runs in a status item app, on a worker of its own),
@@ -422,31 +422,89 @@ circle overlaps the primary's end by `gui-toolbar-split-overlap`, so each lights
 hovered. It takes the primary's `title` and `action`, and slots for the primary's `leading` content,
 `tip` and `actions` (its tooltip and context menu) and for the chevron's `menu` and `menu-tip`.
 
-`PhotoViewer` shows photos full screen, as a phone's photo app does. Its `present` takes a list of
-`Photo`s, the index to start at and, optionally, a `PhotoOrigin` that gives the box each photo grows
-out of and shrinks back into. On the way, the photo is cropped as that box shows it, with its frame,
-its rounded clip and an `ImageView`'s `image-fit`, so it leaves and lands on the thumbnail exactly,
-and opens out to the whole photo uncropped. A photo's `source` is an `Image`, a `Path` it loads at
-no more than `max-pixel-size` pixels, or a `PhotoLoader` function. The viewer loads the photo shown
-and the ones beside it off the main thread and lets the others go, its `preview` stands in until a
-photo loads, and it holds each `Image` it is given until it closes. A swipe or an arrow key turns
-the page and sends `paged`, with a black gap between the photos. A pinch zooms, and a double tap or
-double click zooms in around that point and glides back out to fit. Zoomed in, a drag that reaches
-the photo's side carries on into the next or previous page, which opens at fit. At fit, the photo
-follows a drag down, shrinking around the finger as the backdrop fades, and the viewer closes when
-the drag would carry it far enough; otherwise the photo springs back. A tap shows or hides the
-status bar and the photo's `caption` and `detail`, which share a Liquid Glass pill centered at the
-top below the safe area, the caption in bold over the detail, each on one line cut short at its end,
-and which hides while the photo is zoomed in. On a Mac, where `has-close-button` is on by default, a
-× button beside the pill also closes the viewer, as do a click beside the photo and Escape.
+`PhotoView` shows photos as a phone's photo app does, in any box, and `PhotoViewer` is a popup that
+holds one over its whole window. Their `present` takes a list of `Photo`s, the index to start at
+and, optionally, a `PhotoOrigin` that gives the box each photo grows out of and shrinks back into.
+On the way, the photo is cropped as that box shows it, with its frame, its rounded clip and an
+`ImageView`'s `image-fit`, so it leaves and lands on the thumbnail exactly, and opens out to the
+whole photo uncropped. A photo's `source` is an `Image`, a `Path` it loads at no more than
+`max-pixel-size` pixels, or a `PhotoLoader` function. The viewer loads the photo shown and the ones
+beside it off the main thread and lets the others go, its `preview` stands in until a photo loads,
+and it holds each `Image` it is given until it closes. Once a photo is zoomed past its own pixels,
+the viewer loads it in full, from its `full` loader or from its `Path` at up to `full-pixel-size`,
+keeps the view in place when it arrives, and lets it go when the page turns. Until then the photo
+is a stand-in, drawn smooth rather than as the crisp pixels and grid of a real image zoomed close.
+
+`revise` replaces the photo at an index while the viewer is open, so a caller that loads its rows
+on demand can fill in a photo's caption, detail and notes as they arrive without starting over.
+
+A swipe or an arrow key turns the page and sends `paged`, with a black gap between the photos. On a
+Mac, chevrons at the photo's sides turn it too, while the controls show; `has-step-buttons` turns
+them off or, on iPhone, on. A
+pinch zooms, and a double tap or double click zooms in around that point and glides back out to
+fit. Zoomed in, a drag that reaches the photo's side carries on into the next or previous page,
+which opens at fit. At fit, the photo follows a drag down, by finger or by two fingers on a
+trackpad, and a pinch in, shrinking around the fingers as the backdrop fades, and the viewer closes
+when the gesture would carry it far enough; otherwise the photo springs back. With Reduce Motion
+on, it fades in and out instead. The `caption` and `detail` share a Liquid Glass pill at the top
+that hides while the photo is zoomed in, and `notes` wrap in a pill above a bottom bar that holds
+the `actions` slot. A close button, a back chevron on iPhone and × on a Mac, closes the viewer, as
+do a click beside the photo, Escape and, on a still photo, Space. On iPhone a tap shows or hides
+the controls and the status bar, and the bottom bar adds share and info buttons; on a Mac the
+controls hide while the pointer rests, and share sits in the top toolbar. Share sends the photo's
+`share` path, or its `Path` source, to `share-paths`. `PhotoViewerButton` gives buttons in the
+`toolbar` and `actions` slots the viewer's own look. The `inspector` slot opens beside the photo,
+or as a sheet from the bottom that a swipe up opens where the view is narrower than 640 points;
+`has-info` offers it and `inspector-toggled` reports it. A video plays when it is shown, and swipes
+and pinches pass through it; a Live Photo plays while it is pressed and fades back to its still.
+
+Give `PhotoViewer` an `area` box and it covers only that box, as a page in place of what was there,
+with the boxes around it, such as a sidebar, still in use. The photo opens from and closes into its
+tile within the area, over the window's own background rather than black. One toolbar runs across
+the top: a back chevron, the `caption` and `detail`, then the `toolbar` slot, share and, with
+`has-info`, an info button that opens the `inspector` slot as a pane below it, beside the photo. At
+fit the photo sits wholly below the toolbar; zoomed in, it runs under the glass. The bar leaves room
+for the window's buttons when the area starts at the window's corner. Fill the slot with
+`ToolbarButton`s in this mode. Arrow keys and Space go to the inspector, not the viewer, while it
+holds focus.
+
+A `PhotoView` with `is-inline` sits in a layout as one part of a screen rather than over it. Its
+`present` shows the photo at once, with no backdrop, and nothing closes it: drags and pinches only
+pan and zoom, and clicks beside the photo and keys pass to the boxes around it. It shows no step
+buttons, and `present-tile` works as `present` does, hiding no tile. Hide its chrome with
+`is-chrome-shown` and `has-close-button`, and zoom in or back to fit from a button with
+`toggle-zoom`.
 
 Swipes, pinches and zoomed pans follow the finger one to one and stretch past their ends by the
 rubber band that `swipe-rubber-band` computes. A swipe turns the page when its position, carried on
 by its speed, would pass halfway, and settles on a critically damped spring that starts at the
 finger's speed; a touch catches it mid-flight. `ImageZoomView`'s `page-gap` sets the gap between its
 pages, its `crop` clips what it paints to a rounded rect, and its `takes-scroll` function sees each
-scroll first and returns true to take it, as `PhotoViewer` does for a drag down. `VelocityTracker`
+scroll first and returns true to take it, as `PhotoViewer` does for a drag down; `takes-magnify` does
+the same for pinches. Its `is-stand-in` draws a low-resolution image smooth at any zoom, and
+`keeps-view` holds the view in place when a larger copy of the image replaces it. `VelocityTracker`
 estimates a finger's speed from its recent positions.
+
+`ThumbnailGrid` lays out photos as a photo library does, filling its width with whole columns. Its
+zoom buttons and pinches settle on a column count, with `can-zoom-in` and `can-zoom-out` saying
+whether another is left. Section headers stick to the top, a date rail shows while it scrolls, and
+it loads the thumbnails ahead of the scroll. Space or a click opens a photo, a secondary click or a
+long press selects the photo under it before its menu opens, a drag from empty space draws a
+marquee, and on iOS a tap opens, or toggles a check while `is-selecting` is on. It hands off to a
+viewer in both directions: `origin-for` finds or scrolls to a photo's cell, `hidden-path`, bound to
+the photo the viewer's `lifted` event names, hides the cell it grew out of, and with
+`opens-by-pinch`, a pinch out at the largest size sends `pinch-opening` with the progress that
+`PhotoViewer`'s `begin-open`, `track-open` and `end-open` follow. `PhotoViewer` shows the photos in
+a filmstrip on iOS, its `has-filmstrip`.
+
+Each time the page turns, the viewer scrolls the box the new photo would shrink back into on screen
+behind it, so a close lands on the photo shown, not the one that opened. `present-tile` does the
+same for a strip or grid of any `ThumbnailBox`es: given the tapped one and a box that holds the
+rest, it finds the tile whose `path` is each photo's `thumbnail`, sets the tile's `is-lifted` to hide
+it while its photo is out, and fades out only a photo with no tile.
+
+`(• fill-anchor)` places a popup exactly over its anchor's rect, so a popup anchored to a box covers
+that box and follows it as the window lays out.
 
 `(• cover-window)` places any popup over its whole window. On iOS such a popup also covers the
 screen's tab and navigation bars, and its `hides-status-bar` hides the status bar and the home
