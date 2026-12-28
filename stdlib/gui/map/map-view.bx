@@ -419,8 +419,11 @@
         (call hover (. event point) (. event modifiers))
       )
       (for (on event modifiers-changed)
-        (if is-hover-within
-          (call hover (. event point) (. event modifiers))
+        (if (and tool-owns is-dragging)
+          (call drag-tool (. event point) (. event modifiers))
+          (else-if is-hover-within
+            (call hover (. event point) (. event modifiers))
+          )
         )
       )
       (for (on event key-press)
@@ -704,15 +707,20 @@
       )
     )
     (if tool-owns
-      (let current tool)
-      (if current
-        (call (. current drag) this (call pointer-at (. event point) (. event modifiers)))
-      )
+      (call drag-tool (. event point) (. event modifiers))
       (return true)
     )
     (return-if false (if (not is-dragging)))
     (blank)
     (return (call (. viewport handle-pointer-drag) event))
+  )
+  (fn-do _ drag-tool _
+    (param point Point)
+    (param modifiers PointerModifiers)
+    (let current tool)
+    (if current
+      (call (. current drag) this (call pointer-at point modifiers))
+    )
   )
   (fn-do _ release _
     (param event PointerUpEvent)
