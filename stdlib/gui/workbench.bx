@@ -785,6 +785,12 @@
 
 (type _ PaneOverflowItem (is (tuple (: key String) (: view String) (: title String))))
 
+(type + PaneRoleItem (is Tuple)
+  (prop + view String)
+  (prop + title String)
+  (prop + begins-group Bool)
+)
+
 (type + PaneDragPayload (is Tuple)
   (implements DragPayload)
   (prop _ drag PaneDrag)
@@ -1485,6 +1491,17 @@
     (where
       (lazy ignored revision)
     )
+  )
+  (fn-do + role-items (list PaneRoleItem)
+    (param revision U64)
+    (let items (call (of List PaneRoleItem)))
+    (for (in group (call role-groups revision))
+      (for (in view group)
+        (let begins-group (and (> (. items length) 0) (== view ([] group 0))))
+        (+= items (call PaneRoleItem view (call title-for view) begins-group))
+      )
+    )
+    (return items)
   )
   (fn-expr + make-tab-menu (? Box)
     (param view String)
@@ -3620,7 +3637,7 @@
   (prop _ lit-page _ (= (only-if (. #state lit-page) (if (. #strip is-sidebar)))))
   (prop + has-bottom-toggle _ (= false))
   (prop + has-corner-foot _ (= (and (not #is-row) (not #has-bottom-toggle) (> (. #foot-pages length) 0))))
-  (prop _ role-groups _ (= (call (. bench role-groups) (. bench #label-revision))))
+  (prop _ role-items _ (= (call (. bench role-items) (. bench #label-revision))))
   (prop _ placed _ (= (call workbench-revised (call workbench-placed (. bench model) (call (. bench model shown-roles))) (. bench #revision))))
   (prop _ peek _ (= (only-if (. bench #peek) (if (and #is-live (call workbench-owns-peek (. bench #peek-strip) #strip #is-reanchoring))))))
   (prop _ hidden (list String))
@@ -3690,16 +3707,14 @@
         )
       )
       (<> ContextMenu
-        (for (in index (..< 0 (. #role-groups length)) (keyed-by index))
-          (if (> index 0)
+        (for (in item #role-items (keyed-by (. item view)))
+          (if (. item begins-group)
             (<> MenuSeparator)
           )
-          (for (in view ([] #role-groups index) (keyed-by view))
-            (<> MenuItem
-              (= title (call (. bench title-for) view))
-              (= is-on (has #placed view))
-              (= action (=> () :do (call (. bench toggle-pane) view side)))
-            )
+          (<> MenuItem
+            (= title (. item title))
+            (= is-on (has #placed (. item view)))
+            (= action (=> () :do (call (. bench toggle-pane) (. item view) side)))
           )
         )
         (<> PaneStripModeItems
