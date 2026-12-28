@@ -3786,3 +3786,143 @@ Exception: No constructor of Packet accepts (U8) is-fin U8; its declared constru
 42
 22
 ```
+
+### Ignored parameters keep argument positions in functions, methods, constructors and generics.
+
+```brix
+(main
+  (print (call final 1 2))
+  (print (call both 1 2))
+  (print (call third 1 2 9))
+  (print (call generic-second "skip" 42))
+  (print (call generic-same 3 4))
+  (let box (call Box "skip" 10))
+  (print (. box value))
+  (print (call (. box add-after) "skip" 5))
+  (let adder (call make-adder "skip" 7))
+  (print (call adder 3))
+)
+
+(fn-expr + final Int
+  (param _ Int)
+  (param n Int)
+  n
+)
+
+(fn-expr + both String
+  (param _ Int)
+  (param _ Int)
+  "ok"
+)
+
+(fn-expr + third Int
+  (param _ Int)
+  (param _ Int)
+  (param n Int)
+  n
+)
+
+(fn-expr + generic-second Int
+  (param _ ''T)
+  (param n Int)
+  n
+)
+
+(fn-expr + generic-same T
+  (param _ ''T)
+  (param x T)
+  x
+)
+
+(type + Box
+  (prop + value Int)
+  (fn-do + This _
+    (param _ String)
+    (param value Int)
+  )
+  (fn-expr + add-after Int
+    (param _ String)
+    (param n Int)
+    (+ value n)
+  )
+)
+
+(fn-expr + make-adder (fn-type Int (param x Int))
+  (param _ String)
+  (param base Int)
+  (=> (x) (+ base x))
+)
+```
+
+```output
+2
+ok
+9
+42
+4
+10
+15
+10
+```
+
+### An ignored parameter enforces its declared type and shows it in signature text.
+
+```brix compile-error
+(main
+  (print (call final "a"))
+)
+
+(fn-expr + final String
+  (param _ Int)
+  "took a text"
+)
+```
+
+```output
+Exception: No function "final" accepts (String); it is declared as "final(Int)"
+<no file:3>
+      (print (call final "a"))
+             ^^^^^^^^^^^^^^^^
+```
+
+### Repeated ignored parameters enforce their types and show them in signature text.
+
+```brix compile-error
+(main
+  (print (call final "a" 2))
+)
+
+(fn-expr + final String
+  (param _ Int)
+  (param _ Int)
+  "ok"
+)
+```
+
+```output
+Exception: No function "final" accepts (String, I64); it is declared as "final(Int, Int)"
+<no file:3>
+      (print (call final "a" 2))
+             ^^^^^^^^^^^^^^^^^^
+```
+
+### A generic ignored parameter constrains later parameters of that type parameter.
+
+```brix compile-error
+(main
+  (print (call same "a" 2))
+)
+
+(fn-expr + same T
+  (param _ ''T)
+  (param x T)
+  x
+)
+```
+
+```output
+Exception: No function "same" accepts (String, I64); it is declared as "same(T, x T)"
+<no file:3>
+      (print (call same "a" 2))
+             ^^^^^^^^^^^^^^^^^
+```
