@@ -15350,6 +15350,9 @@
       (if (!= overridden no-type)
         (return overridden)
       )
+      (if (call diagnose-uncalled left lhs right rhs)
+        (return invalid-type)
+      )
       (let left-address (== (call (. types intrinsic-of) lhs) .cpointer))
       (let right-address (== (call (. types intrinsic-of) rhs) .cpointer))
       (let addressed
@@ -15441,6 +15444,31 @@
       (return invalid-type)
     )
     (return (call plan-answer id .plan-call (call (. calls operator-call) id lhs token right rhs)))
+  )
+  (fn-do _ diagnose-uncalled Bool
+    (param left SyntaxId)
+    (param lhs TypeId)
+    (param right SyntaxId)
+    (param rhs TypeId)
+    (let uncalled-left (call is-uncalled lhs rhs))
+    (let uncalled-right (call is-uncalled rhs lhs))
+    (let message (call (. program store-atom) "Function is not called"))
+    (if uncalled-left
+      (call (. frame diagnose) left .stated message lhs)
+    )
+    (if uncalled-right
+      (call (. frame diagnose) right .stated message rhs)
+    )
+    (return (or uncalled-left uncalled-right))
+  )
+  (fn-expr _ is-uncalled Bool
+    (param type TypeId)
+    (param other TypeId)
+    (and (== (call (. types intrinsic-of) type) .binding) (not holds-function))
+    (where
+      (lazy held (call (. types optional-inner) other))
+      (lazy holds-function (or (== (call (. types intrinsic-of) held) .closure) (!= (call function-row types held) no-type)))
+    )
   )
   (fn-do _ infer-lane-binary TypeId
     (param id SyntaxId)

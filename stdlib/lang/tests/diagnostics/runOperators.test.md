@@ -75,6 +75,23 @@ Exception: Operator "!" is not defined for function is-empty; it is a function, 
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+### uncalled method compared
+
+```brix crash
+(main
+  (let left ([] Byte 1))
+  (let right ([] Byte 1))
+  (print (== (. left slice-string) (. right slice-string)))
+)
+```
+
+```output
+Exception: A comparison cannot take function slice-string; call it first, as in "(call (. left slice-string))"
+<no file:5>
+      (print (== (. left slice-string) (. right slice-string)))
+                 ^^^^^^^^^^^^^^^^^^^^^
+```
+
 ### explicit cast
 
 ```brix crash
