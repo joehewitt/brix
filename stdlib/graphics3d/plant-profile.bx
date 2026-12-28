@@ -2997,6 +2997,17 @@
   )
 )
 
+(type + PlantCeiling (is Tuple)
+  (prop + near-triangles Size)
+  (prop + middle-triangles Size)
+  (prop + shares-near-wood Bool (= false))
+  (fn-do + validate _ (?! PlantProfileError)
+    (throw (call PlantProfileError "quality.ceiling.near-triangles" (str "must be at least 16, got " near-triangles)) (if (< near-triangles 16)))
+    (throw (call PlantProfileError "quality.ceiling.middle-triangles" (str "must be at least 8, got " middle-triangles)) (if (< middle-triangles 8)))
+    (throw (call PlantProfileError "quality.ceiling.near-triangles" (str "near (" near-triangles ") must be >= middle (" middle-triangles ")")) (if (< near-triangles middle-triangles)))
+  )
+)
+
 (type + PlantQuality (is Tuple)
   (prop + leaf-budget-fraction F64 (= 1.0))
   (prop + seed-variants Size (= 3))
@@ -3006,11 +3017,15 @@
   (prop + lod2-max-triangles (? Size) (= null))
   (prop + prefix-scale-cap (? F64) (= null))
   (prop + allowance PlantAllowance (= (. PlantAllowance garden)))
+  (prop + ceiling (? PlantCeiling) (= null))
   (fn-expr + tuft PlantQuality :static
     (call PlantQuality (:allowance (. PlantAllowance tuft)))
   )
   (fn-expr + is-tuft Bool :get @inline
     (== allowance (. PlantAllowance tuft))
+  )
+  (fn-expr + shares-near-wood Bool :get
+    (?? (?. ceiling shares-near-wood) false)
   )
   (fn-expr + with-tuft-budget PlantQuality :get
     (call PlantQuality
@@ -3023,6 +3038,7 @@
         (arg b2)
         (arg (?? prefix-scale-cap 2.6))
         (arg (. PlantAllowance tuft))
+        (arg ceiling)
       )
     )
     (where
@@ -3067,6 +3083,10 @@
     (let cap prefix-scale-cap)
     (if cap
       (call check-range-f64 "quality.prefix-scale-cap" cap 1.0 20.0)
+    )
+    (let held ceiling)
+    (if held
+      (call (. held validate))
     )
   )
 )
@@ -4160,9 +4180,13 @@
     (let q-b1 (?? (. allowed lod1-max-triangles) (only-if spec-b1 (if is-specimen))))
     (let q-b2 (?? (. allowed lod2-max-triangles) (only-if spec-b2 (if is-specimen))))
     (let lod-src (if-expr (and (!= (. quality lod0-max-triangles) null) (!= (. quality lod1-max-triangles) null) (!= (. quality lod2-max-triangles) null)) (. FieldSource supplied) (. FieldSource derived)))
-    (let res-b0 (?? q-b0 def-b0))
-    (let res-b1 (?? q-b1 (call clamp def-b1 8 res-b0)))
-    (let res-b2 (?? q-b2 (call clamp def-b2 4 res-b1)))
+    (let free-b0 (?? q-b0 def-b0))
+    (let free-b1 (?? q-b1 (call clamp def-b1 8 free-b0)))
+    (let free-b2 (?? q-b2 (call clamp def-b2 4 free-b1)))
+    (let ceiling (. quality ceiling))
+    (let res-b0 (if-expr ceiling (call min free-b0 (. ceiling near-triangles)) free-b0))
+    (let res-b1 (if-expr ceiling (call min free-b1 (call min res-b0 (. ceiling middle-triangles))) free-b1))
+    (let res-b2 (if-expr ceiling (call min free-b2 res-b1) free-b2))
     (let cap-src (if-expr (!= (. quality prefix-scale-cap) null) (. FieldSource supplied) (. FieldSource derived)))
     (let est-lod2-leaves (call max (/ (if-expr (> res-b2 12) (- res-b2 12) res-b2) 2) 6))
     (let eff-cap-att (as (call min est-attachments 48000) F64))
@@ -4188,6 +4212,7 @@
           (arg res-b2)
           (arg res-cap)
           (arg (. quality allowance))
+          (arg ceiling)
         )
       )
     )
@@ -4429,6 +4454,12 @@
       (case .tuft
         (= h (call hash-mix h 0x74756674))
       )
+    )
+    (let held (. quality ceiling))
+    (if held
+      (= h (call hash-size (call hash-mix h 0x6365696c) (. held near-triangles)))
+      (= h (call hash-size h (. held middle-triangles)))
+      (= h (call hash-mix h (if-expr (. held shares-near-wood) 1 0)))
     )
     (return (call hash-finalize h))
   )

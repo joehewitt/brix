@@ -108,6 +108,11 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     LAI (`target-lai * crown.density`), and single-leaf area (`LeafShape.area-fill-factor`), and
     `PlantQuality`'s optional `lod0/1/2-max-triangles` and `prefix-scale-cap` scale automatically
     for dense crowns while honoring any explicit values supplied by the caller.
+  - **Ceiling:** `PlantQuality.ceiling` (`(? PlantCeiling)`, default `null`) caps the near and middle
+    budgets of every candidate a plan resolves, after a species module has chosen its own, for
+    devices short of memory. With `shares-near-wood`, the finished model's `wood-lod0` and `wood-lod1`
+    are one mesh, stored once and uploaded once. This is a promise about the finished model: some
+    generators still build near wood in the generation arena, then replace it with the middle mesh.
   - **Viewing allowance:** `PlantQuality.allowance` (`PlantAllowance.garden`, `.specimen` or
     `.tuft`, default `garden`) says how the plant is viewed. Garden budgets are unchanged. A woody,
     non-monocot `specimen` with no explicit `lod0/1/2-max-triangles` gets budgets sized to its

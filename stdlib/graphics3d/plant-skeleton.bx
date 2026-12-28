@@ -136,6 +136,18 @@
   (fn-expr + is-empty Bool :get @inline
     (or (== (. vertices length) 0) (== (. indices length) 0))
   )
+  (fn-expr + memory-bytes Size :get
+    (+ (* (. vertices length) (. PlantWoodVertex size)) (* (. indices length) (. U32 size)))
+  )
+  (fn-expr + shares-storage Bool
+    (param other WoodMeshLevel)
+    (and
+      (== (. vertices length) (. other vertices length))
+      (== (. indices length) (. other indices length))
+      (== (as (. vertices position data) Pointer) (as (. other vertices position data) Pointer))
+      (== (as (as indices (of CPointer U32)) Pointer) (as (as (. other indices) (of CPointer U32)) Pointer))
+    )
+  )
 )
 
 (type + OrganKind (is Union)
@@ -942,8 +954,8 @@
     )
     (let skel-fin (call (. skeleton finish)))
     (let att-fin (call pack-and-order-attachments raw (. grown plant-height) density false model-arena true))
-    (let w0 (call build-wood-mesh skel-fin 0 (. grown plant-height) bark-lin density model-arena))
     (let w1 (call build-wood-mesh skel-fin 1 (. grown plant-height) bark-lin density model-arena))
+    (let w0 (if-expr (. profile quality shares-near-wood) w1 (call build-wood-mesh skel-fin 0 (. grown plant-height) bark-lin density model-arena)))
     (let w2 (call build-wood-mesh skel-fin 2 (. grown plant-height) bark-lin density model-arena))
     (return (call SkeletonBuildResult skel-fin att-fin (call (. wind-groups finish)) w0 w1 w2))
   )
