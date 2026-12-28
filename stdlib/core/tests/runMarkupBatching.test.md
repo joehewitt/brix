@@ -2477,6 +2477,204 @@ first level:6
 []
 ```
 
+### A row that shrinks the range its loop follows is the last one built from the old range.
+
+```brix
+(import /core/task)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let panel (call GroupPanel))
+  (call markup-mount-root panel panel)
+  (call pause)
+  (call pause)
+  (print (call (. "," join) (. panel built)))
+)
+
+(fn-do + pause _
+  (let done (call Semaphore))
+  (do-new
+    (call (. done post))
+  )
+  (call (. done wait))
+)
+
+(type + GroupPanel (is Box)
+  (implements MarkupRootElement)
+  (prop + groups (list String) (= (call (of List String) (list "a" "b"))))
+  (prop + built (list String) (= (call (of List String))))
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue (as this MarkupRootElement))))
+  (fn-do + label String
+    (param index Index)
+    (let text ([] groups index))
+    (+= built (str index ":" text))
+    (if (> (. groups length) 1)
+      (= groups (call (of List String) (list "c")))
+    )
+    (return text)
+  )
+  (content
+    (<> This
+      (for (in index (..< 0 (. #groups length)) (keyed-by index))
+        (<> TextBox (value: (call label index)))
+      )
+    )
+  )
+)
+```
+
+```output
+0:a,0:c
+```
+
+### An action that replaces what a loop follows runs before the loop builds the rows it still holds, whether for items of a range or for a change made to a list.
+
+```brix
+(import /core/task)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let ranged (call RangePanel))
+  (call markup-mount-root ranged ranged)
+  (= (. ranged is-waiting) true)
+  (for (in turn (..< 0 4))
+    (call pause)
+  )
+  (print (call (. "," join) (. ranged built)))
+  (blank)
+  (let listed (call ListPanel))
+  (call markup-mount-root listed listed)
+  (call (. listed markup-batch-queue checkpoint))
+  (print (call (. "," join) (. listed built)))
+  (= (. listed is-shrinking) true)
+  (+= (. listed indexes) 1)
+  (call (. listed markup-batch-queue checkpoint))
+  (print (call (. "," join) (. listed built)))
+)
+
+(fn-do + pause _
+  (let done (call Semaphore))
+  (do-new
+    (call (. done post))
+  )
+  (call (. done wait))
+)
+
+(type + GroupPanel (is Box)
+  (implements MarkupRootElement)
+  (prop + groups (list String) (= (call (of List String) (list "a" "b"))))
+  (prop + is-shrinking _ (= false))
+  (prop + built (list String) (= (call (of List String))))
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue (as this MarkupRootElement))))
+  (fn-do + label String
+    (param index Index)
+    (let text (str index " of " (. groups length)))
+    (+= built text)
+    (return text)
+  )
+)
+
+(type + RangePanel (is GroupPanel)
+  (prop + is-waiting _ (= false))
+  (when-rule #is-waiting
+    (= is-shrinking true)
+    (call pause)
+  )
+  (when-rule #is-shrinking
+    (= groups (call (of List String) (list "c")))
+  )
+  (content
+    (<> This
+      (for (in index (..< 0 (. #groups length)) (keyed-by index))
+        (<> TextBox (value: (call label index)))
+      )
+    )
+  )
+)
+
+(type + ListPanel (is GroupPanel)
+  (prop + indexes (list Index) (= (call (of List Index) (list 0))))
+  (when-rule #is-shrinking
+    (= groups (call (of List String) (list "c")))
+    (= indexes (call (of List Index) (list 0)))
+  )
+  (content
+    (<> This
+      (for (in index #indexes (keyed-by index))
+        (<> TextBox (value: (call label index)))
+      )
+    )
+  )
+)
+```
+
+```output
+0 of 1
+0 of 2
+0 of 2
+```
+
+### A released loop holds the items its source yields, and once mounted again builds only those of the source it then follows.
+
+```brix
+(import /core/task)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let root (call PlainRoot))
+  (call markup-mount-root root root)
+  (let panel (call GroupPanel))
+  (call markup-adopt panel null root)
+  (call markup-release panel)
+  (= (. panel groups) (call (of List String) (list "c")))
+  (call pause)
+  (print (str "released [" (call (. "," join) (. panel built)) "]"))
+  (call markup-adopt panel null root)
+  (call (. root markup-batch-queue checkpoint))
+  (call pause)
+  (print (str "mounted [" (call (. "," join) (. panel built)) "]"))
+)
+
+(fn-do + pause _
+  (let done (call Semaphore))
+  (do-new
+    (call (. done post))
+  )
+  (call (. done wait))
+)
+
+(type + PlainRoot (is Box)
+  (implements MarkupRootElement)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue (as this MarkupRootElement))))
+)
+
+(type + GroupPanel (is Box)
+  (prop + groups (list String) (= (call (of List String) (list "a" "b"))))
+  (prop + built (list String) (= (call (of List String))))
+  (fn-do + label String
+    (param index Index)
+    (let text ([] groups index))
+    (+= built (str index ":" text))
+    (return text)
+  )
+  (content
+    (<> This
+      (for (in index (..< 0 (. #groups length)) (keyed-by index))
+        (<> TextBox (value: (call label index)))
+      )
+    )
+  )
+)
+```
+
+```output
+released []
+mounted [0:c]
+```
+
 ### A lazy declaration in the markup of a class whose value reads something tracked is evaluated again through the batch of the element whose content first reads it.
 
 ```brix

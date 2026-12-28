@@ -244,6 +244,12 @@ appended, and a key changed. It keeps each row whose key remains, wherever it mo
 row for a key whose item was stored with `replace`. An unkeyed loop makes again the rows from the
 first index that may have moved. Each row that leaves closes once.
 
+A loop over an iterable or a broadcastable holds the items it is given in the same way. Both kinds of
+held change belong to the loop's region: they wait while the region is released or leaving, and they
+wait for the next pass once the loop's source, or a branch or loop around it, is queued to run
+again, even in the middle of building held items. A source that is replaced drops what it held, so
+no row is built from an item of the old source.
+
 **Runs that wait.** A row, an arm or a callback may wait while an action runs, which lets other
 tasks change what the action read. An action never starts a second run while one is unfinished: it
 runs again once that run ends, even by an error or cancelation. A loop likewise applies changes to

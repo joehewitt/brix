@@ -83,6 +83,7 @@
   (blank)
   (prop _ is-scheduled _ (= false))
   (prop _ is-flushing _ (= false))
+  (prop _ reshaped (list MarkupAttachment) (= (call (of List MarkupAttachment))))
   (prop _ should-settle-on-flush _ (= false))
   (prop _ max-depth Size (= 0))
   (prop _ probed-max-depth Size (= 0))
@@ -92,9 +93,16 @@
   (fn-expr + is-active _ :get
     is-flushing
   )
+  (fn-expr _ has-settled Bool
+    (param region MarkupElement)
+    (and is-flushing (not (call markup-attachment-is-reshaped (call markup-attachment region) reshaped)))
+  )
   (fn-do + enqueue _
     (param action MarkupBatchAction)
     (+= actions action)
+    (if (and is-flushing (. action is-structural))
+      (call note-reshaped (. action structural-owner))
+    )
     (probe-count markup.batch.enqueues)
     (if (> (. actions length) max-depth)
       (= max-depth (. actions length))
@@ -129,6 +137,7 @@
     (= is-flushing true)
     (finally
       (= is-flushing false)
+      (call (. reshaped clear))
     )
     (blank)
     (let applied Size 0)
@@ -145,8 +154,7 @@
         (call order-structural-actions-first)
         (let pass-count (. actions length))
         (let processed Size 0)
-        (let scanned pass-count)
-        (let reshaped (call (of List MarkupAttachment)))
+        (call (. reshaped clear))
         (let deferred (call (of List MarkupBatchAction)))
         (while (and (< processed pass-count) (< processed (. actions length)) (< applied max-actions-per-checkpoint))
           (let action ([] actions processed))
@@ -158,16 +166,6 @@
           (if (call (. action run-markup-batch-action) root)
             (+= applied 1)
             (+= pass-applied 1)
-          )
-          (while (< scanned (. actions length))
-            (let queued ([] actions scanned))
-            (+= scanned 1)
-            (if (and (. queued is-structural) (. queued structural-owner))
-              (let attachment (call markup-attachment (. queued structural-owner)))
-              (if attachment
-                (+= reshaped attachment)
-              )
-            )
           )
         )
         (if processed
@@ -212,6 +210,13 @@
       (call schedule)
     )
     (probe-group - tui.frame.markup.flush)
+  )
+  (fn-do _ note-reshaped _
+    (param owner (? MarkupElement))
+    (let attachment (only-if (call markup-attachment owner) (if owner)))
+    (if attachment
+      (+= reshaped attachment)
+    )
   )
   (fn-do _ order-structural-actions-first _
     (let index Size 0)
@@ -1337,18 +1342,23 @@
 (type _ (of MarkupItemAppender Item) (is (fn-type Void (?! Error) (param item Item))))
 
 (type _ (of MarkupPendingItems Item)
+  (prop + region MarkupElement)
   (prop + appender (of MarkupItemAppender Item))
   (blank)
   (prop _ items (list Item) (= (call (of List Item))))
+  (prop _ built Size (= 0))
   (prop _ action (? MarkupBatchAction))
   (fn-do + This _
+    (param region _)
     (param appender _)
   )
   (fn-do + queue _
     (param item Item)
-    (param root MarkupRootElement)
     (+= items item)
-    (let next-action (call ensure-markup-batch-action root (. this flush-action) action))
+    (call schedule)
+  )
+  (fn-do _ schedule _
+    (let next-action (?? action (call MarkupBatchAction region (call (of List Tracker)) (. this flush-action))))
     (= action next-action)
     (call next-action)
   )
@@ -1357,14 +1367,26 @@
     (return (call (of List Tracker)))
   )
   (fn-do + flush _
-    (let pending items)
-    (= items (call (of List Item)))
-    (for (in item pending)
+    (finally
+      (if (< built (. items length))
+        (call schedule)
+        (else
+          (call forget-items)
+        )
+      )
+    )
+    (while (and (< built (. items length)) (call markup-region-has-settled region))
+      (let item ([] items built))
+      (+= built 1)
       (call appender item)
     )
   )
-  (fn-do + clear _
+  (fn-do _ forget-items _
     (call (. items clear))
+    (= built 0)
+  )
+  (fn-do + clear _
+    (call forget-items)
     (if action
       (call (. action close))
       (= action null)
@@ -1494,9 +1516,8 @@
     (= stale-from null)
     (return-if (if (and is-torn (not (call markup-region-controller region)))))
     (blank)
-    (let root (. region markup-batch-root))
-    (if root
-      (call queue-mutation (call CollectionMutation (. CollectionMutationKind reset) index) root)
+    (if (. region markup-batch-root)
+      (call queue-mutation (call CollectionMutation (. CollectionMutationKind reset) index))
       (return)
     )
     (do-new @priority
@@ -1938,9 +1959,8 @@
       (call mark-stale (. mutation index))
       (return)
     )
-    (let root (. region markup-batch-root))
-    (if root
-      (call queue-mutation mutation root)
+    (if (. region markup-batch-root)
+      (call queue-mutation mutation)
       (return)
     )
     (call coalesce-mutation mutation)
@@ -1948,13 +1968,17 @@
   )
   (fn-do + queue-mutation _
     (param mutation CollectionMutation)
-    (param root MarkupRootElement)
     (probe-count markup.collection.queued)
     (if (== (. mutation kind) (. CollectionMutationKind set))
       (probe-count markup.collection.set.queued)
     )
     (call coalesce-mutation mutation)
-    (let action (call ensure-markup-batch-action root (. this flush-pending-mutations-action) mutation-action))
+    (call schedule-pending-mutations)
+  )
+  (fn-do _ schedule-pending-mutations _
+    (let action
+      (?? mutation-action (call MarkupBatchAction region (call (of List Tracker)) (. this flush-pending-mutations-action)))
+    )
     (= mutation-action action)
     (call action)
   )
@@ -2055,7 +2079,12 @@
     (return (if-expr (< from to) from to))
   )
   (fn-do + flush-pending-mutations-action _
-    (call flush-pending-mutations)
+    (if (call markup-region-has-settled region)
+      (call flush-pending-mutations)
+      (else
+        (call schedule-pending-mutations)
+      )
+    )
     (return (call (of List Tracker)))
   )
   (fn-do + flush-pending-mutations _
@@ -2378,7 +2407,7 @@
     (param source (of Broadcastable Item))
     (param row-builder _)
     (param key-builder (? (of MarkupKeyBuilder Item)))
-    (= pending-items (call (of MarkupPendingItems Item) (. this append-item)))
+    (= pending-items (call (of MarkupPendingItems Item) region (. this append-item)))
     (call start-source source)
   )
   (fn-do + close _
@@ -2438,12 +2467,7 @@
   (fn-do + handle-item _
     (param item Item)
     (param broadcaster (of Broadcastable Item))
-    (let root (. region markup-batch-root))
-    (if root
-      (call (. pending-items queue) item root)
-      (return)
-    )
-    (call append-item item)
+    (call (. pending-items queue) item)
   )
   (fn-do + clear-pending-items _
     (call (. pending-items clear))
@@ -2474,7 +2498,7 @@
     (param source (of Iterable Item))
     (param row-builder _)
     (param key-builder (? (of MarkupKeyBuilder Item)))
-    (= pending-items (call (of MarkupPendingItems Item) (. this append-item)))
+    (= pending-items (call (of MarkupPendingItems Item) region (. this append-item)))
     (call start-source source)
   )
   (fn-do + close _
@@ -2535,13 +2559,7 @@
       (if (or is-closed (!= source-generation generation))
         (break)
       )
-      (let root (. region markup-batch-root))
-      (if root
-        (call (. pending-items queue) item root)
-        (else
-          (call append-item item)
-        )
-      )
+      (call (. pending-items queue) item)
     )
     (blank)
     (if (== source-generation generation)
@@ -2872,18 +2890,29 @@
   (if (not host)
     (return false)
   )
-  (let owned (call markup-attachment host))
-  (if (not owned)
-    (return false)
-  )
-  (let attachment (. owned structural-parent))
+  (return (call markup-attachment-is-reshaped (?. (call markup-attachment host) structural-parent) reshaped))
+)
+
+(fn-do _ markup-attachment-is-reshaped Bool
+  (param from (? MarkupAttachment))
+  (param reshaped (list MarkupAttachment))
+  (return-if false (if (not reshaped)))
+  (blank)
+  (let attachment from)
   (while attachment
-    (if (has reshaped attachment)
-      (return true)
-    )
+    (return-if true (if (has reshaped attachment)))
+    (blank)
     (= attachment (. attachment structural-parent))
   )
   (return false)
+)
+
+(fn-expr _ markup-region-has-settled Bool
+  (param region MarkupElement)
+  (or (not root) (call (. root markup-batch-queue has-settled) region))
+  (where
+    (lazy root (. region markup-batch-root))
+  )
 )
 
 (fn-expr _ make-markup-action LiveAction
