@@ -2363,3 +2363,35 @@ Stack trace:
 true true
 true
 ```
+
+### A closure ignores more than one argument by naming each `_`.
+
+```brix
+(main
+  (print (call run (=> (_ _) 7)))
+  (print (call run (=> (_ n) n)))
+  (call each-pair
+    (=> (_ _) :do
+      (print "pair")
+    )
+  )
+)
+
+(type + Pick (is (fn-type Int (param a Int) (param b Int))))
+
+(fn-expr + run Int
+  (param fn Pick)
+  (call fn 1 2)
+)
+
+(fn-do + each-pair _
+  (param fn (fn-type Void (param a Int) (param b Int)))
+  (call fn 1 2)
+)
+```
+
+```output
+7
+2
+pair
+```

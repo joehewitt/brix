@@ -125,6 +125,45 @@ Exception: No function "f" accepts (I64); it is declared as "f(a I32, b I32?)"; 
              ^^^^^^^^^^
 ```
 
+### a parameter name used twice
+
+```brix compile-error
+(main
+  (print (call f 1 2))
+)
+
+(fn-expr + f I32
+  (param a I32)
+  (param a I32)
+  a
+)
+```
+
+```output
+Exception: Duplicate parameter "a"
+<no file:8>
+      (param a I32)
+      ^^^^^^^^
+```
+
+### a closure argument used twice after two that are ignored
+
+```brix compile-error
+(main
+  (let f (as (=> (_ _ n n) n) Four))
+  (print (call f 1 2 3 4))
+)
+
+(type + Four (is (fn-type Int (param a Int) (param b Int) (param c Int) (param d Int))))
+```
+
+```output
+Exception: Duplicate parameter "n"
+<no file:3>
+      (let f (as (=> (_ _ n n) n) Four))
+                            ^
+```
+
 ### typed declaration that cannot match
 
 ```brix crash
