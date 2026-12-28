@@ -987,7 +987,10 @@ struct BxGuiTouchClaim {
 - (void)screenDidAppear;
 - (void)screenDidDisappear;
 - (void)dispatchScreenEvent:(uint32_t)kind value:(uint64_t)value;
-- (void)presentSheetWithDetents:(uint32_t)detents grabber:(bool)grabber dismissible:(bool)dismissible;
+- (void)presentSheetWithDetents:(uint32_t)detents
+                       undimmed:(uint32_t)undimmed
+                        grabber:(bool)grabber
+                    dismissible:(bool)dismissible;
 - (void)presentWaitingSheet;
 - (void)dismissSheet;
 - (void)finishSheetWithReason:(uint32_t)reason;
@@ -2481,14 +2484,17 @@ guiDismissSheetController(UIViewController* sheetController) {
     guiSettleScreenPresentations();
 }
 
-- (void)presentSheetWithDetents:(uint32_t)detents grabber:(bool)grabber dismissible:(bool)dismissible {
+- (void)presentSheetWithDetents:(uint32_t)detents
+                       undimmed:(uint32_t)undimmed
+                        grabber:(bool)grabber
+                    dismissible:(bool)dismissible {
     if (closed || sheetPresented || waitingSheet) {
         return;
     }
     if (!guiAppWindow) {
         __weak BxGuiWindowHost* weakSelf = self;
         waitingSheet = ^{
-            [weakSelf presentSheetWithDetents:detents grabber:grabber dismissible:dismissible];
+            [weakSelf presentSheetWithDetents:detents undimmed:undimmed grabber:grabber dismissible:dismissible];
         };
         guiWaitingSheets = guiWaitingSheets ?: [NSMutableArray array];
         [guiWaitingSheets addObject:self];
@@ -2525,6 +2531,14 @@ guiDismissSheetController(UIViewController* sheetController) {
     sheetController.modalInPresentation = !dismissible;
     UISheetPresentationController* sheet = sheetController.sheetPresentationController;
     sheet.detents = list;
+    if (undimmed & kGuiSheetDetentLarge) {
+        sheet.largestUndimmedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
+    } else if (undimmed & kGuiSheetDetentMedium) {
+        sheet.largestUndimmedDetentIdentifier =
+            large ? @"brix.medium" : UISheetPresentationControllerDetentIdentifierMedium;
+    } else {
+        sheet.largestUndimmedDetentIdentifier = nil;
+    }
     sheet.prefersGrabberVisible = grabber;
     sheet.prefersScrollingExpandsWhenScrolledToEdge = YES;
     sheet.delegate = self;
@@ -3103,13 +3117,13 @@ brixGuiScreenSetHidesTabBar(void* ptr, bool hides) {
 }
 
 extern "C" void
-brixGuiScreenPresentSheet(void* ptr, uint32_t detents, bool grabber, bool dismissible) {
+brixGuiScreenPresentSheet(void* ptr, uint32_t detents, uint32_t undimmed, bool grabber, bool dismissible) {
     BxGuiWindowHost* screen = getScreenHost(ptr);
     if (!screen) {
         return;
     }
     guiPerformUIKit(^{
-        [screen presentSheetWithDetents:detents grabber:grabber dismissible:dismissible];
+        [screen presentSheetWithDetents:detents undimmed:undimmed grabber:grabber dismissible:dismissible];
     });
 }
 

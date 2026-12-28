@@ -502,7 +502,8 @@ extern "C" void brixGuiScreenAddBarItem(
     void* menu
 );
 extern "C" void brixGuiScreenCommitBarItems(void* screen);
-extern "C" void brixGuiScreenPresentSheet(void* screen, uint32_t detents, bool grabber, bool dismissible);
+extern "C" void
+brixGuiScreenPresentSheet(void* screen, uint32_t detents, uint32_t undimmed, bool grabber, bool dismissible);
 extern "C" void brixGuiScreenDismissSheet(void* screen);
 extern "C" void brixGuiControllerSetTabItem(void* host, const char* title, const char* symbol);
 extern "C" void* brixGuiContainerCreate(uint32_t kind);
