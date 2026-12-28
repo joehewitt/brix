@@ -949,6 +949,8 @@ struct BxGuiTouchClaim {
     bool navigationBarHidden;
     bool hidesTabBar;
     bool sheetPresented;
+    bool isSheet;
+    bool showsSheetBackground;
     dispatch_block_t waitingSheet;
     CGFloat sheetMaximumHeight;
     CGFloat sheetHiddenHeight;
@@ -992,6 +994,7 @@ struct BxGuiTouchClaim {
                         grabber:(bool)grabber
                     dismissible:(bool)dismissible;
 - (void)presentWaitingSheet;
+- (void)applySheetBackground;
 - (void)dismissSheet;
 - (void)finishSheetWithReason:(uint32_t)reason;
 
@@ -2542,9 +2545,34 @@ guiDismissSheetController(UIViewController* sheetController) {
     sheet.prefersGrabberVisible = grabber;
     sheet.prefersScrollingExpandsWhenScrolledToEdge = YES;
     sheet.delegate = self;
+    isSheet = true;
+    [self applySheetBackground];
     sheetPresented = true;
     sheetMaximumHeight = 0;
     [presenter presentViewController:sheetController animated:YES completion:nil];
+}
+
+- (void)applySheetBackground {
+    if (!isSheet || !rootView) {
+        return;
+    }
+    if (!showsSheetBackground) {
+        rootView.backgroundColor = [UIColor blackColor];
+        return;
+    }
+    UISheetPresentationController* sheet = controller.sheetPresentationController;
+    NSString* detent = sheet.selectedDetentIdentifier ?: sheet.detents.firstObject.identifier;
+    NSOperatingSystemVersion glassVersion = {26, 0, 0};
+    bool showsGlass = ![detent isEqualToString:UISheetPresentationControllerDetentIdentifierLarge] &&
+        [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:glassVersion];
+    rootView.backgroundColor = showsGlass ? [UIColor clearColor] : [UIColor systemGroupedBackgroundColor];
+}
+
+- (void)sheetPresentationControllerDidChangeSelectedDetentIdentifier:(UISheetPresentationController*)sheet {
+    [UIView animateWithDuration:0.2
+                     animations:^{
+        [self applySheetBackground];
+    }];
 }
 
 - (void)presentWaitingSheet {
@@ -4509,6 +4537,8 @@ brixGuiWindowSetTransparent(void* ptr, bool windowTransparent, bool contentTrans
     BxGuiWindowHost* guiWindow = getWindow(ptr);
     if (guiWindow) {
         guiWindow->metalLayer.opaque = !contentTransparent;
+        guiWindow->showsSheetBackground = windowTransparent;
+        [guiWindow applySheetBackground];
     }
 }
 
