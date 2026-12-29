@@ -1,0 +1,89 @@
+(import ./datetime)
+(import ./duration)
+(import ./timestamp)
+(import ./zone)
+(blank)
+(prop _ day-seconds Int (= 86400))
+
+(extend + Date
+  (prop + epoch-day Int (=> (/ (as (. (call DateTime 0 0 0 day month year utc) since-epoch) Int) day-seconds)))
+  (prop + first-of-month Date (=> (call civil-date (as year Int) (+ (. month number) 1) 1)))
+  (prop + last-of-month Date (=> (call civil-date (as year Int) (+ (. month number) 1) (as (. (call (. year month) (. month number)) days) Int))))
+  (fn-expr + (infix this < (param other Date)) Bool
+    (< epoch-day (. other epoch-day))
+  )
+  (fn-expr + (infix this > (param other Date)) Bool
+    (> epoch-day (. other epoch-day))
+  )
+  (fn-expr + (infix this <= (param other Date)) Bool
+    (<= epoch-day (. other epoch-day))
+  )
+  (fn-expr + (infix this >= (param other Date)) Bool
+    (>= epoch-day (. other epoch-day))
+  )
+  (fn-expr + (infix this + (param span Days)) Date
+    (call date-from-epoch-day (+ epoch-day (as span Int)))
+  )
+  (fn-expr + (infix this - (param span Days)) Date
+    (call date-from-epoch-day (- epoch-day (as span Int)))
+  )
+)
+
+(type + DateRange (is Tuple)
+  (prop + start Date)
+  (prop + end Date)
+  (prop + day-count Int (=> (+ (- (. end epoch-day) (. start epoch-day)) 1)))
+  (fn-to-expr + ISO8601
+    (str (as start ISO8601) "/" (as end ISO8601))
+  )
+  (fn-expr + contains Bool
+    (param date Date)
+    (and (>= date start) (<= date end))
+  )
+)
+
+(fn-expr + civil-date Date
+  (param year Int)
+  (param month Int)
+  (param day Int)
+  (call Date (call (. (call (. of-year month) (- month 1)) day) day) of-year)
+  (where
+    (lazy of-year (as year Year))
+  )
+)
+
+(fn-expr + date-from-epoch-day Date
+  (param day Int)
+  (call (. (call DateTime (* day day-seconds) utc) date))
+)
+
+(fn-expr + parse-iso-date-range (? DateRange)
+  (param text String)
+  (match text
+    (~ (seq (: start \edge) "/" (: end \edge))
+      (call date-range-between (call parse-iso-date start) (call parse-iso-date end))
+    )
+    (default
+      null
+    )
+    (lazy edge
+      (pattern
+        (~ (+ (chars "0-9\\-")))
+      )
+    )
+  )
+)
+
+(fn-expr _ date-range-between (? DateRange)
+  (param start (? Date))
+  (param end (? Date))
+  (case? (or (not start) (not end))
+    null
+  )
+  (case? (< end start)
+    null
+  )
+  (default
+    (call DateRange start end)
+  )
+)

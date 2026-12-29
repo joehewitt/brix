@@ -55,6 +55,94 @@
   )
 )
 
+(extend + Date
+  (fn-to-expr + ISO8601
+    (str year-text "-" month-text "-" day-text)
+    (where
+      (lazy year-text (call (. year pad) 4))
+      (lazy month-number (+ (. month number) 1))
+      (lazy month-text (call (. month-number pad) 2))
+      (lazy day-number (+ (. this day number) 1))
+      (lazy day-text (call (. day-number pad) 2))
+    )
+  )
+)
+
+(extend + Time
+  (fn-to-expr + ISO8601
+    (str hour-text ":" minute-text ":" second-text)
+    (where
+      (lazy hour-text (call (. hour pad) 2))
+      (lazy minute-text (call (. minute pad) 2))
+      (lazy second-text (call (. second pad) 2))
+    )
+  )
+)
+
+(fn-expr + parse-iso-date (? Date)
+  (param text String)
+  (match text
+    (~ (seq (: year \four) "-" (: month \pair) "-" (: day \pair))
+      (call checked-date year month day)
+    )
+    (default
+      null
+    )
+    (lazy four Int
+      (pattern
+        (~ ({} (chars "0-9") 4)
+          (as it Int)
+        )
+      )
+    )
+    (lazy pair Int
+      (pattern
+        (~ ({} (chars "0-9") 2)
+          (as it Int)
+        )
+      )
+    )
+  )
+)
+
+(fn-expr + parse-iso-time (? Time)
+  (param text String)
+  (match text
+    (~ (seq (: hour \pair) ":" (: minute \pair) (? (seq ":" (: second \pair))))
+      (call checked-time hour minute (?? second 0))
+    )
+    (default
+      null
+    )
+    (lazy pair Int
+      (pattern
+        (~ ({} (chars "0-9") 2)
+          (as it Int)
+        )
+      )
+    )
+  )
+)
+
+(fn-do _ checked-date (? Date)
+  (param year Int)
+  (param month Int)
+  (param day Int)
+  (return-if null (if (or (< year 1) (> year 9999) (< month 1) (> month 12) (< day 1))))
+  (blank)
+  (let of-year (as year Year))
+  (let of-month (call (. of-year month) (- month 1)))
+  (return-if null (if (> day (as (. of-month days) Int))))
+  (return (call Date (call (. of-month day) day) of-year))
+)
+
+(fn-expr _ checked-time (? Time)
+  (param hour Int)
+  (param minute Int)
+  (param second Int)
+  (only-if (call Time (as hour Hour) (as minute Minute) (as second Second)) (if (and (< hour 24) (< minute 60) (< second 60))))
+)
+
 (fn-expr + parse-http-date (? DateTime)
   (param text String)
   (match text
@@ -113,7 +201,7 @@
   (case? (or (!= ([] text (..< 13 14)) ":") (!= ([] text (..< 16 17)) ":"))
     null
   )
-  (case? (or (< year 1) (< month 1) (> month 12) (< day 1) (> day 31))
+  (case? (or (< year 1) (< month 1) (> month 12) (< day 1) (> day (as (. of-month days) I64)))
     null
   )
   (case? (or (> hour 23) (> minute 59) (> second 60))
@@ -129,6 +217,7 @@
     (lazy year (as ([] text (..< 0 4)) I64))
     (lazy month (as ([] text (..< 5 7)) I64))
     (lazy day (as ([] text (..< 8 10)) I64))
+    (lazy of-month (call (. (as year Year) month) (as (- month 1) Int)))
     (lazy hour (as ([] text (..< 11 13)) I64))
     (lazy minute (as ([] text (..< 14 16)) I64))
     (lazy second (as ([] text (..< 17 19)) I64))
