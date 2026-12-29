@@ -217,7 +217,7 @@
     (state is-open
       (call invalidate-layout)
       (call invalidate-paint)
-      (= opened-by-press false)
+      (= opened-by-press toggled-by-press)
       (= presenter host-window)
       (call (?. presenter present-popup) this)
       (call begin-entering)
@@ -229,6 +229,9 @@
         (call (?. (?? host-window presenter) withdraw-popup) this reason)
         (= presenter null)
         (call release-presentation)
+        (if (!= reason (. DismissReason programmatic))
+          (= toggled-by-press false)
+        )
         (<- dismissed reason)
       )
     )
@@ -313,8 +316,10 @@
     (param event PointerDownEvent)
     (return-if (if (!= (. event button) (. PointerButton primary))))
     (blank)
-    (= toggled-by-press true)
-    (call toggle)
+    (= toggled-by-press (!= (. event device-kind) (. PointerDeviceKind touch)))
+    (if toggled-by-press
+      (call toggle)
+    )
   )
   (fn-do + toggle-on-click _
     (param event ClickEvent)
