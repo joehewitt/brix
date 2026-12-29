@@ -47,6 +47,7 @@
 (import /media/video-player)
 (import /os/path)
 (import /time/duration)
+(import /time/flicks)
 (import /time/timer)
 (import /ui/input)
 (import /ui/selection)
@@ -268,6 +269,7 @@
 (type + PhotoMotion (is Tuple)
   (prop + loader PhotoMotionLoader)
   (prop + is-live Bool (= false))
+  (prop + start Flicks (= 0flicks))
 )
 
 (type + PhotoSource (is Union)
@@ -1776,7 +1778,7 @@
     (let ready (only-if motion-asset (if (== motion-index index))))
     (if ready
       (if wants-motion
-        (call start-player ready (. chosen is-live))
+        (call start-player ready chosen)
       )
       (return)
     )
@@ -1797,7 +1799,7 @@
         (= motion-asset found)
         (= motion-index at)
         (if (and wants-motion (== stage (. PhotoViewerStage shown)) (not player))
-          (call start-player found (. chosen is-live))
+          (call start-player found chosen)
         )
         (else
           (= is-motion-failed wants-motion)
@@ -1807,16 +1809,19 @@
   )
   (fn-do _ start-player _
     (param asset MediaAsset)
-    (param is-live Bool)
+    (param chosen PhotoMotion)
     (call (. motion-fade-channel jump) (list 1.0))
     (= is-motion-fading false)
     (= motion-fade 1.0)
     (let ready (call VideoPlayer asset))
     (= player ready)
-    (if is-live
+    (if (. chosen is-live)
       (for (on _ (. ready ended))
         (call end-live ready)
       )
+    )
+    (if (> (. chosen start) 0flicks)
+      (call (. ready seek) (. chosen start))
     )
     (call (. ready play))
     (<- stirred true)
