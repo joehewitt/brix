@@ -727,7 +727,8 @@ These libraries serve the toolchain rather than programs.
 - **lang** is the Brix compiler. Programs use one part of it: `/lang/product/mac-app` and
   `/lang/product/ios-app` declare the app bundle a program builds into, with its name, id, icon,
   document types and usage texts (such as `microphone-usage`, `location-usage` and
-  `location-always-usage`), and on `IOSApp` its `background-modes`, such as
+  `location-always-usage`), on `MacApp` its `automation-usage`, the text macOS shows before it lets
+  the app control another, and on `IOSApp` its `background-modes`, such as
   `(list "audio" "location")`, and the `url-schemes` of the links it handles.
 - **probes** reads the records that probes write, for `brix probes`. Writing probes needs no
   import; see Probes.
