@@ -1712,11 +1712,29 @@ createSourceImage(CGImageSourceRef source, int32_t maxPixelSize, int32_t format,
     return image;
 }
 
+static bool
+isCanvasBlack(const BxGraphicsCanvas* canvas) {
+    const uint8_t* pixels = static_cast<const uint8_t*>(canvas->pixels);
+    const size_t stride = canvas->bytesPerPixel;
+    const size_t colorBytes = stride / 4 * 3;
+    for (int32_t y = 0; y < canvas->pixelHeight; ++y) {
+        const uint8_t* row = pixels + static_cast<size_t>(y) * canvas->bytesPerRow;
+        for (int32_t x = 0; x < canvas->pixelWidth; ++x) {
+            const uint8_t* pixel = row + static_cast<size_t>(x) * stride;
+            if (std::any_of(pixel, pixel + colorBytes, [](uint8_t byte) { return byte != 0; })) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static void*
 decodeImageSource(CGImageSourceRef source, int32_t maxPixelSize, int32_t space, int32_t format, bool prefersEmbedded) {
     if (!source || CGImageSourceGetCount(source) == 0) {
         return nullptr;
     }
+    const int32_t requestedSpace = space;
     CGImageRef image = nullptr;
     if (prefersEmbedded && maxPixelSize > 0) {
         image = createSourceImage(source, maxPixelSize, format, false);
@@ -1727,6 +1745,7 @@ decodeImageSource(CGImageSourceRef source, int32_t maxPixelSize, int32_t space, 
             image = nullptr;
         }
     }
+    const bool isEmbedded = image != nullptr;
     if (!image) {
         image = createSourceImage(source, maxPixelSize, format, true);
     }
@@ -1768,6 +1787,10 @@ decodeImageSource(CGImageSourceRef source, int32_t maxPixelSize, int32_t space, 
     CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
     CGContextRestoreGState(context);
     CGImageRelease(image);
+    if (isEmbedded && canvas->pixels && isCanvasBlack(canvas)) {
+        brixGraphicsCanvasRelease(canvas);
+        return decodeImageSource(source, maxPixelSize, requestedSpace, format, false);
+    }
     invalidateSnapshot(canvas);
     return canvas;
 }
