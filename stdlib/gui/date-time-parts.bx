@@ -1,0 +1,643 @@
+(import /math)
+(import /time/date-range)
+(import /time/datetime)
+(import /time/timestamp)
+(import /time/zone)
+(blank)
+(prop _ month-names (list String) (= (list "january" "february" "march" "april" "may" "june" "july" "august" "september" "october" "november" "december")))
+(prop _ range-delimiters (list String) (= (list " → " "→" " – " " — " " - " " to " "–" "—" "..." ".." "/")))
+(prop _ clock-delimiters (list String) (= (list " at " ", " " " "t")))
+(prop _ century-pivot Int (= 70))
+
+(type + DateTimePart (is Union)
+  (variant month)
+  (variant day)
+  (variant year)
+  (variant hour)
+  (variant minute)
+  (variant second)
+  (variant period)
+  (fn-expr + title String :get
+    (match this
+      (case (. DateTimePart month)
+        "Month"
+      )
+      (case (. DateTimePart day)
+        "Day"
+      )
+      (case (. DateTimePart year)
+        "Year"
+      )
+      (case (. DateTimePart hour)
+        "Hour"
+      )
+      (case (. DateTimePart minute)
+        "Minute"
+      )
+      (case (. DateTimePart second)
+        "Second"
+      )
+      (case (. DateTimePart period)
+        "AM or PM"
+      )
+    )
+  )
+  (fn-expr + prompt String :get
+    (match this
+      (case (. DateTimePart month)
+        "mm"
+      )
+      (case (. DateTimePart day)
+        "dd"
+      )
+      (case (. DateTimePart year)
+        "yyyy"
+      )
+      (case (. DateTimePart hour)
+        "hh"
+      )
+      (case (. DateTimePart minute)
+        "mm"
+      )
+      (case (. DateTimePart second)
+        "ss"
+      )
+      (case (. DateTimePart period)
+        "am"
+      )
+    )
+  )
+  (fn-expr + large-step Int :get
+    (match this
+      (case (. DateTimePart month)
+        3
+      )
+      (case (. DateTimePart day)
+        7
+      )
+      (case (. DateTimePart hour)
+        6
+      )
+      (case (. DateTimePart period)
+        1
+      )
+      (default
+        10
+      )
+    )
+  )
+  (fn-expr + width Size :get
+    (if-expr (== this (. DateTimePart year)) 4 2)
+  )
+  (fn-expr + highest Int :get
+    (match this
+      (case (. DateTimePart month)
+        12
+      )
+      (case (. DateTimePart day)
+        31
+      )
+      (case (. DateTimePart year)
+        9999
+      )
+      (case (. DateTimePart hour)
+        23
+      )
+      (default
+        59
+      )
+    )
+  )
+  (fn-expr + lowest Int :get
+    (if-expr is-in-date 1 0)
+  )
+  (fn-expr + is-in-date Bool :get
+    (or (== this (. DateTimePart month)) (== this (. DateTimePart day)) (== this (. DateTimePart year)))
+  )
+)
+
+(type + DateTimeParts (is Tuple)
+  (prop + year (? Int))
+  (prop + month (? Int))
+  (prop + day (? Int))
+  (prop + hour (? Int))
+  (prop + minute (? Int))
+  (prop + second (? Int))
+  (prop + prefers-afternoon (? Bool))
+  (fn-do + This _
+    (param date (? Date))
+    (param time (? Time))
+    (= year (only-if (as (. date year) Int) (if date)))
+    (= month (only-if (+ (. date month number) 1) (if date)))
+    (= day (only-if (+ (as (. date day number) Int) 1) (if date)))
+    (= hour (only-if (as (. time hour) Int) (if time)))
+    (= minute (only-if (as (. time minute) Int) (if time)))
+    (= second (only-if (as (. time second) Int) (if time)))
+  )
+  (fn-expr + is-afternoon (? Bool) :get
+    (if-expr (== hour null) prefers-afternoon (>= hour 12))
+  )
+  (fn-expr + is-date-empty Bool :get
+    (and (== year null) (== month null) (== day null))
+  )
+  (fn-expr + is-time-empty Bool :get
+    (and (== hour null) (== minute null) (== second null) (== prefers-afternoon null))
+  )
+  (fn-expr + is-empty Bool :get
+    (and is-date-empty is-time-empty)
+  )
+  (fn-expr + last-day Int :get
+    (case? (== month null)
+      31
+    )
+    (default
+      (as (. (call (. of-year month) (- month 1)) days) Int)
+    )
+    (where
+      (lazy of-year (as (?? year 2000) Year))
+    )
+  )
+  (fn-expr + has-overflowing-day Bool :get
+    (and (!= day null) (> day last-day))
+  )
+  (fn-expr + date (? Date) :get
+    (only-if (call civil-date (!! year) (!! month) (!! day)) (if is-whole))
+    (where
+      (lazy is-whole (and (!= year null) (!= month null) (!= day null) (not has-overflowing-day)))
+    )
+  )
+  (fn-expr + time (? Time) :get
+    (call time-in local)
+  )
+  (fn-expr + time-in (? Time)
+    (param zone TimeZone)
+    (only-if (call Time (as hour Hour) (as minute Minute) (as (?? second 0) Second) zone) (if (and (!= hour null) (!= minute null))))
+  )
+  (fn-expr + value (? Int)
+    (param part DateTimePart)
+    (match part
+      (case (. DateTimePart month)
+        month
+      )
+      (case (. DateTimePart day)
+        day
+      )
+      (case (. DateTimePart year)
+        year
+      )
+      (case (. DateTimePart hour)
+        hour
+      )
+      (case (. DateTimePart minute)
+        minute
+      )
+      (case (. DateTimePart second)
+        second
+      )
+      (case (. DateTimePart period)
+        (only-if (if-expr (!! is-afternoon) 1 0) (if (!= is-afternoon null)))
+      )
+    )
+  )
+  (fn-expr + changed DateTimeParts
+    (param part DateTimePart)
+    (param next (? Int))
+    (match part
+      (case (. DateTimePart month)
+        (= (. this month) next)
+      )
+      (case (. DateTimePart day)
+        (= (. this day) next)
+      )
+      (case (. DateTimePart year)
+        (= (. this year) next)
+      )
+      (case (. DateTimePart hour)
+        (= (. this hour) next)
+      )
+      (case (. DateTimePart minute)
+        (= (. this minute) next)
+      )
+      (case (. DateTimePart second)
+        (= (. this second) next)
+      )
+      (case (. DateTimePart period)
+        (call with-period (only-if (== next 1) (if (!= next null))))
+      )
+    )
+  )
+  (fn-expr + with-period DateTimeParts
+    (param afternoon (? Bool))
+    (case? (or (== hour null) (== afternoon null))
+      (= (. this prefers-afternoon) afternoon)
+    )
+    (default
+      (= (. this hour) (+ (% hour 12) (if-expr afternoon 12 0)))
+    )
+  )
+  (fn-expr + with-date DateTimeParts
+    (param other DateTimeParts)
+    (call DateTimeParts (. other year) (. other month) (. other day) hour minute second prefers-afternoon)
+  )
+  (fn-expr + with-time DateTimeParts
+    (param other DateTimeParts)
+    (call DateTimeParts year month day (. other hour) (. other minute) (. other second) (. other prefers-afternoon))
+  )
+  (fn-expr + with-assumed-year DateTimeParts
+    (param assumed (? Int))
+    (if-expr (and (== year null) (!= month null) (!= day null)) (= (. this year) assumed) this)
+  )
+  (fn-expr + with-assumed-minute DateTimeParts :get
+    (if-expr (and (== minute null) (!= hour null)) (= (. this minute) 0) this)
+  )
+  (fn-expr + with-day-in-month DateTimeParts :get
+    (if-expr has-overflowing-day (= (. this day) last-day) this)
+  )
+  (fn-do + stepped DateTimeParts
+    (param part DateTimePart)
+    (param offset Int)
+    (param fallback DateTimeParts)
+    (let current (call value part))
+    (return-if (. (call changed part (call (. fallback value) part)) with-day-in-month) (if (== current null)))
+    (return-if (call with-period (== current 0)) (if (== part (. DateTimePart period))))
+    (return-if (. (call changed part (call clamp (+ current offset) 1 9999)) with-day-in-month) (if (== part (. DateTimePart year))))
+    (blank)
+    (let low (. part lowest))
+    (let high (if-expr (== part (. DateTimePart day)) last-day (. part highest)))
+    (let count (+ (- high low) 1))
+    (let wrapped (+ low (% (+ (% (+ (- current low) offset) count) count) count)))
+    (return (. (call changed part wrapped) with-day-in-month))
+  )
+  (fn-expr + entered-hour Int
+    (param typed Int)
+    (param uses-24-hour Bool)
+    (case? (or uses-24-hour (== typed 0) (> typed 12))
+      typed
+    )
+    (default
+      (+ (% typed 12) (if-expr (?? is-afternoon (== typed 12)) 12 0))
+    )
+  )
+  (fn-expr + text (? String)
+    (param part DateTimePart)
+    (param uses-24-hour Bool)
+    (case? (== amount null)
+      null
+    )
+    (default
+      (call date-time-part-text part amount uses-24-hour)
+    )
+    (where
+      (lazy amount (call value part))
+    )
+  )
+  (fn-do + part-differing-from DateTimePart
+    (param other DateTimeParts)
+    (for (in part (list (. DateTimePart year) (. DateTimePart month) (. DateTimePart day) (. DateTimePart hour) (. DateTimePart minute)))
+      (return-if part (if (!= (call value part) (call (. other value) part))))
+    )
+    (return (. DateTimePart second))
+  )
+  (fn-expr + is-before Bool
+    (param other DateTimeParts)
+    (< (?? (call value part) 0) (?? (call (. other value) part) 0))
+    (where
+      (lazy part (call part-differing-from other))
+    )
+  )
+  (fn-expr + iso-date String :get
+    (if-expr whole (as whole ISO8601) "")
+    (where
+      (lazy whole date)
+    )
+  )
+  (fn-expr + iso-time String
+    (param shows-seconds Bool)
+    (case? (not whole)
+      ""
+    )
+    (default
+      ([] (as whole ISO8601) (..< 0 (if-expr shows-seconds 8 5)))
+    )
+    (where
+      (lazy whole time)
+    )
+  )
+)
+
+(fn-expr + date-time-part-text String
+  (param part DateTimePart)
+  (param amount Int)
+  (param uses-24-hour Bool)
+  (match part
+    (case (. DateTimePart month)
+      (call month-short-title amount)
+    )
+    (case (. DateTimePart day)
+      (str amount)
+    )
+    (case (. DateTimePart year)
+      (str amount)
+    )
+    (case (. DateTimePart hour)
+      (call (. (if-expr uses-24-hour amount (+ (% (+ amount 11) 12) 1)) pad) 2)
+    )
+    (case (. DateTimePart period)
+      (if-expr (== amount 1) "PM" "AM")
+    )
+    (default
+      (call (. amount pad) 2)
+    )
+  )
+)
+
+(fn-expr + bound-parts (? DateTimeParts)
+  (param date (? Date))
+  (only-if (call DateTimeParts date null) (if date))
+)
+
+(fn-expr + month-title String
+  (param month Int)
+  (str (. ([] name (..< 0 1)) uppercased) ([] name (... 1)))
+  (where
+    (lazy name ([] month-names (- month 1)))
+  )
+)
+
+(fn-expr + month-short-title String
+  (param month Int)
+  ([] (call month-title month) (..< 0 3))
+)
+
+(fn-expr + is-digit Bool
+  (param text String)
+  (and (== (. text length) 1) (>= text "0") (<= text "9"))
+)
+
+(type + PartEntry (is Tuple)
+  (prop + typed String)
+  (prop + amount (? Int))
+  (prop + is-complete Bool)
+)
+
+(fn-do + enter-part-digit PartEntry
+  (param part DateTimePart)
+  (param typed String)
+  (param digit String)
+  (param uses-24-hour Bool)
+  (let next (str typed digit))
+  (if (or (> (. next length) (. part width)) (> (as next Int) (. part highest)))
+    (= next digit)
+  )
+  (let amount (as next Int))
+  (let is-clock-hour (and (== part (. DateTimePart hour)) (not uses-24-hour)))
+  (let is-complete (or (== (. next length) (. part width)) (> (* amount 10) (if-expr is-clock-hour 12 (. part highest)))))
+  (let is-entered (and (>= amount (. part lowest)) (or is-complete (not is-clock-hour) (> amount 0))))
+  (return (call PartEntry next (only-if amount (if is-entered)) is-complete))
+)
+
+(fn-do + enter-month-letter (? PartEntry)
+  (param typed String)
+  (param letter String)
+  (let next (str typed letter))
+  (let month (call month-starting-with next))
+  (if (== month null)
+    (= next letter)
+    (= month (call month-starting-with next))
+  )
+  (return (only-if (call PartEntry next month false) (if (!= month null))))
+)
+
+(fn-expr + entered-year (? Int)
+  (param typed String)
+  (case? (or (== (. typed length) 3) (== typed "0000"))
+    null
+  )
+  (case? (< (. typed length) 3)
+    (+ year (if-expr (< year century-pivot) 2000 1900))
+  )
+  (default
+    year
+  )
+  (where
+    (lazy year (as typed Int))
+  )
+)
+
+(fn-do _ month-starting-with (? Int)
+  (param prefix String)
+  (for (in index (..< 0 12))
+    (return-if (+ index 1) (if (call (. ([] month-names index) starts-with) prefix)))
+  )
+  (return null)
+)
+
+(fn-do + parse-date-time-parts (? DateTimeParts)
+  (param text String)
+  (let plain (. (call (. text trim)) lowercased))
+  (let instant (only-if (call parse-iso8601 (. plain uppercased)) (if (call has-iso-offset plain))))
+  (return-if (call DateTimeParts (call (. instant date)) (. instant time)) (if instant))
+  (blank)
+  (let date (call parse-date-words plain))
+  (return-if (call DateTimeParts date null) (if date))
+  (let time (call parse-time-words plain))
+  (return-if (call DateTimeParts null time) (if time))
+  (blank)
+  (for (in delimiter clock-delimiters)
+    (let index (call (. plain find) delimiter))
+    (while (!= index null)
+      (let day (call parse-date-words ([] plain (..< 0 index))))
+      (let clock (only-if (call parse-time-words ([] plain (... (+ index (. delimiter length))))) (if day)))
+      (return-if (call DateTimeParts day clock) (if clock))
+      (= index (call (. plain find) delimiter (+ index 1)))
+    )
+  )
+  (return null)
+)
+
+(fn-do + parse-date-range-parts (? DateRange)
+  (param text String)
+  (for (in delimiter range-delimiters)
+    (let index (call (. text find) delimiter))
+    (while (!= index null)
+      (let first (?. (call parse-date-time-parts ([] text (..< 0 index))) date))
+      (let rest ([] text (... (+ index (. delimiter length)))))
+      (let last (only-if (?. (call parse-date-time-parts rest) date) (if first)))
+      (if (and first last)
+        (return (if-expr (< last first) (call DateRange last first) (call DateRange first last)))
+      )
+      (= index (call (. text find) delimiter (+ index 1)))
+    )
+  )
+  (return null)
+)
+
+(fn-expr _ has-iso-offset Bool
+  (param text String)
+  (match text
+    (~ (seq \date "t" \pair ":" \pair ":" \pair (? (seq "." (+ (chars "0-9")))) \offset)
+      true
+    )
+    (default
+      false
+    )
+    (lazy pair
+      (pattern
+        (~ ({} (chars "0-9") 2))
+      )
+    )
+    (lazy date
+      (pattern
+        (~ (seq \pair \pair "-" \pair "-" \pair))
+      )
+    )
+    (lazy offset
+      (pattern
+        (~ "z")
+        (~ (seq (chars "+\\-") \pair (? ":") \pair))
+      )
+    )
+  )
+)
+
+(fn-expr _ parse-date-words (? Date)
+  (param text String)
+  (match text
+    (~ (seq (: year \four) (chars "/.\\-") (: month \short) (chars "/.\\-") (: day \short))
+      (call checked-civil-date year month day)
+    )
+    (~ (seq (: month \short) (chars "/.\\-") (: day \short) (chars "/.\\-") (: year \written-year))
+      (call checked-civil-date year month day)
+    )
+    (~ (seq (: month \name) (? ".") / (: day \ordinal) (? ",") // (: year \four))
+      (call checked-civil-date year (call month-named month) day)
+    )
+    (~ (seq (: day \ordinal) / (: month \name) (? ".") (? ",") / (: year \four))
+      (call checked-civil-date year (call month-named month) day)
+    )
+    (~ (seq \name (? ",") // (: month \name) (? ".") / (: day \ordinal) (? ",") // (: year \four))
+      (call checked-civil-date year (call month-named month) day)
+    )
+    (~ (seq \name (? ",") // (: day \ordinal) / (: month \name) (? ".") (? ",") / (: year \four))
+      (call checked-civil-date year (call month-named month) day)
+    )
+    (default
+      null
+    )
+    (lazy four Int
+      (pattern
+        (~ ({} (chars "0-9") 4)
+          (as it Int)
+        )
+      )
+    )
+    (lazy short Int
+      (pattern
+        (~ ({} (chars "0-9") 1 2)
+          (as it Int)
+        )
+      )
+    )
+    (lazy written-year Int
+      (pattern
+        (~ \four)
+        (~ ({} (chars "0-9") 2)
+          (?? (call entered-year it) 0)
+        )
+      )
+    )
+    (lazy ordinal Int
+      (pattern
+        (~ (seq (: number \short) (? (| "st" "nd" "rd" "th")))
+          number
+        )
+      )
+    )
+    (lazy name String
+      (pattern
+        (~ (+ (chars "a-z")))
+      )
+    )
+  )
+)
+
+(fn-expr _ parse-time-words (? Time)
+  (param text String)
+  (match text
+    (~ (seq (: hour \short) ":" (: minute \pair) (? (seq ":" (: second \pair) (? (seq "." (+ (chars "0-9")))))) / (: half (? \period)))
+      (call checked-clock-time hour minute (?? second 0) half)
+    )
+    (~ (seq (: hour \short) / (: half \period))
+      (call checked-clock-time hour 0 0 half)
+    )
+    (default
+      null
+    )
+    (lazy short Int
+      (pattern
+        (~ ({} (chars "0-9") 1 2)
+          (as it Int)
+        )
+      )
+    )
+    (lazy pair Int
+      (pattern
+        (~ ({} (chars "0-9") 2)
+          (as it Int)
+        )
+      )
+    )
+    (lazy period Bool
+      (pattern
+        (~ (| "am" "a.m." "a")
+          false
+        )
+        (~ (| "pm" "p.m." "p")
+          true
+        )
+      )
+    )
+  )
+)
+
+(fn-expr _ month-named Int
+  (param name String)
+  (case? (< (. name length) 3)
+    0
+  )
+  (case? (== name "sept")
+    9
+  )
+  (default
+    (?? (call month-starting-with name) 0)
+  )
+)
+
+(fn-expr _ checked-civil-date (? Date)
+  (param year Int)
+  (param month Int)
+  (param day Int)
+  (only-if (. parts date) (if (and (>= year 1) (>= month 1) (<= month 12) (>= day 1))))
+  (where
+    (lazy parts (call DateTimeParts year month day))
+  )
+)
+
+(fn-expr _ checked-clock-time (? Time)
+  (param hour Int)
+  (param minute Int)
+  (param second Int)
+  (param is-afternoon (? Bool))
+  (case? (or (> hour 23) (> minute 59) (> second 59))
+    null
+  )
+  (case? (== is-afternoon null)
+    (call Time (as hour Hour) (as minute Minute) (as second Second))
+  )
+  (case? (or (< hour 1) (> hour 12))
+    null
+  )
+  (default
+    (call Time (as (+ (% hour 12) (if-expr is-afternoon 12 0)) Hour) (as minute Minute) (as second Second))
+  )
+)
