@@ -1086,12 +1086,21 @@
     (let tree (. ([] (. program modules) (. diagnostic module)) tree))
     (let left (. diagnostic from))
     (let right (. diagnostic to))
-    (if (and (== (?. (. diagnostic name) text) "!") (call known left) (not (call joins-conditions tree (. diagnostic syntax))))
+    (if (and (== (?. (. diagnostic name) text) "!") (call known left))
       (let shown (call type-source types left))
+      (if (or (call is-generator types left) (== (call (. types intrinsic-of) left) .interface))
+        (return (str shown " has no truth to test; read the values it gives instead" (call first-truth tree diagnostic)))
+      )
       (let reason
         (block
-          (case? (call (. shown starts-with) "function ")
+          (case? (call is-uncalled left shown)
             "; it is a function, so call it first"
+          )
+          (case? (call intrinsic-is-mask-lane (call (. types intrinsic-of) left))
+            "; read \"any\" or \"all\" of it"
+          )
+          (case? (call intrinsic-is-lane (call (. types intrinsic-of) left))
+            "; compare its lanes, and read \"any\" or \"all\" of the result"
           )
           (default
             ", since operator \"not\" is not defined for it"
@@ -1125,7 +1134,7 @@
         )
         (if (call known left)
           (let shown (call type-source types left))
-          (let callable (call (. shown starts-with) "function "))
+          (let callable (call is-uncalled left shown))
           (let calling (if-expr callable "; it is a function, so call it first" ""))
           (return (str "Operator \"" op "\" is not defined for " shown calling))
         )
@@ -1149,18 +1158,24 @@
     )
     (return base)
   )
-  (fn-expr _ joins-conditions Bool
+  (fn-expr _ is-uncalled Bool
+    (param type TypeId)
+    (param shown String)
+    (or (call (. shown starts-with) "function ") (and (!= (call function-row types type) no-type) (not (call is-generator types type))))
+  )
+  (fn-do _ first-truth String
     (param tree AST)
-    (param syntax SyntaxId)
-    ; Whether a condition is an operand of "&&" or "||", which is reported as the operator's.
-    (match ([] (. tree nodes) syntax)
-      (case (call .node-binary-expression row)
-        (or (== (. row op) .and-op) (== (. row op) .or-op))
-      )
-      (default
-        false
+    (param diagnostic TypeDiagnostic)
+    (match? ([] (. types rows) (. diagnostic from))
+      (case (call .type-class row)
+        (let ref (call DeclRef (. row module) (. row decl)))
+        (let iterable (or (call same-decl ref (. types iterable-decl)) (call same-decl ref (. types stream-decl))))
+        (if (and (or iterable (call is-generator types (. diagnostic from))) (== (call (. types child-type) (. row args) 0) (. types bool-type)))
+          (return (str ", as in \"(?? (<- " (call brix-held tree (. diagnostic syntax)) ") false)\" for the first"))
+        )
       )
     )
+    (return "")
   )
   (fn-expr _ operands-text String
     (param left TypeId)

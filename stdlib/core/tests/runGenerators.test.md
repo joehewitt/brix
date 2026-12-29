@@ -3796,7 +3796,7 @@ Exception: Iterable'Bool cannot become Bool: it has no truth to test, and "as" d
 ```
 
 ```output
-Exception: Iterable'Bool has no truth to test; read the values it gives instead
+Exception: Iterable'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call found (list 1 2 3) 2)) false)" for the first
 <no file:3>
       (print (if-expr (call found (list 1 2 3) 2) "found" "missing"))
                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -259,14 +259,14 @@
   )
   (fn-do _ truthless Bool
     (param relation Relation)
-    ; Whether a cast makes a `Bool` of a value with no truth to test: an interface, or an object of
-    ; a class written in source that does not say whether it is empty with `!`.
+    ; Whether a cast makes a `Bool` of a value with no truth to test: a stream, an interface, or an
+    ; object of a class written in source that does not say whether it is empty with `!`.
     (let casts (or (== (. relation kind) .relation-final-cast) (== (. relation kind) .relation-side-cast)))
     (if (or (not casts) (!= (call (. types intrinsic-of) (. relation to)) .bool) (not host))
       (return false)
     )
     (let completion (call (. types completion-of) (. relation from)))
-    (if (== (. completion intrinsic) .interface)
+    (if (or (== (. completion intrinsic) .interface) (call is-generator types (. relation from)))
       (return true)
     )
     (return (and (== (. completion intrinsic) .class) (not (. completion is-builtin)) (== (call (. (!! host) truth-callee) (. relation from)) no-instance)))

@@ -1472,7 +1472,7 @@ Exception: Range'I64 cannot be tested as a condition, since operator "not" is no
 Exception: Table'Point cannot be tested as a condition, since operator "not" is not defined for it
 <no file:7>
       (print (only-if "made" (if t)))
-             ^^^^^^^^^^^^^^^^^^^^^^^
+                                 ^
 ```
 
 ### Values ordered by "<" need an operator that orders them; two lists, tuples or atoms have none.

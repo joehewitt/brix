@@ -181,6 +181,8 @@ false
   `Operator must return Bool`.
 - **Without it.** A value of a type that does not define it cannot be a condition: `Thing cannot be
   tested as a condition, since operator "not" is not defined for it`.
+- **Streams.** A stream cannot be a condition, even one that gives a single `Bool`. Read the value
+  first: `(if (?? (<- flags) false) body)`{.brix}.
 
 ## `if` and `else`
 

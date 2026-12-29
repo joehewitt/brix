@@ -75,6 +75,97 @@ Exception: Operator "!" is not defined for function is-empty; it is a function, 
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+### stream tested as a condition
+
+```brix compile-error
+(main
+  (call tested-by-if)
+  (print (call tested-by-if-expr))
+  (call tested-by-return-if)
+  (call tested-by-when)
+  (print (call tested-by-not))
+  (print (call tested-by-and))
+  (print (call tested-by-or))
+)
+
+(fn-do _ small _
+  (param items (list Int))
+  (for (in item items)
+    (yield (< item 3))
+  )
+)
+
+(fn-do _ tested-by-if Void
+  (if (call small (list 1 2))
+    (print "small")
+  )
+)
+
+(fn-do _ tested-by-if-expr String
+  (return (if-expr (call small (list 1 2)) "yes" "no"))
+)
+
+(fn-do _ tested-by-return-if Void
+  (return-if (if (call small (list 1 2))))
+  (print "large")
+)
+
+(fn-do _ tested-by-when Void
+  (for (in item (list 1 2) (when (call small (list 1 2))))
+    (print item)
+  )
+)
+
+(fn-do _ tested-by-not Bool
+  (return (not (call small (list 1 2))))
+)
+
+(fn-do _ tested-by-and Bool
+  (return (and true (call small (list 1 2))))
+)
+
+(fn-do _ tested-by-or Bool
+  (return (or (call small (list 1 2)) false))
+)
+```
+
+```output
+Exception: Generator'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call small (list 1 2))) false)" for the first
+<no file:20>
+      (if (call small (list 1 2))
+          ^^^^^^^^^^^^^^^^^^^^^^^
+
+Exception: Generator'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call small (list 1 2))) false)" for the first
+<no file:26>
+      (return (if-expr (call small (list 1 2)) "yes" "no"))
+                       ^^^^^^^^^^^^^^^^^^^^^^^
+
+Exception: Generator'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call small (list 1 2))) false)" for the first
+<no file:30>
+      (return-if (if (call small (list 1 2))))
+                     ^^^^^^^^^^^^^^^^^^^^^^^
+
+Exception: Generator'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call small (list 1 2))) false)" for the first
+<no file:35>
+      (for (in item (list 1 2) (when (call small (list 1 2))))
+                                     ^^^^^^^^^^^^^^^^^^^^^^^
+
+Exception: Generator'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call small (list 1 2))) false)" for the first
+<no file:41>
+      (return (not (call small (list 1 2))))
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+
+Exception: Generator'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call small (list 1 2))) false)" for the first
+<no file:45>
+      (return (and true (call small (list 1 2))))
+                        ^^^^^^^^^^^^^^^^^^^^^^^
+
+Exception: Generator'Bool has no truth to test; read the values it gives instead, as in "(?? (<- (call small (list 1 2))) false)" for the first
+<no file:49>
+      (return (or (call small (list 1 2)) false))
+                  ^^^^^^^^^^^^^^^^^^^^^^^
+```
+
 ### uncalled method compared
 
 ```brix crash
