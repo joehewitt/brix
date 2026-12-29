@@ -2185,6 +2185,57 @@ child cleanup
 3
 ```
 
+### A use ends once when a constructor, a super call or a method returns.
+
+```brix
+(main
+  (let resource (call Resource))
+  (let base (call Base resource))
+  (print (str (. base prior-releases) " " (. resource releases)))
+  (let child (call Child resource))
+  (print (str (. child prior-releases) " " (. resource releases)))
+  (call (. child measure) resource)
+  (print (str (. child prior-releases) " " (. resource releases)))
+)
+
+(type + Resource
+  (implements Closable)
+  (prop + releases _ (= 0))
+  (fn-do + close _
+    (+= releases 1)
+  )
+)
+
+(type + Base
+  (prop + prior-releases Int)
+  (fn-do + This _
+    (param resource Resource)
+    (let held (use resource))
+    (= prior-releases (. held releases))
+  )
+  (fn-do + measure _
+    (param resource Resource)
+    (let held (use resource))
+    (= prior-releases (. held releases))
+  )
+)
+
+(type + Child (is Base)
+  (fn-do + This _
+    (param resource Resource)
+    (call super resource)
+    (print (str "after super " (. resource releases)))
+  )
+)
+```
+
+```output
+0 1
+after super 2
+1 2
+2 3
+```
+
 ### A value that is only Closable is closed where a use of it ends.
 
 ```brix
