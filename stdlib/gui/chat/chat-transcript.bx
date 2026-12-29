@@ -110,6 +110,10 @@
   (prop _ question-revision U64)
   (prop _ pinned-question (? ChatPinnedQuestion) (= (only-if (call chat-transcript-pinned-question #session (. #session #messages) (. #session #revision) (. #session document #revision) #hidden-questions #question-revision) (if #is-bubbles))))
   (prop _ row-count _ (= (call chat-source-row-count #source (. #source revision #value))))
+  (prop _ card-beat U64)
+  (prop _ card-places _
+    (= (call chat-source-card-places #source (?. #scope #cards) (+ (. #source revision #value) (?? (?. (?. #scope #cards) #revision) 0) #card-beat)))
+  )
   (blank)
   (depends presentation-changed presentation)
   (content
@@ -179,6 +183,7 @@
                   (= branching branching)
                   (= options #options)
                   (= presentation #presentation)
+                  (= card-places #card-places)
                   (= is-touch #is-touch)
                   (= launch (call chat-row-launch #launched (. slot #item)))
                   (= notice (only-if #notice (if (and (. slot #is-bound) (. (. slot #item) is-last)))))
@@ -255,6 +260,9 @@
   (subscribe-for (on event (. session streamed))
     (if (and is-bubbles (call chat-event-is-steer event))
       (+= question-revision 1)
+    )
+    (if (is event AIPartEndEvent)
+      (+= card-beat 1)
     )
   )
   (subscribe-for (on _ (. rows scroll-changed) (when arrival))
@@ -632,6 +640,7 @@
   (prop + branching ChatBranching)
   (prop + options ChatOptions)
   (prop + presentation _ (= (. ChatPresentation transcript)))
+  (prop + card-places (map String String))
   (prop + is-touch _ (= (. #options is-touch)))
   (prop + launch (? ChatLaunch) (= null))
   (prop + notice (? (fn-type Box)) (= null))
@@ -760,6 +769,7 @@
                 (= options #options)
                 (= memory (. branching memory))
                 (= presentation #presentation)
+                (= card-places #card-places)
                 (= is-working #is-working)
                 (= working-session #working-session)
               )
@@ -920,6 +930,7 @@
   (prop + is-own-bubble _ (= (and #is-bubbles (not #is-guest))))
   (prop + is-own-transcript _ (= (and (not #is-guest) (not #is-own-bubble))))
   (prop + text _ (= (call ai-parts-text (. #message parts))))
+  (prop + cards _ (= (call ai-reply-chat-cards (. #message parts))))
   (event + open Bool)
   (event + expanding Bool)
   (content
@@ -942,6 +953,11 @@
             (= padding-bottom (if-expr (> (. #text length) 0) 0 9))
             (= launch #launch)
             (= match (?. #launch key))
+            (for (in card #cards (keyed-by card))
+              (<> MarkdownCardView (• pb 8)
+                (= card-id card)
+              )
+            )
             (if (> (. (call chat-prompt-images (. #message parts)) length) 0)
               (<> Box (• flex-row) (• py 2)
                 (for (in image (call chat-prompt-images (. #message parts)))
@@ -1240,6 +1256,16 @@
 (fn-expr _ chat-run-rows Size
   (param run Size)
   (if-expr (> run 1) (/ (- (+ run chat-estimated-image-columns) 1) chat-estimated-image-columns) 0)
+)
+
+(fn-expr _ chat-source-card-places (map String String)
+  (param source ChatMessageSource)
+  (param cards (? MarkdownCards))
+  (param revision U64)
+  (call chat-card-places cards source)
+  (where
+    (lazy ignored revision)
+  )
 )
 
 (fn-expr _ chat-source-row-count Size

@@ -669,11 +669,12 @@
     (param is-internal _ (= false))
     (param notice (? AIChatNotice) (= null))
     (param sender (? AIMessageSender) (= null))
-    (if (and steers is-busy (not (. images length)))
+    (param cards (list String) (= (call (of List String))))
+    (if (and steers is-busy (not (. images length)) (not (. cards length)))
       (call steer prompt context sender)
       (return)
     )
-    (call run-turn (call begin-turn prompt context images is-internal notice sender))
+    (call run-turn (call begin-turn prompt context images is-internal notice sender cards))
   )
   (fn-do + post AIChatMessage (?! AIError)
     (param text String)
@@ -769,6 +770,7 @@
     (param is-internal _ (= false))
     (param notice (? AIChatNotice) (= null))
     (param sender (? AIMessageSender) (= null))
+    (param cards (list String) (= (call (of List String))))
     (throw (call AIError (. AIErrorKind invalid-request) "This chat was closed") (if (or is-closed (. document is-closed))))
     (throw (call AIError (. AIErrorKind invalid-request) "A reply is already in progress") (if is-busy))
     (blank)
@@ -800,6 +802,9 @@
     )
     (if is-internal
       (+= (. asked parts) (call AIExtensionPart (str (. asked id) ":" ai-internal-turn-part) "" ai-internal-turn-part true))
+    )
+    (for (in slot (..< 0 (. cards length)))
+      (+= (. asked parts) (call ai-chat-card-part-of (str (. asked id) ":" ai-chat-card-part ":" slot) ([] cards slot)))
     )
     (call (. document append) branch-id asked)
     (if (not is-internal)
@@ -1646,6 +1651,7 @@
   (prop + images (list AIImage))
   (prop + context (? String) (= null))
   (prop + sender (? AIMessageSender) (= null))
+  (prop + cards (list String) (= (call (of List String))))
 )
 
 (type + AIChatQueue
@@ -1667,8 +1673,9 @@
     (param images (list AIImage) (= (call (of List AIImage))))
     (param context (? String) (= null))
     (param sender (? AIMessageSender) (= null))
+    (param cards (list String) (= (call (of List String))))
     (+= issued 1)
-    (= items (++ (call (of List AIQueuedPrompt) items) (list (call AIQueuedPrompt (str "queued-" issued) text images context sender))))
+    (= items (++ (call (of List AIQueuedPrompt) items) (list (call AIQueuedPrompt (str "queued-" issued) text images context sender cards))))
     (call drain)
   )
   (fn-do + remove _
@@ -1704,7 +1711,7 @@
     (= items
       (call (of List AIQueuedPrompt)
         (block
-          (arg (in (if-expr (== (. each id) id) (call AIQueuedPrompt (. each id) text (. each images) (. each context) (. each sender)) each) items))
+          (arg (in (if-expr (== (. each id) id) (call AIQueuedPrompt (. each id) text (. each images) (. each context) (. each sender) (. each cards)) each) items))
         )
       )
     )
@@ -1728,7 +1735,7 @@
     (return-if (if (or (. session is-busy) failed (not (. items length)) (== editing (. ([] items 0) id)))))
     (blank)
     (let head ([] items 0))
-    (call (. session send) (. head text) (. head context) false (. head images) false null (. head sender)
+    (call (. session send) (. head text) (. head context) false (. head images) false null (. head sender) (. head cards)
       (block
         (on-error (: failure Error)
           (= failed (. head id))

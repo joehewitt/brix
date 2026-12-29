@@ -521,7 +521,9 @@ the chat is open keeps its draft, its live turn and the message at the top of th
 place. Set the workspace's `is-floating` and put a canvas behind it: the transcript gives way to
 bubbles above the composer, and clicks elsewhere reach the canvas. `ChatBubbles` shows the same
 bubbles over any `ChatComposer`. An app that gives the workspace `ChatCards` can put its own cards
-in replies, where an agent places one with a fenced `card` block that holds the card's ID.
+in replies, where an agent places one with a fenced `card` block that holds the card's ID. Its
+`cards-in` shows cards for a reply's tool results too, and where `moves-cards` is true, such a card
+shows only in the latest reply that has it.
 `ChatWorkspace` also offers an `aside` slot beside the transcript that clears the composer dock and
 hides while the chat floats or is compact.
 
