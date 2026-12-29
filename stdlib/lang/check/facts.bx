@@ -1621,7 +1621,10 @@
   ; region keeps the arm, and else closes what the region owns and selects it with `select`. Where a
   ; batch is found for the host, the host itself where `hosted` says so and else the one in force,
   ; `ensure` puts the region under it and the action is made with it. `rooted` says a batch is in
-  ; force where the region is written, which the arms are built under.
+  ; force where the region is written, which the arms are built under. An arm written with a pattern
+  ; gives the region the environment that holds what the pattern bound with `takes`; where the region
+  ; asks whether it binds the same again, that answers with the environment to compare, whose texts
+  ; `differs` compares, and the arm says so with `agrees`.
   (blank)
   (prop + instance InstanceId)
   (prop + site SyntaxId)
@@ -1638,6 +1641,9 @@
   (prop + ensure InstanceId (= no-instance))
   (prop + hosted Bool (= false))
   (prop + rooted Bool (= false))
+  (prop + takes InstanceId (= no-instance))
+  (prop + agrees InstanceId (= no-instance))
+  (prop + differs InstanceId (= no-instance))
 )
 
 (type + LoopRegion (is Struct)
@@ -2500,7 +2506,8 @@
 
 (type + CollectionRead (is Struct)
   ; A tracked read in an instance whose value is a collection, whose changes the action the read
-  ; runs in follows too.
+  ; runs in follows too, or an arm of a markup branch region whose pattern binds a collection its
+  ; subject reads so.
   (blank)
   (prop + instance InstanceId)
   (prop + site SyntaxId)
@@ -10976,6 +10983,9 @@
         (= (. fact keeps) (call (. ids instance) (. row keeps)))
         (= (. fact select) (call (. ids instance) (. row select)))
         (= (. fact ensure) (call (. ids instance) (. row ensure)))
+        (= (. fact takes) (call (. ids instance) (. row takes)))
+        (= (. fact agrees) (call (. ids instance) (. row agrees)))
+        (= (. fact differs) (call (. ids instance) (. row differs)))
         (+= branch-regions fact)
       )
     )

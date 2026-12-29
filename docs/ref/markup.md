@@ -350,13 +350,18 @@ Markup that makes tracked reads, `#players` here, follows the values it reads; s
 | An attribute | The attribute is set again. Nothing is made again. |
 | `(value: …)` or `(text: …)` | The property of the constructor parameter's name is set again. The parameter must name a property: `Tracked markup constructor argument must match a property`. |
 | A content row | The row is made again, and replaces the old child. A class that is not a `MarkupNode` must declare `replace` to take it. |
-| The condition of an `if` or the subject of a `match` | The branch is made again, only when the arm it takes changes. |
+| The condition of an `if` or the subject of a `match` | The branch is made again, only when the arm it takes changes, or when what that arm's pattern binds does. |
 | The source of a `for` | The rows follow the collection. |
 
 - **Keys.** `(keyed-by name)` keeps each row with its key. Moving items, or assigning a new list
   with the same keys, makes nothing, as the last assignment above shows. Only new keys make rows,
   and the rows of removed keys go. Without keys, rows follow positions, so removing the first item
   makes again every row after it.
+- **Patterns.** An arm whose pattern binds names, such as `(else-if (= (| (: card String)) #card-id)
+  …)` or `(case (: card String) …)`, is kept while each name binds the same value: equal text, an
+  equal number, a tuple with the same parts, or the same object. One that binds a list the subject
+  follows, as `(case (: rows (list Int)) …)` does for `#rows`, is made again at each change, since
+  the list may have changed in place.
 - **Loops and branches that follow state** need a `MarkupNode` parent: `Dynamic markup loop parent
   must implement MarkupElement`. A row may give several elements, and hold an `if`, a `match` or a
   `for`, as any body does; such a row is a region of its own, and an `if` or `match` in it that

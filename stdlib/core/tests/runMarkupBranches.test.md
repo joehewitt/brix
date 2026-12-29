@@ -1175,6 +1175,104 @@ row,extra row:extra row
 1:mutated
 ```
 
+### An arm written with a pattern is kept while its names bind the same value.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let demo (call Demo))
+  (print "same card")
+  (= (. demo segment) (call Segment "a" null 2))
+  (= (. demo segment) (call Segment (str "a" "") null 3))
+  (print "another card")
+  (= (. demo segment) (call Segment "b" null 4))
+  (print "card with a note")
+  (= (. demo segment) (call Segment "b" "new" 5))
+  (= (. demo segment) (call Segment "b" (str "ne" "w") 6))
+  (print "no card")
+  (= (. demo segment) (call Segment null null 7))
+  (= (. demo segment) (call Segment "b" null 8))
+  (print "rows")
+  (+= (. demo rows) 3)
+  (print "first row")
+  (= ([] (. demo rows) 0) 9)
+)
+
+(type + Segment (is Tuple)
+  (prop + card (? String))
+  (prop + note (? String))
+  (prop + serial Int)
+)
+
+(type + Made (is TextBox)
+  (fn-do + This _
+    (param text String)
+    (call super text)
+    (print (str "  make " text))
+  )
+)
+
+(type + Demo (is Box)
+  (prop + segment _ (= (call Segment "a" null 1)))
+  (prop + rows (list Int) (= (list 1 2)))
+  (content
+    (<> This
+      (if (> (. #segment serial) 10)
+        (<> Made (value: "late"))
+        (else-if (= (| (: card String)) (. #segment card))
+          (<> Made (value: (str "if " card)))
+        )
+      )
+      (match #segment
+        (case (tuple (: card String) note _)
+          (<> Made (value: (str "match " card " " (?? note "bare"))))
+        )
+        (default
+          (<> Made (value: "match none"))
+        )
+      )
+      (match #rows
+        (case (list first ...)
+          (<> Made (value: (str "first " first)))
+        )
+        (default
+          (<> Made (value: "empty"))
+        )
+      )
+      (match #rows
+        (case (: all (list Int))
+          (<> Made (value: (str "count " (. all length))))
+        )
+      )
+    )
+  )
+)
+```
+
+```output
+  make if a
+  make match a bare
+  make first 1
+  make count 2
+same card
+another card
+  make match b bare
+  make if b
+card with a note
+  make match b new
+no card
+  make match none
+  make match b bare
+  make if b
+rows
+  make count 3
+first row
+  make first 9
+  make count 3
+```
+
 ### A tracked member read through a cast follows the member and the cast subject.
 
 ```brix

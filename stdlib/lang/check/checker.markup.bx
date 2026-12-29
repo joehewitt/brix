@@ -8451,9 +8451,10 @@
     ; declined, and one whose host makes no branch region, as `makes-region` says, is an error at
     ; the `if`. A region of a class with events, which the markup runtime makes, is kept as any
     ; other. A match region selects the first arm whose pattern its subject matches
-    ; (`read-patterns`), and its function selects again whatever arm the region holds, asking
-    ; nothing of the region first, and so does that of a slot outlet that is a region, written at
-    ; its parameter, whose one arm is the outlet.
+    ; (`read-patterns`). The function of a slot outlet that is a region, written at its parameter,
+    ; whose one arm is the outlet, selects again whatever arm the region holds, asking nothing of
+    ; the region first. An arm written with a pattern is kept where it would bind the same again,
+    ; which the functions of the markup runtime found last let it compare.
     (if (not (call is-markup-host parent))
       (call (. frame diagnose)
         (block
@@ -8550,14 +8551,10 @@
     (call (. scratch types push) content)
     (call (. scratch types push) content)
     (call (. scratch types push) selected)
-    (let matched
-      (scope (or (is ([] (. tree nodes) id) .node-match-expression) slot-parameter)
-        (lazy slot-parameter (is ([] (. tree nodes) id) .node-markup-slot-parameter))
-      )
-    )
+    (let outlet (is ([] (. tree nodes) id) .node-markup-slot-parameter))
     (let keeps
       (block
-        (case? matched
+        (case? outlet
           no-instance
         )
         (default
@@ -8585,6 +8582,29 @@
       )
     )
     (call (. scratch types rewind) mark)
+    (let compares (or (is ([] (. tree nodes) id) .node-match-expression) (call (. tree has-pattern-arm) id)))
+    (let takes no-instance)
+    (let agrees no-instance)
+    (let differs no-instance)
+    (if compares
+      (let names (call (. types well-known-type) "core/markup" "MarkupArmNames"))
+      (call (. scratch types push) content)
+      (call (. scratch types push) content)
+      (= agrees
+        (call (. calls demand-runtime-call) markup no-type (call (. program store-atom) "markup-agree-arm-names") mark 1)
+      )
+      (call (. scratch types push) names)
+      (= takes
+        (call (. calls demand-runtime-call) markup no-type (call (. program store-atom) "markup-take-arm-names") mark 1)
+      )
+      (call (. scratch types rewind) mark)
+      (call (. scratch types push) (. types string-type))
+      (call (. scratch types push) (. types string-type))
+      (= differs
+        (call (. calls demand-runtime-call) markup no-type (call (. program store-atom) "markup-arm-texts-differ") mark)
+      )
+      (call (. scratch types rewind) mark)
+    )
     (let batched (or rooted hosted))
     (let trackers
       (scope (if-expr (!= (. live trackers) no-instance) trackers-type no-type)
@@ -8606,10 +8626,11 @@
     )
     (call (. scratch types rewind) mark)
     (let structural (call mark-structural id parent))
-    (if (or (== create no-instance) (and (== keeps no-instance) (not matched)) uncalled)
+    (if (or (== create no-instance) (and (== keeps no-instance) (not outlet)) uncalled (and compares uncompared))
       (call decline id)
       (return invalid-type)
     )
+    (lazy uncompared (or (== takes no-instance) (== agrees no-instance) (== differs no-instance)))
     (lazy uncalled (or (== select no-instance) (== action no-instance) (== structural no-instance)))
     (let made (. ([] (. instances signatures) create) returns))
     (if (or (!= (call (. types intrinsic-of) made) .class) other-return)
@@ -8617,7 +8638,7 @@
       (return invalid-type)
     )
     (lazy other-return (!= (. ([] (. instances signatures) action) returns) (. types live-action-type)))
-    (if (or (and (not matched) (!= (. ([] (. instances signatures) keeps) returns) (. types bool-type))) actionless)
+    (if (or (and (not outlet) (!= (. ([] (. instances signatures) keeps) returns) (. types bool-type))) actionless)
       (call decline id)
       (return invalid-type)
     )
@@ -8669,6 +8690,9 @@
           (arg ensure)
           (arg hosted)
           (arg rooted)
+          (arg takes)
+          (arg agrees)
+          (arg differs)
         )
       )
     )
@@ -8868,9 +8892,67 @@
         (if (and (!= it no-slot) (!= passed held))
           (call (. frame assign) it passed)
         )
+        (if (call binds-followed arm subject)
+          (+= (. facts collection-reads) (call CollectionRead instance arm))
+        )
       )
     )
     (return true)
+  )
+  (fn-do _ binds-followed Bool
+    (param arm SyntaxId)
+    (param subject SyntaxId)
+    (let followed false)
+    (for (in node (.. (call (. tree subtree-start) subject) subject))
+      (= followed (or followed (call (. facts reads-collection) instance node)))
+    )
+    (return-if false (if (not followed)))
+    (blank)
+    (let bound ([] (. bindings bindings) (. frame binding)))
+    (for (in offset (..< 0 (. bound slots count)))
+      (let slot (+ (. bound slots start) offset))
+      (let row ([] (. bindings slots) slot))
+      (if (or (== (/and/ (. row flags) (. SlotFlag slot-compared)) 0) (!= (. ([] (. bindings scopes) (. row scope)) syntax) arm))
+        (continue)
+      )
+      (if (call may-hold-collection (call (. frame slot-type) slot))
+        (return true)
+      )
+    )
+    (return false)
+  )
+  (fn-do _ may-hold-collection Bool
+    (param type TypeId)
+    (param depth U32 (= 0))
+    (return-if false (if (or (== type no-type) (== type invalid-type))))
+    (return-if true (if (>= depth deepest-case)))
+    (blank)
+    (let kind (call (. types intrinsic-of) type))
+    (if (== kind .class)
+      (return (!= (call derived-interface type (. types collection-decl)) no-type))
+    )
+    (if (== kind .optional)
+      (return (call may-hold-collection (call (. types optional-inner) type) (+ depth 1)))
+    )
+    (if (== kind .union)
+      (for (in held (call (. types cases-of) type))
+        (if (and (not (. held is-default)) (call may-hold-collection (. held type) (+ depth 1)))
+          (return true)
+        )
+      )
+    )
+    (if (or (== kind .tuple) (== kind .struct))
+      (call (. types complete) type)
+      (let arity (call tuple-arity type))
+      (return-if true (if (== arity (. U32 max))))
+      (blank)
+      (for (in position (..< 0 arity))
+        (if (call may-hold-collection (call field-of type position) (+ depth 1))
+          (return true)
+        )
+      )
+    )
+    (return (== kind .interface))
   )
   (fn-do + check-arm _
     (param body SyntaxId)
@@ -8919,6 +9001,9 @@
       (call finish-errors frame)
       (call close)
       (return)
+    )
+    (if (!= matched 0)
+      (call (. instances mark-may-panic) instance)
     )
     (+= content-blocks body)
     (+= content-parents content)

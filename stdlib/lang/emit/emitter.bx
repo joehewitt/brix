@@ -3450,7 +3450,7 @@
     ; the region it is given, under the batch in force where the region is written, where the type
     ; pass found one, read from where it was kept; the region is put under it first, twice. That of
     ; an arm of a match region runs its body only where its pattern matches the subject
-    ; (`match-subject`).
+    ; (`match-subject`), and where the region does not ask what it binds (`answer-names`).
     (let parent (call make-operand .operand-argument 1))
     (let type (call (. instances argument-type) (. unit instance) 0))
     (let batch (call make-operand .operand-void 0))
@@ -3477,13 +3477,14 @@
       (call emit-end declared)
       (return)
     )
+    (let answers (and (!= matched 0) (call answer-names matched (call Typed parent type) failed)))
     (+= content-hosts (call Typed parent type))
     (+= content-roots batch)
     (call emit-block body)
     (call (. content-hosts pop))
     (call (. content-roots pop))
     (call drop-bound named)
-    (if (!= fail-jumps jumps)
+    (if (or answers (!= fail-jumps jumps))
       (let finished (call (. ir reserve-block)))
       (call jump finished)
       (call (. ir start-block) failed)

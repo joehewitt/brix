@@ -3026,7 +3026,8 @@
     )
     (= ([] slot-functions slot) scope)
     (let copied (and (!= ([] slot-copied slot) 0) (== ([] shared slot) 0)))
-    (let captured (and (!= (/and/ (. row flags) (. SlotFlag slot-captured)) 0) (not copied) (== ([] unneeded slot) 0)))
+    (let held (/or/ (. SlotFlag slot-captured) (. SlotFlag slot-compared)))
+    (let captured (and (!= (/and/ (. row flags) held) 0) (not copied) (== ([] unneeded slot) 0)))
     (= ([] slot-copied slot) 0)
     (if (and (not captured) (== ([] scope-steps scope) 0))
       (if copied
@@ -3406,9 +3407,9 @@
     ; as an eager local is (`settle-held`), and one nothing typed reads holds nothing. So does a list of subscribers no tracked read typed, as where the
     ; only reads are in content an outlet mounts where it is given none, which the function given
     ; a builder leaves unbuilt, and so does the tracker of a `##` nothing typed, as in the value of a
-    ; lazy local nothing reads. One that holds anything else, or a value with no layout, is
-    ; not built yet. A captured local a loop declares is kept in the environment of the loop's
-    ; turn, not here.
+    ; lazy local nothing reads, and what an arm of a markup branch region that can never match binds.
+    ; One that holds anything else, or a value with no layout, is not built yet. A captured local a
+    ; loop declares is kept in the environment of the loop's turn, not here.
     ; The environment of a function that yields holds the step it has reached after the link,
     ; and every local of the function, where one the instance types nothing for holds nothing.
     ; After them it holds, for each loop of the function whose turns have an environment, the
@@ -3450,7 +3451,8 @@
       )
       (let unread (and (== (. row kind) .slot-lazy) (== type no-type)))
       (let latest (and (== (. row kind) .slot-local) (call holds-latest instance (. row syntax))))
-      (let empty (and (or stepped (== (. row kind) .slot-subscribers) latest) (== type no-type) (not unread)))
+      (let compared (!= (/and/ (. row flags) (. SlotFlag slot-compared)) 0))
+      (let empty (and (or stepped (== (. row kind) .slot-subscribers) latest compared) (== type no-type) (not unread)))
       (if (or (and (== type no-type) (not unread) (not empty)) (== type invalid-type))
         (return unbuilt-environment)
       )
@@ -10958,6 +10960,11 @@
         (call mark kinds (. region select))
         (if (!= (. region ensure) no-instance)
           (call mark kinds (. region ensure))
+        )
+        (if (!= (. region takes) no-instance)
+          (call mark kinds (. region takes))
+          (call mark kinds (. region agrees))
+          (call mark kinds (. region differs))
         )
       )
       (case= .visit-loop-region

@@ -5427,7 +5427,9 @@
     ; The function that builds an arm of a markup match region, or of a branch region written with
     ; a pattern, at `body`: given the region, as an arm of a branch region is (`walk-arm`), it reads
     ; the subject again, with what it captures of `read`, and binds `it` and the names the arm's
-    ; pattern declares before its body runs.
+    ; pattern declares before its body runs. Those names, and `it` where the body reads it, are kept
+    ; in the function's environment (`slot-compared`), for the region to compare with what the arm
+    ; would bind when it is selected again.
     (match? ([] (. tree nodes) arm)
       (case (call .node-type-transform row)
         (call push-scope .scope-nested body)
@@ -5449,16 +5451,37 @@
           )
         )
         (call push-scope .scope-arm arm)
-        (call declare it-name .slot-it arm (. SlotFlag slot-constant) 0)
+        (let given-it (call declare it-name .slot-it arm (. SlotFlag slot-constant) 0))
         (call declare-pattern (. row pattern) .slot-pattern (. SlotFlag slot-constant) 0)
+        (for (in slot (..< (+ given-it 1) (. bindings slots length)))
+          (if (and (== (. ([] (. bindings slots) slot) kind) .slot-pattern) (== (. ([] (. bindings slots) slot) scope) current-scope))
+            (call (. bindings mark-slot) (as slot SlotId) (. SlotFlag slot-compared))
+          )
+        )
         (call walk-body body)
         (call walk-arm-lines body)
+        (if (call reads-slot body given-it)
+          (call (. bindings mark-slot) given-it (. SlotFlag slot-compared))
+        )
         (call pop-scope)
         (call close-nested)
         (-= function-depth 1)
         (call pop-scope)
       )
     )
+  )
+  (fn-do _ reads-slot Bool
+    (param body SyntaxId)
+    (param slot SlotId)
+    (for (in node (.. (call (. tree subtree-start) body) body))
+      (if (is ([] (. tree nodes) node) .node-identifier)
+        (let resolution (call (. bindings resolution-of) binding node))
+        (if (and (== (. resolution kind) .resolve-slot) (== (. resolution slot) slot))
+          (return true)
+        )
+      )
+    )
+    (return false)
   )
   (fn-do _ walk-arm Void
     (param body SyntaxId)
