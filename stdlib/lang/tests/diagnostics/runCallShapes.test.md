@@ -134,3 +134,102 @@ Exception: No constructor of Box accepts (I64, I64); its declared constructors a
       (print (. (call Box 1 2) label))
                       ^^^
 ```
+
+### a function value with more parameters than its function type gives
+
+```brix crash
+(main
+  (print (call apply "a" (=> (text extra) (str text "!"))))
+)
+
+(fn-expr + apply String
+  (param text String)
+  (param change (fn-type String (param text String)))
+  (call change text)
+)
+```
+
+```output
+Exception: Expected a function of 1 parameter here, but this one takes 2
+<no file:3>
+      (print (call apply "a" (=> (text extra) (str text "!"))))
+                                  ^^^^
+```
+
+### a function value with no parameters where its function type gives one
+
+```brix crash
+(main
+  (print (call apply "a" (=> () "b")))
+)
+
+(fn-expr + apply String
+  (param text String)
+  (param change (fn-type String (param text String)))
+  (call change text)
+)
+```
+
+```output
+Exception: Expected a function of 1 parameter here, but this one takes none
+<no file:3>
+      (print (call apply "a" (=> () "b")))
+                             ^^^^^^^^^^^
+```
+
+### a function value with fewer parameters than a declared function type gives
+
+```brix crash
+(main
+  (let join (fn-type Int (param a Int) (param b Int)) (=> (a) a))
+  (print (call join 1 2))
+)
+```
+
+```output
+Exception: Expected a function of 2 parameters here, but this one takes 1
+<no file:3>
+      (let join (fn-type Int (param a Int) (param b Int)) (=> (a) a))
+                                                               ^
+```
+
+### a function value whose count no overload gives
+
+```brix crash
+(main
+  (print (call pick (=> (a b c) a)))
+)
+
+(fn-expr + pick Int
+  (param choose (fn-type Int (param a Int)))
+  (call choose 1)
+)
+
+(fn-expr + pick Int
+  (param choose (fn-type Int (param a Int) (param b Int)))
+  (call choose 1 2)
+)
+```
+
+```output
+Exception: No function "pick" accepts (closure); it is declared as "pick(choose (fn-type Int (param a Int)))" or "pick(choose (fn-type Int (param a Int) (param b Int)))"
+<no file:3>
+      (print (call pick (=> (a b c) a)))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+### a call that gives a function value more than it takes
+
+```brix crash
+(main
+  (let shout (=> (text) (str text "!")))
+  (print (call shout "a" "b"))
+)
+```
+
+```output
+Exception: This function takes 1 parameter, but the call gives 2
+<no file:4>
+      (print (call shout "a" "b"))
+                             ^^^
+```
