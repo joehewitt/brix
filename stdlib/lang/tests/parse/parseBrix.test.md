@@ -232,6 +232,45 @@ Exception: A `:do` closure takes one step. To run several, put them in a block: 
 
 ```brix
 (main
+  (let shout (=> (param text String) (str text "!")))
+)
+```
+
+```output
+Exception: `(param name Type)` is a parameter of a declared function. In a function value, write `(: name Type)`, as in `(=> ((: name Type)) value)`.
+<no file:3>
+      (let shout (=> (param text String) (str text "!")))
+                     ^
+```
+
+```brix
+(main
+  (let shout (=> ((param text String)) (str text "!")))
+)
+```
+
+```output
+Exception: (param …) cannot be a parameter of the list, which takes Binder. Write a parameter with its type as `(: name Type)`.
+<no file:3>
+      (let shout (=> ((param text String)) (str text "!")))
+                      ^
+```
+
+```brix
+(main
+  (let shout (=> text (str text "!")))
+)
+```
+
+```output
+Exception: `text` cannot be the `params` of (=> …), which takes Params. Write the parameters as one list, as in `(=> (a b) value)`.
+<no file:3>
+      (let shout (=> text (str text "!")))
+                     ^
+```
+
+```brix
+(main
   (let itemCount 3)
 )
 ```

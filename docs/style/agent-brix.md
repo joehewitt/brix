@@ -137,7 +137,7 @@ The checker knows the shape of every form. It does not know these things.
 - **SheetClause**: A clause of a style sheet header.
 - **Line**: A line of a text body. Also written as a text.
 - **Any**: Anything. Also written as anything.
-- **Params**: The parameter list of a function value. Written as an atom.
+- **Params**: The parameter list of a function value. Written as one list, such as `(a (: b Int))`.
 - **Domain**: A style domain.
 - **Over**: The item type of a stream function.
 - **Raises**: An error a function can raise.
