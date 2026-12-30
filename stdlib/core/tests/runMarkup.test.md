@@ -4162,6 +4162,94 @@ held 3
 1
 ```
 
+### A generator or a function written in an attribute of a type's own markup reads the object, and is made again as what the attribute reads changes.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> Pill (id: pill))
+  (call (. pill show))
+  (= (. pill words) (list "c" "" "d"))
+  (call (. pill show))
+  (= (. pill mark) "?")
+  (call (. pill show))
+)
+
+(fn-expr _ apply String
+  (param text String)
+  (param change (fn-type String (param text String)))
+  (call change text)
+)
+
+(type + Pill (is Box)
+  (prop + words _ (= (list "a" "" "b")))
+  (prop + mark _ (= "!"))
+  (content
+    (<> This
+      (<> TextBox (id: marked)
+        (= text (call (. "-" join) (in (str each "!") #words)))
+      )
+      (<> TextBox (id: filtered)
+        (= text (call (. "-" join) (in each #words (when (!= each "")))))
+      )
+      (<> TextBox (id: listed)
+        (= text (call (. "-" join) (in each (list "x" (. this #mark)) (when (!= each "")))))
+      )
+      (<> TextBox (id: applied)
+        (= text (call apply #mark (=> ((: given String)) (str given mark))))
+      )
+    )
+  )
+  (fn-do + show _
+    (print (str (. marked text) " " (. filtered text) " " (. listed text) " " (. applied text)))
+  )
+)
+```
+
+```output
+a!-!-b! a-b x-! !!
+c!-!-d! c-d x-! !!
+c!-!-d! c-d x-? ??
+```
+
+### A function written in an attribute reads a local of the function around it and the state a `do with` binds, as the attribute is given again.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+(prop _ scale _ @stack (= 1))
+
+(main
+  (let unit "px")
+  (let source (call Source))
+  (do (with scale 5)
+    (<> TextBox (id: line)
+      (= text (call apply (. source #size) (=> ((: size Int)) (str (* size scale) unit))))
+    )
+    (print (. line text))
+    (= (. source size) 3)
+    (print (. line text))
+  )
+)
+
+(fn-expr _ apply String
+  (param size Int)
+  (param show (fn-type String (param size Int)))
+  (call show size)
+)
+
+(type + Source
+  (prop + size _ (= 2))
+)
+```
+
+```output
+10px
+15px
+```
+
 ### A closure in a function's markup reads a named element the function makes after it, a child of its own element included, when it runs. So does a task the closure starts.
 
 ```brix

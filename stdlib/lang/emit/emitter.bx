@@ -2089,7 +2089,8 @@
     ; the turn being emitted. A spawned task's body keeps what it copies in the capture it was
     ; given, which is the link of its environment, and that capture's own link leads on to the
     ; environments where what it shares is kept. A slot only tasks capture has no home: it is
-    ; found in the capture of the task that copied it.
+    ; found in the capture of the task that copied it. An instance between the two that is bound
+    ; apart (`is-bound-apart`) is passed over.
     (let nothing (call LayoutField 0 void-layout))
     (= hops no-hops)
     (= turn no-local)
@@ -2142,6 +2143,12 @@
       )
       (= owner (call facts-owner (. ([] (. instances rows) owner) enclosing)))
       (= scope (. ([] (. bindings scopes) scope) parent))
+      (while (and (!= owner no-instance) (call is-bound-apart owner scope))
+        (if (!= ([] (. tables environments) owner) no-layout)
+          (+= hops 1)
+        )
+        (= owner (call facts-owner (. ([] (. instances rows) owner) enclosing)))
+      )
       (while (and (!= scope home) (!= (. ([] (. bindings scopes) scope) kind) .scope-function) (!= (. ([] (. bindings scopes) scope) kind) .scope-nested))
         (if (and (call (. tables is-turn-scope) scope) (!= ([] (. tables scope-captures) scope) 0))
           (+= hops 1)
@@ -2167,6 +2174,26 @@
     (= home-owner owner)
     (= home-layout layout)
     (return (call (. tables layouts field) layout (+ 1 ([] (. tables slot-fields) slot))))
+  )
+  (fn-do _ is-bound-apart Bool
+    (param owner InstanceId)
+    (param scope ScopeId)
+    ; Whether an instance evaluates again what is bound in the function around it, as one that runs
+    ; a live statement again does: its own scope is not around the scope of what is written there.
+    ; What it makes is given its environment where it has one, else the one it was given.
+    (let own ([] (. tables instance-scopes) owner))
+    (if (or (== own no-scope) (!= (. ([] (. bindings scopes) own) kind) .scope-nested))
+      (return false)
+    )
+    (let around scope)
+    (while (!= around own)
+      (let parent (. ([] (. bindings scopes) around) parent))
+      (if (>= parent around)
+        (return true)
+      )
+      (= around parent)
+    )
+    (return false)
   )
   (fn-expr _ facts-owner InstanceId
     (param owner InstanceId)
