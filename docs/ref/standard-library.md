@@ -316,6 +316,7 @@ Networking. There is no `/net` module; import each one.
 | `/net/url` | `URL` and query strings. |
 | `/net/dns` | Addresses, ports and name resolution. |
 | `/net/interfaces` | `network-interfaces`: the IPv4 addresses this machine has, and the interface each belongs to. |
+| `/net/network-monitor` | `NetworkMonitor`, whose `path` says whether this device is online, on Wi-Fi or cellular, and on an expensive or constrained connection, and follows each change. |
 | `/net/socket` | TCP and TLS connections and listeners. |
 | `/net/http` | `http-get`, `http-post`, `http-fetch`, requests and responses. |
 | `/net/http-server` | `HTTPServer` and its routes, which may answer WebSocket upgrades. |
@@ -323,8 +324,16 @@ Networking. There is no `/net` module; import each one.
 | `/net/sse` | Server-sent events. |
 | `/net/websocket` | `WebSocket`, either end of a WebSocket connection. |
 | `/net/dns-sd` | Finding services on the local network. |
-| `/net/network` | The `network` effect, whose doors are connecting, listening, accepting, resolving, finding services and listing interfaces. |
+| `/net/network` | The `network` effect, whose doors are connecting, listening, accepting, resolving, finding services, listing interfaces and monitoring the network path. |
 | `/net/fake-network` | `FakeNetwork`, a switchboard that is a fake for `network`: a listener and a client in one program meet through it with no port, and a secure connection is a plain one. |
+
+A `NetworkMonitor` keeps the latest `NetworkPath` in `path`, and sends each one that differs as a
+`changed` event. The first report arrives a moment after the monitor is made, and always sends
+`changed`. Until then `path` is online and nothing else, so an app shows no offline notice as it
+starts, and one that waits for `is-wifi` waits. `is-wifi` is true of a wired connection too,
+`is-expensive` of cellular and personal hotspots, and `is-constrained` in Low Data Mode. An online
+path has a route to a network, which doesn't promise that a server answers. Close a monitor when
+done, as an open one keeps the program running. On Linux it reports one path, online and wired.
 
 ### git
 

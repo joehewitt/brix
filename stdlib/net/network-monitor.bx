@@ -1,0 +1,70 @@
+(import ./network)
+(import /BxNetwork/BxNetwork.h)
+(import /media/native-events)
+
+(type + NetworkPath (is Tuple)
+  (prop + is-online Bool)
+  (prop + is-wifi Bool)
+  (prop + is-cellular Bool)
+  (prop + is-expensive Bool)
+  (prop + is-constrained Bool)
+)
+
+(type + NetworkMonitor
+  (implements Closable)
+  (prop + path NetworkPath (= (call path-of C:kBxNetworkPathOnline)))
+  (event + changed NetworkPath)
+  (blank)
+  (prop _ native (? Pointer))
+  (prop _ is-reported Bool)
+  (blank)
+  (fn-do + This _
+    (let made (call open-network-monitor))
+    (= native made)
+    (call listen made)
+  )
+  (fn-do + close _
+    (let monitor native)
+    (return-if (if (not monitor)))
+    (blank)
+    (= native null)
+    (call C:brixNetworkMonitorRelease monitor)
+  )
+  (fn-do _ listen _
+    (param monitor Pointer)
+    (call listen-native-events
+      (block
+        (arg (call C:brixNetworkMonitorGetEventDescriptor monitor))
+        (arg (=> (descriptor) (call C:brixNetworkMonitorDrainEvents descriptor)))
+        (arg (=> () (== native monitor)))
+        (arg (=> () :do (call receive monitor)))
+      )
+    )
+  )
+  (fn-do _ receive _
+    (param monitor Pointer)
+    (let next (call path-of (call C:brixNetworkMonitorGetPath monitor)))
+    (return-if (if (and is-reported (== next path))))
+    (blank)
+    (= is-reported true)
+    (= path next)
+    (<- changed next)
+  )
+)
+
+(fn-do + open-network-monitor Pointer (door network)
+  (return (call C:brixNetworkMonitorCreate))
+)
+
+(fn-expr _ path-of NetworkPath
+  (param flags I32)
+  (call NetworkPath
+    (block
+      (:is-online (!= (/and/ flags C:kBxNetworkPathOnline) 0))
+      (:is-wifi (!= (/and/ flags C:kBxNetworkPathWiFi) 0))
+      (:is-cellular (!= (/and/ flags C:kBxNetworkPathCellular) 0))
+      (:is-expensive (!= (/and/ flags C:kBxNetworkPathExpensive) 0))
+      (:is-constrained (!= (/and/ flags C:kBxNetworkPathConstrained) 0))
+    )
+  )
+)
