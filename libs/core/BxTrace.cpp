@@ -4,6 +4,9 @@
 #include "BxCore/BxStackMap.h"
 
 #include <algorithm>
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#endif
 #include <inttypes.h>
 #include <mutex>
 #include <stdio.h>
@@ -106,8 +109,14 @@ brixTraceMaxFrames() {
         return cachedMaxFrames;
     }
 
-    const char* value = getenv("BRIX_STACK_TRACE_MAX_FRAMES");
-    long maxFrames = value ? strtol(value, nullptr, 10) : 64;
+    long maxFrames = 64;
+    if (const char* value = getenv("BRIX_STACK_TRACE_MAX_FRAMES")) {
+        char* end = nullptr;
+        long parsed = strtol(value, &end, 10);
+        if (end != value && !*end) {
+            maxFrames = parsed;
+        }
+    }
     if (maxFrames < 1) {
         maxFrames = 1;
     } else if (maxFrames > 256) {
@@ -447,11 +456,7 @@ brixCaptureStackTraceSkipping(uint16_t skipFrames) {
 #if defined(__aarch64__)
         uintptr_t fp = (uintptr_t)__builtin_frame_address(0);
 
-        while (frameCount < maxFrames) {
-            if (!brixFramePointerInBounds(fp, stackBase, stackEnd)) {
-                break;
-            }
-
+        while (brixFramePointerInBounds(fp, stackBase, stackEnd)) {
             uintptr_t* frameRecord = (uintptr_t*)fp;
             uintptr_t nextFp = frameRecord[0];
             uintptr_t lr = frameRecord[1];
@@ -461,22 +466,18 @@ brixCaptureStackTraceSkipping(uint16_t skipFrames) {
 
             if (skipFrames) {
                 skipFrames--;
+            } else if (frameCount == maxFrames) {
+                flags |= BRIX_TRACE_TRUNCATED;
+                break;
             } else {
                 frames[frameCount++].pc = lr >= 4 ? lr - 4 : lr;
             }
 
-            if (!brixFramePointerInBounds(nextFp, stackBase, stackEnd)) {
-                break;
-            }
             if (nextFp <= fp) {
                 break;
             }
 
             fp = nextFp;
-        }
-
-        if (frameCount == maxFrames && brixFramePointerInBounds(fp, stackBase, stackEnd)) {
-            flags |= BRIX_TRACE_TRUNCATED;
         }
 #else
         flags |= BRIX_TRACE_PARTIAL;
@@ -519,6 +520,36 @@ brixEnsureStackTrace(void** traceSlot) {
 }
 
 static void
+brixPrintUnsymbolizedFrame(FILE* out, uint16_t index, uintptr_t pc) {
+    fprintf(out, "  %u  unsymbolized frame 0x%016" PRIxPTR, index, pc);
+#if defined(__APPLE__)
+    Dl_info info = {};
+    if (dladdr((const void*)pc, &info) && info.dli_fname) {
+        const char* slash = strrchr(info.dli_fname, '/');
+        fprintf(
+            out,
+            " %s + 0x%" PRIxPTR,
+            slash ? slash + 1 : info.dli_fname,
+            pc - (uintptr_t)info.dli_fbase);
+    }
+#endif
+    fprintf(out, "\n");
+}
+
+static uint16_t
+brixPrintedFrameCount(const BrixStackTrace* trace) {
+    if (trace->flags & BRIX_TRACE_TRUNCATED) {
+        return trace->frameCount;
+    }
+
+    uint16_t count = trace->frameCount;
+    while (count && !brixFindTraceFunction(trace->frames[count - 1].pc).function) {
+        --count;
+    }
+    return count ? count : trace->frameCount;
+}
+
+static void
 brixWriteStackTrace(FILE* out, BrixStackTrace* trace) {
     brixPrintTraceTask(
         out,
@@ -536,30 +567,18 @@ brixWriteStackTrace(FILE* out, BrixStackTrace* trace) {
     }
 
     uint16_t outputIndex = 0;
-    bool truncated = (trace->flags & BRIX_TRACE_TRUNCATED) != 0;
-    bool printedSymbolizedFrame = false;
-    for (uint16_t i = 0; i < trace->frameCount; ++i) {
-        if (outputIndex >= trace->maxFrames) {
-            truncated = true;
-            break;
-        }
+    const uint16_t frameCount = brixPrintedFrameCount(trace);
+    bool outputFull = false;
+    for (uint16_t i = 0; i < frameCount && !outputFull; ++i) {
         uintptr_t pc = trace->frames[i].pc;
-        if (brixPrintSymbolizedFrame(out, outputIndex, trace->maxFrames, truncated, pc)) {
-            printedSymbolizedFrame = true;
-            if (truncated) {
-                break;
-            }
-            continue;
+        if (outputIndex >= trace->maxFrames) {
+            outputFull = true;
+        } else if (!brixPrintSymbolizedFrame(out, outputIndex, trace->maxFrames, outputFull, pc)) {
+            brixPrintUnsymbolizedFrame(out, outputIndex++, pc);
         }
-
-        if (printedSymbolizedFrame && !gTraceMetadata.chunks.empty()) {
-            break;
-        }
-
-        fprintf(out, "  %u  unsymbolized frame 0x%016" PRIxPTR "\n", outputIndex++, pc);
     }
 
-    if (truncated) {
+    if (outputFull || (trace->flags & BRIX_TRACE_TRUNCATED)) {
         fprintf(out, "  ... truncated\n");
     }
 }

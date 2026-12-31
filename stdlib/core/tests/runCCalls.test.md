@@ -1293,3 +1293,45 @@ Stack trace:
 failed: unordered
 main goes on
 ```
+
+### The stack of a panic inside a callback goes on past the C function to the caller of it
+
+```brix
+(import /stdlib.h)
+(blank)
+
+(main
+  (let task
+    (do-new
+      (call sort)
+      (on-failure failure
+        (let stack (?? (. failure stack) ""))
+        (print (!= (call (. stack find) ":failing ") null))
+        (print (!= (call (. stack find) ":sort ") null))
+        (print (!= (call (. stack find) "truncated") null))
+      )
+    )
+  )
+  (call (. task wait))
+)
+
+(type _ Compare (is (c-fn-type I32 (param a (of CPointer I32)) (param b (of CPointer I32)))))
+
+(fn-do _ sort _
+  (let values (call (of Array I32) (list 3 1 2)))
+  (call C:qsort values (. values length) (. I32 size) (as failing Compare))
+)
+
+(fn-do _ failing I32
+  (param a (of CPointer I32))
+  (param b (of CPointer I32))
+  (throw (call Panic "unordered"))
+  (return 0)
+)
+```
+
+```output
+true
+true
+false
+```

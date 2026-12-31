@@ -516,6 +516,12 @@ clobbered
 (blank)
 
 (main
+  (finally
+    (let failure (. (call Task) failure))
+    (let stack (?? (?. failure stack) ""))
+    (print (?? (?. failure message) "nothing"))
+    (print (!= (call (. stack find) ":explode ") null))
+  )
   (print (call C:ctestClobberedCallback (as explode TextCallback)))
 )
 
@@ -527,15 +533,9 @@ clobbered
 )
 ```
 
-```stderr
-Unhandled panic: boom clobbered
-<no file:13>
-
-Task 1
-
-Stack trace:
-  0  __source__:explode no file:13:3
-  1  __source__:explodeCasting no file:9:1
+```output
+boom clobbered
+true
 ```
 
 ## Bindings from Function objects

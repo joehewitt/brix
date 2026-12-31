@@ -1413,3 +1413,42 @@ Stack trace:
   4  __source__:init.__source__ no file
   5  __source__:brix.main no file
 ```
+
+### A stack deeper than the frame limit keeps every frame up to the limit and says it was cut short.
+
+```brix
+(main
+  (let task
+    (do-new
+      (print (call descend (call (of List Int)) 80))
+      (on-failure failure
+        (let count 0)
+        (let last String)
+        (for (in line (call (. (?? (. failure stack) "") split) "\n"))
+          (if (!= (call (. line find) ":descend ") null)
+            (+= count 1)
+          )
+          (if (> (. line length) 0)
+            (= last (as line String))
+          )
+        )
+        (print count)
+        (print last)
+      )
+    )
+  )
+  (call (. task wait))
+)
+
+(fn-do _ descend Int
+  (param items (list Int))
+  (param n Int)
+  (return-if ([] items 0) (if (== n 0)))
+  (return (+ 1 (call descend items (- n 1))))
+)
+```
+
+```output
+63
+  ... truncated
+```
