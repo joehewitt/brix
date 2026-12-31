@@ -714,6 +714,92 @@ node TextStyle seg=owned gen=1 mask=1 ink=11
 node TextStyle seg=owned gen=2 mask=1 ink=2
 ```
 
+### Rules written in a rule that a class's rule `• This` applies style the class's markup as those of a rule its root `<This` applies do, under a `when` too.
+
+```brix
+(import /core/style)
+(import /core/style-debug)
+(import /core/markup)
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (<> BatchDemo (id: demo)
+    (<> Panel (id: panel))
+    (<> RootPanel (id: rooted))
+  )
+  (blank)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (call style-computed-snapshot (. panel lab)))
+  (print (call style-computed-snapshot (. rooted lab)))
+  (= (. panel is-on) true)
+  (= (. rooted is-on) true)
+  (call (. demo markup-batch-queue checkpoint))
+  (print (call style-computed-snapshot (. panel lab)))
+  (print (call style-computed-snapshot (. rooted lab)))
+)
+
+(type + BatchDemo (is Box)
+  (implements MarkupRootElement)
+  (using AppTheme)
+  (prop + markup-batch-queue _ (:= (call MarkupBatchQueue this)))
+  (fn-do + markup-batch-did-flush _
+    (param flush MarkupBatchFlush)
+  )
+)
+
+(type + TextStyle (is Style)
+  (prop + ink I64 (= 7))
+)
+
+(style AppTheme
+  (using TextStyle)
+  (rule boxed
+    (rule label-text
+      (= ink 3)
+    )
+    (when-style #is-on
+      (rule label-text
+        (= ink 9)
+      )
+    )
+  )
+  (blank)
+  (rule label-text
+    (= ink 2)
+  )
+)
+
+(type + Panel (is Box)
+  (using TextStyle)
+  (prop + is-on _ (= false))
+  (blank)
+  (rule This (• boxed))
+  (content
+    (<> This
+      (<> Box (id: lab) (• label-text))
+    )
+  )
+)
+
+(type + RootPanel (is Box)
+  (using TextStyle)
+  (prop + is-on _ (= false))
+  (content
+    (<> This (• boxed)
+      (<> Box (id: lab) (• label-text))
+    )
+  )
+)
+```
+
+```output
+node TextStyle seg=owned gen=1 mask=1 ink=3
+node TextStyle seg=owned gen=1 mask=1 ink=3
+node TextStyle seg=owned gen=2 mask=1 ink=9
+node TextStyle seg=owned gen=2 mask=1 ink=9
+```
+
 ### A "This" default whose value fails to convert lets the error out of the constructor, and one that reads something tracked is declared again as it changes
 
 ```brix
