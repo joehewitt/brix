@@ -2084,22 +2084,6 @@
       (call unpin known)
       (return plain)
     )
-    (let named
-      (match ([] (. tree nodes) lhs)
-        (case .node-identifier
-          true
-        )
-        (default
-          false
-        )
-      )
-    )
-    (let kept-type (call (. facts node-type) (. unit reading) lhs))
-    (if (and (== op .eq-op) named optional-kept)
-      (call refuse .refused-statement id)
-      (return (call Typed nothing no-type))
-    )
-    (lazy optional-kept (or (== kept-type no-type) (== kept-type invalid-type) (call (. types is-optional) kept-type)))
     (let layout (if-expr wanted (call layout-of type id) void-layout))
     (let tested (call present written given))
     (let filled (call (. ir reserve-block)))
@@ -2114,11 +2098,28 @@
     (call pin rhs (. inside operand) (. inside type))
     (let assignment (call emit-assign id op lhs rhs))
     (call unpin pin-mark)
-    (if (and wanted (!= (. assignment stored type) type))
+    (let stored (. assignment stored))
+    (let gives
+      (block
+        (case? (or (not wanted) (== (. stored type) type))
+          stored
+        )
+        (case? (== (. assignment given type) type)
+          (. assignment given)
+        )
+        (case? (and (call (. types is-optional) (. stored type)) (== (call (. types optional-inner) (. stored type)) type))
+          (call payload id stored)
+        )
+        (default
+          stored
+        )
+      )
+    )
+    (if (and wanted (!= (. gives type) type))
       (call refuse .refused-conversion id)
     )
     (if wanted
-      (call arrive id (. assignment stored operand) joined slot)
+      (call arrive id (. gives operand) joined slot)
       (else
         (call jump joined)
       )

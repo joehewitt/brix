@@ -496,7 +496,9 @@ Several steps take an optional and do nothing when it holds nothing:
 start
 ```
 
-- **The target is not optional.** The value is what may be `null`. With an optional target the
-  update is refused, as with `Operator "*=" is not defined for I64? and I64`.
+- **Targets.** `=?` assigns to any place, optional or not: a local, a global, a property or a
+  field. An optional target keeps what it held where the value is `null`. An update needs a
+  target that is not optional, and with an optional one it is refused, as with
+  `Operator "*=" is not defined for I64? and I64`.
 - **As values.** `(=? target value)` and `(+=? target value)` may be used as values, and give what
   the target then holds. The other updates are steps only.

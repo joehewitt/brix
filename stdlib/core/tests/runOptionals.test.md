@@ -3264,6 +3264,64 @@ ww
 ww
 ```
 
+### An optional local or global is assigned after `?` only where the value holds one, and keeps what it held where the value holds none.
+
+```brix
+(main
+  (let held (? Int))
+  (=? held (call pick false))
+  (print held)
+  (=? held (call pick true))
+  (print held)
+  (=? held (call pick false))
+  (print held)
+  (let wide (? Float))
+  (=? wide (call pick true))
+  (print wide)
+  (print (type-of wide))
+  (let given (? Int))
+  (let a (=? given (call pick false)))
+  (print a)
+  (print (type-of a))
+  (let b (=? given (call pick true)))
+  (print b)
+  (if given
+    (let c (=? given (call pick false)))
+    (print (+ c 1))
+    (print (type-of c))
+  )
+  (=? shared (call pick true))
+  (print shared)
+  (=? shared (call pick false))
+  (print shared)
+)
+
+(prop _ shared (? Int) (= null))
+
+(fn-do + pick (? I32)
+  (param really Bool)
+  (if really
+    (return 9)
+  )
+  (return null)
+)
+```
+
+```output
+unknown
+9
+9
+9
+[TypeInfo Optional'F64]
+unknown
+[TypeInfo Optional'I64]
+9
+10
+[TypeInfo I64]
+9
+9
+```
+
 ### A list takes an item after `?` only where the item holds one, as from `catch?`.
 
 ```brix
