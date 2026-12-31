@@ -13,13 +13,16 @@
 #include <algorithm>
 #include <fstream>
 #if defined(__APPLE__)
+#include <mach-o/ldsyms.h>
 #include <os/log.h>
 #endif
+#include <inttypes.h>
 #include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct BxPendingPanic {
@@ -228,6 +231,28 @@ brixPrintUnhandledException(
     brixWriteUnhandledException(stderr, kind, message, source);
 }
 
+#if defined(__APPLE__)
+static const size_t kBxLogEntryBytes = 1000;
+
+static void
+brixLogFaultText(std::string_view text) {
+    while (!text.empty()) {
+        size_t length = text.size();
+        if (length > kBxLogEntryBytes) {
+            size_t newline = text.rfind('\n', kBxLogEntryBytes - 1);
+            length = newline == std::string_view::npos || newline == 0
+                ? kBxLogEntryBytes
+                : newline + 1;
+            while (length > 1 && (text[length] & 0xc0) == 0x80) {
+                --length;
+            }
+        }
+        os_log_fault(OS_LOG_DEFAULT, "%{public}.*s", (int)length, text.data());
+        text.remove_prefix(length);
+    }
+}
+#endif
+
 static void
 brixLogPanicFault(const char* message, const char* source, void* trace) {
 #if defined(__APPLE__)
@@ -238,12 +263,17 @@ brixLogPanicFault(const char* message, const char* source, void* trace) {
         return;
     }
     brixWriteUnhandledException(out, "panic", message, source);
+    fprintf(
+        out,
+        "\n%s loaded at 0x%016" PRIxPTR "\n",
+        getprogname(),
+        (uintptr_t)&_mh_execute_header);
     if (char* stack = brixFormatStackTrace(trace)) {
         fputs(stack, out);
         free(stack);
     }
     fclose(out);
-    os_log_fault(OS_LOG_DEFAULT, "%{public}s", text);
+    brixLogFaultText(std::string_view(text, size));
     free(text);
 #else
     (void)message;

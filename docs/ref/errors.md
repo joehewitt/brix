@@ -792,8 +792,9 @@ panic:` and its text, then the same report as an error, and crashes: the process
 `SIGABRT`, status 134.
 
 - **Crash reports.** On macOS the crash leaves a report in `~/Library/Logs/DiagnosticReports`, and
-  the message and the stack also go to the system log as a fault, where Console shows them for an
-  app whose output goes nowhere.
+  the message and the stack also go to the system log as faults, where Console shows them for an
+  app whose output goes nowhere. A long stack takes several entries, and the first gives the
+  address the program was loaded at, which `atos -l` takes.
 - **Stack overflow.** A call too deep for its task's stack prints `Stack overflow` and the stack,
   with recursive calls folded into one line, and ends the program, even in a task with
   `on-failure` arms. On macOS it dies of `SIGBUS`, status 138.
