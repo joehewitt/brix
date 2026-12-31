@@ -10,6 +10,7 @@
 (import /graphics/primitives)
 (import /math)
 (import /os/path)
+(import /stream/aggregate)
 (import /time/duration)
 (import /ui/input)
 (blank)
@@ -44,6 +45,16 @@
     (lazy found (if-expr (is payload ClipboardDrag) clipboard-paths other-paths))
     (lazy clipboard-paths (. (as payload ClipboardDrag) clipboard paths))
     (lazy other-paths (if-expr (is payload PathsDrag) (. (as payload PathsDrag) paths) (call (of List Path))))
+  )
+)
+
+(fn-expr + drag-has-image Bool
+  (param payload DragPayload)
+  (case? (is payload ClipboardDrag)
+    (call some (. (as payload ClipboardDrag) clipboard items) (:where (or (. each is-image) (. each is-promised-image))))
+  )
+  (default
+    false
   )
 )
 
