@@ -37,6 +37,7 @@ struct BxGraphicsColorCacheEntry {
 static const size_t bxGraphicsColorCacheSize = 64;
 static const int32_t bxGraphicsDirtyLogSize = 16;
 static const int32_t bxGraphicsDrawStateDepth = 64;
+static const int32_t bxGraphicsWholeStrokeVerbs = 256;
 static const double bxGraphicsMiterLimit = 10;
 
 struct BxGraphicsDirtyEntry {
@@ -52,8 +53,13 @@ struct BxGraphicsDrawState {
     int32_t strokeJoin;
     int32_t blendMode;
     uint64_t compositeSerial;
-    double fillAlpha;
-    double strokeAlpha;
+    double fill[4];
+    double stroke[4];
+    int32_t strokeCap;
+    double strokeDash;
+    uint64_t clipSerial;
+    size_t clipCount;
+    bool hasUntracedClip;
 };
 
 static os_unfair_lock gCGBlendDrawLock = OS_UNFAIR_LOCK_INIT;
@@ -93,6 +99,30 @@ struct BxGraphicsQueuedPaint {
 struct BxGraphicsPaintQueue {
     void* batch;
     std::vector<BxGraphicsQueuedPaint> paints;
+};
+
+enum BxGraphicsVerb : uint8_t {
+    BxGraphicsVerbMove = 0,
+    BxGraphicsVerbLine = 1,
+    BxGraphicsVerbCurve = 2,
+    BxGraphicsVerbClose = 3,
+    BxGraphicsVerbRect = 4,
+    BxGraphicsVerbEllipse = 5,
+};
+
+struct BxGraphicsTrace {
+    std::vector<BxGraphicsVerb> verbs;
+    std::vector<double> coords;
+    bool evenOdd;
+};
+
+struct BxGraphicsCoverage {
+    BxGraphicsTrace path;
+    std::vector<BxGraphicsTrace> clips;
+    uint64_t clipSerials;
+    uint64_t contextClip;
+    CGContextRef context;
+    uint8_t* pixels;
 };
 
 struct BxGraphicsCanvas {
@@ -137,6 +167,8 @@ struct BxGraphicsCanvas {
     int32_t gpuDirty[4];
     IOSurfaceRef surface;
     BxGraphicsPaintQueue* paintQueue;
+    BxGraphicsCoverage* coverage;
+    bool tracesPath;
 };
 
 enum : int32_t {
@@ -217,10 +249,19 @@ peekCanvas(void* ptr) {
 }
 
 static BxGraphicsCanvas*
-getStateCanvas(void* ptr) {
+getPathCanvas(void* ptr) {
     BxGraphicsCanvas* canvas = peekCanvas(ptr);
     if (canvas && canvas->gpuNewer) {
         syncCanvasFromGPU(canvas);
+    }
+    return canvas;
+}
+
+static BxGraphicsCanvas*
+getStateCanvas(void* ptr) {
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
+    if (canvas) {
+        canvas->tracesPath = false;
     }
     return canvas;
 }
@@ -307,6 +348,14 @@ releaseCanvas(BxGraphicsCanvas* canvas) {
         bxGraphicsShaderBatchRelease(canvas->paintQueue->batch);
         delete canvas->paintQueue;
         canvas->paintQueue = nullptr;
+    }
+    if (canvas->coverage) {
+        if (canvas->coverage->context) {
+            CGContextRelease(canvas->coverage->context);
+        }
+        free(canvas->coverage->pixels);
+        delete canvas->coverage;
+        canvas->coverage = nullptr;
     }
     if (canvas->surface) {
         CFRelease(canvas->surface);
@@ -473,7 +522,7 @@ strokeReach(BxGraphicsCanvas* canvas) {
 
 static BxGraphicsDrawState
 defaultDrawState() {
-    return {1, kCGLineJoinMiter, kCGBlendModeNormal, 0, 1, 1};
+    return {1, kCGLineJoinMiter, kCGBlendModeNormal, 0, {0, 0, 0, 1}, {0, 0, 0, 1}, kCGLineCapButt, 0, 0, 0, false};
 }
 
 static void
@@ -505,8 +554,8 @@ needsCGBlendGuard(const BxGraphicsCanvas* canvas, bool translucent) {
 
 static bool
 needsCGPathDrawGuard(const BxGraphicsCanvas* canvas, bool fill, bool stroke) {
-    const bool translucent = (fill && !(canvas->drawState.fillAlpha >= 1.0)) ||
-        (stroke && !(canvas->drawState.strokeAlpha >= 1.0));
+    const bool translucent = (fill && !(canvas->drawState.fill[3] >= 1.0)) ||
+        (stroke && !(canvas->drawState.stroke[3] >= 1.0));
     return needsCGBlendGuard(canvas, translucent);
 }
 
@@ -725,17 +774,322 @@ getCanvasClearPixel(
 }
 
 static void
+startTrace(BxGraphicsCanvas* canvas) {
+    canvas->tracesPath = isRGBA8Canvas(canvas);
+    if (!canvas->tracesPath) {
+        return;
+    }
+    if (!canvas->coverage) {
+        canvas->coverage = new BxGraphicsCoverage();
+    }
+    canvas->coverage->path.verbs.clear();
+    canvas->coverage->path.coords.clear();
+}
+
+static void
+traceVerb(BxGraphicsCanvas* canvas, BxGraphicsVerb verb, const double* coords = nullptr, size_t count = 0) {
+    if (canvas->tracesPath) {
+        BxGraphicsTrace& path = canvas->coverage->path;
+        path.verbs.push_back(verb);
+        path.coords.insert(path.coords.end(), coords, coords + count);
+    }
+}
+
+static void
+replayTrace(CGContextRef context, const BxGraphicsTrace& trace) {
+    CGContextBeginPath(context);
+    const double* coords = trace.coords.data();
+    for (BxGraphicsVerb verb : trace.verbs) {
+        switch (verb) {
+            case BxGraphicsVerbMove:
+                CGContextMoveToPoint(context, coords[0], coords[1]);
+                coords += 2;
+                break;
+            case BxGraphicsVerbLine:
+                CGContextAddLineToPoint(context, coords[0], coords[1]);
+                coords += 2;
+                break;
+            case BxGraphicsVerbCurve:
+                CGContextAddCurveToPoint(context, coords[0], coords[1], coords[2], coords[3], coords[4], coords[5]);
+                coords += 6;
+                break;
+            case BxGraphicsVerbClose:
+                CGContextClosePath(context);
+                break;
+            case BxGraphicsVerbRect:
+                CGContextAddRect(context, CGRectMake(coords[0], coords[1], coords[2], coords[3]));
+                coords += 4;
+                break;
+            case BxGraphicsVerbEllipse:
+                CGContextAddEllipseInRect(context, CGRectMake(coords[0], coords[1], coords[2], coords[3]));
+                coords += 4;
+                break;
+        }
+    }
+}
+
+static BxGraphicsTrace*
+addTracedClip(BxGraphicsCanvas* canvas) {
+    BxGraphicsDrawState& state = canvas->drawState;
+    if (!isRGBA8Canvas(canvas) || state.hasUntracedClip || canvas->drawDepth >= bxGraphicsDrawStateDepth) {
+        state.hasUntracedClip = true;
+        return nullptr;
+    }
+    if (!canvas->coverage) {
+        canvas->coverage = new BxGraphicsCoverage();
+    }
+    std::vector<BxGraphicsTrace>& clips = canvas->coverage->clips;
+    clips.resize(state.clipCount);
+    clips.emplace_back();
+    state.clipCount = clips.size();
+    state.clipSerial = ++canvas->coverage->clipSerials;
+    return &clips.back();
+}
+
+static void
+clipCanvasToRect(BxGraphicsCanvas* canvas, CGRect rect) {
+    ++canvas->drawState.compositeSerial;
+    const CGAffineTransform device = CGContextGetCTM(canvas->context);
+    if (device.b != 0 || device.c != 0) {
+        canvas->drawState.hasUntracedClip = true;
+    } else if (BxGraphicsTrace* clip = addTracedClip(canvas)) {
+        const CGRect area = CGRectApplyAffineTransform(rect, device);
+        clip->verbs = {BxGraphicsVerbRect};
+        clip->coords = {area.origin.x, area.origin.y, area.size.width, area.size.height};
+    }
+    CGContextClipToRect(canvas->context, rect);
+}
+
+static void
+clipCanvasToPath(BxGraphicsCanvas* canvas, bool evenOdd) {
+    ++canvas->drawState.compositeSerial;
+    if (!canvas->tracesPath) {
+        canvas->drawState.hasUntracedClip = true;
+    } else if (BxGraphicsTrace* clip = addTracedClip(canvas)) {
+        const CGAffineTransform device = CGContextGetCTM(canvas->context);
+        clip->verbs = canvas->coverage->path.verbs;
+        clip->coords = canvas->coverage->path.coords;
+        clip->evenOdd = evenOdd;
+        for (size_t index = 0; index + 1 < clip->coords.size(); index += 2) {
+            const CGPoint point = CGPointApplyAffineTransform(
+                CGPointMake(clip->coords[index], clip->coords[index + 1]),
+                device
+            );
+            clip->coords[index] = point.x;
+            clip->coords[index + 1] = point.y;
+        }
+    }
+    canvas->tracesPath = false;
+    if (evenOdd) {
+        CGContextEOClip(canvas->context);
+    } else {
+        CGContextClip(canvas->context);
+    }
+}
+
+static bool
+blendsCoverage(const BxGraphicsCanvas* canvas) {
+    return canvas->tracesPath && canvas->drawDepth < bxGraphicsDrawStateDepth &&
+        !canvas->drawState.hasUntracedClip && canvas->drawState.blendMode == kCGBlendModeNormal &&
+        (!canvas->preservesSRGBColors || (canvas->namedSpace && canvas->space == BxGraphicsSpaceSRGB));
+}
+
+static bool
+coverageSource(const double* color, uint16_t* source) {
+    for (size_t index = 0; index < 4; ++index) {
+        if (!(color[index] >= 0 && color[index] <= 1)) {
+            return false;
+        }
+    }
+    const float alpha = static_cast<float>(color[3]) * 255.0f;
+    source[0] = static_cast<uint16_t>(static_cast<float>(color[2]) * alpha + 0.5f);
+    source[1] = static_cast<uint16_t>(static_cast<float>(color[1]) * alpha + 0.5f);
+    source[2] = static_cast<uint16_t>(static_cast<float>(color[0]) * alpha + 0.5f);
+    source[3] = static_cast<uint16_t>(alpha + 0.5f);
+    return source[3] < 255;
+}
+
+static bool
+prepareCoverage(BxGraphicsCanvas* canvas) {
+    BxGraphicsCoverage& coverage = *canvas->coverage;
+    if (!coverage.context) {
+        const size_t width = static_cast<size_t>(canvas->pixelWidth);
+        const size_t height = static_cast<size_t>(canvas->pixelHeight);
+        if (!coverage.pixels) {
+            coverage.pixels = static_cast<uint8_t*>(calloc(height, width));
+        }
+        if (!coverage.pixels) {
+            return false;
+        }
+        coverage.context = CGBitmapContextCreate(coverage.pixels, width, height, 8, width, nullptr, kCGImageAlphaOnly);
+        if (!coverage.context) {
+            return false;
+        }
+        CGContextSetAllowsAntialiasing(coverage.context, true);
+        CGContextSetShouldAntialias(coverage.context, true);
+        CGContextSetGrayFillColor(coverage.context, 0, 1);
+        CGContextSetGrayStrokeColor(coverage.context, 0, 1);
+        CGContextSaveGState(coverage.context);
+    }
+    const BxGraphicsDrawState& state = canvas->drawState;
+    if (coverage.contextClip != state.clipSerial) {
+        CGContextRestoreGState(coverage.context);
+        CGContextSaveGState(coverage.context);
+        for (size_t index = 0; index < state.clipCount; ++index) {
+            const BxGraphicsTrace& clip = coverage.clips[index];
+            if (!clip.verbs.empty() && clip.verbs[0] == BxGraphicsVerbRect) {
+                CGContextClipToRect(
+                    coverage.context,
+                    CGRectMake(clip.coords[0], clip.coords[1], clip.coords[2], clip.coords[3])
+                );
+                continue;
+            }
+            replayTrace(coverage.context, clip);
+            if (clip.evenOdd) {
+                CGContextEOClip(coverage.context);
+            } else {
+                CGContextClip(coverage.context);
+            }
+        }
+        coverage.contextClip = state.clipSerial;
+    }
+    return true;
+}
+
+static inline uint8_t
+byteShare(uint32_t product) {
+    product += 128;
+    return static_cast<uint8_t>((product + (product >> 8)) >> 8);
+}
+
+static void
+blendCoverageRow(uint8_t* pixels, uint8_t* coverage, size_t count, const uint16_t* source) {
+    static const size_t span = 8;
+    for (size_t start = 0; start < count; start += span) {
+        const size_t length = std::min(span, count - start);
+        uint8_t cover[span] = {};
+        memcpy(cover, coverage + start, length);
+        uint64_t any;
+        memcpy(&any, cover, sizeof(any));
+        if (!any) {
+            continue;
+        }
+        memset(coverage + start, 0, length);
+        uint8_t block[span * 4] = {};
+        memcpy(block, pixels + start * 4, length * 4);
+        for (size_t index = 0; index < span; ++index) {
+            const uint32_t keep = 255 - byteShare(static_cast<uint32_t>(source[3]) * cover[index]);
+            for (size_t channel = 0; channel < 4; ++channel) {
+                uint8_t& value = block[index * 4 + channel];
+                value = static_cast<uint8_t>(
+                    byteShare(static_cast<uint32_t>(source[channel]) * cover[index]) + byteShare(value * keep)
+                );
+            }
+        }
+        memcpy(pixels + start * 4, block, length * 4);
+    }
+}
+
+static void
+blendTrace(BxGraphicsCanvas* canvas, CGPathDrawingMode mode, const uint16_t* source) {
+    const BxGraphicsDrawState& state = canvas->drawState;
+    const CGAffineTransform device = CGContextGetCTM(canvas->context);
+    CGContextRef coverage = canvas->coverage->context;
+    CGContextSaveGState(coverage);
+    CGContextConcatCTM(coverage, device);
+    double reach = 0;
+    if (mode != kCGPathFill && mode != kCGPathEOFill) {
+        reach = strokeReach(canvas);
+        CGContextSetGrayFillColor(coverage, 0, 0);
+        CGContextSetLineWidth(coverage, state.strokeWidth);
+        CGContextSetLineCap(coverage, static_cast<CGLineCap>(state.strokeCap));
+        CGContextSetLineJoin(coverage, static_cast<CGLineJoin>(state.strokeJoin));
+        if (state.strokeDash > 0) {
+            const CGFloat lengths[2] = {state.strokeDash, state.strokeDash};
+            CGContextSetLineDash(coverage, 0, lengths, 2);
+        }
+    }
+    replayTrace(coverage, canvas->coverage->path);
+    const CGRect bounds = CGContextGetPathBoundingBox(coverage);
+    CGContextDrawPath(coverage, mode);
+    CGContextRestoreGState(coverage);
+    if (CGRectIsNull(bounds)) {
+        return;
+    }
+    const CGRect area = CGRectApplyAffineTransform(CGRectInset(bounds, -reach, -reach), device);
+    const auto pixel = [](double value, int32_t limit) {
+        return static_cast<size_t>(std::max(0.0, std::min(static_cast<double>(limit), value)));
+    };
+    const int32_t width = canvas->pixelWidth;
+    const int32_t height = canvas->pixelHeight;
+    const size_t left = pixel(std::floor(CGRectGetMinX(area)) - 1, width);
+    const size_t right = pixel(std::ceil(CGRectGetMaxX(area)) + 1, width);
+    const size_t top = pixel(height - std::ceil(CGRectGetMaxY(area)) - 1, height);
+    const size_t bottom = pixel(height - std::floor(CGRectGetMinY(area)) + 1, height);
+    if (left >= right) {
+        return;
+    }
+    uint8_t* pixels = static_cast<uint8_t*>(canvas->pixels);
+    for (size_t y = top; y < bottom; ++y) {
+        blendCoverageRow(
+            pixels + y * canvas->bytesPerRow + left * 4,
+            canvas->coverage->pixels + y * static_cast<size_t>(width) + left,
+            right - left,
+            source
+        );
+    }
+}
+
+static bool
+drawTrace(BxGraphicsCanvas* canvas, bool fill, bool stroke, bool evenOdd) {
+    if (!blendsCoverage(canvas) ||
+            (!fill && canvas->coverage->path.verbs.size() > bxGraphicsWholeStrokeVerbs)) {
+        return false;
+    }
+    const BxGraphicsDrawState& state = canvas->drawState;
+    const bool solid = fill && state.fill[3] >= 1.0;
+    uint16_t fillSource[4];
+    uint16_t strokeSource[4];
+    if ((fill && !solid && !coverageSource(state.fill, fillSource)) ||
+            (stroke && !coverageSource(state.stroke, strokeSource)) || !prepareCoverage(canvas)) {
+        return false;
+    }
+    const CGPathDrawingMode fillMode = evenOdd ? kCGPathEOFill : kCGPathFill;
+    if (solid) {
+        CGContextDrawPath(canvas->context, fillMode);
+    } else {
+        CGContextBeginPath(canvas->context);
+        if (fill) {
+            blendTrace(canvas, fillMode, fillSource);
+        }
+    }
+    if (stroke) {
+        const CGPathDrawingMode bothMode = evenOdd ? kCGPathEOFillStroke : kCGPathFillStroke;
+        blendTrace(canvas, fill ? bothMode : kCGPathStroke, strokeSource);
+    }
+    return true;
+}
+
+static void
 drawCurrentPath(BxGraphicsCanvas* canvas, bool fill, bool stroke, bool evenOdd) {
     if (!canvas || !canvas->context) {
         return;
     }
     if (!fill && !stroke) {
         CGContextBeginPath(canvas->context);
+        canvas->tracesPath = false;
         return;
     }
     invalidateUserRect(canvas, CGContextGetPathBoundingBox(canvas->context), stroke ? strokeReach(canvas) : 0);
 
-    BxGraphicsCGBlendGuard guard(needsCGPathDrawGuard(canvas, fill, stroke));
+    const bool guarded = needsCGPathDrawGuard(canvas, fill, stroke);
+    if (guarded && !os_unfair_lock_trylock(&gCGBlendDrawLock)) {
+        if (drawTrace(canvas, fill, stroke, evenOdd)) {
+            canvas->tracesPath = false;
+            return;
+        }
+        os_unfair_lock_lock(&gCGBlendDrawLock);
+    }
     if (fill && stroke) {
         CGContextDrawPath(
             canvas->context,
@@ -746,6 +1100,10 @@ drawCurrentPath(BxGraphicsCanvas* canvas, bool fill, bool stroke, bool evenOdd) 
     } else {
         CGContextDrawPath(canvas->context, kCGPathStroke);
     }
+    if (guarded) {
+        os_unfair_lock_unlock(&gCGBlendDrawLock);
+    }
+    canvas->tracesPath = false;
 }
 
 // **********************************************************************************************
@@ -2193,7 +2551,9 @@ brixGraphicsRestore(void* ptr) {
         if (canvas->drawDepth < bxGraphicsDrawStateDepth) {
             canvas->drawState = canvas->drawStates[canvas->drawDepth];
         } else {
-            canvas->drawState = {canvas->widestStroke, kCGLineJoinMiter, kCGBlendModeCopy, 0, 0, 0};
+            canvas->drawState = {
+                canvas->widestStroke, kCGLineJoinMiter, kCGBlendModeCopy, 0, {}, {}, kCGLineCapButt, 0, 0, 0, true
+            };
         }
     }
 }
@@ -2226,21 +2586,16 @@ extern "C" void
 brixGraphicsClipRect(void* ptr, double x, double y, double width, double height) {
     BxGraphicsCanvas* canvas = getCanvas(ptr);
     if (canvas && canvas->context) {
-        ++canvas->drawState.compositeSerial;
-        CGContextClipToRect(canvas->context, CGRectMake(x, y, width, height));
+        clipCanvasToRect(canvas, CGRectMake(x, y, width, height));
     }
 }
 
 extern "C" void
 brixGraphicsClipPath(void* ptr, int32_t fillRule) {
-    BxGraphicsCanvas* canvas = getCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
-        ++canvas->drawState.compositeSerial;
-        if (fillRule == 1) {
-            CGContextEOClip(canvas->context);
-        } else {
-            CGContextClip(canvas->context);
-        }
+        flushCanvasPaints(canvas);
+        clipCanvasToPath(canvas, fillRule == 1);
     }
 }
 
@@ -2337,25 +2692,33 @@ brixGraphicsClear(void* ptr, double red, double green, double blue, double alpha
 
 extern "C" void
 brixGraphicsSetFillColor(void* ptr, double red, double green, double blue, double alpha) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
         setCanvasFillColor(canvas, red, green, blue, alpha);
-        canvas->drawState.fillAlpha = alpha;
+        double* fill = canvas->drawState.fill;
+        fill[0] = red;
+        fill[1] = green;
+        fill[2] = blue;
+        fill[3] = alpha;
     }
 }
 
 extern "C" void
 brixGraphicsSetStrokeColor(void* ptr, double red, double green, double blue, double alpha) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
         setCanvasStrokeColor(canvas, red, green, blue, alpha);
-        canvas->drawState.strokeAlpha = alpha;
+        double* stroke = canvas->drawState.stroke;
+        stroke[0] = red;
+        stroke[1] = green;
+        stroke[2] = blue;
+        stroke[3] = alpha;
     }
 }
 
 extern "C" void
 brixGraphicsSetStrokeWidth(void* ptr, double width) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
         CGContextSetLineWidth(canvas->context, width);
         canvas->drawState.strokeWidth = width;
@@ -2365,7 +2728,7 @@ brixGraphicsSetStrokeWidth(void* ptr, double width) {
 
 extern "C" void
 brixGraphicsSetStrokeCap(void* ptr, int32_t cap) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (!canvas || !canvas->context) {
         return;
     }
@@ -2376,11 +2739,12 @@ brixGraphicsSetStrokeCap(void* ptr, int32_t cap) {
         nativeCap = kCGLineCapSquare;
     }
     CGContextSetLineCap(canvas->context, nativeCap);
+    canvas->drawState.strokeCap = nativeCap;
 }
 
 extern "C" void
 brixGraphicsSetStrokeJoin(void* ptr, int32_t join) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (!canvas || !canvas->context) {
         return;
     }
@@ -2396,7 +2760,7 @@ brixGraphicsSetStrokeJoin(void* ptr, int32_t join) {
 
 extern "C" void
 brixGraphicsSetStrokeDash(void* ptr, double length) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (!canvas || !canvas->context) {
         return;
     }
@@ -2406,6 +2770,7 @@ brixGraphicsSetStrokeDash(void* ptr, double length) {
     } else {
         CGContextSetLineDash(canvas->context, 0, NULL, 0);
     }
+    canvas->drawState.strokeDash = length;
 }
 
 extern "C" void
@@ -2702,6 +3067,9 @@ brixGraphicsDrawRect(
         return;
     }
 
+    const double bounds[4] = {x, y, width, height};
+    startTrace(canvas);
+    traceVerb(canvas, BxGraphicsVerbRect, bounds, 4);
     CGContextBeginPath(canvas->context);
     CGContextAddRect(canvas->context, CGRectMake(x, y, width, height));
     drawCurrentPath(canvas, fill, stroke, false);
@@ -2722,6 +3090,9 @@ brixGraphicsDrawEllipse(
         return;
     }
 
+    const double bounds[4] = {x, y, width, height};
+    startTrace(canvas);
+    traceVerb(canvas, BxGraphicsVerbEllipse, bounds, 4);
     CGContextBeginPath(canvas->context);
     CGContextAddEllipseInRect(canvas->context, CGRectMake(x, y, width, height));
     drawCurrentPath(canvas, fill, stroke, false);
@@ -2918,6 +3289,7 @@ brixGraphicsClipOutline(
         return;
     }
     ++canvas->drawState.compositeSerial;
+    canvas->drawState.hasUntracedClip = true;
     if (width <= 0 || height <= 0) {
         CGContextClipToRect(canvas->context, CGRectZero);
         return;
@@ -3241,6 +3613,7 @@ brixGraphicsClipMask(
         return;
     }
     ++canvas->drawState.compositeSerial;
+    canvas->drawState.hasUntracedClip = true;
     CGImageRef image = getMaskSnapshot(getCanvas(imageCanvasPtr));
     if (!image || width <= 0 || height <= 0) {
         CGContextClipToRect(canvas->context, CGRectZero);
@@ -3325,6 +3698,7 @@ brixGraphicsEndMask(void* ptr, void* maskPtr) {
         return;
     }
     ++canvas->drawState.compositeSerial;
+    canvas->drawState.hasUntracedClip = true;
     if (!mask || !mask->context) {
         CGContextClipToRect(canvas->context, CGRectZero);
         releaseCanvas(mask);
@@ -3585,6 +3959,7 @@ beginGroupLayer(BxGraphicsCanvas* canvas, double radius, int32_t kind, const CGR
     );
     if (region) {
         CGContextClipToRect(layer->context, *region);
+        layer->drawState.hasUntracedClip = true;
     }
     CGContextSaveGState(layer->context);
     return layer;
@@ -4281,9 +4656,10 @@ brixGraphicsBackdropShader(
 
 extern "C" void
 brixGraphicsBeginPath(void* ptr) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
         CGContextBeginPath(canvas->context);
+        startTrace(canvas);
     }
 }
 
@@ -4302,19 +4678,45 @@ brixGraphicsPathContainsPoint(void* ptr, double x, double y, int32_t fillRule) {
     return inside;
 }
 
+static void
+movePath(BxGraphicsCanvas* canvas, const double* point) {
+    CGContextMoveToPoint(canvas->context, point[0], point[1]);
+    traceVerb(canvas, BxGraphicsVerbMove, point, 2);
+}
+
+static void
+linePath(BxGraphicsCanvas* canvas, const double* point) {
+    CGContextAddLineToPoint(canvas->context, point[0], point[1]);
+    traceVerb(canvas, BxGraphicsVerbLine, point, 2);
+}
+
+static void
+curvePath(BxGraphicsCanvas* canvas, const double* points) {
+    CGContextAddCurveToPoint(canvas->context, points[0], points[1], points[2], points[3], points[4], points[5]);
+    traceVerb(canvas, BxGraphicsVerbCurve, points, 6);
+}
+
+static void
+closePath(BxGraphicsCanvas* canvas) {
+    CGContextClosePath(canvas->context);
+    traceVerb(canvas, BxGraphicsVerbClose);
+}
+
 extern "C" void
 brixGraphicsMoveTo(void* ptr, double x, double y) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
-        CGContextMoveToPoint(canvas->context, x, y);
+        const double point[2] = {x, y};
+        movePath(canvas, point);
     }
 }
 
 extern "C" void
 brixGraphicsLineTo(void* ptr, double x, double y) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
-        CGContextAddLineToPoint(canvas->context, x, y);
+        const double point[2] = {x, y};
+        linePath(canvas, point);
     }
 }
 
@@ -4328,71 +4730,58 @@ brixGraphicsCurveTo(
     double x3,
     double y3
 ) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
-        CGContextAddCurveToPoint(canvas->context, x1, y1, x2, y2, x3, y3);
+        const double points[6] = {x1, y1, x2, y2, x3, y3};
+        curvePath(canvas, points);
     }
 }
 
 extern "C" void
 brixGraphicsClosePath(void* ptr) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (canvas && canvas->context) {
-        CGContextClosePath(canvas->context);
+        closePath(canvas);
     }
 }
 
 extern "C" void
 brixGraphicsAppendPath(void* ptr, const uint8_t* verbs, int64_t verbCount, const double* coords) {
-    BxGraphicsCanvas* canvas = getStateCanvas(ptr);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
     if (!canvas || !canvas->context || !verbs || verbCount <= 0) {
         return;
     }
-    CGContextRef context = canvas->context;
-    double currentX = 0;
-    double currentY = 0;
-    double subpathX = 0;
-    double subpathY = 0;
+    double current[2] = {0, 0};
+    double subpath[2] = {0, 0};
     bool hasCurrent = false;
-    size_t coord = 0;
     for (int64_t index = 0; index < verbCount; ++index) {
         switch (verbs[index]) {
-        case 0:
-            currentX = coords[coord];
-            currentY = coords[coord + 1];
-            coord += 2;
-            subpathX = currentX;
-            subpathY = currentY;
+        case BxGraphicsVerbMove:
+            movePath(canvas, coords);
+            subpath[0] = current[0] = coords[0];
+            subpath[1] = current[1] = coords[1];
             hasCurrent = true;
-            CGContextMoveToPoint(context, currentX, currentY);
+            coords += 2;
             break;
-        case 1:
-            currentX = coords[coord];
-            currentY = coords[coord + 1];
-            coord += 2;
-            CGContextAddLineToPoint(context, currentX, currentY);
+        case BxGraphicsVerbLine:
+            linePath(canvas, coords);
+            current[0] = coords[0];
+            current[1] = coords[1];
+            coords += 2;
             break;
-        case 2:
-            currentX = coords[coord + 4];
-            currentY = coords[coord + 5];
-            CGContextAddCurveToPoint(
-                context,
-                coords[coord],
-                coords[coord + 1],
-                coords[coord + 2],
-                coords[coord + 3],
-                currentX,
-                currentY
-            );
-            coord += 6;
+        case BxGraphicsVerbCurve:
+            curvePath(canvas, coords);
+            current[0] = coords[4];
+            current[1] = coords[5];
+            coords += 6;
             break;
         default:
-            if (hasCurrent && (currentX != subpathX || currentY != subpathY)) {
-                CGContextAddLineToPoint(context, subpathX, subpathY);
-                currentX = subpathX;
-                currentY = subpathY;
+            if (hasCurrent && (current[0] != subpath[0] || current[1] != subpath[1])) {
+                linePath(canvas, subpath);
+                current[0] = subpath[0];
+                current[1] = subpath[1];
             }
-            CGContextClosePath(context);
+            closePath(canvas);
             break;
         }
     }
@@ -6593,7 +6982,11 @@ brixGraphicsFontRegistrationGetFamily(void* ptr) {
 
 extern "C" void
 brixGraphicsDrawPath(void* ptr, bool fill, bool stroke, int32_t fillRule) {
-    drawCurrentPath(fill || stroke ? getCanvas(ptr) : getStateCanvas(ptr), fill, stroke, fillRule == 1);
+    BxGraphicsCanvas* canvas = getPathCanvas(ptr);
+    if (canvas && canvas->paintQueue && (fill || stroke)) {
+        flushCanvasPaints(canvas);
+    }
+    drawCurrentPath(canvas, fill, stroke, fillRule == 1);
 }
 
 static BxGraphicsPaintQueue*
@@ -6649,6 +7042,7 @@ flushCanvasPaints(BxGraphicsCanvas* canvas) {
             CGContextBeginPath(context);
             CGContextAddPath(context, path);
             CGPathRelease(path);
+            canvas->tracesPath = false;
         }
     }
     clearPaintQueue(queue);
