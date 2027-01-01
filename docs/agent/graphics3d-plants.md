@@ -521,7 +521,9 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     puts `pairs` of them on a twig, for small leaves. The `young` nodes nearest the tip open in
     `flush-color`, on `young-share` of the shoots.
   - **Flowers and fruit:** `flowers` mount a head from `plant-heads.bx` on the shoot tips, on
-    `flowering-share` of them, and `bunches` (`BoughBunches`) hang clusters of round fruit.
+    `flowering-share` of them, and `bunches` (`BoughBunches`) hang clusters of round fruit. A
+    `truss` above one puts that many heads on each of those tips, on stalks that splay apart and
+    face outward, `stalk-length` long.
   - **Detail levels:** 20–45k triangles at LOD0, or twice that for a shrub of small leaves on sprigs,
     then 5–15k at LOD1 and about 1k at LOD2. Fewer sprig leaves, fruits and bracts are drawn at
     LOD1 and LOD2, each larger.
