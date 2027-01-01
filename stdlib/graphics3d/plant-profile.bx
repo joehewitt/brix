@@ -1926,6 +1926,24 @@
   )
 )
 
+(type + PetalProfile (is Tuple)
+  (prop + width F64 (= 0.46))
+  (prop + sweep Degrees (= 0°))
+  (prop + ruffle F64 (= 0.0))
+  (prop + hook F64 (= 0.0))
+  (prop + eye F64 (= 0.17))
+  (fn-expr + pinwheel PetalProfile :static
+    (call PetalProfile 0.34 74° 0.10 1.0 0.055)
+  )
+  (fn-do + validate _ (?! PlantProfileError)
+    (call check-range-f64 "flowers.petals.width" width 0.05 1.0)
+    (call check-range-f64 "flowers.petals.sweep" sweep -150.0 150.0)
+    (call check-range-f64 "flowers.petals.ruffle" ruffle 0.0 0.5)
+    (call check-range-f64 "flowers.petals.hook" hook 0.0 1.0)
+    (call check-range-f64 "flowers.petals.eye" eye 0.0 0.6)
+  )
+)
+
 (type + FlowerCarriage (is Union)
   (variant erect)
   (variant nodding)
@@ -2917,6 +2935,7 @@
   (prop + bract-finish (? PetalFinish) (= null))
   (prop + head-count (? CountRange) (= null))
   (prop + spathe (? SpatheProfile) (= null))
+  (prop + petals (? PetalProfile) (= null))
   (fn-do + validate _ (?! PlantProfileError)
     (call (. flower-size validate) "flowers.flower-size" 0meters false)
     (if head-length
@@ -2940,6 +2959,9 @@
     )
     (if spathe
       (call (. spathe validate))
+    )
+    (if petals
+      (call (. petals validate))
     )
   )
 )
@@ -2966,6 +2988,12 @@
   (let spathe (. f spathe))
   (if spathe
     (for (in v (list (. spathe width) (. spathe lobes) (as (. spathe wrap) F64) (as (. spathe lean) F64) (as (. spathe curl) F64) (as (. spathe fold) F64)))
+      (= h (call hash-f64 h v))
+    )
+  )
+  (let petals (. f petals))
+  (if petals
+    (for (in v (list (. petals width) (as (. petals sweep) F64) (. petals ruffle) (. petals hook) (. petals eye)))
       (= h (call hash-f64 h v))
     )
   )

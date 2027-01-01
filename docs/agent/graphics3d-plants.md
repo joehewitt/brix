@@ -308,16 +308,23 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   - **Spathe:** `FlowerProfile.spathe` (`SpatheProfile`: `width` as a share of its length, basal
     `lobes`, `wrap` around the spadix, `lean`, `curl` and `fold`) has the presets `flat-heart` (the
     default), `hooded` and `funnel`.
+  - **Petals:** `FlowerProfile.petals` (`PetalProfile`) reshapes a blossom, which otherwise has broad
+    petals around a raised eye. `width` is a share of a petal's length, `sweep` how far it turns
+    around the flower from base to tip, counterclockwise when positive, `ruffle` crimps its edges,
+    `hook` cuts a notch beside its tip, and `eye` is the eye's share of the flower's width. The
+    petals start in `bract-color`. The `pinwheel` preset has slim swept petals with open gaps and a
+    small throat, as in *Tabernaemontana*. Soft herbs ignore it.
   - **Finish:** bracts and petals are double-sided opaque sheets with vertex colors in the wood
     mesh, so they add no draw. `bract-finish` (`PetalFinish`) sets how they shade, apart from bark
     and stems: `satin` is thin and glows most against the sun, `waxy` is glossier and glows less,
     and `fleshy` lets no light through. Plumes default to `satin` and the rest to `waxy`.
   - **Detail levels:** heads thin their bracts at LOD1. At LOD2 a star keeps a few wide bracts, a
     spathe a few triangles, and cones and plumes become a tapered silhouette. A blossom becomes a
-    flat star at LOD1 and a square at LOD2, a button becomes a plain ball, and both drop stalks
-    shorter than 6 cm at LOD2. Plumes with a `flower-size` below 1 cm draw simpler florets at every
-    level. On a tuft, each level takes the most detailed head that leaves room for the plant's other
-    heads, down to a three-sided silhouette in the head's own colors.
+    flat star at LOD1 and a square at LOD2, or keeps simpler petals when it has a `PetalProfile`. A
+    button becomes a plain ball, and both drop stalks shorter than 6 cm at LOD2. Plumes with a
+    `flower-size` below 1 cm draw simpler florets at every level. On a tuft, each level takes the
+    most detailed head that leaves room for the plant's other heads, down to a three-sided
+    silhouette in the head's own colors.
 - `plant-blooms.bx`: the flowers of soft herbs. A `BloomPainter` draws one `BloomForm` into a wood
   level at a `BloomFrame`, which holds where the bloom sits, which way it faces, and the `nod` that
   curves a long head over. `SoftStalk` is the curved stem under it.
