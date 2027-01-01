@@ -8,6 +8,7 @@
 (import ./s3.upload)
 (import ./url)
 (import /crypto/digest)
+(import /math)
 (import /os/file)
 (import /os/file-slice)
 (import /os/path)
@@ -25,6 +26,7 @@
 (prop + s3-xml-namespace _ (= "http://s3.amazonaws.com/doc/2006-03-01/"))
 (prop + s3-smallest-part-size Size (= 0x500000))
 (prop + s3-largest-part-count Size (= 10000))
+(prop + s3-largest-delete-count Size (= 1000))
 (prop _ s3-digest-buffer-size Size (= 0x100000))
 (prop _ s3-temporary-codes _
   (=
@@ -160,6 +162,7 @@
   (prop + storage-class (? S3StorageClass) (= null))
   (prop + metadata (map String String))
   (prop + headers (list HTTPHeader))
+  (prop + cache-control (? String) (= null))
   (fn-from-expr + (: content-type String)
     (call S3ObjectOptions content-type null)
   )
@@ -170,6 +173,7 @@
       )
     )
     (item (tuple "Content-Type" content-type))
+    (item? (only-if (tuple "Cache-Control" cache-control) (if cache-control)))
     (item? (only-if (tuple "x-amz-storage-class" (as storage-class String)) (if storage-class)))
     (spread (in (tuple (str "x-amz-meta-" ([] each 0)) ([] each 1)) metadata))
     (spread headers)
@@ -767,20 +771,54 @@
         (=> () :do
           (block
             (let root (call request-xml (. HTTPMethod get) "" query headers))
-            (if (or (not root) (!= (. root name) "ListBucketResult"))
-              (throw
-                (call S3Error
-                  (block
-                    (arg (. S3ErrorKind http-error))
-                    (arg (str "S3 answered a listing of " (. config bucket) " with something else"))
-                    (arg null)
-                    (arg "InternalError")
-                  )
-                )
-              )
-            )
+            (throw (call s3-odd-answer (str "a listing of " (. config bucket))) (if (or (not root) (!= (. root name) "ListBucketResult"))))
             (return (call listed-page root))
           )
+        )
+      )
+    )
+  )
+  (fn-do + delete _ (?! Error)
+    (param key String)
+    (call check-object-key key)
+    (let response
+      (call retrying (=> () (call request (. HTTPMethod delete) key))
+        (block
+          (on-error (: failure S3Error)
+            (return-if (if (== (. failure code) "NoSuchKey")))
+            (throw failure)
+          )
+        )
+      )
+    )
+    (use response)
+  )
+  (fn-do + delete-many _ (?! Error)
+    (param keys (list String))
+    (for (in key keys)
+      (call check-object-key key)
+    )
+    (let start Size 0)
+    (while (< start (. keys length))
+      (let end (call min (+ start s3-largest-delete-count) (. keys length)))
+      (call delete-batch ([] keys (..< start end)))
+      (= start end)
+    )
+  )
+  (fn-do _ delete-batch _ (?! Error)
+    (param keys (list String))
+    (let text (call deletion-text keys))
+    (let headers (call text-headers text))
+    (let payload (call (. S3Payload text) text))
+    (call retrying
+      (=> () :do
+        (block
+          (let root (call request-xml (. HTTPMethod post) "" (list (tuple "delete" "")) headers payload))
+          (throw (call s3-odd-answer (str "a deletion from " (. config bucket))) (if (or (not root) (!= (. root name) "DeleteResult"))))
+          (blank)
+          (let refusal (call first (in each (call (. root all) "Error") (when (!= (call (. each value) "Code") "NoSuchKey")))))
+          (throw (call s3-delete-refusal refusal) (if refusal))
+          (return true)
         )
       )
     )
@@ -926,6 +964,35 @@
   (param text String)
   (item (tuple "Content-Type" "application/xml"))
   (item (tuple "Content-MD5" (as (call md5 (call byte-view text)) Base64 String)))
+)
+
+(fn-expr _ deletion-text String
+  (param keys (list String))
+  (str "<Delete xmlns=\"" s3-xml-namespace "\">" listed "<Quiet>true</Quiet></Delete>")
+  (where
+    (lazy listed (call (. "" join) (in (str "<Object><Key>" (call encode-xml-text (call trimmed-key each)) "</Key></Object>") keys)))
+  )
+)
+
+(fn-do _ check-object-key _ (?! S3Error)
+  (param key String)
+  (throw (call S3Error (. S3ErrorKind invalid-config) "S3 object key must not be empty") (if (== (call trimmed-key key) "")))
+)
+
+(fn-expr _ s3-odd-answer S3Error
+  (param asked String)
+  (call S3Error (. S3ErrorKind http-error) (str "S3 answered " asked " with something else") null "InternalError")
+)
+
+(fn-expr _ s3-delete-refusal S3Error
+  (param refusal S3Node)
+  (call S3Error kind (str "S3 DELETE " key " failed: " (?? code "Unknown") ": " (?? reason "no reason given")) null code)
+  (where
+    (lazy key (?? (call (. refusal value) "Key") ""))
+    (lazy code (call (. refusal value) "Code"))
+    (lazy reason (call (. refusal value) "Message"))
+    (lazy kind (if-expr (== code "AccessDenied") (. S3ErrorKind forbidden) (. S3ErrorKind http-error)))
+  )
 )
 
 (fn-expr _ s3-source-mismatch S3Error
