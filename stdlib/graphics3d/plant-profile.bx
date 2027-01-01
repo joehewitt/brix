@@ -1944,6 +1944,35 @@
   )
 )
 
+(type + BractProfile (is Tuple)
+  (prop + width F64 (= 0.30))
+  (prop + depth F64 (= 0.30))
+  (prop + taper F64 (= 0.46))
+  (prop + curl Degrees (= 0°))
+  (prop + zigzag F64 (= 0.0))
+  (prop + hair F64 (= 0.0))
+  (fn-expr + broad BractProfile :static
+    (call BractProfile 0.40 0.48 0.54 -10° 0.06)
+  )
+  (fn-expr + slender BractProfile :static
+    (call BractProfile 0.15 0.17 0.60 8° 0.10)
+  )
+  (fn-expr + stacked BractProfile :static
+    (call BractProfile 0.62 0.36 0.66 -16°)
+  )
+  (fn-expr + open BractProfile :static
+    (call BractProfile 0.28 0.34 0.56 10° 0.20)
+  )
+  (fn-do + validate _ (?! PlantProfileError)
+    (call check-range-f64 "flowers.bract-profile.width" width 0.05 1.0)
+    (call check-range-f64 "flowers.bract-profile.depth" depth 0.05 1.0)
+    (call check-range-f64 "flowers.bract-profile.taper" taper 0.1 1.0)
+    (call check-range-f64 "flowers.bract-profile.curl" curl -90.0 90.0)
+    (call check-range-f64 "flowers.bract-profile.zigzag" zigzag 0.0 0.5)
+    (call check-range-f64 "flowers.bract-profile.hair" hair 0.0 0.3)
+  )
+)
+
 (type + FlowerCarriage (is Union)
   (variant erect)
   (variant nodding)
@@ -1953,6 +1982,17 @@
       (case .erect "Erect")
       (case .nodding "Nodding")
       (case .pendant "Pendant")
+    )
+  )
+)
+
+(type + BractArrangement (is Union)
+  (variant distichous)
+  (variant spiral)
+  (fn-expr + title String :get
+    (match this
+      (case .distichous "Two-ranked")
+      (case .spiral "Spiral")
     )
   )
 )
@@ -2936,6 +2976,9 @@
   (prop + head-count (? CountRange) (= null))
   (prop + spathe (? SpatheProfile) (= null))
   (prop + petals (? PetalProfile) (= null))
+  (prop + bract-arrangement BractArrangement (= (. BractArrangement distichous)))
+  (prop + rachis-color (? RGBA) (= null))
+  (prop + bract-profile (? BractProfile) (= null))
   (fn-do + validate _ (?! PlantProfileError)
     (call (. flower-size validate) "flowers.flower-size" 0meters false)
     (if head-length
@@ -2962,6 +3005,9 @@
     )
     (if petals
       (call (. petals validate))
+    )
+    (if bract-profile
+      (call (. bract-profile validate))
     )
   )
 )
@@ -2994,6 +3040,18 @@
   (let petals (. f petals))
   (if petals
     (for (in v (list (. petals width) (as (. petals sweep) F64) (. petals ruffle) (. petals hook) (. petals eye)))
+      (= h (call hash-f64 h v))
+    )
+  )
+  (if (!= (. f bract-arrangement) (. BractArrangement distichous))
+    (= h (call hash-size h (. (. f bract-arrangement) case)))
+  )
+  (if (. f rachis-color)
+    (= h (call hash-opt-rgba h (. f rachis-color)))
+  )
+  (let bracts (. f bract-profile))
+  (if bracts
+    (for (in v (list (. bracts width) (. bracts depth) (. bracts taper) (as (. bracts curl) F64) (. bracts zigzag) (. bracts hair)))
       (= h (call hash-f64 h v))
     )
   )

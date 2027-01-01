@@ -289,7 +289,7 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `InflorescenceType` | Head |
     | --- | --- |
     | `bract-cone`, `capitulum` | Overlapping bract cone or torch |
-    | `bract-rachis` | Zig-zag rachis of boat-shaped bracts |
+    | `bract-rachis` | Zig-zag rachis of boat-shaped bracts, in two ranks or a spiral |
     | `bract-star` | Upright star of long bracts that open wider toward the bottom |
     | `spadix` | Upright spadix in front of one curved spathe |
     | `plume`, `spike`, `raceme`, `panicle`, `cyme` | Plume of petals |
@@ -305,6 +305,14 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `bract-color` the eye. On a button, `flower-size` is its width, `head-length` its height,
     `bract-count` the florets, `bract-length` the length of a floret and `bract-color` the shade
     underneath.
+  - **Rachis:** on a `bract-rachis`, `bract-arrangement` (`BractArrangement`) sets the bracts in two
+    ranks (`distichous`, the default) or all the way around (`spiral`), and `rachis-color` colors the
+    rachis and the top of its stalk, which otherwise take a shade between the stem and the bracts.
+    `bract-profile` (`BractProfile`) shapes each bract: `width` and `depth` as shares of its length,
+    how far it narrows before the tip (`taper`), and how its tip bends (`curl`). `zigzag` swings the
+    rachis from side to side as a share of the gap between bracts, and `hair` is the length of fine
+    hairs as a share of the bract, drawn at LOD0 only. Its presets are `broad`, `slender`,
+    `stacked` (deep bracts that overlap) and `open` (bracts far apart on a winding rachis).
   - **Spathe:** `FlowerProfile.spathe` (`SpatheProfile`: `width` as a share of its length, basal
     `lobes`, `wrap` around the spadix, `lean`, `curl` and `fold`) has the presets `flat-heart` (the
     default), `hooded` and `funnel`.
