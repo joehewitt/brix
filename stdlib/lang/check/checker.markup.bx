@@ -7100,7 +7100,7 @@
       )
     )
     (if (== target 0)
-      (return false)
+      (return (call diagnose-untracked-match-for node))
     )
     (let source (call loop-source-name target))
     (let message
@@ -7115,6 +7115,36 @@
     )
     (call (. frame diagnose) target .stated (call (. program store-atom) message))
     (return true)
+  )
+  (fn-do _ diagnose-untracked-match-for Bool
+    (param node SyntaxId)
+    (for (in arm (..< (+ node 1) (as (. tree nodes length) SyntaxId)))
+      (match? ([] (. tree nodes) arm)
+        (case (call .node-type-transform row)
+          (if (and (<= (call (. tree subtree-start) (. row pattern)) node) (<= node (. row pattern)))
+            (call (. frame diagnose)
+              (block
+                (arg (. row pattern))
+                (arg .stated)
+                (arg
+                  (call (. program store-atom)
+                    (block
+                      (arg
+                        (paragraph
+                          "A markup \"match\" on an untracked subject chooses its arm only once and cannot react to tracked reads; write it as an if with else-if arms or remove \"#\""
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+            (return true)
+          )
+        )
+      )
+    )
+    (return false)
   )
   (fn-do _ is-plain-body Bool
     (param body SyntaxId)
@@ -8499,7 +8529,7 @@
         (return true)
       )
       (lazy loop-region (and (is ([] (. tree nodes) around) .node-for-block) (call is-loop-region around)))
-      (if (and (<= (call (. tree subtree-start) around) node) (call is-selector around))
+      (if (and (<= (call (. tree subtree-start) around) node) (!= (call selector-head around) 0))
         (return true)
       )
     )
@@ -8898,6 +8928,27 @@
       (return)
     )
     (for (in arm (call (. tree region-arms) id))
+      (let pattern (call (. tree arm-pattern) arm))
+      (if (not (call (. tree tests-plainly) pattern))
+        (call (. frame diagnose)
+          (block
+            (arg pattern)
+            (arg .stated)
+            (arg
+              (call (. program store-atom)
+                (block
+                  (arg
+                    (paragraph
+                      "A match arm that fills a slot or follows a tracked subject tests no condition of its own; write the match as an if with else-if arms"
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+        (return)
+      )
       (if (not (call test-pattern arm held))
         (return)
       )

@@ -3150,6 +3150,93 @@ given
 [zero],no body | [zero],[[]]
 ```
 
+### An else-if chain fills a slot of an element nested in a class's content, or in another element, as it does of one written alone.
+
+```brix
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let row (<> Row))
+  (blank)
+  (print (call dump row))
+  (for (in state (list 1 2 3 0))
+    (= (. row state) state)
+    (print (call dump row))
+  )
+)
+
+(fn-do + dump String
+  (param box Box)
+  (let parts (call (of List String)))
+  (for (in child (. box children))
+    (if (is child TextBox)
+      (+= parts (. (as child TextBox) text))
+      (else
+        (+= parts (str "[" (call dump child) "]"))
+      )
+    )
+  )
+  (return (call (. "," join) parts))
+)
+
+(type + Card (is Box)
+  (content
+    (<> This
+      (+<> Box (id: icon)
+        (<> TextBox (value: "no icon"))
+      )
+      (+<> Box
+        (<> TextBox (value: "no body"))
+      )
+    )
+  )
+)
+
+(type + Mark (is TextBox))
+
+(type + Row (is Box)
+  (prop + state _ (= 0))
+  (content
+    (<> This
+      (<> Card
+        (if (== #state 0)
+          (<> TextBox (slot: icon) (value: "zero"))
+          (else-if (== #state 1)
+            (<> Mark (slot: icon) (value: "one"))
+          )
+          (else
+            (<> TextBox (slot: icon) (value: (str "state " #state)))
+          )
+        )
+      )
+      (<> Box
+        (<> Card
+          (if (== #state 0)
+            (<> TextBox (value: "zero body"))
+            (else-if (== #state 1)
+              (<> TextBox (slot: icon) (value: "one"))
+              (<> TextBox (value: "one body"))
+            )
+            (else-if (== #state 2)
+              (<> TextBox (slot: icon) (value: "two"))
+            )
+          )
+        )
+      )
+    )
+  )
+)
+```
+
+```output
+[[zero],no body],[[[no icon],[[zero body]]]]
+[[one],no body],[[[one],[[one body]]]]
+[[state 2],no body],[[[two],[[]]]]
+[[state 3],no body],[[[no icon],[[]]]]
+[[zero],no body],[[[no icon],[[zero body]]]]
+```
+
 ### A slot filled both outside and inside a branch is filled twice.
 
 ```brix crash
@@ -3359,6 +3446,84 @@ Exception: A match arm that fills a slot binds no names; test the subject withou
 <no file:10>
           (case (: n Int)
                 ^^^^^^^^^
+```
+
+### A match arm that tests a condition does not fill a slot.
+
+```brix crash
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let state 0)
+  (blank)
+  (<> Card (id: card)
+    (match state
+      (case= 0
+        (<> TextBox (slot: icon) (value: "zero"))
+      )
+      (case? (> state 1)
+        (<> TextBox (slot: icon) (value: "many"))
+      )
+    )
+  )
+)
+
+(type + Card (is Box)
+  (content
+    (<> This
+      (+<> Box (id: icon))
+      (+<> Box)
+    )
+  )
+)
+```
+
+```output
+Exception: A match arm that fills a slot or follows a tracked subject tests no condition of its own; write the match as an if with else-if arms
+<no file:13>
+          (case? (> state 1)
+          ^^^^^^^^^^^^^^^^^
+```
+
+### A tracked read in an arm of a match on an untracked subject is rejected.
+
+```brix crash
+(import /core/tests/support/markup-fixtures)
+(blank)
+
+(main
+  (let state 0)
+  (blank)
+  (<> Box (id: box)
+    (<> Card
+      (match state
+        (case= 0
+          (<> TextBox (value: "zero"))
+        )
+        (case? (> #state 1)
+          (<> TextBox (value: "many"))
+        )
+      )
+    )
+  )
+)
+
+(type + Card (is Box)
+  (content
+    (<> This
+      (+<> Box (id: icon))
+      (+<> Box)
+    )
+  )
+)
+```
+
+```output
+Exception: A markup "match" on an untracked subject chooses its arm only once and cannot react to tracked reads; write it as an if with else-if arms or remove "#"
+<no file:14>
+            (case? (> #state 1)
+            ^^^^^^^^^^^^^^^^^^
 ```
 
 ### A slot filled in an if two deep is rejected.
