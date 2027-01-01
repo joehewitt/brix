@@ -108,9 +108,13 @@ struct BxCameraPhoto {
     id coordinatorDelegate = nil;
     id rotation = nil;
     id interaction = nil;
+    id hostObserver = nil;
     dispatch_queue_t work = dispatch_queue_create("brix.camera.photo", DISPATCH_QUEUE_SERIAL);
 
     ~BxCameraPhoto() {
+        if (hostObserver) {
+            [NSNotificationCenter.defaultCenter removeObserver:hostObserver];
+        }
         for (BxPhotoRecord& record : events) {
             cleanupRecordFiles(record);
         }
@@ -1506,9 +1510,7 @@ hostViewOf(CALayer* layer) {
     for (CALayer* current = layer; current; current = current.superlayer) {
         id delegate = current.delegate;
         if ([delegate isKindOfClass:UIView.class]) {
-            UIView* view = static_cast<UIView*>(delegate);
-            UIView* window = view.window;
-            return window ? window : view;
+            return static_cast<UIView*>(delegate);
         }
     }
     return nil;
@@ -1529,9 +1531,31 @@ postShutter(const std::weak_ptr<BxCameraState>& weak, int32_t button, AVCaptureE
     bxCameraPost(*owner, kBxCameraEventShutter, button * 16 + phase);
 }
 
+static void bindShutter(const std::shared_ptr<BxCameraState>& owner, CALayer* layer, bool enabled);
+
+static void
+bindShutterOnceHosted(const std::shared_ptr<BxCameraState>& owner, CALayer* layer) {
+    std::weak_ptr<BxCameraState> kept = owner;
+    __weak CALayer* awaited = layer;
+    bxCameraPhotoOf(*owner).hostObserver =
+        [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification
+                                                        object:nil
+                                                         queue:nil
+                                                    usingBlock:^(NSNotification*) {
+            std::shared_ptr<BxCameraState> current = kept.lock();
+            if (current && !bxCameraIsClosing(*current)) {
+                bindShutter(current, awaited, true);
+            }
+        }];
+}
+
 static void
 bindShutter(const std::shared_ptr<BxCameraState>& owner, CALayer* layer, bool enabled) {
     BxCameraPhoto& photo = bxCameraPhotoOf(*owner);
+    if (photo.hostObserver) {
+        [NSNotificationCenter.defaultCenter removeObserver:photo.hostObserver];
+        photo.hostObserver = nil;
+    }
     UIView* host = layer ? hostViewOf(layer) : nil;
     AVCaptureEventInteraction* interaction = photo.interaction;
     if (interaction && interaction.view && interaction.view != host) {
@@ -1539,6 +1563,9 @@ bindShutter(const std::shared_ptr<BxCameraState>& owner, CALayer* layer, bool en
     }
     if (!host) {
         photo.interaction = nil;
+        if (layer && enabled) {
+            bindShutterOnceHosted(owner, layer);
+        }
         return;
     }
     if (!interaction && !enabled) {
