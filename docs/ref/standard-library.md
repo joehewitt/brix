@@ -632,6 +632,7 @@ as an `AudioRecorderError` in `error` and a `failed` event. A phone call or anot
 the microphone makes the `state` `interrupted`, and the recording goes on when the system says it
 may, unless `resumes-after-interruption` is off. On iOS an app records in the background when its
 `IOSApp` lists `audio` in `background-modes`; without it, leaving the app interrupts the recording.
+iOS silences haptics and system sounds while the microphone is on, unless `allows-haptics` is on.
 An app bundle needs a `microphone-usage` text on either platform. `(call AudioRecorder true)`
 records a synthetic tone, with no microphone.
 

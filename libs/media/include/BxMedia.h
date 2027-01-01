@@ -10,7 +10,8 @@ enum {
     kBxAudioSessionAmbient = 0,
     kBxAudioSessionPlayback = 1,
     kBxAudioSessionMicrophone = 2,
-    kBxAudioSessionRecord = 3,
+    kBxAudioSessionMicrophoneWithHaptics = 3,
+    kBxAudioSessionRecord = 4,
 };
 
 

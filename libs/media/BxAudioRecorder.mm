@@ -59,6 +59,7 @@ struct BxAudioRecorderRequest {
     int32_t bitRate = 0;
     double meterInterval = 0;
     bool resumes = false;
+    bool allowsHaptics = false;
     BxSpeechGateSettings gate;
 };
 
@@ -898,10 +899,15 @@ openSynthetic(const std::string& path, NSDictionary* settings, BxAudioProblem& p
     return std::move(source);
 }
 
+static int32_t
+sessionPolicy(const BxAudioRecorderState& state) {
+    return state.request.allowsHaptics ? kBxAudioSessionMicrophoneWithHaptics : kBxAudioSessionMicrophone;
+}
+
 static bool
 acquireMicrophone(BxAudioRecorderState& state, BxAudioProblem& problem) {
     problem.kind = kBxAudioRecorderErrorRuntime;
-    if (!bxAudioSessionAcquire(kBxAudioSessionMicrophone, problem.message)) {
+    if (!bxAudioSessionAcquire(sessionPolicy(state), problem.message)) {
         return false;
     }
     state.holdsSession = true;
@@ -956,7 +962,7 @@ static void
 releaseSession(BxAudioRecorderState& state) {
     if (state.holdsSession) {
         state.holdsSession = false;
-        bxAudioSessionRelease(kBxAudioSessionMicrophone);
+        bxAudioSessionRelease(sessionPolicy(state));
     }
 }
 
@@ -1406,7 +1412,8 @@ brixAudioRecorderStart(
     int32_t channels,
     int32_t bitRate,
     double meterInterval,
-    bool resumes
+    bool resumes,
+    bool allowsHaptics
 ) {
     BxAudioRecorderHandle* handle = handleOf(pointer);
     if (!handle) {
@@ -1420,6 +1427,7 @@ brixAudioRecorderStart(
     request.bitRate = bitRate;
     request.meterInterval = meterInterval;
     request.resumes = resumes;
+    request.allowsHaptics = allowsHaptics;
     std::shared_ptr<BxAudioRecorderState> owner = handle->state;
     dispatch_async(owner->queue, ^{
         startRecording(owner, request);
@@ -1436,6 +1444,7 @@ brixAudioRecorderListen(
     int32_t bitRate,
     double meterInterval,
     bool resumes,
+    bool allowsHaptics,
     double lead,
     double hang,
     double window,
@@ -1457,6 +1466,7 @@ brixAudioRecorderListen(
     request.bitRate = bitRate;
     request.meterInterval = meterInterval;
     request.resumes = resumes;
+    request.allowsHaptics = allowsHaptics;
     request.gate.lead = lead;
     request.gate.hang = hang;
     request.gate.window = window;

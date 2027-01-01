@@ -12,10 +12,10 @@
 #include <vector>
 
 static const int32_t kBxAudioSessionNone = -1;
-static const int32_t kBxAudioSessionPolicyCount = 4;
+static const int32_t kBxAudioSessionPolicyCount = 5;
 
 static std::mutex bxAudioSessionMutex;
-static int32_t bxAudioSessionHolds[kBxAudioSessionPolicyCount] = {0, 0, 0, 0};
+static int32_t bxAudioSessionHolds[kBxAudioSessionPolicyCount] = {0, 0, 0, 0, 0};
 static thread_local std::string bxAudioSessionError;
 
 static int32_t
@@ -55,7 +55,7 @@ bxAudioSessionApply(int32_t policy, std::string& error) {
     }
     NSError* failure = nil;
     bool applied = false;
-    if (policy == kBxAudioSessionRecord || policy == kBxAudioSessionMicrophone) {
+    if (policy >= kBxAudioSessionMicrophone) {
         bool filming = policy == kBxAudioSessionRecord;
         AVAudioSessionCategoryOptions options =
             AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetoothA2DP;
@@ -63,7 +63,7 @@ bxAudioSessionApply(int32_t policy, std::string& error) {
                                   mode:filming ? AVAudioSessionModeVideoRecording : AVAudioSessionModeDefault
                                options:options
                                  error:&failure] &&
-            [session setAllowHapticsAndSystemSoundsDuringRecording:filming error:&failure];
+            [session setAllowHapticsAndSystemSoundsDuringRecording:policy != kBxAudioSessionMicrophone error:&failure];
     } else if (policy == kBxAudioSessionPlayback) {
         applied = [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&failure];
     } else {

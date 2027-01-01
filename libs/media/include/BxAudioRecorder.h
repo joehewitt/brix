@@ -79,7 +79,8 @@ extern "C" void brixAudioRecorderStart(
     int32_t channels,
     int32_t bitRate,
     double meterInterval,
-    bool resumes
+    bool resumes,
+    bool allowsHaptics
 );
 extern "C" void brixAudioRecorderListen(
     void* recorder,
@@ -90,6 +91,7 @@ extern "C" void brixAudioRecorderListen(
     int32_t bitRate,
     double meterInterval,
     bool resumes,
+    bool allowsHaptics,
     double lead,
     double hang,
     double window,
