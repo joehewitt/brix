@@ -137,6 +137,34 @@
   (prop + byte-length Size (= 0))
 )
 
+(fn-do + text-spacer TextSegment
+  (param segments (list TextSegment))
+  (param tag Int)
+  (param font Font)
+  (param width Length)
+  (param trailing Bool)
+  (let preceding (if-expr (> (. segments length) 0) (. ([] segments (- (. segments length) 1)) text) ""))
+  (let splits-word (and (> (. preceding size) 0) (call is-word-char ([] preceding (- (. preceding size) 1)))))
+  (return
+    (call TextSegment
+      (block
+        (arg tag)
+        (arg "")
+        (arg font)
+        (arg null)
+        (arg (call TextObjectMetrics width 0 0))
+        (arg (or trailing splits-word))
+        (arg true)
+      )
+    )
+  )
+)
+
+(fn-expr _ is-word-char Bool
+  (param value Char)
+  (or (and (>= value (char "a")) (<= value (char "z"))) (and (>= value (char "A")) (<= value (char "Z"))) (and (>= value (char "0")) (<= value (char "9"))))
+)
+
 (type + TextFragment (is Tuple)
   (prop + tag Int)
   (prop + line Index)
