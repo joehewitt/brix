@@ -635,6 +635,55 @@ may, unless `resumes-after-interruption` is off. On iOS an app records in the ba
 An app bundle needs a `microphone-usage` text on either platform. `(call AudioRecorder true)`
 records a synthetic tone, with no microphone.
 
+An `AudioRecorder` can also keep only the sound in which people speak.
+`(call (. recorder listen) folder settings gate)` leaves the microphone on, listens with the system's
+sound classifier and records each stretch of speech as an `AudioClip`, a new file in the folder.
+While it listens, `state` is `recording`.
+
+- `clip` is the open clip, or null between clips, and `duration` and `peaks` describe it. `level` and
+  `metered` go on between clips, and `speech` is the latest score, from 0 to 1.
+- `clip-started` comes when a clip opens and `clip-finished` when it closes, with its `path`,
+  `duration` and `peaks`. `clip-dropped` comes instead when nobody spoke in it, and its file is gone.
+- `began-at` is the wall-clock time of a clip's first sample, in seconds since 1970. A clip starts
+  `lead` before the speech that opened it, from sound kept in memory.
+- `(call (. recorder keep-open) true)` opens a clip even in silence and holds it open until `keep-open`
+  is called with `false`. The clip then closes `hang` after the last speech.
+- `roll` finishes the open clip and starts another at the next sample, so a long clip can be split
+  without losing sound.
+- `stop` finishes the open clip, makes the `state` `idle` and gives null. `cancel` drops the open clip.
+- An interruption, a change of microphone or a gap in the sound closes the open clip too, and a new
+  one can open once the sound returns.
+- If the classifier fails, or falls more than 3 seconds behind, a clip opens and stays open, so no
+  speech is lost. A classifier that fails also gives an `error` and a `failed` event, but the `state`
+  stays `recording`. One that falls 30 seconds behind counts as failed, and the clip then stays open
+  until the sound next breaks.
+- If a clip's file can't be written, the recorder gives a `file` error and its `state` is `failed`,
+  even when that comes to light as `stop` finishes the clip.
+
+An `aac-stream` file starts with 2112 samples of silence that the encoder adds and the format can't
+mark, so a clip's first sample is that far into its file. The other formats start at the first sample.
+
+`/media/speech-spans` finds where people speak in an audio file, on the device, with the system's
+sound classifier. `(call speech-spans path)` gives a list of `SpeechSpan`s, each with its `start`
+and `end`, and raises a `SpeechAnalysisError` when the file can't be read to its end.
+`analyze-speech` gives a `SpeechAnalysis` with the `spans`, the file's `duration` and the `windows`
+they were decided from, each with its `score` from 0 to 1. If the classifier fails, `problem` says
+why, and all the sound it did not judge counts as speech.
+
+Both take a `SpeechGate`, which decides what counts as speech, as `listen` does.
+`/media/audio-recorder` exports it too.
+
+- The classifier scores a `window` of sound every `hop`. Windows run from 0.5 to 15 seconds.
+- A span opens at one window that scores `sure-onset`, or at two in a row that score `onset`. It
+  starts `lead` before the first of them, so a span holds the start of the first word.
+- A span closes once `hang` has passed since the last window that scored `release`.
+- `lead` is at most 60 seconds and `hang` at most 3600. `hop` runs from a tenth of the window to all
+  of it. Any other gate raises a `SpeechAnalysisError`, and makes `listen` fail with a `settings`
+  error.
+
+The defaults favor keeping speech. They pass over wind, birds, footsteps and engines, and miss mostly
+single short words spoken alone. Windows from 0.7 to 0.975 seconds find the most speech.
+
 `/media/media-metadata` reads what a photo or movie file says about itself, through ImageIO and
 AVFoundation. `(call read-media-metadata path)` gives a `MediaMetadata` without decoding pixels or
 reading the whole file, and a fact the file doesn't hold is null. It raises a `MediaMetadataError`

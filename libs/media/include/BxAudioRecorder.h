@@ -44,6 +44,20 @@ enum {
     kBxAudioRecorderEventState = 1,
     kBxAudioRecorderEventLevel = 2,
     kBxAudioRecorderEventError = 3,
+    kBxAudioRecorderEventClipOpened = 4,
+    kBxAudioRecorderEventClipClosed = 5,
+    kBxAudioRecorderEventSpeech = 6,
+};
+
+enum {
+    kBxAudioRecorderLevelPlain = 0,
+    kBxAudioRecorderLevelInClip = 1,
+    kBxAudioRecorderLevelReplayed = 2,
+};
+
+enum {
+    kBxAudioRecorderClipDropped = 0,
+    kBxAudioRecorderClipKept = 1,
 };
 
 enum {
@@ -67,6 +81,25 @@ extern "C" void brixAudioRecorderStart(
     double meterInterval,
     bool resumes
 );
+extern "C" void brixAudioRecorderListen(
+    void* recorder,
+    const char* folder,
+    int32_t format,
+    double sampleRate,
+    int32_t channels,
+    int32_t bitRate,
+    double meterInterval,
+    bool resumes,
+    double lead,
+    double hang,
+    double window,
+    double hop,
+    double onset,
+    double sureOnset,
+    double release
+);
+extern "C" void brixAudioRecorderKeepOpen(void* recorder, bool held);
+extern "C" void brixAudioRecorderRoll(void* recorder);
 extern "C" void brixAudioRecorderPause(void* recorder);
 extern "C" void brixAudioRecorderResume(void* recorder);
 extern "C" int32_t brixAudioRecorderStop(void* recorder, bool discard);
@@ -79,6 +112,7 @@ extern "C" BRIX_WITHOUT_GC int32_t brixAudioRecorderGetEventKind(void* recorder)
 extern "C" BRIX_WITHOUT_GC int32_t brixAudioRecorderGetEventCode(void* recorder);
 extern "C" BRIX_WITHOUT_GC const char* brixAudioRecorderGetEventMessage(void* recorder);
 extern "C" BRIX_WITHOUT_GC double brixAudioRecorderGetEventTime(void* recorder);
+extern "C" BRIX_WITHOUT_GC double brixAudioRecorderGetEventMoment(void* recorder);
 extern "C" BRIX_WITHOUT_GC double brixAudioRecorderGetEventPeak(void* recorder);
 extern "C" BRIX_WITHOUT_GC double brixAudioRecorderGetEventAverage(void* recorder);
 

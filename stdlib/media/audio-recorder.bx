@@ -6,7 +6,9 @@
 (import /time/duration)
 (import /unistd.h)
 (export ./microphone-access)
+(export ./speech-gate)
 (blank)
+(prop _ shortest-meter-interval Seconds (= 10ms))
 (prop _ adts-header-bytes Size (= 7))
 (prop _ adts-block-samples Size (= 1024))
 (prop _ adts-sample-rates (list Size)
@@ -135,6 +137,14 @@
   (prop + peak-interval Seconds)
 )
 
+(type + AudioClip (is Tuple)
+  (prop + path String)
+  (prop + began-at Seconds)
+  (prop + duration Seconds)
+  (prop + peaks (list Float))
+  (prop + peak-interval Seconds)
+)
+
 (type + AudioRecorder
   (implements Closable)
   (prop + state AudioRecorderState (= (. AudioRecorderState idle)))
@@ -142,10 +152,15 @@
   (prop + level AudioLevel (= (call AudioLevel)))
   (prop + peaks (list Float))
   (prop + recording (? AudioRecording))
+  (prop + clip (? AudioClip))
+  (prop + speech Float)
   (prop + error (? AudioRecorderError))
   (prop + is-synthetic Bool)
   (event + metered AudioLevel)
   (event + finished AudioRecording)
+  (event + clip-started AudioClip)
+  (event + clip-finished AudioClip)
+  (event + clip-dropped AudioClip)
   (event + failed AudioRecorderError)
   (blank)
   (prop _ native (? Pointer))
@@ -156,7 +171,7 @@
     (let made (call C:brixAudioRecorderCreate synthetic))
     (= native made)
     (= is-synthetic synthetic)
-    (call listen made)
+    (call watch-events made)
   )
   (fn-expr + is-active Bool :get
     (. state is-active)
@@ -171,13 +186,7 @@
     (return-if false (if (or (not engine) is-active)))
     (blank)
     (= (. this path) path)
-    (= peak-interval (. settings meter-interval))
-    (= state (. AudioRecorderState starting))
-    (= duration 0s)
-    (= level (call AudioLevel))
-    (= peaks (call (of List Float)))
-    (= recording null)
-    (= error null)
+    (call prepare (. settings meter-interval))
     (call C:brixAudioRecorderStart
       (block
         (arg engine)
@@ -191,6 +200,48 @@
       )
     )
     (return true)
+  )
+  (fn-do + listen Bool
+    (param folder String)
+    (param settings AudioRecorderSettings (= (call AudioRecorderSettings)))
+    (param gate SpeechGate (= (call SpeechGate)))
+    (let engine native)
+    (return-if false (if (or (not engine) is-active)))
+    (blank)
+    (call prepare (call max (. settings meter-interval) shortest-meter-interval))
+    (call C:brixAudioRecorderListen
+      (block
+        (arg engine)
+        (arg folder)
+        (arg (. settings format))
+        (arg (. settings sample-rate))
+        (arg (as (. settings channels) I32))
+        (arg (as (. settings bit-rate) I32))
+        (arg (as peak-interval F64))
+        (arg (. settings resumes-after-interruption))
+        (arg (as (. gate lead) F64))
+        (arg (as (. gate hang) F64))
+        (arg (as (. gate window) F64))
+        (arg (as (. gate hop) F64))
+        (arg (. gate onset))
+        (arg (. gate sure-onset))
+        (arg (. gate release))
+      )
+    )
+    (return true)
+  )
+  (fn-do + keep-open _
+    (param held Bool)
+    (let engine native)
+    (return-if (if (not engine)))
+    (blank)
+    (call C:brixAudioRecorderKeepOpen engine held)
+  )
+  (fn-do + roll _
+    (let engine native)
+    (return-if (if (not engine)))
+    (blank)
+    (call C:brixAudioRecorderRoll engine)
   )
   (fn-do + pause _
     (let engine native)
@@ -231,7 +282,21 @@
     (if is-active
       (= state (. AudioRecorderState idle))
       (= level (call AudioLevel))
+      (= clip null)
+      (= speech 0)
     )
+  )
+  (fn-do _ prepare _
+    (param interval Seconds)
+    (= peak-interval interval)
+    (= state (. AudioRecorderState starting))
+    (= duration 0s)
+    (= level (call AudioLevel))
+    (= peaks (call (of List Float)))
+    (= recording null)
+    (= clip null)
+    (= speech 0)
+    (= error null)
   )
   (fn-do _ settle _
     (param discard Bool)
@@ -257,7 +322,7 @@
     (blank)
     (call C:brixAudioRecorderSimulate engine kind)
   )
-  (fn-do _ listen _
+  (fn-do _ watch-events _
     (param engine Pointer)
     (call listen-native-events
       (block
@@ -275,17 +340,32 @@
       (let code (call C:brixAudioRecorderGetEventCode engine))
       (= duration (as (call C:brixAudioRecorderGetEventTime engine) Seconds))
       (if (== kind C:kBxAudioRecorderEventLevel)
-        (call receive-level
-          (block
-            (arg
-              (call AudioLevel
-                (block
-                  (arg (call C:brixAudioRecorderGetEventPeak engine))
-                  (arg (call C:brixAudioRecorderGetEventAverage engine))
-                )
-              )
+        (let reading
+          (call AudioLevel
+            (block
+              (arg (call C:brixAudioRecorderGetEventPeak engine))
+              (arg (call C:brixAudioRecorderGetEventAverage engine))
             )
           )
+        )
+        (if (== code C:kBxAudioRecorderLevelPlain)
+          (call receive-level reading)
+          (else
+            (+= peaks (. reading peak))
+          )
+        )
+        (if (== code C:kBxAudioRecorderLevelInClip)
+          (= level reading)
+          (<- metered reading)
+        )
+        (else-if (== kind C:kBxAudioRecorderEventSpeech)
+          (= speech (call C:brixAudioRecorderGetEventPeak engine))
+        )
+        (else-if (== kind C:kBxAudioRecorderEventClipOpened)
+          (call start-clip engine)
+        )
+        (else-if (== kind C:kBxAudioRecorderEventClipClosed)
+          (call finish-clip engine (== code C:kBxAudioRecorderClipKept))
         )
         (else-if (== kind C:kBxAudioRecorderEventState)
           (call receive-state (as code AudioRecorderState))
@@ -320,10 +400,45 @@
     )
     (<- metered reading)
   )
+  (fn-do _ start-clip _
+    (param engine Pointer)
+    (let opened (call event-clip engine))
+    (= clip opened)
+    (<- clip-started opened)
+  )
+  (fn-do _ finish-clip _
+    (param engine Pointer)
+    (param is-kept Bool)
+    (let closed (call event-clip engine))
+    (= clip null)
+    (= duration 0s)
+    (= peaks (call (of List Float)))
+    (if is-kept
+      (<- clip-finished closed)
+      (else
+        (<- clip-dropped closed)
+      )
+    )
+  )
+  (fn-do _ event-clip AudioClip
+    (param engine Pointer)
+    (return
+      (call AudioClip
+        (block
+          (arg (call C:brixAudioRecorderGetEventMessage engine))
+          (arg (as (call C:brixAudioRecorderGetEventMoment engine) Seconds))
+          (arg duration)
+          (arg peaks)
+          (arg peak-interval)
+        )
+      )
+    )
+  )
   (fn-do _ receive-state _
     (param next AudioRecorderState)
     (if (!= next (. AudioRecorderState recording))
       (= level (call AudioLevel))
+      (= speech 0)
     )
     (if (== next (. AudioRecorderState finished))
       (let made (call AudioRecording path duration peaks peak-interval))

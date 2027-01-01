@@ -1,5 +1,8 @@
 #include "BxAudioSession.h"
+#include "BxAudioTap.h"
 #include "BxEvents/BxEventPipe.h"
+#include "BxSpeechDetector.h"
+#include "BxSpeechGate.h"
 #include "include/BxAudioRecorder.h"
 #include "include/BxMedia.h"
 
@@ -28,16 +31,19 @@
 
 static const float kBxLevelFloor = -160.0f;
 static const double kBxShortestMeterInterval = 0.01;
+static const double kBxLongestMeterInterval = 60;
 static const double kBxLowestSampleRate = 8000;
 static const double kBxHighestSampleRate = 192000;
 static const uint64_t kBxStallLimit = 1000000000;
 static const double kBxSyntheticTone = 440;
 static const AVAudioFrameCount kBxSyntheticSlice = 4096;
+static const int64_t kBxDetectorSettleLimit = NSEC_PER_SEC;
 
 struct BxAudioRecorderEvent {
     int32_t kind = 0;
     int32_t code = 0;
     double time = 0;
+    double moment = 0;
     float peak = kBxLevelFloor;
     float average = kBxLevelFloor;
     std::string message;
@@ -45,12 +51,15 @@ struct BxAudioRecorderEvent {
 
 struct BxAudioRecorderRequest {
     std::string path;
+    std::string folder;
+    bool listens = false;
     int32_t format = kBxAudioFormatAAC;
     double sampleRate = 0;
     int32_t channels = 1;
     int32_t bitRate = 0;
     double meterInterval = 0;
     bool resumes = false;
+    BxSpeechGateSettings gate;
 };
 
 struct BxAudioProblem {
@@ -59,13 +68,19 @@ struct BxAudioProblem {
 };
 
 struct BxAudioSource {
+    std::unique_ptr<BxAudioProblem> problem;
+
     virtual ~BxAudioSource() {}
     virtual bool start() = 0;
     virtual void pause() = 0;
     virtual void finish() = 0;
     virtual bool isRunning() = 0;
     virtual double time() = 0;
-    virtual void measure(float& peak, float& average) = 0;
+    virtual bool measure(float& peak, float& average) = 0;
+    virtual bool revive() { return false; }
+    virtual void discard() {}
+    virtual void keepOpen() {}
+    virtual void roll() {}
 };
 
 struct BxAudioRecorderState {
@@ -79,6 +94,7 @@ struct BxAudioRecorderState {
     uint64_t stalledSince = 0;
     bool holdsSession = false;
     bool resumePending = false;
+    bool keepsOpen = false;
     double time = 0;
     std::vector<id> observers;
 
@@ -190,7 +206,7 @@ struct BxMicrophoneSource : BxAudioSource {
         return recorder.currentTime;
     }
 
-    void measure(float& peak, float& average) override {
+    bool measure(float& peak, float& average) override {
         [recorder updateMeters];
         NSUInteger channels = recorder.format.channelCount;
         double power = 0;
@@ -199,8 +215,16 @@ struct BxMicrophoneSource : BxAudioSource {
             power += std::pow(10.0, [recorder averagePowerForChannel:channel] / 10.0);
         }
         average = decibels(std::sqrt(power / std::max<NSUInteger>(channels, 1)));
+        return true;
     }
 };
+
+static float
+syntheticSample(int64_t frame, double rate) {
+    double seconds = frame / rate;
+    double envelope = 0.5 * (0.55 + 0.45 * std::sin(2 * M_PI * 0.6 * seconds));
+    return static_cast<float>(envelope * std::sin(2 * M_PI * kBxSyntheticTone * seconds));
+}
 
 struct BxSyntheticSource : BxAudioSource {
     AVAudioFile* file = nil;
@@ -225,13 +249,11 @@ struct BxSyntheticSource : BxAudioSource {
             AVAudioFrameCount count = static_cast<AVAudioFrameCount>(std::min<int64_t>(target - cursor, kBxSyntheticSlice));
             buffer.frameLength = count;
             for (AVAudioFrameCount index = 0; index < count; ++index) {
-                double seconds = (total + index) / rate;
-                double envelope = 0.5 * (0.55 + 0.45 * std::sin(2 * M_PI * 0.6 * seconds));
-                double value = envelope * std::sin(2 * M_PI * kBxSyntheticTone * seconds);
+                float value = syntheticSample(total + index, rate);
                 for (AVAudioChannelCount channel = 0; channel < channels; ++channel) {
-                    buffer.floatChannelData[channel][index] = static_cast<float>(value);
+                    buffer.floatChannelData[channel][index] = value;
                 }
-                peak = std::max(peak, static_cast<float>(std::fabs(value)));
+                peak = std::max(peak, std::fabs(value));
                 squares += value * value;
             }
             failed = ![file writeFromBuffer:buffer error:nil];
@@ -266,15 +288,512 @@ struct BxSyntheticSource : BxAudioSource {
         return total / file.processingFormat.sampleRate;
     }
 
-    void measure(float& loudest, float& average) override {
+    bool measure(float& loudest, float& average) override {
         advance();
         loudest = decibels(peak);
         average = decibels(measured > 0 ? std::sqrt(squares / measured) : 0);
         peak = 0;
         squares = 0;
         measured = 0;
+        return true;
     }
 };
+
+struct BxLevelMeter {
+    double rate = 1;
+    double interval = 1;
+    int64_t slot = 0;
+    int64_t count = 0;
+    int64_t measured = 0;
+    float peak = 0;
+    double squares = 0;
+
+    void restart() {
+        slot = 0;
+        count = 0;
+        clear();
+    }
+
+    void turn() {
+        slot += 1;
+        clear();
+    }
+
+    int64_t room() const {
+        return std::llround((slot + 1) * interval * rate) - count;
+    }
+
+    void add(AVAudioPCMBuffer* buffer, AVAudioFrameCount start, AVAudioFrameCount frames) {
+        AVAudioChannelCount channels = buffer.format.channelCount;
+        for (AVAudioChannelCount channel = 0; channel < channels; ++channel) {
+            const float* samples = buffer.floatChannelData[channel] + start;
+            for (AVAudioFrameCount index = 0; index < frames; ++index) {
+                peak = std::max(peak, std::fabs(samples[index]));
+                squares += samples[index] * samples[index];
+            }
+        }
+        count += frames;
+        measured += frames * channels;
+    }
+
+private:
+    void clear() {
+        measured = 0;
+        peak = 0;
+        squares = 0;
+    }
+};
+
+struct BxSpeechReport {
+    BxSpeechWindow window;
+    bool failed;
+    std::string message;
+};
+
+struct BxGatedSource;
+
+struct BxSpeechInbox {
+    BxGatedSource* reader = nullptr;
+    std::mutex lock;
+    std::deque<BxSpeechReport> reports;
+};
+
+struct BxStretch {
+    int64_t run = 0;
+    BxSpeechGate gate;
+    std::shared_ptr<BxSpeechInbox> inbox;
+    std::unique_ptr<BxSpeechDetector> detector;
+    std::deque<BxTappedSound> sounds;
+    int64_t captured = 0;
+    int64_t written = 0;
+
+    BxStretch(const BxSpeechGateSettings& settings, double rate) : gate(settings, rate) {}
+
+    ~BxStretch() {
+        inbox->reader = nullptr;
+    }
+};
+
+struct BxAudioClipFile {
+    std::string path;
+    AVAudioFile* file = nil;
+    double moment = 0;
+    int64_t start = 0;
+};
+
+static AVAudioPCMBuffer*
+soundAfter(AVAudioPCMBuffer* buffer, AVAudioFrameCount start) {
+    if (start == 0) {
+        return buffer;
+    }
+    AVAudioFrameCount count = buffer.frameLength - start;
+    AVAudioPCMBuffer* rest = [[AVAudioPCMBuffer alloc] initWithPCMFormat:buffer.format frameCapacity:count];
+    rest.frameLength = count;
+    for (AVAudioChannelCount channel = 0; channel < buffer.format.channelCount; ++channel) {
+        std::copy_n(buffer.floatChannelData[channel] + start, count, rest.floatChannelData[channel]);
+    }
+    return rest;
+}
+
+static AVAudioFile*
+createFile(const std::string& path, NSDictionary* settings, NSError** failure) {
+    NSURL* url = [NSURL fileURLWithFileSystemRepresentation:path.c_str() isDirectory:NO relativeToURL:nil];
+    return [[AVAudioFile alloc] initForWriting:url
+                                      settings:settings
+                                  commonFormat:AVAudioPCMFormatFloat32
+                                   interleaved:NO
+                                         error:failure];
+}
+
+static const char*
+fileExtension(int32_t format) {
+    switch (format) {
+        case kBxAudioFormatAACStream:
+            return ".aac";
+        case kBxAudioFormatWave:
+            return ".wav";
+        default:
+            return ".m4a";
+    }
+}
+
+static void finishRecording(BxAudioRecorderState& state, const BxAudioProblem* problem);
+
+struct BxGatedSource : BxAudioSource {
+    std::weak_ptr<BxAudioRecorderState> owner;
+    BxAudioRecorderState& state;
+    NSDictionary* settings;
+    AVAudioFormat* format;
+    double rate;
+    int64_t reach;
+    BxLevelMeter meter;
+    std::unique_ptr<BxAudioTap> tap;
+    std::unique_ptr<BxStretch> stretch;
+    std::unique_ptr<BxAudioClipFile> clip;
+    bool toning = false;
+    uint64_t anchor = 0;
+    double anchorMoment = 0;
+    int64_t cursor = 0;
+
+    BxGatedSource(const std::shared_ptr<BxAudioRecorderState>& owner, NSDictionary* settings)
+        : owner(owner),
+          state(*owner),
+          settings(settings),
+          rate(owner->request.sampleRate),
+          reach(BxSpeechGate(owner->request.gate, owner->request.sampleRate).longestReach()) {
+        format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:rate
+                                                                channels:static_cast<AVAudioChannelCount>(state.request.channels)];
+        meter.rate = rate;
+        meter.interval = std::max(state.request.meterInterval, kBxShortestMeterInterval);
+    }
+
+    bool start() override {
+        if (state.synthetic) {
+            anchor = uptime();
+            anchorMoment = NSDate.date.timeIntervalSince1970;
+            cursor = 0;
+            toning = true;
+            return true;
+        }
+        BxAudioTapListener listener;
+        listener.heard = [this](const BxTappedSound& sound) { take(sound); };
+        listener.changed = [this]() {
+            if (state.state == kBxAudioRecorderActive) {
+                revive();
+            }
+        };
+        tap.reset(new BxAudioTap(format, state.queue, listener));
+        if (!tap->start()) {
+            tap.reset();
+        }
+        return tap != nullptr;
+    }
+
+    void pause() override {
+        advance();
+        toning = false;
+        tap.reset();
+        endStretch();
+    }
+
+    void finish() override {
+        pause();
+    }
+
+    bool isRunning() override {
+        return state.synthetic ? toning : tap && tap->isRunning();
+    }
+
+    double time() override {
+        return clip ? (stretch->written - clip->start) / rate : 0;
+    }
+
+    bool measure(float&, float&) override {
+        advance();
+        return false;
+    }
+
+    bool revive() override {
+        tap.reset();
+        endStretch();
+        return start();
+    }
+
+    void discard() override {
+        toning = false;
+        tap.reset();
+        closeClip(false);
+        stretch.reset();
+    }
+
+    void keepOpen() override {
+        if (stretch) {
+            apply(stretch->gate.keepOpen(state.keepsOpen, stretch->captured));
+        }
+    }
+
+    void roll() override {
+        if (!clip || stretch->written == clip->start) {
+            return;
+        }
+        double moment = clip->moment + time();
+        closeClip(true);
+        openClip(stretch->written, moment);
+    }
+
+    void advance() {
+        int64_t target = toning ? static_cast<int64_t>((uptime() - anchor) / 1e9 * rate) : cursor;
+        while (cursor < target) {
+            BxTappedSound sound;
+            AVAudioFrameCount count = static_cast<AVAudioFrameCount>(std::min<int64_t>(target - cursor, kBxSyntheticSlice));
+            sound.buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:count];
+            sound.buffer.frameLength = count;
+            sound.frame = cursor;
+            sound.moment = anchorMoment + cursor / rate;
+            for (AVAudioFrameCount index = 0; index < count; ++index) {
+                float value = syntheticSample(cursor + index, rate);
+                for (AVAudioChannelCount channel = 0; channel < format.channelCount; ++channel) {
+                    sound.buffer.floatChannelData[channel][index] = value;
+                }
+            }
+            cursor += count;
+            take(sound);
+        }
+    }
+
+    void take(const BxTappedSound& sound) {
+        if (problem) {
+            return;
+        }
+        if (stretch && stretch->run != sound.run) {
+            endStretch();
+        }
+        if (!stretch) {
+            beginStretch(sound.run);
+        }
+        stretch->sounds.push_back(sound);
+        stretch->captured = sound.frame + sound.buffer.frameLength;
+        if (clip) {
+            write(sound, kBxAudioRecorderLevelInClip);
+        } else {
+            meterSound(sound.buffer, kBxAudioRecorderLevelPlain);
+        }
+        stretch->detector->feed(sound.buffer, sound.frame);
+        if (state.synthetic) {
+            stretch->detector->drain();
+        }
+        readInbox();
+        keepOpen();
+        apply(stretch->gate.capture(stretch->captured));
+        while (stretch->sounds.size() > 1 && endOf(stretch->sounds.front()) <= sound.frame - reach) {
+            stretch->sounds.pop_front();
+        }
+    }
+
+    void beginStretch(int64_t run) {
+        stretch.reset(new BxStretch(state.request.gate, rate));
+        stretch->run = run;
+        std::shared_ptr<BxSpeechInbox> inbox = std::make_shared<BxSpeechInbox>();
+        inbox->reader = this;
+        stretch->inbox = inbox;
+        dispatch_queue_t queue = state.queue;
+        std::function<void(const BxSpeechReport&)> deliver = [inbox, queue](const BxSpeechReport& report) {
+            {
+                std::lock_guard<std::mutex> guard(inbox->lock);
+                inbox->reports.push_back(report);
+            }
+            dispatch_async(queue, ^{
+                if (inbox->reader) {
+                    inbox->reader->readInbox();
+                }
+            });
+        };
+        BxSpeechListener listener;
+        listener.heard = [deliver](const BxSpeechWindow& window) { deliver(BxSpeechReport{window, false, ""}); };
+        listener.failed = [deliver](const std::string& message) { deliver(BxSpeechReport{BxSpeechWindow{0, 0, 0}, true, message}); };
+        BxSpeechDetectorRequest request;
+        request.sampleRate = rate;
+        request.window = state.request.gate.window;
+        request.hop = state.request.gate.hop;
+        request.scripted = state.synthetic;
+        stretch->detector.reset(new BxSpeechDetector(request, listener));
+        meter.restart();
+    }
+
+    void endStretch() {
+        if (!stretch) {
+            return;
+        }
+        dispatch_semaphore_t settled = dispatch_semaphore_create(0);
+        stretch->detector->finish([settled]() { dispatch_semaphore_signal(settled); });
+        bool judged = dispatch_semaphore_wait(settled, dispatch_time(DISPATCH_TIME_NOW, kBxDetectorSettleLimit)) == 0;
+        readInbox();
+        if (!judged) {
+            apply(stretch->gate.failOpen(true, stretch->captured));
+        }
+        apply(stretch->gate.finish(stretch->captured));
+        stretch.reset();
+    }
+
+    void readInbox() {
+        std::deque<BxSpeechReport> reports;
+        {
+            std::lock_guard<std::mutex> guard(stretch->inbox->lock);
+            reports.swap(stretch->inbox->reports);
+        }
+        for (const BxSpeechReport& report : reports) {
+            if (report.failed) {
+                BxAudioProblem deafness;
+                deafness.kind = kBxAudioRecorderErrorRuntime;
+                deafness.message = report.message;
+                postProblem(state, deafness);
+                apply(stretch->gate.failOpen(true, stretch->captured));
+                continue;
+            }
+            BxAudioRecorderEvent event;
+            event.kind = kBxAudioRecorderEventSpeech;
+            event.peak = static_cast<float>(report.window.score);
+            postEvent(state, event);
+            apply(stretch->gate.hear(report.window.start, report.window.end, report.window.score));
+        }
+    }
+
+    void apply(const BxSpeechGateAction& action) {
+        if (action.move == kBxSpeechGateOpen) {
+            int64_t earliest = std::max(stretch->written, stretch->sounds.front().frame);
+            int64_t frame = std::min(std::max(action.frame, earliest), stretch->captured);
+            openClip(frame, momentAt(frame));
+        } else if (action.move == kBxSpeechGateClose) {
+            closeClip(action.kept);
+        }
+    }
+
+    void openClip(int64_t frame, double moment) {
+        if (problem) {
+            return;
+        }
+        std::string path = state.request.folder;
+        if (path.back() != '/') {
+            path += '/';
+        }
+        path += NSUUID.UUID.UUIDString.lowercaseString.UTF8String;
+        path += fileExtension(state.request.format);
+        NSError* failure = nil;
+        AVAudioFile* file = createFile(path, settings, &failure);
+        if (!file) {
+            unlink(path.c_str());
+            fail(describe(failure, "The recording could not be created"));
+            return;
+        }
+        clip.reset(new BxAudioClipFile());
+        clip->path = path;
+        clip->file = file;
+        clip->moment = moment;
+        clip->start = frame;
+        stretch->written = frame;
+        state.time = 0;
+        meter.restart();
+        postClip(kBxAudioRecorderEventClipOpened, 0);
+        for (const BxTappedSound& sound : stretch->sounds) {
+            if (endOf(sound) > stretch->written && !write(sound, kBxAudioRecorderLevelReplayed)) {
+                break;
+            }
+        }
+    }
+
+    void closeClip(bool kept) {
+        if (!clip) {
+            return;
+        }
+        if (meter.measured > 0) {
+            postLevel(kBxAudioRecorderLevelInClip);
+        }
+        state.time = time();
+        clip->file = nil;
+        bool keeps = kept && state.time > 0;
+        if (!keeps) {
+            unlink(clip->path.c_str());
+        }
+        postClip(kBxAudioRecorderEventClipClosed, keeps ? kBxAudioRecorderClipKept : kBxAudioRecorderClipDropped);
+        clip.reset();
+        state.time = 0;
+        meter.restart();
+    }
+
+    bool write(const BxTappedSound& sound, int32_t code) {
+        int64_t start = stretch->written - sound.frame;
+        if (problem || start < 0 || start >= sound.buffer.frameLength) {
+            return false;
+        }
+        AVAudioPCMBuffer* fresh = soundAfter(sound.buffer, static_cast<AVAudioFrameCount>(start));
+        NSError* failure = nil;
+        if (![clip->file writeFromBuffer:fresh error:&failure]) {
+            fail(describe(failure, "The recording could not be written"));
+            return false;
+        }
+        stretch->written += fresh.frameLength;
+        meterSound(fresh, code);
+        return true;
+    }
+
+    void meterSound(AVAudioPCMBuffer* buffer, int32_t code) {
+        AVAudioFrameCount start = 0;
+        while (start < buffer.frameLength) {
+            AVAudioFrameCount count = static_cast<AVAudioFrameCount>(std::min<int64_t>(buffer.frameLength - start, meter.room()));
+            meter.add(buffer, start, count);
+            start += count;
+            if (meter.room() == 0) {
+                postLevel(code);
+            }
+        }
+    }
+
+    void postLevel(int32_t code) {
+        BxAudioRecorderEvent event;
+        event.kind = kBxAudioRecorderEventLevel;
+        event.code = code;
+        event.peak = decibels(meter.peak);
+        event.average = decibels(std::sqrt(meter.squares / meter.measured));
+        state.time = clip ? meter.count / rate : 0;
+        postEvent(state, event);
+        meter.turn();
+    }
+
+    void postClip(int32_t kind, int32_t code) {
+        BxAudioRecorderEvent event;
+        event.kind = kind;
+        event.code = code;
+        event.moment = clip->moment;
+        event.message = clip->path;
+        postEvent(state, event);
+    }
+
+    void fail(const std::string& message) {
+        if (problem) {
+            return;
+        }
+        problem.reset(new BxAudioProblem());
+        problem->kind = kBxAudioRecorderErrorFile;
+        problem->message = message;
+        uint64_t generation = state.generation;
+        std::weak_ptr<BxAudioRecorderState> weak = owner;
+        dispatch_async(state.queue, ^{
+            std::shared_ptr<BxAudioRecorderState> current = weak.lock();
+            if (current && current->generation == generation) {
+                finishRecording(*current, nullptr);
+            }
+        });
+    }
+
+    double momentAt(int64_t frame) const {
+        const BxTappedSound* nearest = &stretch->sounds.front();
+        for (const BxTappedSound& sound : stretch->sounds) {
+            if (sound.frame <= frame) {
+                nearest = &sound;
+            }
+        }
+        return nearest->moment + (frame - nearest->frame) / rate;
+    }
+
+    static int64_t endOf(const BxTappedSound& sound) {
+        return sound.frame + sound.buffer.frameLength;
+    }
+};
+
+static bool
+checkFolder(const std::string& folder, BxAudioProblem& problem) {
+    problem.kind = kBxAudioRecorderErrorFile;
+    struct stat info;
+    if (stat(folder.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) {
+        problem.message = "The recording directory does not exist";
+        return false;
+    }
+    if (access(folder.c_str(), W_OK) != 0) {
+        problem.message = std::string("The recording directory is not writable: ") + strerror(errno);
+        return false;
+    }
+    return true;
+}
 
 static bool
 checkPath(const std::string& path, BxAudioProblem& problem) {
@@ -290,18 +809,7 @@ checkPath(const std::string& path, BxAudioProblem& problem) {
         return false;
     }
     std::string parent = text.stringByDeletingLastPathComponent.UTF8String ?: "";
-    if (parent.empty()) {
-        parent = ".";
-    }
-    if (stat(parent.c_str(), &info) != 0 || !S_ISDIR(info.st_mode)) {
-        problem.message = "The recording directory does not exist";
-        return false;
-    }
-    if (access(parent.c_str(), W_OK) != 0) {
-        problem.message = std::string("The recording directory is not writable: ") + strerror(errno);
-        return false;
-    }
-    return true;
+    return checkFolder(parent.empty() ? "." : parent, problem);
 }
 
 static NSNumber*
@@ -324,6 +832,10 @@ fileSettings(const BxAudioRecorderRequest& request, BxAudioProblem& problem) {
     }
     if (!(request.sampleRate >= kBxLowestSampleRate && request.sampleRate <= kBxHighestSampleRate)) {
         problem.message = "A recording's sample rate is from 8000 to 192000";
+        return nil;
+    }
+    if (!(request.meterInterval <= kBxLongestMeterInterval)) {
+        problem.message = "A recording's meter interval is at most 60 seconds";
         return nil;
     }
     NSMutableDictionary* settings = [NSMutableDictionary dictionary];
@@ -373,14 +885,10 @@ hasMicrophone() {
 }
 
 static std::unique_ptr<BxAudioSource>
-openSynthetic(NSURL* url, NSDictionary* settings, BxAudioProblem& problem) {
+openSynthetic(const std::string& path, NSDictionary* settings, BxAudioProblem& problem) {
     NSError* failure = nil;
     std::unique_ptr<BxSyntheticSource> source(new BxSyntheticSource());
-    source->file = [[AVAudioFile alloc] initForWriting:url
-                                              settings:settings
-                                          commonFormat:AVAudioPCMFormatFloat32
-                                           interleaved:NO
-                                                 error:&failure];
+    source->file = createFile(path, settings, &failure);
     if (!source->file) {
         problem.kind = kBxAudioRecorderErrorFile;
         problem.message = describe(failure, "The recording could not be created");
@@ -390,19 +898,28 @@ openSynthetic(NSURL* url, NSDictionary* settings, BxAudioProblem& problem) {
     return std::move(source);
 }
 
-static std::unique_ptr<BxAudioSource>
-openMicrophone(const std::shared_ptr<BxAudioRecorderState>& owner, NSURL* url, NSDictionary* settings, BxAudioProblem& problem) {
-    BxAudioRecorderState& state = *owner;
+static bool
+acquireMicrophone(BxAudioRecorderState& state, BxAudioProblem& problem) {
     problem.kind = kBxAudioRecorderErrorRuntime;
     if (!bxAudioSessionAcquire(kBxAudioSessionMicrophone, problem.message)) {
-        return nullptr;
+        return false;
     }
     state.holdsSession = true;
     if (!hasMicrophone()) {
         problem.kind = kBxAudioRecorderErrorNoMicrophone;
         problem.message = "No microphone is available";
+        return false;
+    }
+    return true;
+}
+
+static std::unique_ptr<BxAudioSource>
+openMicrophone(const std::shared_ptr<BxAudioRecorderState>& owner, NSDictionary* settings, BxAudioProblem& problem) {
+    BxAudioRecorderState& state = *owner;
+    if (!acquireMicrophone(state, problem)) {
         return nullptr;
     }
+    NSURL* url = [NSURL fileURLWithFileSystemRepresentation:state.request.path.c_str() isDirectory:NO relativeToURL:nil];
     NSError* failure = nil;
     std::unique_ptr<BxMicrophoneSource> source(new BxMicrophoneSource());
     source->recorder = [[AVAudioRecorder alloc] initWithURL:url settings:settings error:&failure];
@@ -417,6 +934,14 @@ openMicrophone(const std::shared_ptr<BxAudioRecorderState>& owner, NSURL* url, N
     source->recorder.delegate = source->delegate;
     source->recorder.meteringEnabled = YES;
     return std::move(source);
+}
+
+static std::unique_ptr<BxAudioSource>
+openGated(const std::shared_ptr<BxAudioRecorderState>& owner, NSDictionary* settings, BxAudioProblem& problem) {
+    if (!owner->synthetic && !acquireMicrophone(*owner, problem)) {
+        return nullptr;
+    }
+    return std::unique_ptr<BxAudioSource>(new BxGatedSource(owner, settings));
 }
 
 static double
@@ -443,14 +968,17 @@ stopTimer(BxAudioRecorderState& state) {
     }
 }
 
-static void
+static std::unique_ptr<BxAudioProblem>
 closeSource(BxAudioRecorderState& state) {
     stopTimer(state);
     state.resumePending = false;
+    std::unique_ptr<BxAudioProblem> problem;
     if (state.source) {
         state.source->finish();
+        problem = std::move(state.source->problem);
         state.source.reset();
     }
+    return problem;
 }
 
 static void
@@ -458,11 +986,19 @@ finishRecording(BxAudioRecorderState& state, const BxAudioProblem* problem) {
     if (!state.source) {
         return;
     }
-    closeSource(state);
-    double seconds = recordedSeconds(state.request.path);
+    std::unique_ptr<BxAudioProblem> found = closeSource(state);
+    if (found) {
+        problem = found.get();
+    }
     if (problem) {
         postProblem(state, *problem);
     }
+    if (state.request.listens) {
+        setState(state, problem ? kBxAudioRecorderFailed : kBxAudioRecorderIdle);
+        releaseSession(state);
+        return;
+    }
+    double seconds = recordedSeconds(state.request.path);
     if (seconds > 0) {
         state.time = seconds;
         setState(state, kBxAudioRecorderFinished);
@@ -481,6 +1017,9 @@ finishRecording(BxAudioRecorderState& state, const BxAudioProblem* problem) {
 
 static void
 discardRecording(BxAudioRecorderState& state) {
+    if (state.source) {
+        state.source->discard();
+    }
     if (state.source || state.state == kBxAudioRecorderFinished) {
         closeSource(state);
         unlink(state.request.path.c_str());
@@ -510,7 +1049,7 @@ readLevel(BxAudioRecorderState& state) {
         uint64_t now = uptime();
         if (state.stalledSince == 0) {
             state.stalledSince = now;
-        } else if (now - state.stalledSince >= kBxStallLimit) {
+        } else if (now - state.stalledSince >= kBxStallLimit && !state.source->revive()) {
             holdRecording(state, kBxAudioRecorderInterrupted);
         }
         return;
@@ -518,9 +1057,10 @@ readLevel(BxAudioRecorderState& state) {
     state.stalledSince = 0;
     BxAudioRecorderEvent event;
     event.kind = kBxAudioRecorderEventLevel;
-    state.source->measure(event.peak, event.average);
-    state.time = state.source->time();
-    postEvent(state, event);
+    if (state.source->measure(event.peak, event.average)) {
+        state.time = state.source->time();
+        postEvent(state, event);
+    }
 }
 
 static bool
@@ -567,7 +1107,8 @@ static void
 beginRecording(const std::shared_ptr<BxAudioRecorderState>& owner) {
     BxAudioRecorderState& state = *owner;
     BxAudioProblem problem;
-    if (!checkPath(state.request.path, problem)) {
+    bool listens = state.request.listens;
+    if (listens ? !checkFolder(state.request.folder, problem) : !checkPath(state.request.path, problem)) {
         failStart(state, problem);
         return;
     }
@@ -576,8 +1117,20 @@ beginRecording(const std::shared_ptr<BxAudioRecorderState>& owner) {
         failStart(state, problem);
         return;
     }
-    NSURL* url = [NSURL fileURLWithFileSystemRepresentation:state.request.path.c_str() isDirectory:NO relativeToURL:nil];
-    state.source = state.synthetic ? openSynthetic(url, settings, problem) : openMicrophone(owner, url, settings, problem);
+    const char* objection = listens ? bxSpeechGateObjection(state.request.gate) : nullptr;
+    if (objection) {
+        problem.kind = kBxAudioRecorderErrorSettings;
+        problem.message = objection;
+        failStart(state, problem);
+        return;
+    }
+    if (listens) {
+        state.source = openGated(owner, settings, problem);
+    } else if (state.synthetic) {
+        state.source = openSynthetic(state.request.path, settings, problem);
+    } else {
+        state.source = openMicrophone(owner, settings, problem);
+    }
     if (!state.source) {
         unlink(state.request.path.c_str());
         failStart(state, problem);
@@ -614,6 +1167,7 @@ startRecording(const std::shared_ptr<BxAudioRecorderState>& owner, const BxAudio
         return;
     }
     state.request = request;
+    state.keepsOpen = false;
     state.time = 0;
     uint64_t generation = ++state.generation;
     setState(state, kBxAudioRecorderStarting);
@@ -873,6 +1427,79 @@ brixAudioRecorderStart(
 }
 
 extern "C" void
+brixAudioRecorderListen(
+    void* pointer,
+    const char* folder,
+    int32_t format,
+    double sampleRate,
+    int32_t channels,
+    int32_t bitRate,
+    double meterInterval,
+    bool resumes,
+    double lead,
+    double hang,
+    double window,
+    double hop,
+    double onset,
+    double sureOnset,
+    double release
+) {
+    BxAudioRecorderHandle* handle = handleOf(pointer);
+    if (!handle) {
+        return;
+    }
+    BxAudioRecorderRequest request;
+    request.listens = true;
+    request.folder = folder ? folder : "";
+    request.format = format;
+    request.sampleRate = sampleRate;
+    request.channels = channels;
+    request.bitRate = bitRate;
+    request.meterInterval = meterInterval;
+    request.resumes = resumes;
+    request.gate.lead = lead;
+    request.gate.hang = hang;
+    request.gate.window = window;
+    request.gate.hop = hop;
+    request.gate.onset = onset;
+    request.gate.sureOnset = sureOnset;
+    request.gate.release = release;
+    std::shared_ptr<BxAudioRecorderState> owner = handle->state;
+    dispatch_async(owner->queue, ^{
+        startRecording(owner, request);
+    });
+}
+
+extern "C" void
+brixAudioRecorderKeepOpen(void* pointer, bool held) {
+    BxAudioRecorderHandle* handle = handleOf(pointer);
+    if (!handle) {
+        return;
+    }
+    std::shared_ptr<BxAudioRecorderState> owner = handle->state;
+    dispatch_async(owner->queue, ^{
+        owner->keepsOpen = held;
+        if (owner->source) {
+            owner->source->keepOpen();
+        }
+    });
+}
+
+extern "C" void
+brixAudioRecorderRoll(void* pointer) {
+    BxAudioRecorderHandle* handle = handleOf(pointer);
+    if (!handle) {
+        return;
+    }
+    std::shared_ptr<BxAudioRecorderState> owner = handle->state;
+    dispatch_async(owner->queue, ^{
+        if (owner->source) {
+            owner->source->roll();
+        }
+    });
+}
+
+extern "C" void
 brixAudioRecorderPause(void* pointer) {
     BxAudioRecorderHandle* handle = handleOf(pointer);
     if (!handle) {
@@ -986,6 +1613,12 @@ extern "C" double
 brixAudioRecorderGetEventTime(void* pointer) {
     BxAudioRecorderHandle* handle = handleOf(pointer);
     return handle ? handle->current.time : 0;
+}
+
+extern "C" double
+brixAudioRecorderGetEventMoment(void* pointer) {
+    BxAudioRecorderHandle* handle = handleOf(pointer);
+    return handle ? handle->current.moment : 0;
 }
 
 extern "C" double

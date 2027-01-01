@@ -1,0 +1,111 @@
+(import /BxEvents/BxEvents.h)
+(import /BxMedia/BxSpeechSpans.h)
+(import /os/file)
+(import /time/duration)
+(import /unistd.h)
+(export ./speech-gate)
+(blank)
+
+(type + SpeechSpan (is Tuple)
+  (prop + start Seconds)
+  (prop + end Seconds)
+)
+
+(type + SpeechWindow (is Tuple)
+  (prop + start Seconds)
+  (prop + end Seconds)
+  (prop + score Float)
+)
+
+(type + SpeechAnalysis (is Tuple)
+  (prop + duration Seconds)
+  (prop + spans (list SpeechSpan))
+  (prop + windows (list SpeechWindow))
+  (prop + problem (? String) (= null))
+)
+
+(type + SpeechAnalysisError (is Error))
+
+(fn-do + speech-spans (list SpeechSpan) (?! SpeechAnalysisError)
+  (param path String)
+  (param gate SpeechGate (= (call SpeechGate)))
+  (return (. (call analyze-speech path gate) spans))
+)
+
+(fn-do + analyze-speech SpeechAnalysis (?! SpeechAnalysisError)
+  (param path String)
+  (param gate SpeechGate (= (call SpeechGate)))
+  (param synthetic Bool (= false))
+  (let native
+    (call C:brixSpeechSpansCreate
+      (block
+        (arg (as (. gate lead) F64))
+        (arg (as (. gate hang) F64))
+        (arg (as (. gate window) F64))
+        (arg (as (. gate hop) F64))
+        (arg (. gate onset))
+        (arg (. gate sure-onset))
+        (arg (. gate release))
+      )
+    )
+  )
+  (finally (call C:brixSpeechSpansRelease native))
+  (let gate-error String (call C:brixSpeechSpansGetGateError native))
+  (throw (call SpeechAnalysisError gate-error) (if (> (. gate-error length) 0)))
+  (blank)
+  (let fd (call C:brixSpeechSpansRead native path synthetic))
+  (throw (call SpeechAnalysisError (str "Unable to read " path ": no event pipe is available")) (if (< fd 0)))
+  (blank)
+  (finally
+    (call C:brixReleaseEventDescriptor fd)
+    (call C:close fd)
+  )
+  (catch (call wait-until-readable fd))
+  (let file-error String (call C:brixSpeechSpansGetFileError native))
+  (throw (call SpeechAnalysisError (str "Unable to read " path ": " file-error)) (if (> (. file-error length) 0)))
+  (blank)
+  (let problem String (call C:brixSpeechSpansGetDetectorError native))
+  (return
+    (call SpeechAnalysis
+      (block
+        (:duration (as (call C:brixSpeechSpansGetDuration native) Seconds))
+        (:spans (call found-spans native))
+        (:windows (call judged-windows native))
+        (:problem (only-if problem (if (> (. problem length) 0))))
+      )
+    )
+  )
+)
+
+(fn-do _ found-spans (list SpeechSpan)
+  (param native Pointer)
+  (let spans (call (of List SpeechSpan)))
+  (for (in index (..< 0 (call C:brixSpeechSpansGetSpanCount native)))
+    (+= spans
+      (call SpeechSpan
+        (block
+          (arg (as (call C:brixSpeechSpansGetSpanStart native index) Seconds))
+          (arg (as (call C:brixSpeechSpansGetSpanEnd native index) Seconds))
+        )
+      )
+    )
+  )
+  (return spans)
+)
+
+(fn-do _ judged-windows (list SpeechWindow)
+  (param native Pointer)
+  (let windows (call (of List SpeechWindow)))
+  (for (in index (..< 0 (call C:brixSpeechSpansGetWindowCount native)))
+    (+= windows
+      (call SpeechWindow
+        (block
+          (arg (as (call C:brixSpeechSpansGetWindowStart native index) Seconds))
+          (arg (as (call C:brixSpeechSpansGetWindowEnd native index) Seconds))
+          (arg (call C:brixSpeechSpansGetWindowScore native index))
+        )
+      )
+    )
+  )
+  (return windows)
+)
