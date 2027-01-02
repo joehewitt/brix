@@ -6065,6 +6065,11 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
     [super paste:sender];
 }
 
+- (BOOL)forwardsImagePaste {
+    return [self inputHost] && [self isEditable] &&
+        [[NSPasteboard generalPasteboard] canReadItemWithDataConformingToTypes:@[UTTypeImage.identifier]];
+}
+
 - (BOOL)forwardsCopy {
     return [self inputHost] && [self selectedRange].length == 0;
 }
@@ -6103,6 +6108,9 @@ guiTextControlPerformKeyEquivalent(NSTextField* control, NSEvent* event) {
 
 - (BOOL)validateMenuItem:(NSMenuItem*)item {
     if ([item action] == @selector(copy:) && [self forwardsCopy]) {
+        return YES;
+    }
+    if ([item action] == @selector(paste:) && [self forwardsImagePaste]) {
         return YES;
     }
     if (guiIsUndoAction([item action])) {
