@@ -370,6 +370,7 @@ modules and `/ui`:
 Other modules are imported by path: `/gui/desktop` (the trash and opening URLs),
 `/gui/server-host` (`ServerHost`, a server that runs in a status item app, on a worker of its own),
 `/gui/login-item` (opening the app at login),
+`/gui/local-notifications` (notifications an iOS app schedules for itself),
 `/gui/web-view`, `/gui/terminal-view`, `/gui/workbench`, `/gui/preview` (rendering components to
 images with their layout), `/gui/preview-view` (running those previews live in another app), and
 views of UIs that another process renders. `/gui/markdown`, `/gui/code-editor`, `/gui/file-browsing`
@@ -388,6 +389,18 @@ declare schemes yet.
 
 `open-url` opens a URL in the app that handles it, and is false when none did. On iOS it waits for
 the answer, because iOS may first ask the user whether one app may open another.
+
+`schedule-notification` shows a `LocalNotification` at once, or after its `delay`, once
+`request-notification-authorization` is true. iOS asks the user the first time only. Scheduling an
+`id` again replaces the notification that has it, and `cancel-notification` takes it away whether or
+not it has been shown. Its `category` names the buttons that `register-notification-category` gave
+it. On a Mac authorization is always false, and the other calls do nothing.
+
+Pressing one of those buttons reaches the `App` as an `action-requested` event, whose `AppAction`
+holds the button's `action` as its `name`, and the notification's `argument`, or its `id` when it
+has none. A tap on the notification itself opens the app, and its name is
+`notification-opened-action`. A button does not open the app: iOS may launch it in the background,
+with about 20 seconds to finish. An action that arrives before the app runs waits until `main` ends.
 
 Every icon is an `Icon`: a vector image drawn in the current text color, 16 points square alone and
 sized by the control it sits in, such as a button's slot. `(• text …)` colors it, and a component

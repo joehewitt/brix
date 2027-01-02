@@ -2,6 +2,7 @@
 #include "BxAppleGUI/BxFileDialog.h"
 #include "BxAppleGUI/BxGuiInputCoalescer.h"
 #include "BxAppleGUI/BxMetalRenderer.h"
+#include "BxAppleGUI/BxNotifications.h"
 #include "BxCore/BxCore.h"
 #include "BxEvents/BxEvents.h"
 #include "BxGraphics/BxGraphics.h"
@@ -113,6 +114,9 @@ static BxGuiActionCallback guiAppForegroundCallback = nullptr;
 static void* guiAppForegroundContext = nullptr;
 static BxGuiOpenURLCallback guiAppOpenURLCallback = nullptr;
 static void* guiAppOpenURLContext = nullptr;
+static BxGuiAppActionCallback guiAppActionCallback = nullptr;
+static void* guiAppActionContext = nullptr;
+static std::vector<std::pair<std::string, std::string>> guiWaitingAppActions;
 static bool guiAppInBackground = false;
 static BxGuiActionCallback guiAppSystemCallback = nullptr;
 static void* guiAppSystemContext = nullptr;
@@ -355,6 +359,60 @@ guiScheduleOpenURLs(NSSet<UIOpenURLContext*>* contexts) {
             delete record;
         }
     }
+}
+
+struct BxGuiAppActionCallbackRecord : BxGuiCallbackRecord {
+    BxGuiAppActionCallbackRecord(
+        BxGuiAppActionCallback aCallback,
+        void* aContext,
+        std::string aName,
+        std::string anArgument):
+        BxGuiCallbackRecord(aContext),
+        callback(aCallback),
+        name(std::move(aName)),
+        argument(std::move(anArgument)) {}
+    BxGuiAppActionCallback callback;
+    std::string name;
+    std::string argument;
+};
+
+static void
+guiRunAppActionCallback(void* closure) {
+    BxGuiAppActionCallbackRecord* record = static_cast<BxGuiAppActionCallbackRecord*>(closure);
+    if (!brixProcessTerminationRequested()) {
+        record->callback(record->context, record->name.c_str(), record->argument.c_str());
+    }
+    guiFinishCallbackTask(record);
+}
+
+static void
+guiScheduleAppAction(std::string name, std::string argument) {
+    if (!guiAppActionCallback) {
+        guiWaitingAppActions.emplace_back(std::move(name), std::move(argument));
+        return;
+    }
+    BxGuiAppActionCallbackRecord* record = new BxGuiAppActionCallbackRecord(
+        guiAppActionCallback, guiAppActionContext, std::move(name), std::move(argument));
+    if (!brixScheduleMainTaskFromNative(guiRunAppActionCallback, record)) {
+        delete record;
+    }
+}
+
+static const int64_t kGuiAppActionBackgroundNanoseconds = 20 * static_cast<int64_t>(NSEC_PER_SEC);
+
+static void
+guiHoldBackgroundTimeForAppAction(void) {
+    UIApplication* application = [UIApplication sharedApplication];
+    __block UIBackgroundTaskIdentifier task = UIBackgroundTaskInvalid;
+    dispatch_block_t finish = ^{
+        if (task != UIBackgroundTaskInvalid) {
+            [application endBackgroundTask:task];
+            task = UIBackgroundTaskInvalid;
+        }
+    };
+    task = [application beginBackgroundTaskWithExpirationHandler:finish];
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, kGuiAppActionBackgroundNanoseconds), dispatch_get_main_queue(), finish);
 }
 
 struct BxGuiPointerCallbackRecord : BxGuiCallbackRecord {
@@ -1849,6 +1907,7 @@ guiDismissScreen(BxGuiWindowHost* screen) {
 - (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
     guiAppLaunched = true;
     guiApplyKeepsDisplayAwake();
+    brixNotificationsListen();
     return YES;
 }
 
@@ -3300,6 +3359,8 @@ brixGuiAppRelease(void* ptr) {
     guiAppForegroundContext = nullptr;
     guiAppOpenURLCallback = nullptr;
     guiAppOpenURLContext = nullptr;
+    guiAppActionCallback = nullptr;
+    guiAppActionContext = nullptr;
     guiAppInBackground = false;
     guiAppSystemCallback = nullptr;
     guiAppSystemContext = nullptr;
@@ -3399,6 +3460,32 @@ extern "C" void
 brixGuiAppSetOpenURLCallback(void* ptr, BxGuiOpenURLCallback callback, void* context) {
     guiAppOpenURLCallback = callback;
     guiAppOpenURLContext = context;
+}
+
+extern "C" void
+brixGuiAppSetActionCallback(void* ptr, BxGuiAppActionCallback callback, void* context) {
+    guiAppActionCallback = callback;
+    guiAppActionContext = context;
+    std::vector<std::pair<std::string, std::string>> waiting = std::move(guiWaitingAppActions);
+    guiWaitingAppActions.clear();
+    for (std::pair<std::string, std::string>& action : waiting) {
+        guiScheduleAppAction(std::move(action.first), std::move(action.second));
+    }
+}
+
+extern "C" void
+brixGuiAppRequestAction(const char* name, const char* argument) {
+    std::string actionName = name ?: "";
+    std::string actionArgument = argument ?: "";
+    dispatch_block_t request = ^{
+        guiHoldBackgroundTimeForAppAction();
+        guiScheduleAppAction(actionName, actionArgument);
+    };
+    if ([NSThread isMainThread]) {
+        request();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), request);
+    }
 }
 
 extern "C" void

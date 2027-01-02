@@ -30,6 +30,7 @@
   (prop + accents (? GUIAccents))
   (event + open-requested (list Path))
   (event + open-url-requested String)
+  (event + action-requested AppAction)
   (event + backgrounded App)
   (event + foregrounded App)
   (prop _ has-run _ (= false))
@@ -223,6 +224,7 @@
       (call (. status-item open))
     )
     (call ensure-accents)
+    (call C:brixGuiAppSetActionCallback (!! native) (as gui-app-native-action GuiAppActionCallback) (as this Pointer))
     (blank)
     (call C:brixGuiAppRun (!! native))
     (call close)
@@ -298,6 +300,11 @@
   )
 )
 
+(type + AppAction (is Tuple)
+  (prop + name String)
+  (prop + argument String)
+)
+
 (type _ AppRegion (is GuiRegion)
   (prop + app App)
   (fn-do + This _
@@ -345,6 +352,8 @@
 (type + GuiAppOpenCallback (is (c-fn-type Void (param app-pointer Pointer) (param paths (of CPointer (of CPointer Char8))) (param count I32))))
 
 (type + GuiAppOpenURLCallback (is (c-fn-type Void (param app-pointer Pointer) (param url (of CPointer Char8)))))
+
+(type + GuiAppActionCallback (is (c-fn-type Void (param app-pointer Pointer) (param name (of CPointer Char8)) (param argument (of CPointer Char8)))))
 
 (type + GuiQuickLookPreviewCallback (is (c-fn-type Void (param context Pointer) (param host Pointer) (param path (of CPointer Char8)) (param completion Pointer))))
 
@@ -433,4 +442,12 @@
   (param app-pointer Pointer)
   (param url (of CPointer Char8))
   (<- (. (call (of gc-object-from-pointer App) app-pointer) open-url-requested) (as url String))
+)
+
+(fn-do _ gui-app-native-action _
+  (param app-pointer Pointer)
+  (param name (of CPointer Char8))
+  (param argument (of CPointer Char8))
+  (let action (call AppAction (as name String) (as argument String)))
+  (<- (. (call (of gc-object-from-pointer App) app-pointer) action-requested) action)
 )

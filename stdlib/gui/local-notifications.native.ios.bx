@@ -1,0 +1,39 @@
+(import /BxAppleGUI/BxNotifications.h)
+(import /core/intrinsics)
+(import /core/task)
+(blank)
+(type _ NotificationsAuthorizedCallback (is (c-fn-type Void (param request-pointer Pointer) (param is-granted Bool))))
+
+(fn-do + request-native-notification-authorization Bool
+  (let completion (call (of Completion Bool)))
+  (call C:brixNotificationsRequestAuthorization (as notifications-authorized NotificationsAuthorizedCallback) (as completion Pointer))
+  (return (?? (call (. completion await)) false))
+)
+
+(fn-do + register-native-notification-category _
+  (param id String)
+  (param actions ([] String))
+  (param titles ([] String))
+  (call C:brixNotificationsRegisterCategory id actions titles (. actions length))
+)
+
+(fn-do + schedule-native-notification _
+  (param id String)
+  (param title String)
+  (param body String)
+  (param category String)
+  (param argument String)
+  (param delay-seconds F64)
+  (call C:brixNotificationsSchedule id title body category argument delay-seconds)
+)
+
+(fn-do + cancel-native-notification _
+  (param id String)
+  (call C:brixNotificationsCancel id)
+)
+
+(fn-do _ notifications-authorized _
+  (param request-pointer Pointer)
+  (param is-granted Bool)
+  (call (. (call (of gc-object-from-pointer (of Completion Bool)) request-pointer) finish) is-granted)
+)

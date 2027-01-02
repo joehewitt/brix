@@ -6978,6 +6978,12 @@ brixGuiAppSetOpenCallback(void* app, BxGuiOpenCallback callback, void* context) 
 extern "C" void
 brixGuiAppSetOpenURLCallback(void* app, BxGuiOpenURLCallback callback, void* context) {}
 
+extern "C" void
+brixGuiAppSetActionCallback(void* app, BxGuiAppActionCallback callback, void* context) {}
+
+extern "C" void
+brixGuiAppRequestAction(const char* name, const char* argument) {}
+
 static void
 guiApplyKeepsDisplayAwake(void) {
     bool keeps = guiAppKeepsDisplayAwake && [NSApp isActive];

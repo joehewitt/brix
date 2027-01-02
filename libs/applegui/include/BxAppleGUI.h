@@ -15,6 +15,7 @@
 typedef void (*BxGuiActionCallback)(void* context);
 typedef void (*BxGuiOpenCallback)(void* context, const char* const* paths, int32_t count);
 typedef void (*BxGuiOpenURLCallback)(void* context, const char* url);
+typedef void (*BxGuiAppActionCallback)(void* context, const char* name, const char* argument);
 typedef void (*BxGuiSizeCallback)(void* context, double width, double height);
 typedef void (*BxGuiTextInputEventCallback)(
     void* context,
@@ -92,6 +93,8 @@ extern "C" void brixGuiAppSetBackgroundCallback(void* app, BxGuiActionCallback c
 extern "C" void brixGuiAppSetForegroundCallback(void* app, BxGuiActionCallback callback, void* context);
 extern "C" void brixGuiAppSetOpenCallback(void* app, BxGuiOpenCallback callback, void* context);
 extern "C" void brixGuiAppSetOpenURLCallback(void* app, BxGuiOpenURLCallback callback, void* context);
+extern "C" void brixGuiAppSetActionCallback(void* app, BxGuiAppActionCallback callback, void* context);
+extern "C" void brixGuiAppRequestAction(const char* name, const char* argument);
 extern "C" void brixGuiAppSetKeepsDisplayAwake(void* app, bool keeps);
 extern "C" uint32_t brixGuiSystemAppearance(void);
 extern "C" void brixGuiAppSetSystemCallback(void* app, BxGuiActionCallback callback, void* context);

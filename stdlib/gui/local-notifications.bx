@@ -1,0 +1,55 @@
+(import ./local-notifications.native.ios)
+(import ./local-notifications.native.macos)
+(import /time/duration)
+(blank)
+(prop + notification-opened-action String (= "notification-opened"))
+
+(type + NotificationButton (is Tuple)
+  (prop + action String)
+  (prop + title String)
+)
+
+(type + LocalNotification (is Tuple)
+  (prop + id String)
+  (prop + title String)
+  (prop + body String)
+  (prop + delay Seconds (= 0s))
+  (prop + category (? String) (= null))
+  (prop + argument (? String) (= null))
+)
+
+(fn-do + request-notification-authorization Bool
+  (return (call request-native-notification-authorization))
+)
+
+(fn-do + register-notification-category _
+  (param id String)
+  (param buttons (list NotificationButton))
+  (let count (. buttons length))
+  (let actions ([] String count))
+  (let titles ([] String count))
+  (for (in index (..< 0 count))
+    (= ([] actions index) (. ([] buttons index) action))
+    (= ([] titles index) (. ([] buttons index) title))
+  )
+  (call register-native-notification-category id actions titles)
+)
+
+(fn-do + schedule-notification _
+  (param notification LocalNotification)
+  (call schedule-native-notification
+    (block
+      (arg (. notification id))
+      (arg (. notification title))
+      (arg (. notification body))
+      (arg (?? (. notification category) ""))
+      (arg (?? (. notification argument) (. notification id)))
+      (arg (as (. notification delay) F64))
+    )
+  )
+)
+
+(fn-do + cancel-notification _
+  (param id String)
+  (call cancel-native-notification id)
+)
