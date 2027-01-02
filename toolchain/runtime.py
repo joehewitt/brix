@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import plistlib
 import re
 import shlex
 import subprocess
@@ -22,12 +23,16 @@ HOST_FAMILY = 'macos'
 HOST_TARGETS = {'Linux': 'linux'}
 C_EXTENSIONS = ('.c', '.m')
 CXX_EXTENSIONS = ('.cpp', '.mm')
+SWIFT_EXTENSIONS = ('.swift',)
 C_STANDARD = 'gnu99'
 DEBUG_FLAGS = ['-gdwarf-2', '-DDEBUG', '-D_DEBUG']
 ARCHIVER = 'libtool'
 TARGET_TOOLS = ('sysroot', 'linker', 'archiver')
 COLOR_FLAG = '-fcolor-diagnostics'
 SANITIZERS = {'tsan': 'thread', 'asan': 'address'}
+APP_INTENTS_NAME = 'Metadata.appintents'
+SWIFT_MODULES_NAME = 'swift-modules'
+IOS_VERSION = re.compile(r'ios([\d.]+)')
 TRUE_WORDS = ('1', 'true', 'yes', 'on')
 FALSE_WORDS = ('', '0', 'false', 'no', 'off')
 DEPFILE_WORD = re.compile(r'(?:\\.|[^\s\\])+')
@@ -108,9 +113,17 @@ class Project:
         self.directory = os.path.dirname(self.archive)
         override = config.get('targets', {}).get(build.family, {})
         self.excluded = set(override.get('exclude', []))
+        self.module = config.get('swiftModule')
+        self.metadata = os.path.join(self.directory, APP_INTENTS_NAME)
 
     def sources(self):
-        return self.walk()[1]
+        return self.files(C_EXTENSIONS + CXX_EXTENSIONS)
+
+    def swift_sources(self):
+        return self.files(SWIFT_EXTENSIONS)
+
+    def files(self, extensions):
+        return [path for path in self.walk()[1] if os.path.splitext(path)[1] in extensions]
 
     def walk(self):
         directories = []
@@ -121,12 +134,25 @@ class Project:
             for file_name in file_names:
                 if file_name.startswith('.') or file_name in self.excluded:
                     continue
-                if os.path.splitext(file_name)[1] in C_EXTENSIONS + CXX_EXTENSIONS:
+                if os.path.splitext(file_name)[1] in C_EXTENSIONS + CXX_EXTENSIONS + SWIFT_EXTENSIONS:
                     found.append(os.path.join(directory, file_name))
         return directories, sorted(found)
 
     def object_path(self, source):
         return os.path.splitext(os.path.join(self.directory, os.path.relpath(source, self.path)))[0] + '.o'
+
+    def swift_object(self):
+        return os.path.join(self.directory, self.module + '.o')
+
+    def objects(self):
+        objects = [self.object_path(source) for source in self.sources()]
+        return objects + [self.swift_object()] if self.swift_sources() else objects
+
+    def outputs(self):
+        outputs = [self.archive] if self.objects() else []
+        if self.swift_sources():
+            outputs += [os.path.join(self.metadata, name) for name in sorted(os.listdir(self.metadata))]
+        return outputs
 
 
 class Build:
@@ -177,11 +203,12 @@ class Build:
         for project in self.projects:
             directories, sources = project.walk()
             folders.update(directories)
-            for source in sources:
-                inputs = depfile_inputs(project.object_path(source) + '.d') or []
-                paths.update([source] + [os.path.join(ROOT, path) for path in inputs])
+            paths.update(sources)
+            for built in project.objects():
+                inputs = depfile_inputs(built + '.d') or []
+                paths.update(os.path.join(ROOT, path) for path in inputs)
         files = [file_entry(path, started, self.digest) for path in sorted(paths)]
-        files += [file_entry(project.archive) for project in self.projects]
+        files += [file_entry(path) for project in self.projects for path in project.outputs()]
         record = {
             'version': RUNTIME_INPUTS_VERSION,
             'written': time.time_ns(),
@@ -200,9 +227,10 @@ class Build:
             removed += 1
         for project in self.projects:
             paths = [project.archive, project.archive + '.cmd']
-            for source in project.sources():
-                built = project.object_path(source)
+            for built in project.objects():
                 paths += [built, built + '.d', built + '.cmd']
+            if os.path.isdir(project.metadata):
+                paths += [os.path.join(project.metadata, name) for name in os.listdir(project.metadata)]
             for path in paths:
                 if os.path.isfile(path):
                     os.remove(path)
@@ -248,7 +276,11 @@ class Build:
                          '%s failed compiling %s' % (project.name, self.local(source)))
             write_text(built + '.cmd', record)
             compiled += 1
-        objects = [project.object_path(source) for source in sources]
+        if project.swift_sources() and self.build_swift(project, identity):
+            compiled += 1
+        objects = project.objects()
+        if not objects:
+            return False
         command = self.archive_command(project.archive) + [self.local(path) for path in objects]
         record = '\0'.join(command)
         if compiled or not self.archive_current(project.archive, record, objects):
@@ -260,6 +292,43 @@ class Build:
             say('%s  %s  %.1fs' % (project.name, work, time.time() - started))
             return True
         return False
+
+    def build_swift(self, project, identity):
+        sources = project.swift_sources()
+        built = project.swift_object()
+        values, protocols, source_list, value_list = [
+            os.path.join(project.directory, project.module + extension)
+            for extension in ('.swiftconstvalues', '.protocols.json', '.sources', '.values')]
+        compiler = xcrun('--find', 'swiftc')
+        toolchain = os.path.dirname(os.path.dirname(os.path.dirname(compiler)))
+        triple = self.target['triple']
+        sdk = self.sdk_path()
+        command = ([compiler, '-module-name', project.module] + self.config['compile']['swiftFlags'] +
+                   project.config.get('swiftFlags', []) +
+                   ['-sdk', sdk, '-target', triple,
+                    '-module-cache-path', os.path.join(self.root, SWIFT_MODULES_NAME),
+                    '-emit-const-values', '-emit-const-values-path', values,
+                    '-const-gather-protocols-list', protocols, '-c', '-o', built] + sources)
+        extract = [os.path.join(toolchain, 'usr', 'bin', 'appintentsmetadataprocessor'),
+                   '--toolchain-dir', toolchain, '--module-name', project.module, '--sdk-root', sdk,
+                   '--xcode-version', xcode_version(toolchain), '--platform-family', 'iOS',
+                   '--deployment-target', IOS_VERSION.search(triple).group(1), '--target-triple', triple,
+                   '--source-file-list', source_list, '--swift-const-vals-list', value_list,
+                   '--output', project.directory, '--force', '--compile-time-extraction',
+                   '--deployment-aware-processing', '--no-app-shortcuts-localization']
+        record = '\0'.join([identity] + command + extract)
+        if os.path.isdir(project.metadata) and self.current(built, record):
+            return False
+        os.makedirs(project.directory, exist_ok=True)
+        with open(os.path.join(toolchain, 'usr', 'share', 'swift', 'SwiftConstantValues', 'AppIntents.json')) as file:
+            write_text(protocols, json.dumps(json.load(file)['constValueProtocols']))
+        write_text(source_list, ''.join(path + '\n' for path in sources))
+        write_text(value_list, values + '\n')
+        self.execute(command, '%s failed compiling its Swift sources' % project.name)
+        self.execute(extract, '%s failed extracting its app intents' % project.name, is_quiet=True)
+        write_text(built + '.d', '%s: %s\n' % (built, ' '.join(path.replace(' ', '\\ ') for path in sources)))
+        write_text(built + '.cmd', record)
+        return True
 
     def archive_command(self, archive):
         if self.target and 'archiver' in self.target:
@@ -357,14 +426,14 @@ class Build:
             return False
         return all(os.stat(path).st_mtime_ns <= archived for path in objects)
 
-    def execute(self, command, failure):
+    def execute(self, command, failure, is_quiet=False):
         if self.options.verbose:
             say(shlex.join(command))
         try:
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, errors='replace')
         except FileNotFoundError:
             raise Failure('%s is not installed' % command[0])
-        if result.stdout or result.stderr:
+        if (result.stdout or result.stderr) and (result.returncode != 0 or not is_quiet):
             sys.stderr.write(result.stdout + result.stderr)
         if result.returncode != 0:
             raise Failure(failure)
@@ -404,6 +473,12 @@ class Build:
         if value in FALSE_WORDS:
             return False
         raise Failure('%s must be 0 or 1' % name)
+
+
+def xcode_version(toolchain):
+    contents = os.path.dirname(os.path.dirname(os.path.dirname(toolchain)))
+    with open(os.path.join(contents, 'version.plist'), 'rb') as file:
+        return plistlib.load(file)['ProductBuildVersion']
 
 
 def read_inputs(path):
