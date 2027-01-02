@@ -350,9 +350,13 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     | `clusters` | Loose hanging or upright cluster of broad flowers | `cyme` when `usual` is `clusters` |
     | `haze`, `trumpet`, `pea`, `star`, `lotus`, `spider` | Airy seed head, trumpet, pea flower, cluster of waxy stars, water lily, spider lily | `usual` alone |
     | `spurred` | Balsam flower: five petals, a pouch and a spur | `usual` alone |
+    | `bract-candle` | Spike of shingled bracts in four ranks, with two-lipped flowers between them | `bract-cone` when `usual` is `bract-candle` |
+    | `bract-plume` | The same spike with arms from its base | `bract-cone` when `usual` is `bract-plume` |
+    | `hooded-plume` | Plume of curved two-lipped flowers over small bracts | `bract-cone` when `usual` is `hooded-plume` |
 
   - **Color:** petals take `flowers.color` and hearts `bract-color`. `tones` mixes other petal
-    colors into the same plant.
+    colors into the same plant. Where the bracts are the show (`shows-bracts`: `bract-candle` and
+    `bract-plume`), `tones` mixes the bracts instead.
   - **Detail levels:** forms have five levels of detail. A garden plant uses the first, third and
     fourth, and a tuft the second, fourth and fifth.
 - `plant-spurred.bx`: the `spurred` form, for balsams. A `SpurredBloom` shapes the flower and
@@ -367,6 +371,19 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
   - **Pouch and spur:** the pouch sits behind the petals, `pouch-depth` long and `pouch-width` wide.
     From a `pouch-width` of 0.3 it also gets an open mouth. The spur leaves its end, `spur-drop`
     below level, and bends through `spur-curl`; past 180° it hooks.
+- `plant-bract-spikes.bx`: the heads behind `bract-candle`, `bract-plume` and `hooded-plume`, for
+  shrimp plants, zebra plants and their kin. A `BractSpike` reads its sizes from the
+  `FlowerProfile`, and `append-bract-spike` or `append-hooded-plume` draws it along a curve.
+  - **Sizes:** `head-length` is the spike, `bract-length` a bract and `flower-size` a whole flower,
+    tube and lips. `bract-count` sets how many bracts or hooded flowers it holds; without one,
+    bracts overlap by two thirds.
+  - **Bracts:** `bract-spread` runs from the top of the spike to its base. In `bract-profile`, a
+    negative `curl` cups the tips in and `flowering` is the share of bracts with an open flower.
+    The `shingled` preset is broad and cupped.
+  - **Color:** `bract-color` paints the bracts, `bract-tip-color` their tips and the young top, and
+    `color` the flowers.
+  - **Carriage:** `carriage` (`FlowerCarriage`) keeps the spike `erect`, arches it over (`nodding`)
+    or hangs it (`pendant`).
 - `plant-cane.bx`: cane shoots (`CaneShootPlantGenerator`), the generator for caulescent monocots
   that are neither palms nor bananas: gingers, spiral gingers, heliconias, cordylines and dracaenas.
   A `CaneSpecies` holds the traits: `clump` (`CaneClumpSpec`: shoots, footprint, age mix), `stem`
@@ -504,7 +521,8 @@ The kit is split across these modules re-exported from `/graphics3d/plants` and 
     `spine` with a `right` and a `left` rim, for a blade one unit long with its stalk at the origin.
     A `HerbRimPoint` gives the point, how far the margin ruffles up there, and the spine point it
     joins. `reach`, `low` and `high` bound the shape and set its blade coordinates. Every second leaf
-    is mirrored, so a lopsided outline leans both ways along a stem. Plants with an `outline` take
+    is mirrored, and so is a `pattern` picture on any blade, so a lopsided outline or blotch falls
+    both ways along a stem. Plants with an `outline` take
     their triangles from its points, so keep the middle and far lists short.
     Every blade carries the blade coordinates described in "Leaf Inks And Pattern Pictures" at all
     three detail levels, and each clover leaflet carries the whole picture. `herb-leaf-picture`
