@@ -1,0 +1,81 @@
+(import ./ios-widgets.native.ios)
+(import ./ios-widgets.native.macos)
+(import /os/file)
+(import /os/path)
+
+(fn-expr + app-group-path (? Path)
+  (param group String)
+  (only-if (call Path found) (if found))
+  (where
+    (lazy found (call native-app-group-path group))
+  )
+)
+
+(fn-do + write-app-group-file Bool (?! Error)
+  (param group String)
+  (param name String)
+  (param text String)
+  (let folder (call app-group-path group))
+  (return-if false (if (not folder)))
+  (blank)
+  (call write-file-atomically (/ folder name) text)
+  (return true)
+)
+
+(fn-do + reload-widgets _
+  (call reload-native-widgets)
+)
+
+(fn-do + reload-controls _
+  (call reload-native-controls)
+)
+
+(fn-expr + are-live-activities-enabled Bool
+  (call are-native-live-activities-enabled)
+)
+
+(fn-do + start-live-activity (? String) (?! Error)
+  (param kind String)
+  (param id String)
+  (param payload String)
+  (return-if null (if (not (call are-live-activities-enabled))))
+  (blank)
+  (return (call start-native-live-activity kind id payload))
+)
+
+(fn-do + update-live-activity _
+  (param activity-id String)
+  (param payload String)
+  (call update-native-live-activities activity-id null payload)
+)
+
+(fn-do + update-live-activities _
+  (param kind String)
+  (param payload String)
+  (call update-native-live-activities null kind payload)
+)
+
+(fn-do + end-live-activity _
+  (param activity-id String)
+  (param payload (? String) (= null))
+  (param lingers Bool (= false))
+  (call end-native-live-activities activity-id null payload lingers)
+)
+
+(fn-do + end-live-activities _
+  (param kind String)
+  (param payload (? String) (= null))
+  (param lingers Bool (= false))
+  (call end-native-live-activities null kind payload lingers)
+)
+
+(fn-do + live-activity-ids (list String)
+  (param kind (? String) (= null))
+  (let ids (list String))
+  (for (in id (call (. (?? (call native-live-activity-ids kind) "") split) "\n"))
+    (if (!= id "")
+      (+= ids id)
+    )
+  )
+  (return ids)
+)

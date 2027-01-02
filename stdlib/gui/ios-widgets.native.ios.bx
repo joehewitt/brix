@@ -1,0 +1,60 @@
+(import /BxWidgets/BxWidgets.h)
+(import /stdlib.h)
+
+(fn-expr + native-app-group-path (? String)
+  (param group String)
+  (call taken-text (call C:brixWidgetsCopyAppGroupPath group))
+)
+
+(fn-do + reload-native-widgets _
+  (call C:brixWidgetsReload)
+)
+
+(fn-do + reload-native-controls _
+  (call C:brixWidgetsReloadControls)
+)
+
+(fn-expr + are-native-live-activities-enabled Bool
+  (call C:brixWidgetsAreActivitiesEnabled)
+)
+
+(fn-do + start-native-live-activity (? String) (?! Error)
+  (param kind String)
+  (param id String)
+  (param payload String)
+  (let problem (of CPointer Char8) null)
+  (let activity-id (call taken-text (call C:brixWidgetsStartActivity kind id payload &problem)))
+  (let message (call taken-text problem))
+  (throw (call Error message) (if message))
+  (blank)
+  (return activity-id)
+)
+
+(fn-do + update-native-live-activities _
+  (param activity-id (? String))
+  (param kind (? String))
+  (param payload String)
+  (call C:brixWidgetsUpdateActivities activity-id kind payload)
+)
+
+(fn-do + end-native-live-activities _
+  (param activity-id (? String))
+  (param kind (? String))
+  (param payload (? String))
+  (param lingers Bool)
+  (call C:brixWidgetsEndActivities activity-id kind payload lingers)
+)
+
+(fn-expr + native-live-activity-ids (? String)
+  (param kind (? String))
+  (call taken-text (call C:brixWidgetsCopyActivityIds kind))
+)
+
+(fn-do _ taken-text (? String)
+  (param text (of CPointer Char8))
+  (return-if null (if (not text)))
+  (blank)
+  (let taken (as text String))
+  (call C:free text)
+  (return taken)
+)

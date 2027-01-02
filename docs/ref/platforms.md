@@ -16,6 +16,7 @@ the platforms its native library is built for.
 | Tree-sitter | `code/syntax` | yes | yes | no |
 | Terminal emulation | `os/terminal-emulator` | yes | no | no |
 | WebKit | `gui/web-view`, `gui/web-sign-in` | yes | no | no |
+| ActivityKit, WidgetKit, App Intents | `gui/ios-widgets`, which does nothing on macOS | no | yes | no |
 | AVFoundation | `graphics/movie`, `media/media-asset`, `media/media-metadata`, `media/video-player` | yes | yes | no |
 
 - Most `graphics` modules draw through the drawing library. `/graphics/primitives`,

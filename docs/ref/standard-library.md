@@ -371,6 +371,7 @@ Other modules are imported by path: `/gui/desktop` (the trash and opening URLs),
 `/gui/server-host` (`ServerHost`, a server that runs in a status item app, on a worker of its own),
 `/gui/login-item` (opening the app at login),
 `/gui/local-notifications` (notifications an iOS app schedules for itself),
+`/gui/ios-widgets` (an iOS app's widgets, controls and Live Activities),
 `/gui/web-view`, `/gui/terminal-view`, `/gui/workbench`, `/gui/preview` (rendering components to
 images with their layout), `/gui/preview-view` (running those previews live in another app), and
 views of UIs that another process renders. `/gui/markdown`, `/gui/code-editor`, `/gui/file-browsing`
@@ -401,6 +402,48 @@ holds the button's `action` as its `name`, and the notification's `argument`, or
 has none. A tap on the notification itself opens the app, and its name is
 `notification-opened-action`. A button does not open the app: iOS may launch it in the background,
 with about 20 seconds to finish. An action that arrives before the app runs waits until `main` ends.
+
+An iOS app's widgets, controls and Live Activities are drawn by an app extension, which is written in
+Swift and built into the app. An `IOSExtension` inside the `IOSApp` declares one. Its `sources` is a
+folder of Swift files beside the program, its `point` the kind of extension, and its `id` the app's
+`id` and a suffix. It takes the app's `version`:
+
+```text
+(<> IOSApp
+  (= id "com.example.notes")
+  (= name "Notes")
+  (= app-groups (list "group.com.example.notes"))
+  (= supports-live-activities true)
+  (<> IOSExtension
+    (= id "com.example.notes.widgets")
+    (= name "Notes Widgets")
+    (= point "com.apple.widgetkit-extension")
+    (= sources "widgets")
+  )
+)
+```
+
+`app-groups` names the folders the app and its extensions share, and `supports-live-activities` lets
+the app show Live Activities. On a device, the app and each extension need a provisioning profile of
+their own that grants every group, and a build fails when one does not.
+
+`/gui/ios-widgets` is the app's side. `write-app-group-file` writes a text file to a group's folder in
+one step, so an extension never reads half of it, and is false when the app has no such group;
+`app-group-path` is the folder. `reload-widgets` and `reload-controls` then ask iOS to draw them
+again. `start-live-activity` takes a `kind`, an `id` of the app's own and a `payload`, a text such as
+JSON, and gives the id iOS knows the activity by, or null when the user has turned Live Activities
+off. iOS starts one only while the app is open, and the call raises an error otherwise.
+`update-live-activity` and `end-live-activity` take that id, `update-live-activities` and
+`end-live-activities` a kind, and `live-activity-ids` lists the ones still running, which outlive the
+app. An ended activity goes away at once unless `lingers` is true. On a Mac these calls do nothing.
+
+Every extension is compiled with three Swift types of Brix's own. `BrixActivityAttributes` is what
+its `ActivityConfiguration` draws: it has the `kind` and `id`, and its state has the `payload`. The
+other two are app intents for buttons, which take a `name` and an `argument` and reach the `App` as an
+`action-requested` event, as a notification's button does. `BrixActionIntent` leaves the app in the
+background, for a button in a widget or a Live Activity, and `BrixOpenActionIntent` opens the app, for
+a control. They reach only an app that imports `/gui/ios-widgets`. iOS draws a widget again as soon as
+its button is pressed, before the app has handled the action, so call `reload-widgets` once it has.
 
 Every icon is an `Icon`: a vector image drawn in the current text color, 16 points square alone and
 sized by the control it sits in, such as a button's slot. `(• text …)` colors it, and a component
@@ -803,7 +846,8 @@ These libraries serve the toolchain rather than programs.
   document types and usage texts (such as `microphone-usage`, `location-usage` and
   `location-always-usage`), on `MacApp` its `automation-usage`, the text macOS shows before it lets
   the app control another, and on `IOSApp` its `background-modes`, such as
-  `(list "audio" "location")`, and the `url-schemes` of the links it handles.
+  `(list "audio" "location")`, the `url-schemes` of the links it handles, the `app-groups` it shares
+  with its extensions, and each `IOSExtension` built into it.
 - **probes** reads the records that probes write, for `brix probes`. Writing probes needs no
   import; see Probes.
 - **test** is the library test modules use: `/test` declares test cases and how they report. See
