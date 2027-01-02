@@ -1,0 +1,40 @@
+(import ./bundle-files)
+(import /lang/emit/products)
+(import /lang/target)
+(import /os/path)
+(blank)
+(prop + app-groups-entitlement _ (= "com.apple.security.application-groups"))
+(prop _ derq _ (= "/usr/bin/derq"))
+
+(fn-do + write-linked-entitlements (? String) (?! Error)
+  (param product (? AppProduct))
+  (param executable String)
+  (param target Target)
+  (return-if null (if (or (not product) (is-not (. target runner) .simulator) (== (. product app-groups length) 0))))
+  (blank)
+  (let entitlements (call Path (str executable ".xcent")))
+  (let encoded (call Path (str entitlements ".der")))
+  (if (or (call write-if-changed entitlements (call entitlements-plist (. product app-groups))) (not (. encoded is-file)))
+    (call run-tool derq (list "query" "-f" "xml" "-i" (as entitlements String) "-o" (as encoded String) "--raw"))
+  )
+  (return (as entitlements String))
+)
+
+(fn-expr _ entitlements-plist String
+  (param app-groups (list String))
+  (paragraph
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">"
+    "<plist version=\"1.0\">"
+    "<dict>"
+    (str "    <key>" app-groups-entitlement "</key>")
+    "    <array>"
+    (str groups)
+    "    </array>"
+    "</dict>"
+    "</plist>"
+  )
+  (where
+    (lazy groups (call (. "\n" join) (in (str "        " (call plist-string each)) app-groups)))
+  )
+)

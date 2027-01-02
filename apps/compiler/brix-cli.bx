@@ -24,6 +24,8 @@
 (import /lang/emit/emission-memory)
 (import /lang/emit/link)
 (import /lang/emit/products)
+(import /lang/product/ios-entitlements)
+(import /lang/product/ios-extension)
 (import /lang/product/run-report)
 (import /lang/report/explain)
 (import /lang/report/facts-text)
@@ -685,8 +687,28 @@
     )
     (let link-started (call clock))
     (probe-group + compiler.phase.link)
+    (let entitlements
+      (call write-linked-entitlements product (!! output) target
+        (block
+          (on-error (: error Error)
+            (<- stderr (str (. error message) "\n"))
+            (return 1)
+          )
+        )
+      )
+    )
     (let plan
-      (call link-plan program (. emission object-path) (!! output) target
+      (call link-plan program (. emission object-path) (!! output) target entitlements
+        (block
+          (on-error (: error Error)
+            (<- stderr (str (. error message) "\n"))
+            (return 1)
+          )
+        )
+      )
+    )
+    (let extension-files
+      (call extension-inputs product target
         (block
           (on-error (: error Error)
             (<- stderr (str (. error message) "\n"))
@@ -696,6 +718,7 @@
       )
     )
     (call (?. modules note-files) (. plan inputs))
+    (call (?. modules note-files) extension-files)
     (call link-executable plan (. link-record value)
       (block
         (on-error (: error Error)
@@ -726,7 +749,7 @@
       (return 0)
     )
     (let packaged
-      (call package-program (!! output) target product (. claims-documents value) chosen-device (. plan required-plist-keys)
+      (call package-program (!! output) target product (. claims-documents value) chosen-device plan entitlements
         (block
           (on-error (: error Error)
             (<- stderr (str (. error message) "\n"))

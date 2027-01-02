@@ -1,5 +1,6 @@
 (import ./bundle-files)
 (import ./ios-device)
+(import ./ios-extension)
 (import /lang/backend/mir-text)
 (import /lang/emit/link)
 (import /lang/emit/products)
@@ -18,6 +19,8 @@
   (param target Target)
   (param device (? String) (= null))
   (param required-plist-keys (list RequiredPlistKey) (= (call (of List RequiredPlistKey))))
+  (param resources (list String) (= (call (of List String))))
+  (param entitlements (? String) (= null))
   ; Writes the flat app bundle an iOS device or simulator installs: the executable and its
   ; Info.plist at the bundle's root. A simulator's bundle is signed ad hoc; a device's embeds the
   ; provisioning profile it is signed with.
@@ -25,6 +28,7 @@
   (throw (call Error (str "-o " executable " is where the app bundle goes; give the executable another name")) (if (== (as bundle String) (as executable String))))
   (let plist (call ios-info-plist product target))
   (call validate-required-plist-keys plist required-plist-keys)
+  (let extensions (call build-ios-extensions product target (call Path (str executable ".extensions")) entitlements))
   (blank)
   (let info (/ bundle "Info.plist"))
   (let inner (/ bundle (. product name)))
@@ -44,6 +48,25 @@
       (+= kept (as (/ bundle name) String))
     )
   )
+  (for (in resource resources)
+    (let source (call Path resource))
+    (call keep-tree source (/ bundle (. source name)) kept)
+  )
+  (let plugins (/ bundle "PlugIns"))
+  (if (!= (. extensions length) 0)
+    (+= kept (as plugins String))
+  )
+  (for (in built extensions)
+    (let appex (/ plugins (. built bundle-name)))
+    (let appex-signature (/ appex "_CodeSignature"))
+    (call keep-tree (. built folder) appex kept)
+    (+= kept (as (/ appex "Info.plist") String))
+    (+= kept (as appex-signature String))
+    (+= kept (as (/ appex-signature "CodeResources") String))
+    (if (is (. target runner) .device)
+      (+= kept (as (/ appex "embedded.mobileprovision") String))
+    )
+  )
   (call make-directories bundle)
   (call prune bundle kept)
   (let icon-cache (call Path (str executable ".icons")))
@@ -61,6 +84,15 @@
     (call (. inner delete))
   )
   (call (. executable clone) inner)
+  (for (in resource resources)
+    (let source (call Path resource))
+    (call install-tree source (/ bundle (. source name)))
+  )
+  (for (in built extensions)
+    (let appex (/ plugins (. built bundle-name)))
+    (call install-tree (. built folder) appex)
+    (call write-if-changed (/ appex "Info.plist") (. built info-plist))
+  )
   (if (is (. target runner) .device)
     (let work (call device-work-path executable))
     (let target-udid (? String) null)
@@ -68,8 +100,15 @@
       (let resolved (call connected-device work device))
       (= target-udid (. resolved udid))
     )
-    (call sign-for-device bundle (. product id) work target-udid)
+    (let signer (call DeviceSigner work (. product app-groups) target-udid))
+    (for (in built extensions)
+      (call (. signer sign) (/ plugins (. built bundle-name)) (. built extension id))
+    )
+    (call (. signer sign) bundle (. product id))
     (else
+      (for (in built extensions)
+        (call sign (/ plugins (. built bundle-name)))
+      )
       (call sign bundle)
     )
   )
@@ -110,8 +149,8 @@
     "    <key>LSRequiresIPhoneOS</key>"
     "    <true/>"
     "    <key>MinimumOSVersion</key>"
-    (str "    <string>" (call os-version-text (. target minimum-os-version)) "</string>")
-    "    <key>UIApplicationSceneManifest</key>"
+    (str "    <string>" (call deployment-target target) "</string>")
+    (str live-activities "    <key>UIApplicationSceneManifest</key>")
     "    <dict>"
     "        <key>UIApplicationSupportsMultipleScenes</key>"
     "        <false/>"
@@ -155,6 +194,7 @@
     "</plist>"
   )
   (where
+    (lazy live-activities (if-expr (. product supports-live-activities) "    <key>NSSupportsLiveActivities</key>\n    <true/>\n" ""))
     (lazy icons (if-expr (. product icon) (str (call icons-plist) "\n") ""))
     (lazy background-modes
       (block
@@ -356,16 +396,6 @@
   )
 )
 
-(fn-expr _ os-version-text String
-  (param version U32)
-  (str (/zrshift/ version 16) "." (/and/ (/zrshift/ version 8) 0xff))
-)
-
-(fn-expr _ supported-platform String
-  (param target Target)
-  (if-expr (is (. target runner) .device) "iPhoneOS" "iPhoneSimulator")
-)
-
 (fn-expr _ icon-platform String
   (param target Target)
   (if-expr (is (. target runner) .device) "iphoneos" "iphonesimulator")
@@ -433,7 +463,7 @@
             (item "--platform")
             (item (call icon-platform target))
             (item "--minimum-deployment-target")
-            (item (call os-version-text (. target minimum-os-version)))
+            (item (call deployment-target target))
             (item "--app-icon")
             (item "AppIcon")
             (item "--output-partial-info-plist")
@@ -454,6 +484,32 @@
 (fn-expr _ has-all-icons Bool
   (param directory Path)
   (call all ios-icon-files (:where (. (/ directory each) is-file)))
+)
+
+(fn-do _ keep-tree _ (?! Error)
+  (param source Path)
+  (param target Path)
+  (param kept (list String))
+  (+= kept (as target String))
+  (if (. source is-dir)
+    (for (in entry (call listed source))
+      (call keep-tree (/ source (. entry name)) (/ target (. entry name)) kept)
+    )
+  )
+)
+
+(fn-do _ install-tree _ (?! Error)
+  (param source Path)
+  (param target Path)
+  (if (. source is-dir)
+    (call make-directories target)
+    (for (in entry (call listed source))
+      (call install-tree (/ source (. entry name)) (/ target (. entry name)))
+    )
+    (else
+      (call install-file source target)
+    )
+  )
 )
 
 (fn-do _ install-file _ (?! Error)
