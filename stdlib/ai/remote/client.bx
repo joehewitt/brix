@@ -1,6 +1,7 @@
 (import ./wire)
 (import /ai/chat)
 (import /ai/database)
+(import /ai/images)
 (import /ai/model)
 (import /ai/quota)
 (import /ai/session)
@@ -614,6 +615,7 @@
   (implements AIChatArchive)
   (implements Closable)
   (prop + host AIRemoteHost)
+  (prop + images (? AIImageStore))
   (blank)
   (prop _ feed-task (? Task) (= null))
   (prop _ is-closed Bool (= false))
@@ -621,6 +623,7 @@
   (fn-do + This _
     (param host _)
     (param listens-changes Bool (= true))
+    (param images (? AIImageStore) (= null))
     (if listens-changes
       (= feed-task
         (do-new
@@ -666,7 +669,7 @@
     (let fields (call parse-generic-object (. response text) "Remote chat"))
     (let raw ([] fields "chat"))
     (throw (call Error (str "There is no saved chat " id)) (if (or (== raw null) (is raw Null))))
-    (return (call ai-remote-decode-chat raw))
+    (return (call ai-remote-decode-chat raw images))
   )
   (fn-do + save _ (?! Error)
     (param chat AIChat)

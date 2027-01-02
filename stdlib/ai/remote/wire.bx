@@ -1,6 +1,7 @@
 (import /ai/archive-codec)
 (import /ai/chat)
 (import /ai/database)
+(import /ai/images)
 (import /ai/media)
 (import /ai/model)
 (import /ai/quota)
@@ -175,6 +176,36 @@
               (arg (. result text-output))
               (arg (. result is-error))
               (arg (call (of List AIImage) (in (call ai-remote-inline-image each) (. result images))))
+            )
+          )
+          result
+        )
+      )
+      (default
+        part
+      )
+    )
+  )
+)
+
+(fn-do + ai-remote-kept-part AIMessagePart
+  (param part AIMessagePart)
+  (param images AIImageStore)
+  (return
+    (match part
+      (case (: image AIImagePart)
+        (call AIImagePart (. image id) (call (. images kept) (. image image)))
+      )
+      (case (: result AIToolResultPart)
+        (if-expr (> (. result images length) 0)
+          (call AIToolResultPart
+            (block
+              (arg (. result id))
+              (arg (. result call-id))
+              (arg (. result output))
+              (arg (. result text-output))
+              (arg (. result is-error))
+              (arg (call (of List AIImage) (in (call (. images kept) each) (. result images))))
             )
           )
           result
@@ -926,6 +957,7 @@
 
 (fn-do + ai-remote-decode-chat AIChat (?! Error)
   (param value JSON)
+  (param images (? AIImageStore) (= null))
   (let fields (call wire-object "A remote chat" value))
   (let id (call wire-string fields "id"))
   (let root-branch-id (?? (call json-string ([] fields "rootBranchId")) "root"))
@@ -942,6 +974,9 @@
   (let raw-messages (call wire-list "Remote chat messages" (?? ([] fields "messages") (as (call (of List JSON)) JSON))))
   (for (in item raw-messages)
     (let decoded (call ai-remote-decode-chat-message item))
+    (if images
+      (= (. decoded parts) (call (of List AIMessagePart) (in (call ai-remote-kept-part each images) (. decoded parts))))
+    )
     (= ([] messages-by-id (. decoded id)) decoded)
   )
   (let raw-branches (call wire-list "Remote chat branches" (?? ([] fields "branches") (as (call (of List JSON)) JSON))))
